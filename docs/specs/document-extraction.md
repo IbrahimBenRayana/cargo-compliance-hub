@@ -528,6 +528,41 @@ the entry point says extraction is not available.
 - **Wording** follows `PRODUCT.md`: say only what is stored. "Read from the invoice", never
   "verified" or "correct".
 
+### As built in PR 7 (new ISF; existing drafts follow in PR 8)
+
+- **Entry.** "Start from documents" in the wizard header, on a new ISF, when `features.docExtraction`
+  is on. With the flag off nothing renders and the wizard is byte-for-byte what it was.
+- **Review.** A table (Field, Value, Read from, State) grouped and ordered as the wizard's steps, with
+  the source page beside it. On a wide screen the table scrolls inside a fixed-height area so the
+  source stays next to the row; on a narrow one they stack. Every row is reachable with the arrow
+  keys, including rows that cannot be ticked yet.
+- **Ticked to begin with:** only values the server marked Filled, and only when they fit the form.
+- **The form's length limits.** A value longer than the wizard's own limit for its field (35
+  characters for a party name, 4 for a state) is shown as "Too long" and cannot be ticked until it is
+  shortened in place. This is checked in the browser from the wizard's limits. It belongs in G4 on
+  the server, with the golden set's expectations updated to match: **follow-up**, see below.
+- **Apply** puts ticked values on the form and nothing else. A field that already holds a different
+  value is left alone and the banner says how many were. Tax identifiers, bond fields and the filing
+  type can never be set, whatever arrives.
+- **What the server is told:** per field, accepted, edited or rejected. Never the values.
+- **After applying**, a banner states how many values were filled from how many documents and that
+  nothing has been saved or sent.
+
+Not in PR 7, and said so here rather than left implied:
+
+- **A source note on each applied field inside the wizard steps.** The wizard's fields carry no path,
+  so this needs a change at each of its sixty-odd fields. Planned for PR 8.
+- **Coming back to a review.** Leaving the page loses the review (the files and result stay on the
+  server until they expire). Reopening one is planned for PR 8.
+- **Existing drafts** and the side-by-side choice when a field already has a value: PR 8.
+- **Page images for uploaded photos and scans:** PR 6.
+
+**Follow-up found while building this:** the ISF's field lengths are not yet part of G4. On real
+documents many company names run past 35 characters (three of the four parties on the test shipment
+did), so a correct read still needs a person to shorten it. The server should mark such values Check
+with the reason, and the golden set should expect that; until then the recall figures above slightly
+overstate what can be applied untouched.
+
 ## Tech stack, commands, structure
 
 Express, Prisma, Postgres, React, React Query, Vitest; AI through `server/src/services/ai.ts`.
@@ -844,4 +879,21 @@ No extraction logic changed, so the PR 4 numbers stand. Two things this PR settl
 - **The HS code check against the schedule is wired in** (`hts_rate_lines`, six-digit prefix). It was
   not active in the PR 4 runs. The golden set uses real subheadings, so recall should not move; the
   next full run will confirm it against a database with the schedule loaded.
+
+### PR 7, 2026-11-30: wizard review step (no change to extraction)
+
+Checked in a browser against a local copy of the app (own database, real model, flag `all`) with one
+synthetic shipment of three PDFs:
+
+- Read in about 15 seconds: 62 values Filled, 2 to check; 55 ticked to begin with (7 Filled values
+  were over the form's length limits and waited for shortening).
+- The source panel showed the page and marked the place for the row in focus (for example HTS
+  `8481.80.8190` on the invoice, value `848180`).
+- Apply recorded the decisions (200), put the values on the form, and the wizard showed "55 values
+  filled from 3 documents". Importer and consignee numbers stayed empty.
+- No sideways scrolling at 375 px.
+
+Not checked in the browser: wizard steps 3 to 5 after applying (the form's own validation stops
+there without a real importer number; covered by unit tests of the applier), and the feature on
+staging, which needs `DOC_EXTRACTION=staff` set there.
 

@@ -6,6 +6,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
+import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -956,6 +957,34 @@ export const documentsApi = {
 
   delete(filingId: string, docId: string) {
     return apiFetch<SuccessResponse>(`/api/v1/documents/${filingId}/${docId}`, { method: 'DELETE' });
+  },
+};
+
+// ─── Document extraction (prefill an ISF from shipping documents) ──
+export const extractionsApi = {
+  /** Uploads the documents and starts reading them. Poll `get` for the result. */
+  start(files: File[], filingType: ExtractionFilingType, filingId?: string) {
+    const formData = new FormData();
+    formData.set('filingType', filingType);
+    if (filingId) formData.set('filingId', filingId);
+    files.forEach((f) => formData.append('files', f));
+    return apiUpload<{ id: string; status: ExtractionStatus }>('/api/v1/extractions', formData);
+  },
+  get(id: string) {
+    return apiFetch<Extraction>(`/api/v1/extractions/${id}`);
+  },
+  /** A page as an image. Fetched with the session, so it cannot be an <img src>. */
+  async pageImage(id: string, documentId: string, page: number): Promise<Blob> {
+    return (await apiDownload(`/api/v1/extractions/${id}/documents/${documentId}/pages/${page}`)).blob;
+  },
+  /** Records what the user accepted. Never sends field values: those reach the filing when the wizard is saved. */
+  decide(id: string, decisions: ExtractionDecision[], filingId?: string) {
+    return apiFetch<Extraction>(`/api/v1/extractions/${id}/decisions`, {
+      method: 'POST', body: JSON.stringify({ decisions, ...(filingId ? { filingId } : {}) }),
+    });
+  },
+  discard(id: string) {
+    return apiFetch<SuccessResponse>(`/api/v1/extractions/${id}`, { method: 'DELETE' });
   },
 };
 
