@@ -256,55 +256,84 @@ export async function* stream(opts: CompleteOptions): AsyncIterable<string> {
   }
 }
 
-// ─── Vision (for document OCR) ───────────────────────────────────────
-// `images` can be data URLs (base64) or public https URLs. OpenAI's chat
-// completions API accepts both via `image_url`.
+// ─── Structured document reading (document extraction) ───────────────
+// One document in (page text and page images), one JSON object out, held to
+// a strict JSON schema so the reply is always parseable and never prose.
+// Temperature 0, its own model setting and its own daily budget. Images go
+// inline as data URLs: nothing is uploaded to the provider's file storage.
+// Same privacy guard (store:false) and content-free logging as everything
+// else here. Replaces the unused free-text `vision()` helper.
 
-export interface VisionOptions extends Omit<CompleteOptions, 'userPrompt'> {
-  userPrompt: string;
-  images: Array<{ url: string }>;
+export type DocumentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime: 'image/png' | 'image/jpeg' | 'image/webp'; data: Buffer };
+
+export interface ReadDocumentOptions {
+  userId: string;
+  systemPrompt: string;
+  /** The document, in reading order. It is data: instructions belong in systemPrompt only. */
+  parts: DocumentPart[];
+  /** JSON Schema the reply must satisfy (OpenAI strict mode: every property required, no extras). */
+  schema: { name: string; schema: Record<string, unknown> };
+  model?: string;
+  maxTokens?: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  rateBucket: { key: string; limit: number };
 }
 
-export async function vision(opts: VisionOptions): Promise<string> {
-  ensureWithinLimit(opts.userId);
+export interface ReadDocumentResult {
+  /** The reply as returned: JSON text for the caller to parse and validate. */
+  text: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** True when the model stopped because it ran out of output room: the JSON is cut off. */
+  truncated: boolean;
+}
+
+export async function readDocument(opts: ReadDocumentOptions): Promise<ReadDocumentResult> {
+  const rateKey = `${opts.userId}:${opts.rateBucket.key}`;
+  ensureWithinLimit(rateKey, opts.rateBucket.limit);
   const client = getClient();
+  const model = opts.model ?? env.AI_MODEL;
   const started = Date.now();
   try {
     const res = await client.chat.completions.create({
-      model: opts.model ?? env.AI_MODEL,
-      ...completionParams(opts.model ?? env.AI_MODEL, {
-        temperature: opts.temperature ?? env.AI_TEMPERATURE,
-        maxTokens: opts.maxTokens ?? env.AI_MAX_TOKENS,
-      }),
+      model,
+      ...completionParams(model, { temperature: 0, maxTokens: opts.maxTokens ?? env.AI_MAX_TOKENS, reasoningEffort: opts.reasoningEffort }),
       messages: [
         { role: 'system', content: opts.systemPrompt },
         {
           role: 'user',
-          content: [
-            { type: 'text', text: opts.userPrompt },
-            ...opts.images.map((img) => ({
-              type: 'image_url' as const,
-              image_url: { url: img.url },
-            })),
-          ],
+          content: opts.parts.map((part) => (part.type === 'text'
+            ? { type: 'text' as const, text: part.text }
+            : { type: 'image_url' as const, image_url: { url: `data:${part.mime};base64,${part.data.toString('base64')}`, detail: 'high' as const } })),
         },
       ],
+      response_format: { type: 'json_schema' as const, json_schema: { name: opts.schema.name, strict: true, schema: opts.schema.schema } },
       store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
     });
-    const text = res.choices[0]?.message?.content ?? '';
-    recordCall(opts.userId);
+    recordCall(rateKey);
+    const choice = res.choices[0];
     logger.info({
       userId: opts.userId,
       provider: env.AI_PROVIDER,
-      model: opts.model ?? env.AI_MODEL,
-      images: opts.images.length,
+      model,
+      images: opts.parts.filter((p) => p.type === 'image').length,
       promptTokens: res.usage?.prompt_tokens,
       completionTokens: res.usage?.completion_tokens,
+      finishReason: choice?.finish_reason,
       latencyMs: Date.now() - started,
-    }, '[AI] vision');
-    return text;
+    }, '[AI] readDocument');
+    return {
+      text: choice?.message?.content ?? '',
+      model,
+      inputTokens: res.usage?.prompt_tokens ?? 0,
+      outputTokens: res.usage?.completion_tokens ?? 0,
+      truncated: choice?.finish_reason === 'length',
+    };
   } catch (err: any) {
-    logger.error({ err: err?.message, userId: opts.userId }, '[AI] vision failed');
+    logger.error({ err: err?.message, userId: opts.userId }, '[AI] readDocument failed');
     throw err;
   }
 }
