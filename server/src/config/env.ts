@@ -77,6 +77,12 @@ const envSchema = z.object({
   HTS_LIMIT_ORG_MONTHLY:    z.coerce.number().int().positive().default(100),
   HTS_LIMIT_GLOBAL_DAILY:   z.coerce.number().int().positive().default(150),
   HTS_LIMIT_GLOBAL_MONTHLY: z.coerce.number().int().positive().default(900),
+  // Document extraction (docs/specs/document-extraction.md): the model that
+  // reads documents (empty = AI_MODEL), its output room per document (a long
+  // invoice needs several thousand tokens), and a per-user daily call backstop.
+  DOC_AI_MODEL:             z.string().default(''),
+  DOC_AI_MAX_TOKENS:        z.coerce.number().int().positive().default(12000),
+  DOC_AI_DAILY_CALLS:       z.coerce.number().int().positive().default(300),
   // When true, sets OpenAI's `store: false` flag so prompts can't enter
   // their training corpus (zero-retention policy for trade data).
   AI_DISABLE_TRAINING_DATA: z.coerce.boolean().default(true),
