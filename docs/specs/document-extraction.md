@@ -184,6 +184,11 @@ party, manufacturer, HTS-6, country of origin. ISF-5 only:
 
 - Names compare after case, punctuation, spacing and company-suffix forms (`CO., LTD` = `Co Ltd`).
   Anything beyond that is a difference and is shown.
+- Only **stated** values can conflict. A value offered under an assumed role (the shipper on the
+  bill, offered as the seller) never conflicts with anything: where a stated value exists it wins, and
+  where none does, every assumed candidate is offered as Check.
+- A numeric date that reads two ways (`04/12/2026`) is never Filled. It is Check unless the day is
+  above 12.
 - A house bill's shipper and consignee are not compared with the master bill's (they legitimately
   differ: forwarder and agent). Master bill numbers are compared between the two bills.
 - Container numbers: bill of lading and packing list as sets. A container on one and not the other is
@@ -212,10 +217,10 @@ dependency) so the expected values are known by construction. Generation is seed
 
 | Stratum | Shipments | What it proves |
 |---|---|---|
-| Clean digital PDFs, one manufacturer, house bill | 14 | the base case |
+| Clean digital PDFs, one manufacturer (11 on a house bill, 3 direct on the carrier's own bill) | 14 | the base case |
 | Scanned (image-only PDF: 150 to 200 dpi, skew, noise, stamps, fax-grade) | 10 | OCR path |
 | Phone photos (JPEG or PNG: perspective, shadow, glare) | 6 | worst input we accept |
-| Multi-page invoices (2 to 5 pages, 15 to 60 lines, totals on the last page) | 8 | tables across pages |
+| Multi-page invoices (2 to 5 pages, 36 to 110 lines, totals on the last page) | 8 | tables across pages |
 | Several manufacturers (2 to 4, lines attributed or deliberately not) | 8 | manufacturer per line, never guessed |
 | House and master bill both supplied | 6 | bill kind, the no-compare rule |
 | Deliberate disagreements (a container digit, a consignee name, an origin, a weight) | 6 | Conflict state |
@@ -228,6 +233,13 @@ dependency) so the expected values are known by construction. Generation is seed
 Layouts: 8 bill of lading layouts (carrier-style master bills and forwarder-style house bills), 6
 invoice layouts, 4 packing list layouts, 10 of the shipments bilingual. They are drawn after public
 blank forms without logos or trademarks.
+
+**Built so far (PR 1).** Every shipment's truth, expected outcomes and clean PDF rendering, from fixed
+seeds, fingerprinted in `__fixtures__/golden/manifest.json`. **Not built yet:** the degraded scan and
+photo renderings (PR 6, with the image tooling), so the 16 scan and photo shipments are left out of
+every run until then; and the bilingual layouts, which need a bundled CJK font and are tracked for
+PR 6 as well. The held-out shipments are the last ones of each stratum, so two disagreement kinds and
+two missing-data kinds are never tuned on.
 
 **Development and held-out split.** 48 shipments are for tuning; 24, spread across every stratum, are
 held out and run only for a release report, so prompts cannot be fitted to them.
@@ -664,4 +676,19 @@ The questions as asked:
 
 ## Evaluation results
 
-None yet. Reports are appended here by each PR that changes extraction.
+Reports are appended here by each PR that changes extraction.
+
+### PR 1, 2026-11-30: harness baseline (no extractor)
+
+`evalCli.ts --extractor none`, 64 shipments (182 documents; the 16 scan and photo shipments are left
+out until their degraded renderings exist). This proves the harness, not the feature.
+
+| Measure | Result |
+|---|---|
+| Wrong Filled values | 0 (nothing is filled) |
+| Filled recall, every element | 0% (0 of 6,883 fillable fields) |
+| Conflict recall | 0% |
+| Fields the documents allow to be Filled | bill and container 207, transport 236, party name 265, party address 1,257, HTS and origin 1,350, line detail 3,533, manufacturer per line 35 |
+
+Line fields make up most of the pool because of the long invoices, so pooled figures will lean on
+them; every report therefore gives each element its own row.
