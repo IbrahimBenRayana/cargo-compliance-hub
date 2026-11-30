@@ -14,6 +14,8 @@ export function renderPdf(model: DocModel): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: model.size, margin: MARGIN,
+      // Uncompressed, so the bytes do not depend on the zlib of the Node that built them.
+      compress: false,
       info: { Title: model.title || 'Document', Producer: 'golden-set', Creator: 'golden-set', CreationDate: FIXED_DATE, ModDate: FIXED_DATE },
     });
     const chunks: Buffer[] = [];
