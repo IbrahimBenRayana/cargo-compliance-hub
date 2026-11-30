@@ -1,0 +1,207 @@
+/**
+ * Document extraction, step 1 (ingest): a PDF's pages as numbered lines with
+ * boxes, plus a rendered image of each page.
+ *
+ * This file does the parsing and is meant to run inside the worker
+ * (ingestWorker.ts), where a hostile file can be stopped by time and memory
+ * limits. It never runs scripts in the PDF and never fetches anything.
+ */
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { getDocument, type PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { Box } from './types.js';
+
+export interface PageLine {
+  /** Stable within a document: "p1.l12". The reader cites these. */
+  id: string;
+  text: string;
+  box: Box;
+}
+
+export interface IngestedPage {
+  /** 1-based. */
+  number: number;
+  /** Where the lines came from. `none` = no text layer; OCR fills these in later. */
+  textSource: 'text_layer' | 'ocr' | 'none';
+  lines: PageLine[];
+  /** The page as an image: a PNG we rendered from a PDF, or the uploaded image itself. */
+  image: Buffer;
+  imageMime: 'image/png' | 'image/jpeg' | 'image/webp';
+  imageWidth: number;
+  imageHeight: number;
+}
+
+export type IngestErrorCode =
+  | 'UNSUPPORTED_TYPE'
+  | 'ENCRYPTED'
+  | 'TOO_MANY_PAGES'
+  | 'IMAGE_TOO_LARGE'
+  | 'IMAGE_TOO_SMALL'
+  | 'UNREADABLE'
+  | 'TIMEOUT';
+
+export class IngestError extends Error {
+  constructor(public readonly code: IngestErrorCode, message: string) {
+    super(message);
+    this.name = 'IngestError';
+  }
+}
+
+/** pdf.js types its canvas factory loosely; in Node it is backed by @napi-rs/canvas. */
+interface CanvasTarget {
+  canvas: { width: number; height: number; toBuffer(mime: 'image/png'): Buffer };
+  context: unknown;
+}
+interface CanvasFactory {
+  create(width: number, height: number): CanvasTarget;
+  destroy(target: CanvasTarget): void;
+}
+
+const require = createRequire(import.meta.url);
+const PDFJS_DIR = dirname(require.resolve('pdfjs-dist/package.json'));
+
+/** Long side of the rendered page in pixels: about 150 dpi for Letter and A4. */
+const RENDER_LONG_SIDE = 1650;
+
+interface Item {
+  text: string;
+  monospace?: boolean;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  height: number;
+}
+
+/**
+ * A gap wider than about two word spaces starts a new line. A word space is
+ * roughly 0.28 of the text height in a proportional font and 0.6 in a
+ * monospaced one. Cutting too often is harmless (the reader can cite two
+ * lines); cutting too rarely glues a table cell to its neighbour and loses
+ * which column a value sits in.
+ */
+const WORD_SPACE = { proportional: 0.28, monospace: 0.6 };
+const COLUMN_GAP_IN_WORD_SPACES = 1.8;
+
+/**
+ * Groups text items into lines. Items on one baseline form a row; a row is cut
+ * at every column gap, so the two columns of a form, or the cells of a table,
+ * come out as separate lines instead of one.
+ */
+export function groupLines(items: Item[], pageNumber: number, pageWidth: number, pageHeight: number): PageLine[] {
+  const sorted = items.filter((i) => i.text.trim()).sort((a, b) => a.bottom - b.bottom || a.left - b.left);
+  const rows: Item[][] = [];
+  for (const item of sorted) {
+    const row = rows[rows.length - 1];
+    if (row && Math.abs(row[0].bottom - item.bottom) <= Math.max(row[0].height, item.height) * 0.5) row.push(item);
+    else rows.push([item]);
+  }
+  const segments: Item[][] = [];
+  for (const row of rows) {
+    row.sort((a, b) => a.left - b.left);
+    let current: Item[] = [];
+    for (const item of row) {
+      const previous = current[current.length - 1];
+      const wordSpace = previous?.monospace && item.monospace ? WORD_SPACE.monospace : WORD_SPACE.proportional;
+      if (previous && item.left - previous.right > Math.max(previous.height, item.height) * wordSpace * COLUMN_GAP_IN_WORD_SPACES) {
+        segments.push(current);
+        current = [];
+      }
+      current.push(item);
+    }
+    if (current.length) segments.push(current);
+  }
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  return segments.map((segment, index) => {
+    let text = '';
+    segment.forEach((item, i) => {
+      const previous = segment[i - 1];
+      // A real gap between runs is a space; runs that touch are one word.
+      if (previous && item.left - previous.right > previous.height * 0.15 && !text.endsWith(' ') && !item.text.startsWith(' ')) text += ' ';
+      text += item.text;
+    });
+    return {
+      id: `p${pageNumber}.l${index + 1}`,
+      text: text.replace(/\s+/g, ' ').trim(),
+      box: [
+        clamp(Math.min(...segment.map((i) => i.left)) / pageWidth),
+        clamp(Math.min(...segment.map((i) => i.top)) / pageHeight),
+        clamp(Math.max(...segment.map((i) => i.right)) / pageWidth),
+        clamp(Math.max(...segment.map((i) => i.bottom)) / pageHeight),
+      ] as Box,
+    };
+  });
+}
+
+async function pageItems(page: PDFPageProxy): Promise<{ items: Item[]; width: number; height: number }> {
+  const viewport = page.getViewport({ scale: 1 });
+  const content = await page.getTextContent();
+  const items: Item[] = [];
+  for (const raw of content.items) {
+    if (!('str' in raw) || !raw.str) continue;
+    const [x, y] = viewport.convertToViewportPoint(raw.transform[4], raw.transform[5]);
+    const height = Math.abs(raw.height) || Math.abs(raw.transform[3]) || 8;
+    const monospace = /mono|courier/i.test(content.styles[raw.fontName]?.fontFamily ?? '');
+    items.push({ text: raw.str, monospace, left: x, right: x + Math.abs(raw.width), top: y - height, bottom: y, height });
+  }
+  return { items, width: viewport.width, height: viewport.height };
+}
+
+export interface PdfLimits {
+  maxPages: number;
+}
+
+/** Parses a PDF. Throws IngestError for files we refuse; anything else it throws is a broken file. */
+export async function readPdf(bytes: Uint8Array, limits: PdfLimits): Promise<IngestedPage[]> {
+  let doc;
+  try {
+    doc = await getDocument({
+      data: new Uint8Array(bytes),
+      isEvalSupported: false,
+      enableXfa: false,
+      disableFontFace: true,
+      useSystemFonts: false,
+      stopAtErrors: false,
+      standardFontDataUrl: `${join(PDFJS_DIR, 'standard_fonts')}/`,
+      cMapUrl: `${join(PDFJS_DIR, 'cmaps')}/`,
+      cMapPacked: true,
+      verbosity: 0,
+    }).promise;
+  } catch (err) {
+    const name = (err as { name?: string })?.name;
+    if (name === 'PasswordException') throw new IngestError('ENCRYPTED', 'This PDF is password-protected. Remove the password and upload it again.');
+    throw new IngestError('UNREADABLE', 'This PDF could not be opened. It may be damaged.');
+  }
+  try {
+    if (doc.numPages > limits.maxPages) {
+      throw new IngestError('TOO_MANY_PAGES', `This document has ${doc.numPages} pages. The limit is ${limits.maxPages} per document.`);
+    }
+    const pages: IngestedPage[] = [];
+    for (let n = 1; n <= doc.numPages; n += 1) {
+      const page = await doc.getPage(n);
+      const { items, width, height } = await pageItems(page);
+      const lines = groupLines(items, n, width, height);
+
+      const scale = RENDER_LONG_SIDE / Math.max(width, height);
+      const viewport = page.getViewport({ scale });
+      const factory = doc.canvasFactory as unknown as CanvasFactory;
+      const target = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+      await page.render({ canvas: target.canvas, canvasContext: target.context, viewport } as unknown as Parameters<PDFPageProxy['render']>[0]).promise;
+      const image = target.canvas.toBuffer('image/png');
+      pages.push({
+        number: n,
+        textSource: lines.length ? 'text_layer' : 'none',
+        lines,
+        image,
+        imageMime: 'image/png',
+        imageWidth: target.canvas.width,
+        imageHeight: target.canvas.height,
+      });
+      factory.destroy(target);
+      page.cleanup();
+    }
+    return pages;
+  } finally {
+    await doc.destroy();
+  }
+}
