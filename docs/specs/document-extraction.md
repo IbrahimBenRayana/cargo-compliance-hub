@@ -534,6 +534,11 @@ New dependencies (approval asked here): `pdfjs-dist` (PDF text and positions) an
 (page rendering, and degrading pages for the scan fixtures); plus either a small REST client for
 Azure Read (no SDK) or `tesseract.js`.
 
+Installed in PR 2, pinned exactly: `pdfjs-dist` 5.6.205 (the newest release that still runs on the
+Node 20 of CI and the Docker image; 5.7 and later need Node 22) and `@napi-rs/canvas` 0.1.100 (the
+version range pdf.js itself asks for, so there is one copy). Neither runs an install script. Moving
+the image to Node 22 would lift the ceiling and is not part of this work.
+
 Code style follows the classifier's services: small pure functions, zod at the model boundary, reason
 codes instead of prose.
 
