@@ -1,6 +1,6 @@
 # Spec: Document extraction (prefill an ISF from shipping documents)
 
-Status: DRAFT 2026-11-27, awaiting Ibrahim's approval. No feature code is written until it is approved.
+Status: APPROVED 2026-11-30 (Ibrahim), with the recommended default for every open question. See Decisions.
 Origin: founder decision 2026-11-27 ("make it work perfectly"); outside review named this the most
 labour-saving missing feature.
 Scope of version 1: ISF-10, and ISF-5 where the same fields apply, from a bill of lading, a
@@ -614,9 +614,26 @@ PRs 5 and 6 can run in parallel after the checkpoint.
 | Cost drift | Exceeds the OpenAI cap | Caps in `limits.ts`; cost per shipment in every report |
 | Final bills exist only after lading | Users have drafts and bookings, not final bills | Draft bills accepted; on-board warning; booking confirmations as the next document type |
 
-## Open questions for Ibrahim
+## Decisions (2026-11-30, Ibrahim: "Approve defaults")
 
-Each has a recommended default. Approving the spec without comment accepts the defaults.
+Every question below is settled at its recommended default:
+
+1. OCR for scans: Azure Document Intelligence Read. Ibrahim creates the resource and adds the key to
+   staging before PR 6; nothing before PR 6 needs it.
+2. Budget: reading stays on OpenAI, model chosen on the golden set; cap $150 for the build month,
+   $100 a month after.
+3. Real documents: none supplied yet, so reports cover synthetic documents and the flag stays at
+   `staff` until a wild set is measured.
+4. Whole pages may go to OpenAI for internal use on staging; ZDR and the privacy page come before `all`.
+5. Retention: unused uploads 7 days; applied records with the filing.
+6. Two tables, `pdfjs-dist`, `@napi-rs/canvas` and a REST client for Azure Read: approved.
+7. Tax identifiers are never read in version 1.
+8. Assumed roles are offered unticked.
+9. Document types: the three plus draft bills; booking confirmations and Excel wait for discovery calls.
+10. No public API in version 1.
+11. Targets stand as proposed until the first full run.
+
+The questions as asked:
 
 1. **OCR for scans.** Azure Document Intelligence Read (recommended: better recall on poor scans,
    about $1.50 per 1,000 pages, Azure is already a vendor; needs you to create the resource and add
