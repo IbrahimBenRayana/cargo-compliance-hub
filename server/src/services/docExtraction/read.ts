@@ -35,7 +35,7 @@ Rules
 2. Copy values exactly as printed, character for character. Do not translate, expand abbreviations, reformat dates or numbers, or fix spelling.
 3. Every value cites the ids of the lines it was read from. label is the label as printed, without a trailing colon; labelLine is the id of the line that holds the label (the same line as the value when they are printed together).
 4. A party is a name-and-address block. Report each block once, with the label printed for it. A block with no label, such as a letterhead at the top of the page, has label and labelLine null. Do not decide what role a party plays: report the label. Split the block into name, address1 (street), address2, city, state, postalCode and country only where the page makes the split clear; otherwise leave the unclear parts null. blockLines lists every line of the block, name line first, without the label line.
-5. Table rows: for each cell give the id of the line that is the cell. Do not retype cell contents. description may span several lines. columns lists the header cell of each column you used.
+5. The goods table: do not list its rows. In columns, give the header cell of each of its columns that is one of the kinds listed (description, HS code, country of origin, quantity, unit, gross weight, net weight, manufacturer, container number), with the header text as printed and the id of its line. The rows are read separately.
 6. containers: every container number printed, in a table column or a labelled field, with the label or column header it sits under.
 7. documentType: bill_of_lading for any bill of lading or sea waybill (house or master, draft or final); commercial_invoice; packing_list; other for anything else. For other, return empty lists.
 

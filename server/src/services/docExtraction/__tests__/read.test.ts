@@ -29,7 +29,6 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
     city: null, state: null, postalCode: null, country: null,
   }],
   columns: [],
-  lineItems: [],
   containers: [],
   anomalyLines: [],
   ...over,
@@ -159,10 +158,11 @@ describe('parseRead: the reply is held to the schema, never repaired', () => {
     expect(parseRead(JSON.stringify(facts({ scalars: [vessel(['p1.l1'], 'X'.repeat(401))] }))).scalars).toHaveLength(0);
   });
 
-  it('treats a table cell that holds text instead of a line id as not reported', () => {
-    const row = { description: ['p1.l55', 'Brass ball valves'], hsCode: '8481.80', countryOfOrigin: null, quantity: 'p1.l56', unit: null, grossWeight: '17891', manufacturer: null };
-    const read = parseRead(JSON.stringify(facts({ lineItems: [row as never] })));
-    expect(read.lineItems).toEqual([{ description: ['p1.l55'], hsCode: null, countryOfOrigin: null, quantity: 'p1.l56', unit: null, grossWeight: null, manufacturer: null }]);
+  it('takes no table rows from the reader, even when it sends some', () => {
+    const row = { description: ['p1.l55'], hsCode: 'p1.l56', quantity: 'p1.l57' };
+    const read = parseRead(JSON.stringify({ ...facts(), lineItems: [row] }));
+    expect(read).not.toHaveProperty('lineItems');
+    expect(READER_SYSTEM_PROMPT).toContain('do not list its rows');
   });
 
   it('drops anything outside the schema, such as an instruction dressed as a field', () => {
