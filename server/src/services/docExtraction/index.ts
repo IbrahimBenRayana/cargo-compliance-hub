@@ -1,0 +1,88 @@
+/**
+ * Document extraction: the pipeline (docs/specs/document-extraction.md,
+ * "How it works").
+ *
+ *   ingest (code) → read (model) → verify (code) → map (code) → compare (code)
+ *
+ * It returns proposals and nothing else. It does not write to a filing and
+ * has no way to send anything to CBP.
+ */
+import logger from '../../config/logger.js';
+import { compareDocuments } from './compare.js';
+import { IngestError, ingestDocument, MAX_FILES_PER_EXTRACTION, MAX_PAGES_PER_EXTRACTION } from './ingest.js';
+import { mapDocument, type MappedDocument } from './mapIsf.js';
+import { ReadError, readDocumentFacts } from './read.js';
+import type { ExtractionOutput, Extractor } from './types.js';
+import { verifyDocument } from './verify.js';
+
+export class ExtractionRefused extends Error {
+  constructor(public readonly code: 'TOO_MANY_FILES' | 'TOO_MANY_PAGES', message: string) {
+    super(message);
+    this.name = 'ExtractionRefused';
+  }
+}
+
+/**
+ * Reads up to six documents and proposes ISF field values. A document that
+ * cannot be read is reported in `notices` and the rest carry on; a failure of
+ * the model provider is thrown, so the caller can tell "try again" from
+ * "this file is no good".
+ */
+export const extractForIsf: Extractor = async (documents, opts): Promise<ExtractionOutput> => {
+  if (documents.length > MAX_FILES_PER_EXTRACTION) {
+    throw new ExtractionRefused('TOO_MANY_FILES', `Up to ${MAX_FILES_PER_EXTRACTION} documents can be read at once.`);
+  }
+  const notices: Record<string, string[]> = {};
+  const note = (id: string, code: string) => { notices[id] = [...(notices[id] ?? []), code]; };
+
+  const ingested = (await Promise.all(documents.map(async (d) => {
+    try {
+      return await ingestDocument(d);
+    } catch (err) {
+      if (!(err instanceof IngestError)) throw err;
+      note(d.id, err.code);
+      return null;
+    }
+  }))).filter((d): d is NonNullable<typeof d> => d !== null);
+
+  const pages = ingested.reduce((n, d) => n + d.pages.length, 0);
+  if (pages > MAX_PAGES_PER_EXTRACTION) {
+    throw new ExtractionRefused('TOO_MANY_PAGES', `These documents have ${pages} pages together. The limit is ${MAX_PAGES_PER_EXTRACTION}.`);
+  }
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const mapped = (await Promise.all(ingested.map(async (doc): Promise<MappedDocument | null> => {
+    try {
+      const result = await readDocumentFacts(doc, { userId: opts.userId ?? 'system', model: opts.model });
+      inputTokens += result.inputTokens;
+      outputTokens += result.outputTokens;
+      const verified = verifyDocument(doc, result.read);
+      if (verified.addressedToSoftware) note(doc.id, 'TEXT_ADDRESSED_TO_SOFTWARE');
+      if (verified.type === 'other') note(doc.id, 'NOT_A_SHIPPING_DOCUMENT');
+      return mapDocument(verified, opts.filingType);
+    } catch (err) {
+      if (!(err instanceof ReadError)) throw err;
+      note(doc.id, err.code);
+      return null;
+    }
+  }))).filter((d): d is MappedDocument => d !== null);
+
+  const compared = compareDocuments(mapped, opts.filingType);
+  // Counts only: never document content.
+  logger.info({
+    documents: documents.length, read: mapped.length, pages, inputTokens, outputTokens,
+    filled: compared.fields.filter((f) => f.state === 'filled').length,
+    check: compared.fields.filter((f) => f.state === 'check').length,
+    conflict: compared.fields.filter((f) => f.state === 'conflict').length,
+  }, '[DocExtraction] extracted');
+
+  return {
+    fields: compared.fields,
+    notices,
+    usage: { inputTokens, outputTokens, pages },
+    documents: ingested.map((d) => ({ id: d.id, kind: mapped.find((m) => m.id === d.id)?.kind ?? 'not_read', pages: d.pages.length })),
+    missing: compared.missing,
+    crossChecks: compared.crossChecks,
+  };
+};

@@ -66,10 +66,16 @@ export interface ExtractionOutput {
   /** Fixed notice codes per document id (e.g. TEXT_ADDRESSED_TO_SOFTWARE). */
   notices: Record<string, string[]>;
   usage?: { inputTokens: number; outputTokens: number; pages: number };
+  /** What each file turned out to be. */
+  documents?: Array<{ id: string; kind: string; pages: number }>;
+  /** ISF elements that are not Filled, with why. */
+  missing?: Array<{ element: string; reason: ReasonCode; usualSource: string }>;
+  /** Shipment-level checks between documents, shown as notices. */
+  crossChecks?: Array<{ code: string; ok: boolean; values: string[] }>;
 }
 
 /** What the evaluation harness runs: the real pipeline, or a stand-in. */
 export type Extractor = (
   documents: InputDocument[],
-  opts: { filingType: FilingType },
+  opts: { filingType: FilingType; userId?: string; model?: string },
 ) => Promise<ExtractionOutput>;

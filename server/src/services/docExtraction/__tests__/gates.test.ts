@@ -1,0 +1,487 @@
+/**
+ * The gates, end to end on hand-built pages: verify → map → compare, with the
+ * reader's reply written out by hand. No model is called. Each test is one way
+ * a value could end up silently wrong, and shows that it does not.
+ */
+import { describe, expect, it } from 'vitest';
+import { validateFiling } from '../../validation.js';
+import { compareDocuments } from '../compare.js';
+import type { DocumentRead, PartyFact, ScalarFact } from '../facts.js';
+import type { IngestedDocument } from '../ingest.js';
+import { billKind, mapDocument } from '../mapIsf.js';
+import type { FieldResult, FilingType } from '../types.js';
+import { verifyDocument } from '../verify.js';
+
+type Line = [text: string, left: number, top: number];
+
+function page(id: string, lines: Line[]): IngestedDocument {
+  return {
+    id, fileName: `${id}.pdf`, mime: 'application/pdf',
+    pages: [{
+      number: 1, textSource: 'text_layer', image: Buffer.alloc(0), imageMime: 'image/png', imageWidth: 1275, imageHeight: 1650,
+      lines: lines.map(([text, left, top], i) => ({ id: `p1.l${i + 1}`, text, box: [left, top, left + text.length * 0.007, top + 0.011] })),
+    }],
+  };
+}
+
+const scalar = (field: ScalarField, label: string | null, labelLine: number | null, value: string, ...valueLines: number[]): ScalarFact => ({
+  field, label, labelLine: labelLine ? `p1.l${labelLine}` : null, value, valueLines: valueLines.map((n) => `p1.l${n}`),
+});
+type ScalarField = ScalarFact['field'];
+const party = (label: string | null, labelLine: number | null, block: number[], parts: Partial<Omit<PartyFact, 'label' | 'labelLine' | 'blockLines'>>): PartyFact => ({
+  label, labelLine: labelLine ? `p1.l${labelLine}` : null, blockLines: block.map((n) => `p1.l${n}`),
+  name: null, address1: null, address2: null, city: null, state: null, postalCode: null, country: null, ...parts,
+});
+const read = (over: Partial<DocumentRead>): DocumentRead => ({
+  documentType: 'bill_of_lading', scalars: [], parties: [], columns: [], containers: [], anomalyLines: [], dropped: 0, ...over,
+});
+
+const HOUSE_LINES: Line[] = [
+  ['House Bill of Lading', 0.4, 0.05],                                              // 1
+  ['Shipper', 0.07, 0.10], ['Consignee', 0.51, 0.10],                                // 2 3
+  ['Acme Exports Co., Ltd.', 0.07, 0.115], ['Buyer Imports Inc.', 0.51, 0.115],      // 4 5
+  ['12 Harbour Road', 0.07, 0.13], ['455 Commerce Drive', 0.51, 0.13],               // 6 7
+  ['Shenzhen, Guangdong 518103', 0.07, 0.145], ['Edison, NJ 08837', 0.51, 0.145],    // 8 9
+  ['China', 0.07, 0.16], ['USA', 0.51, 0.16],                                        // 10 11
+  ['Notify Party', 0.07, 0.20],                                                      // 12
+  ['Agent Logistics LLC', 0.07, 0.215], ['1 Port Street', 0.07, 0.23],               // 13 14
+  ['Elizabeth, NJ 07201', 0.07, 0.245], ['USA', 0.07, 0.26],                         // 15 16
+  ['B/L No.', 0.07, 0.30], ['Master B/L No.', 0.36, 0.30], ['Port of Discharge', 0.66, 0.30], // 17 18 19
+  ['TOC17336569', 0.07, 0.315], ['MAEU240817365', 0.36, 0.315], ['Tacoma, WA', 0.66, 0.315],  // 20 21 22
+  ['Sailing Date', 0.07, 0.35], ['Shipped on Board Date', 0.36, 0.35], ['ETA', 0.66, 0.35],   // 23 24 25
+  ['14 DEC 2026', 0.07, 0.365], ['04/12/2026', 0.36, 0.365], ['2027-01-20', 0.66, 0.365],     // 26 27 28
+  ['Container No.', 0.07, 0.42], ['Description of Goods', 0.42, 0.42],                         // 29 30
+  ['CSQU3054383', 0.07, 0.435], ['Laptop computer 14 inch', 0.42, 0.435],                      // 31 32
+];
+
+const CONSIGNEE = party('Consignee', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ', postalCode: '08837', country: 'USA' });
+const SHIPPER = party('Shipper', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+const NOTIFY = party('Notify Party', 12, [13, 14, 15, 16], { name: 'Agent Logistics LLC', address1: '1 Port Street', city: 'Elizabeth', state: 'NJ', postalCode: '07201', country: 'USA' });
+
+const houseRead = (over: Partial<DocumentRead> = {}): DocumentRead => read({
+  scalars: [
+    scalar('document_title', null, null, 'House Bill of Lading', 1),
+    scalar('bill_number', 'B/L No.', 17, 'TOC17336569', 20),
+    scalar('master_bill_reference', 'Master B/L No.', 18, 'MAEU240817365', 21),
+    scalar('port_of_discharge', 'Port of Discharge', 19, 'Tacoma, WA', 22),
+    scalar('etd', 'Sailing Date', 23, '14 DEC 2026', 26),
+    scalar('on_board_date', 'Shipped on Board Date', 24, '04/12/2026', 27),
+    scalar('eta', 'ETA', 25, '2027-01-20', 28),
+  ],
+  parties: [SHIPPER, CONSIGNEE, NOTIFY],
+  containers: [{ value: 'CSQU3054383', line: 'p1.l31', label: 'Container No.', labelLine: 'p1.l29' }],
+  ...over,
+});
+
+const INVOICE_LINES: Line[] = [
+  ['Commercial Invoice', 0.4, 0.05],                                                 // 1
+  ['Seller', 0.07, 0.10], ['Buyer', 0.51, 0.10],                                     // 2 3
+  ['Acme Exports Co., Ltd.', 0.07, 0.115], ['Buyer Imports Inc.', 0.51, 0.115],      // 4 5
+  ['12 Harbour Road', 0.07, 0.13], ['455 Commerce Drive', 0.51, 0.13],               // 6 7
+  ['Shenzhen, Guangdong 518103', 0.07, 0.145], ['Edison, NJ 08837', 0.51, 0.145],    // 8 9
+  ['China', 0.07, 0.16], ['USA', 0.51, 0.16],                                        // 10 11
+  ['Description', 0.07, 0.30], ['HS Code', 0.40, 0.30], ['Country of', 0.55, 0.30], ['Quantity', 0.70, 0.30], ['Unit', 0.80, 0.30], // 12-16
+  ['Origin', 0.55, 0.312],                                                           // 17
+  ['Laptop computer 14 inch', 0.07, 0.33], ['8471.30.1000', 0.40, 0.33], ['Republic of', 0.55, 0.33], ['120', 0.70, 0.33], ['CTNS', 0.80, 0.33], // 18-22
+  ['Korea', 0.55, 0.342],                                                            // 23
+];
+const SELLER = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+const BUYER = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ', postalCode: '08837', country: 'USA' });
+const invoiceRead = (over: Partial<DocumentRead> = {}): DocumentRead => read({
+  documentType: 'commercial_invoice',
+  parties: [SELLER, BUYER],
+  columns: [
+    { field: 'description', label: 'Description', line: 'p1.l12' }, { field: 'hs_code', label: 'HS Code', line: 'p1.l13' },
+    { field: 'country_of_origin', label: 'Country of Origin', line: 'p1.l17' }, { field: 'quantity', label: 'Quantity', line: 'p1.l15' },
+    { field: 'unit', label: 'Unit', line: 'p1.l16' },
+  ],
+  ...over,
+});
+
+interface Input { doc: IngestedDocument; read: DocumentRead }
+function run(inputs: Input[], filingType: FilingType = 'ISF-10') {
+  const compared = compareDocuments(inputs.map((i) => mapDocument(verifyDocument(i.doc, i.read), filingType)), filingType);
+  const field = (path: string): FieldResult | undefined => compared.fields.find((f) => f.path === path);
+  return { ...compared, field };
+}
+const house = (over: Partial<DocumentRead> = {}, lines = HOUSE_LINES): Input => ({ doc: page('house', lines), read: houseRead(over) });
+const invoice = (over: Partial<DocumentRead> = {}, lines = INVOICE_LINES): Input => ({ doc: page('invoice', lines), read: invoiceRead(over) });
+
+describe('a house bill read correctly', () => {
+  const r = run([house()]);
+
+  it('fills what the bill states under a label that means the field', () => {
+    expect(r.field('houseBol')).toMatchObject({ state: 'filled', value: 'TOC17336569' });
+    expect(r.field('masterBol')).toMatchObject({ state: 'filled', value: 'MAEU240817365' });
+    expect(r.field('scacCode')).toMatchObject({ state: 'filled', value: 'MAEU' });
+    expect(r.field('consigneeName')).toMatchObject({ state: 'filled', value: 'Buyer Imports Inc.' });
+    expect(r.field('consigneeAddress.zip')).toMatchObject({ state: 'filled', value: '08837' });
+    expect(r.field('consigneeAddress.country')).toMatchObject({ state: 'filled', value: 'US' });
+    expect(r.field('estimatedDeparture')).toMatchObject({ state: 'filled', value: '2026-12-14' });
+    expect(r.field('estimatedArrival')).toMatchObject({ state: 'filled', value: '2027-01-20' });
+    expect(r.field('containers[0].number')).toMatchObject({ state: 'filled', value: 'CSQU3054383' });
+  });
+
+  it('gives every filled value its source: document, page, label and box', () => {
+    const source = r.field('houseBol')!.candidates[0].source;
+    expect(source).toMatchObject({ documentId: 'house', page: 1, label: 'B/L No.' });
+    expect(source.boxes).toHaveLength(1);
+    expect(r.field('houseBol')!.candidates[0].asPrinted).toBe('TOC17336569');
+  });
+
+  it('only offers what it would be assuming', () => {
+    // The shipper is usually the seller; the bill does not say so.
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', reason: 'ROLE_ASSUMED', value: 'Acme Exports Co., Ltd.' });
+    // The port of discharge is not always the first US port of arrival.
+    expect(r.field('foreignPortOfUnlading')).toMatchObject({ state: 'check', value: '3002' });
+    // Consignee and notify party are both offered as the ship-to party; neither is chosen.
+    expect(r.field('shipToParty.name')!.state).toBe('check');
+    expect(r.field('shipToParty.name')!.candidates.map((c) => c.value)).toEqual(['Buyer Imports Inc.', 'Agent Logistics LLC']);
+  });
+
+  it('offers both readings of a date that reads two ways, and never fills an on-board date', () => {
+    const lading = r.field('estimatedLading')!;
+    expect(lading.state).toBe('check');
+    expect(lading.candidates.map((c) => c.value)).toEqual(['2026-12-04', '2026-04-12']);
+  });
+
+  it('decides house or master from the page', () => {
+    expect(billKind(verifyDocument(house().doc, house().read))).toBe('house');
+  });
+});
+
+describe('G1 located', () => {
+  it('does not offer a value that is not on the cited line', () => {
+    const r = run([house({ scalars: [scalar('bill_number', 'B/L No.', 17, 'TOC99999999', 20), scalar('master_bill_reference', 'Master B/L No.', 18, 'MAEU240817365', 21)] })]);
+    expect(r.field('houseBol')).toMatchObject({ state: 'not_found', reason: 'NOT_LOCATED' });
+  });
+
+  it('does not offer a party part that is not in its block', () => {
+    const r = run([house({ parties: [party('Consignee', 3, [5, 7, 9, 11], { name: 'Harbor Phantom Trading LLC', address1: '455 Commerce Drive', city: 'Edison', country: 'USA' })] })]);
+    expect(r.field('consigneeName')?.state ?? 'not_found').toBe('not_found');
+  });
+});
+
+describe('G2 labelled', () => {
+  it('does not fill a value lifted from under a different label', () => {
+    // The reader cites the Consignee label but the notify party's block.
+    const lifted = party('Consignee', 3, [13, 14, 15, 16], { name: 'Agent Logistics LLC', address1: '1 Port Street', city: 'Elizabeth', state: 'NJ', postalCode: '07201', country: 'USA' });
+    const r = run([house({ parties: [lifted] })]);
+    expect(r.field('consigneeName')?.state).not.toBe('filled');
+    expect(r.fields.filter((f) => f.state === 'filled' && /Agent Logistics/.test(f.value ?? ''))).toEqual([]);
+  });
+
+  it('does not fill a value whose label is not one we know', () => {
+    const lines: Line[] = HOUSE_LINES.map((l, i) => (i === 16 ? ['Our Ref.', l[1], l[2]] : l));
+    const r = run([house({ scalars: [scalar('bill_number', 'Our Ref.', 17, 'TOC17336569', 20)] }, lines)]);
+    expect(r.field('houseBol')?.state).not.toBe('filled');
+    expect(r.field('masterBol')?.state).not.toBe('filled');
+  });
+
+  it('lets the printed label decide the field, whatever the reader called it', () => {
+    // The reader calls the sailing date an on-board date. The page says "Sailing Date".
+    const r = run([house({ scalars: [scalar('document_title', null, null, 'House Bill of Lading', 1), scalar('on_board_date', 'Sailing Date', 23, '14 DEC 2026', 26)] })]);
+    expect(r.field('estimatedDeparture')).toMatchObject({ state: 'filled', value: '2026-12-14' });
+    expect(r.field('estimatedLading')).toBeUndefined();
+  });
+
+  it('finds the label on the page when the reader leaves it out', () => {
+    const r = run([house({ containers: [{ value: 'CSQU3054383', line: 'p1.l31', label: null, labelLine: null }] })]);
+    expect(r.field('containers[0].number')).toMatchObject({ state: 'filled', value: 'CSQU3054383' });
+  });
+});
+
+describe('G4 valid', () => {
+  it('refuses a container number whose check digit is wrong', () => {
+    const lines: Line[] = HOUSE_LINES.map((l, i) => (i === 30 ? ['CSQU3054393', l[1], l[2]] : l));
+    const r = run([house({ containers: [{ value: 'CSQU3054393', line: 'p1.l31', label: 'Container No.', labelLine: 'p1.l29' }] }, lines)]);
+    expect(r.field('containers[0].number')).toMatchObject({ state: 'not_found', reason: 'RULE_FAILED' });
+    expect(r.field('containers[0].number')!.ruleMessage).toContain('check digit');
+  });
+
+  it('uses six HS digits and refuses chapter 99', () => {
+    expect(run([invoice()]).field('commodities[0].htsCode')).toMatchObject({ state: 'filled', value: '847130' });
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (i === 18 ? ['9999.99.0000', l[1], l[2]] : l));
+    expect(run([invoice({}, lines)]).field('commodities[0].htsCode')).toMatchObject({ state: 'not_found', reason: 'RULE_FAILED' });
+  });
+
+  it('produces values the filing validator accepts', () => {
+    const r = run([house(), invoice()]);
+    const filled = Object.fromEntries(r.fields.filter((f) => f.state === 'filled').map((f) => [f.path, f.value!]));
+    const result = validateFiling({
+      filingType: 'ISF-10', houseBol: filled.houseBol, masterBol: filled.masterBol, scacCode: filled.scacCode,
+      containers: [{ number: filled['containers[0].number'] }],
+      commodities: [{ htsCode: filled['commodities[0].htsCode'], countryOfOrigin: filled['commodities[0].countryOfOrigin'], description: filled['commodities[0].description'] }],
+      seller: { name: filled['seller.name'], country: filled['seller.country'] },
+    });
+    const formatErrors = result.errors.filter((e) => /^INVALID/.test(e.code) && /houseBol|masterBol|scacCode|containers|commodities|seller/.test(e.field));
+    expect(formatErrors).toEqual([]);
+  });
+});
+
+describe('wrapped cells and headers', () => {
+  it('reads a header and a cell that wrap over two lines, whichever header line the reader cites', () => {
+    for (const line of ['p1.l14', 'p1.l17']) {
+      const columns = invoiceRead().columns.map((c) => (c.field === 'country_of_origin' ? { ...c, line } : c));
+      const r = run([invoice({ columns })]);
+      expect(r.field('commodities[0].countryOfOrigin')).toMatchObject({ state: 'filled', value: 'KR' });
+      expect(r.field('commodities[0].countryOfOrigin')!.candidates[0].asPrinted).toBe('Republic of Korea');
+    }
+  });
+
+  it('reads nothing from a column the reader did not point at, or pointed at under a label we do not know', () => {
+    const r = run([invoice({ columns: invoiceRead().columns.filter((c) => c.field !== 'hs_code') })]);
+    expect(r.field('commodities[0].quantity')).toMatchObject({ state: 'filled', value: '120' });
+    expect(r.field('commodities[0].quantityUOM')).toMatchObject({ state: 'filled', value: 'CTN' });
+    expect(r.field('commodities[0].htsCode')).toBeUndefined();
+    // "Unit" is not an HS code header, whatever the reader says.
+    const mislabelled = invoiceRead().columns.map((c) => (c.field === 'hs_code' ? { ...c, label: 'Unit', line: 'p1.l16' } : c));
+    expect(run([invoice({ columns: mislabelled })]).field('commodities[0].htsCode')).toBeUndefined();
+  });
+
+  it('reads every row of a long table in order, with no row skipped, repeated or shifted', () => {
+    const header = INVOICE_LINES.slice(0, 17);
+    const body: Line[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const top = 0.33 + i * 0.014;
+      body.push([`Item number ${i + 1}`, 0.07, top], [`${8400 + i}.10.0000`, 0.40, top], ['China', 0.55, top], [String(10 + i), 0.70, top], ['CTNS', 0.80, top]);
+    }
+    body.push(['TOTAL', 0.07, 0.33 + 40 * 0.014], ['1180', 0.70, 0.33 + 40 * 0.014]);
+    const r = run([invoice({}, [...header, ...body])]);
+    const hts = r.fields.filter((f) => /^commodities\[\d+\]\.htsCode$/.test(f.path));
+    expect(hts).toHaveLength(40);
+    for (let i = 0; i < 40; i += 1) {
+      expect(r.field(`commodities[${i}].htsCode`)).toMatchObject({ state: 'filled', value: `${8400 + i}10` });
+      expect(r.field(`commodities[${i}].description`)).toMatchObject({ state: 'filled', value: `Item number ${i + 1}` });
+      expect(r.field(`commodities[${i}].quantity`)).toMatchObject({ state: 'filled', value: String(10 + i) });
+    }
+  });
+});
+
+describe('G7 whole: address parts', () => {
+  it('fills address parts when the fixed grammar and the reader agree', () => {
+    const r = run([invoice()]);
+    expect(r.field('seller.address1')).toMatchObject({ state: 'filled', value: '12 Harbour Road' });
+    expect(r.field('seller.state')).toMatchObject({ state: 'filled', value: 'Guangdong' });
+    expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'CN' });
+  });
+
+  it('only offers the parts they disagree on, using the grammar', () => {
+    // The reader puts "NJ 08837" in the state and no postal code.
+    const sloppy = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ 08837', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, sloppy] })]);
+    expect(r.field('buyer.name')!.state).toBe('filled');
+    expect(r.field('buyer.city')!.state).toBe('filled');
+    expect(r.field('buyer.state')).toMatchObject({ state: 'check', value: 'NJ' });
+    expect(r.field('buyer.zip')).toMatchObject({ state: 'check', value: '08837' });
+  });
+
+  it('fills nothing from a block the grammar cannot account for', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (i === 6 ? ['455 Commerce Drive, Edison, NJ 08837, USA No. 6 Bengong Road, Kaohsiung,', l[1], l[2]] : l));
+    const glued = party('Buyer', 3, [5, 7], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive, Edison, NJ 08837, USA No. 6 Bengong Road, Kaohsiung,' });
+    const r = run([invoice({ parties: [SELLER, glued] }, lines)]);
+    expect(r.fields.filter((f) => f.path.startsWith('buyer.') && f.state === 'filled')).toEqual([]);
+  });
+});
+
+describe('G5 unconflicted', () => {
+  const packingList = (sellerName: string): Input => ({
+    doc: page('packing-list', INVOICE_LINES.slice(0, 11).map((l, i) => (i === 3 ? [sellerName, l[1], l[2]] : i === 0 ? ['Packing List', l[1], l[2]] : l))),
+    read: read({ documentType: 'packing_list', parties: [{ ...SELLER, name: sellerName }] }),
+  });
+
+  it('shows both values when two documents state different ones, and fills neither', () => {
+    const r = run([invoice(), packingList('Acme Global Exports Co., Ltd.')]);
+    const seller = r.field('seller.name')!;
+    expect(seller.state).toBe('conflict');
+    expect(seller.value).toBeUndefined();
+    expect(seller.candidates.map((c) => [c.value, c.source.documentId])).toEqual([['Acme Exports Co., Ltd.', 'invoice'], ['Acme Global Exports Co., Ltd.', 'packing-list']]);
+  });
+
+  it('does not call a difference of case or punctuation a conflict', () => {
+    expect(run([invoice(), packingList('ACME EXPORTS CO LTD')]).field('seller.name')!.state).toBe('filled');
+  });
+
+  it('never lets an assumed value conflict with a stated one', () => {
+    // The bill's shipper could be offered as the seller; the invoice states the seller.
+    const lines: Line[] = HOUSE_LINES.map((l, i) => (i === 3 ? ['Some Forwarder Ltd.', l[1], l[2]] : l));
+    const r = run([house({ parties: [{ ...SHIPPER, name: 'Some Forwarder Ltd.' }, CONSIGNEE] }, lines), invoice()]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Co., Ltd.' });
+  });
+
+  it('shows containers that are not on every document that lists containers', () => {
+    const lines: Line[] = [...INVOICE_LINES.slice(0, 11).map((l, i): Line => (i === 0 ? ['Packing List', l[1], l[2]] : l)), ['Container No.', 0.07, 0.30], ['CSQU3054383, MSKU1234565', 0.07, 0.315]];
+    const pl: Input = {
+      doc: page('packing-list', lines),
+      read: read({ documentType: 'packing_list', containers: [{ value: 'CSQU3054383', line: 'p1.l13', label: 'Container No.', labelLine: 'p1.l12' }, { value: 'MSKU1234565', line: 'p1.l13', label: 'Container No.', labelLine: 'p1.l12' }] }),
+    };
+    const r = run([house(), pl]);
+    const containers = r.fields.filter((f) => f.path.startsWith('containers['));
+    expect(containers.find((f) => f.state === 'filled')).toMatchObject({ value: 'CSQU3054383' });
+    expect(containers.find((f) => f.state === 'conflict')!.candidates.map((c) => c.value)).toEqual(['MSKU1234565']);
+  });
+
+  it('does not fill a field another document also states but could not be read there', () => {
+    // The packing list has a Seller block too, but the reader's name for it is not on the page.
+    const r = run([invoice(), { ...packingList('Acme Exports Co., Ltd.'), read: read({ documentType: 'packing_list', parties: [{ ...SELLER, name: 'Acme Exports Company' }] }) }]);
+    expect(r.field('seller.name')!.state).not.toBe('conflict');
+    expect(['filled', 'check']).toContain(r.field('seller.name')!.state);
+  });
+});
+
+describe('house and master bills', () => {
+  const MASTER_LINES: Line[] = [
+    ['Bill of Lading', 0.4, 0.05], ['Shipper', 0.07, 0.10], ['Consignee', 0.51, 0.10],
+    ['Golden Tide Shipping Agency', 0.07, 0.115], ['Westgate Cargo Agents Inc.', 0.51, 0.115],
+    ['9 Wharf Road', 0.07, 0.13], ['500 Terminal Avenue', 0.51, 0.13],
+    ['Shanghai', 0.07, 0.145], ['Long Beach, CA 90802', 0.51, 0.145],
+    ['China', 0.07, 0.16], ['USA', 0.51, 0.16],
+    ['B/L No.', 0.07, 0.30], ['MAEU240817365', 0.07, 0.315],
+  ];
+  const master: Input = {
+    doc: page('master', MASTER_LINES),
+    read: read({
+      scalars: [scalar('document_title', null, null, 'Bill of Lading', 1), scalar('bill_number', 'B/L No.', 12, 'MAEU240817365', 13)],
+      parties: [
+        party('Shipper', 2, [4, 6, 8, 10], { name: 'Golden Tide Shipping Agency', address1: '9 Wharf Road', city: 'Shanghai', country: 'China' }),
+        party('Consignee', 3, [5, 7, 9, 11], { name: 'Westgate Cargo Agents Inc.', address1: '500 Terminal Avenue', city: 'Long Beach', state: 'CA', postalCode: '90802', country: 'USA' }),
+      ],
+    }),
+  };
+
+  it('treats a bill whose number starts with a carrier SCAC, with no master reference, as a master bill', () => {
+    expect(billKind(verifyDocument(master.doc, master.read))).toBe('master');
+    const r = run([master]);
+    expect(r.field('masterBol')).toMatchObject({ state: 'filled', value: 'MAEU240817365' });
+    expect(r.field('houseBol')).toBeUndefined();
+    // On a master bill the consignee may be an agent: offered, not filled.
+    expect(r.field('consigneeName')).toMatchObject({ state: 'check', value: 'Westgate Cargo Agents Inc.' });
+  });
+
+  it('ignores the master bill\'s agents when a house bill is supplied', () => {
+    const r = run([house(), master]);
+    expect(r.field('consigneeName')).toMatchObject({ state: 'filled', value: 'Buyer Imports Inc.' });
+    expect(JSON.stringify(r.fields)).not.toContain('Westgate Cargo Agents');
+    expect(r.crossChecks).toContainEqual({ code: 'MASTER_BILL_MATCHES', ok: true, values: ['MAEU240817365'] });
+  });
+
+  it('offers a bill number for both fields when nothing says which bill it is', () => {
+    const lines: Line[] = MASTER_LINES.map((l, i) => (i === 12 ? ['XYZ-2026-0042', l[1], l[2]] : l));
+    const r = run([{ doc: page('bill', lines), read: read({ scalars: [scalar('bill_number', 'B/L No.', 12, 'XYZ-2026-0042', 13)] }) }]);
+    expect(r.field('houseBol')).toMatchObject({ state: 'check', value: 'XYZ-2026-0042' });
+    expect(r.field('masterBol')).toMatchObject({ state: 'check', value: 'XYZ-2026-0042' });
+  });
+});
+
+describe('what is never produced', () => {
+  it('lists the ISF elements that are not filled, and always the two numbers it never reads', () => {
+    const r = run([house(), invoice()]);
+    const missing = Object.fromEntries(r.missing.map((m) => [m.element, m.reason]));
+    expect(missing['Importer of record number']).toBe('NEVER_READ');
+    expect(missing['Consignee number']).toBe('NEVER_READ');
+    expect(missing['Consolidator (stuffer)']).toBe('NOT_IN_DOCUMENTS');
+    expect(missing['Manufacturer (or supplier)']).toBe('ROLE_ASSUMED');
+    expect(missing).not.toHaveProperty('Seller');
+    expect(missing).not.toHaveProperty('HTS number');
+  });
+
+  it('has no field for tax identifiers or bond data, whatever the reader says', () => {
+    const r = run([house(), invoice()]);
+    for (const f of r.fields) expect(f.path).not.toMatch(/importerNumber|consigneeNumber|bond/i);
+  });
+
+  it('proposes nothing from a document that is not a shipping document', () => {
+    const r = run([{ doc: page('quote', [['Freight Quotation', 0.4, 0.05], ['Consignee', 0.07, 0.1], ['Buyer Imports Inc.', 0.07, 0.115]]), read: read({ documentType: 'other', parties: [party('Consignee', 2, [3], { name: 'Buyer Imports Inc.' })] }) }]);
+    expect(r.fields).toEqual([]);
+  });
+
+  it('keeps an ISF-5 to ISF-5 fields and offers the shipper as the booking party', () => {
+    const r = run([house(), invoice()], 'ISF-5');
+    expect(r.fields.some((f) => /^(seller|buyer|consignee|importerName|estimated)/.test(f.path))).toBe(false);
+    expect(r.field('isf5.bookingPartyName')).toMatchObject({ state: 'check', value: 'Acme Exports Co., Ltd.' });
+    expect(r.field('houseBol')!.state).toBe('filled');
+  });
+});
+
+describe('tables the page makes hard', () => {
+  it('does not take line numbers for descriptions when two headers come through as one line', () => {
+    const lines: Line[] = [
+      ...INVOICE_LINES.slice(0, 11),
+      ['NO. DESCRIPTION OF GOODS', 0.06, 0.30], ['HTS', 0.55, 0.30],
+      ['1', 0.06, 0.33], ['Polyester backpacks 25L', 0.095, 0.33], ['4202.92.0000', 0.55, 0.33],
+      ['2', 0.06, 0.345], ['Steel hexagon bolts M10 x 50', 0.095, 0.345], ['7318.15.9000', 0.55, 0.345],
+      ['zinc plated', 0.095, 0.357],
+    ];
+    const columns = [{ field: 'description' as const, label: 'DESCRIPTION OF GOODS', line: 'p1.l12' }, { field: 'hs_code' as const, label: 'HTS', line: 'p1.l13' }];
+    const r = run([invoice({ columns }, lines)]);
+    expect(r.field('commodities[0].htsCode')).toMatchObject({ state: 'filled', value: '420292' });
+    expect(r.field('commodities[0].description')).toMatchObject({ value: 'Polyester backpacks 25L' });
+    expect(r.field('commodities[1].description')).toMatchObject({ value: 'Steel hexagon bolts M10 x 50 zinc plated' });
+    expect(r.fields.filter((f) => f.path.endsWith('.description')).map((f) => f.value)).not.toContain('1');
+  });
+
+  it('matches a header whatever units the reader left on or off it', () => {
+    const lines: Line[] = [
+      ['Packing List', 0.4, 0.05], ['Quantity', 0.50, 0.30], ['Unit', 0.60, 0.30], ['GROSS', 0.80, 0.30], ['WEIGHT (KG)', 0.80, 0.312],
+      ['120', 0.50, 0.34], ['CTNS', 0.60, 0.34], ['1426', 0.80, 0.34],
+    ];
+    for (const [label, line] of [['GROSS WEIGHT (KG)', 'p1.l5'], ['Gross Weight', 'p1.l4']] as const) {
+      const r = run([{ doc: page('packing-list', lines), read: read({ documentType: 'packing_list', columns: [
+        { field: 'quantity', label: 'Quantity', line: 'p1.l2' }, { field: 'unit', label: 'Unit', line: 'p1.l3' }, { field: 'gross_weight', label, line },
+      ] }) }]);
+      expect(r.field('commodities[0].weight')).toMatchObject({ state: 'filled', value: '1426' });
+      expect(r.field('commodities[0].weightUOM')).toMatchObject({ state: 'filled', value: 'K' });
+    }
+  });
+
+  const billWithGoods = (goods: Array<[string, number]>): Input => ({
+    doc: page('house', [...HOUSE_LINES.slice(0, 31), ...goods.map(([text, top]): Line => [text, 0.42, top])]),
+    read: houseRead({ columns: [{ field: 'description', label: 'Description of Goods', line: 'p1.l30' }] }),
+  });
+
+  it('shows a conflict when the HS code printed on the bill differs from the invoice', () => {
+    const r = run([billWithGoods([['Laptop computer 14 inch HS CODE: 8473.30.9000', 0.435]]), invoice()]);
+    const hts = r.field('commodities[0].htsCode')!;
+    expect(hts.state).toBe('conflict');
+    expect(hts.candidates.map((c) => c.value).sort()).toEqual(['847130', '847330']);
+  });
+
+  it('reads a wrapped goods description on the bill as one row', () => {
+    const r = run([billWithGoods([['Laptop computer 14 inch with accessories', 0.435], ['HS CODE: 8471.30.1000', 0.447]]), invoice()]);
+    expect(r.field('commodities[0].htsCode')).toMatchObject({ state: 'filled', value: '847130' });
+  });
+
+  it('does not fill a cargo value another document also states in rows it cannot line up', () => {
+    // The bill lists two goods lines with HS codes; the invoice has one row. A disagreement could be hiding.
+    const r = run([billWithGoods([['Laptop computer HS CODE: 8471.30.1000', 0.435], ['Spare parts HS CODE: 8473.30.9000', 0.46]]), invoice()]);
+    expect(r.field('commodities[0].htsCode')).toMatchObject({ state: 'check', reason: 'UNREADABLE_ELSEWHERE', value: '847130' });
+    // Values the bill does not state are unaffected.
+    expect(r.field('commodities[0].quantity')!.state).toBe('filled');
+  });
+});
+
+describe('several manufacturers', () => {
+  const lines: Line[] = [
+    ['Commercial Invoice', 0.4, 0.05],
+    ['Manufacturer 1', 0.07, 0.10], ['Manufacturer 2', 0.51, 0.10],
+    ['Busan Hanbit Cable Co., Ltd.', 0.07, 0.115], ['Dhaka Deltaknit Apparels Ltd.', 0.51, 0.115],
+    ['31 Noksansandan Road', 0.07, 0.13], ['Plot 9, Ashulia Export Zone', 0.51, 0.13],
+    ['Busan, 46752', 0.07, 0.145], ['Dhaka, 1341', 0.51, 0.145],
+    ['Republic of Korea', 0.07, 0.16], ['Bangladesh', 0.51, 0.16],
+  ];
+  const first = party('Manufacturer 1', 2, [4, 6, 8, 10], { name: 'Busan Hanbit Cable Co., Ltd.', address1: '31 Noksansandan Road', city: 'Busan', postalCode: '46752', country: 'Republic of Korea' });
+  const second = party('Manufacturer 2', 3, [5, 7, 9, 11], { name: 'Dhaka Deltaknit Apparels Ltd.', address1: 'Plot 9, Ashulia Export Zone', city: 'Dhaka', postalCode: '1341', country: 'Bangladesh' });
+
+  it('puts each manufacturer in the slot its printed number says', () => {
+    const r = run([{ doc: page('invoice', lines), read: read({ documentType: 'commercial_invoice', parties: [second, first] }) }]);
+    expect(r.field('manufacturer.name')).toMatchObject({ state: 'filled', value: 'Busan Hanbit Cable Co., Ltd.' });
+    expect(r.field('additionalManufacturers[0].name')).toMatchObject({ state: 'filled', value: 'Dhaka Deltaknit Apparels Ltd.' });
+  });
+
+  it('does not move the second manufacturer into the first slot when the first was not read', () => {
+    const r = run([{ doc: page('invoice', lines), read: read({ documentType: 'commercial_invoice', parties: [second] }) }]);
+    expect(r.field('manufacturer.name')).toBeUndefined();
+    expect(r.field('additionalManufacturers[0].name')).toMatchObject({ state: 'filled', value: 'Dhaka Deltaknit Apparels Ltd.' });
+    expect(r.missing.map((m) => m.element)).toContain('Manufacturer (or supplier)');
+  });
+});

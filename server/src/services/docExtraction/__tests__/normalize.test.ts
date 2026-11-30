@@ -1,0 +1,237 @@
+import { describe, expect, it } from 'vitest';
+import { splitAddressBlock } from '../address.js';
+import { isColumnLabel, isScalarLabel, looksLikeLabel, partyRole, partyTargets, scalarFieldsForLabel } from '../labels.js';
+import {
+  billNumber, containerNumber, countryCode, hts6, parseDate, positiveNumber, quantityUnit, resolvePort, scac,
+  scacFromBillNumber, shortenDescription, splitVesselVoyage, weightUnitFromHeader,
+} from '../normalize.js';
+
+describe('countryCode', () => {
+  it('maps the names documents print', () => {
+    expect(countryCode('China')).toBe('CN');
+    expect(countryCode('P.R. China')).toBe('CN');
+    expect(countryCode('Viet Nam')).toBe('VN');
+    expect(countryCode('Republic of Korea')).toBe('KR');
+    expect(countryCode('U.S.A.')).toBe('US');
+    expect(countryCode('United States of America')).toBe('US');
+    expect(countryCode('Turkey')).toBe('TR');
+    expect(countryCode('Taiwan')).toBe('TW');
+  });
+
+  it('takes a printed two-letter code only when it is a country code', () => {
+    expect(countryCode('MX')).toBe('MX');
+    expect(countryCode('ZQ')).toBeNull();
+  });
+
+  it('refuses a name that could mean two countries, or half a name', () => {
+    expect(countryCode('Korea')).toBeNull();
+    expect(countryCode('Republic of')).toBeNull();
+    expect(countryCode('')).toBeNull();
+    expect(countryCode('Guangdong')).toBeNull();
+  });
+});
+
+describe('parseDate', () => {
+  it('reads the unambiguous forms one way', () => {
+    expect(parseDate('2026-12-04')).toEqual(['2026-12-04']);
+    expect(parseDate('04 DEC 2026')).toEqual(['2026-12-04']);
+    expect(parseDate('Dec 4, 2026')).toEqual(['2026-12-04']);
+    expect(parseDate('December 4th, 2026')).toEqual(['2026-12-04']);
+    expect(parseDate('14/12/2026')).toEqual(['2026-12-14']);
+    expect(parseDate('12/14/2026')).toEqual(['2026-12-14']);
+  });
+
+  it('returns both readings of a numeric date that reads two ways', () => {
+    expect(parseDate('04/12/2026')).toEqual(['2026-12-04', '2026-04-12']);
+    expect(parseDate('05/05/2026')).toEqual(['2026-05-05']);
+  });
+
+  it('returns nothing for what is not a date', () => {
+    expect(parseDate('31 FEB 2026')).toEqual([]);
+    expect(parseDate('as arranged')).toEqual([]);
+    expect(parseDate('2026-13-01')).toEqual([]);
+  });
+});
+
+describe('hts6', () => {
+  it('keeps the six harmonised digits of an exporter code', () => {
+    expect(hts6('8471.30.1000')).toBe('847130');
+    expect(hts6('85044014')).toBe('850440');
+    expect(hts6('6109 10')).toBe('610910');
+  });
+
+  it('refuses codes that are too short, too long, in chapters 98 and 99, or not a code', () => {
+    expect(hts6('8471.3')).toBeNull();
+    expect(hts6('12345678901')).toBeNull();
+    expect(hts6('9999.99.0000')).toBeNull();
+    expect(hts6('0012.34')).toBeNull();
+    expect(hts6('8471 30 9000 ext. 2704')).toBeNull();
+    expect(hts6('Tel. +86 755 8471 3010')).toBeNull();
+  });
+});
+
+describe('cargo line values', () => {
+  it('maps printed units to the wizard units and refuses the rest', () => {
+    expect(quantityUnit('CTNS')).toBe('CTN');
+    expect(quantityUnit('Pallets')).toBe('PLT');
+    expect(quantityUnit('BOXES')).toBe('BX');
+    expect(quantityUnit('SETS')).toBeNull();
+    expect(quantityUnit('BOXE')).toBeNull();
+  });
+
+  it('reads the weight unit from the column header', () => {
+    expect(weightUnitFromHeader('Gross Weight (KG)')).toBe('K');
+    expect(weightUnitFromHeader('G.W. (KGS)')).toBe('K');
+    expect(weightUnitFromHeader('GROSS WEIGHT LBS')).toBe('L');
+    expect(weightUnitFromHeader('Gross Weight')).toBeNull();
+  });
+
+  it('reads positive numbers and nothing else', () => {
+    expect(positiveNumber('1,534')).toBe('1534');
+    expect(positiveNumber('640.50')).toBe('640.5');
+    expect(positiveNumber('0')).toBeNull();
+    expect(positiveNumber('446 CTNS')).toBeNull();
+    expect(positiveNumber('-3')).toBeNull();
+  });
+
+  it('shortens a description at a word boundary within 45 characters', () => {
+    const long = 'Electric convection oven 30L countertop model with rotisserie and accessories';
+    expect(shortenDescription(long)).toBe('Electric convection oven 30L countertop model');
+    expect(shortenDescription('Laptop computer 14 inch')).toBe('Laptop computer 14 inch');
+  });
+
+  it('accepts a container number only with a correct check digit', () => {
+    expect(containerNumber('csqu 305438-3')).toBe('CSQU3054383');
+    expect(containerNumber('CSQU3054393')).toBeNull();
+    expect(containerNumber('ABC1234567')).toBeNull();
+  });
+});
+
+describe('bill and vessel values', () => {
+  it('splits vessel and voyage, and says when the split is a guess', () => {
+    expect(splitVesselVoyage('NORTHSEA PIONEER / 142E')).toEqual({ vessel: 'NORTHSEA PIONEER', voyage: '142E', certain: true });
+    expect(splitVesselVoyage('PACIFIC LANTERN V.048W')).toEqual({ vessel: 'PACIFIC LANTERN', voyage: '048W', certain: true });
+    expect(splitVesselVoyage('EVERGROVE SUMMIT 0FT5XW1MA')).toEqual({ vessel: 'EVERGROVE SUMMIT', voyage: '0FT5XW1MA', certain: false });
+    expect(splitVesselVoyage('EVERGROVE SUMMIT')).toBeNull();
+  });
+
+  it('reads a carrier SCAC off a master bill number only when the prefix is a known ocean carrier', () => {
+    expect(scacFromBillNumber('MAEU240817365')).toBe('MAEU');
+    expect(scacFromBillNumber('TOC17336569')).toBeNull();
+    expect(scac('eglv')).toBe('EGLV');
+    expect(scac('EGL')).toBeNull();
+  });
+
+  it('accepts bill numbers in the validator shape', () => {
+    expect(billNumber(' maeu 240817365 ')).toBe('MAEU240817365');
+    expect(billNumber('AB')).toBeNull();
+    expect(billNumber('BL#123*456')).toBeNull();
+  });
+});
+
+describe('resolvePort', () => {
+  it('resolves a US port by name and state', () => {
+    expect(resolvePort('Tacoma, WA', 'D')).toBe('3002');
+    expect(resolvePort('Los Angeles, CA', 'D')).toBe('2704');
+    expect(resolvePort('Charleston, SC', 'D')).toBe('1601');
+    expect(resolvePort('Savannah, Georgia', 'D')).toBe('1703');
+  });
+
+  it('does not resolve a name that matches two ports, or none', () => {
+    expect(resolvePort('Charleston', 'D')).toBeNull();
+    expect(resolvePort('Atlantis, CA', 'D')).toBeNull();
+    expect(resolvePort('', 'D')).toBeNull();
+  });
+
+  it('resolves foreign ports with their qualifiers', () => {
+    expect(resolvePort('Vancouver, BC, Canada', 'K')).toBe('12493');
+    expect(resolvePort('Manzanillo, Mexico', 'K')).toBe('20120');
+    expect(resolvePort('Manzanillo', 'K')).toBeNull();
+  });
+});
+
+describe('splitAddressBlock', () => {
+  it('splits an address printed a part per line', () => {
+    expect(splitAddressBlock(['Shenzhen Brightway Electronics Co., Ltd.', 'No. 88 Fuhai Avenue, Baoan District', 'Shenzhen, Guangdong 518103', 'China'])).toEqual({
+      name: 'Shenzhen Brightway Electronics Co., Ltd.', address1: 'No. 88 Fuhai Avenue, Baoan District', city: 'Shenzhen',
+      state: 'Guangdong', zip: '518103', country: 'China', confident: true,
+    });
+  });
+
+  it('splits a comma-separated address, wrapped or not', () => {
+    const one = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan']);
+    const wrapped = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung,', '820, Taiwan']);
+    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true };
+    expect(one).toEqual(expected);
+    expect(wrapped).toEqual(expected);
+    expect(splitAddressBlock(['Red Mesa Apparel Group, Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])).toMatchObject({
+      address1: '1201 South Santa Fe Avenue', city: 'Los Angeles', state: 'CA', zip: '90021', confident: true,
+    });
+  });
+
+  it('joins a company name that wraps onto a second line', () => {
+    expect(splitAddressBlock(['Bluewater Electronics Distribution', 'Corp.', '455 Commerce Drive, Suite 300', 'Edison, NJ 08837', 'USA'])).toMatchObject({
+      name: 'Bluewater Electronics Distribution Corp.', address1: '455 Commerce Drive, Suite 300', city: 'Edison', state: 'NJ', zip: '08837', confident: true,
+    });
+  });
+
+  it('handles a city line with no state or postal code', () => {
+    expect(splitAddressBlock(['Hai Phong Redriver Footwear Co., Ltd.', 'Km 9, Road 5, An Duong', 'Hai Phong', 'Viet Nam'])).toMatchObject({
+      address1: 'Km 9, Road 5, An Duong', city: 'Hai Phong', country: 'Viet Nam', confident: true,
+    });
+  });
+
+  it('says it is not confident when the block does not fit the grammar', () => {
+    // Two columns glued together by a bad line cut.
+    expect(splitAddressBlock(['Alliance Regional Distribution', '15201 Heritage Parkway, Fort Worth, TX 76177, USA No. 6 Bengong 2nd Road, Gangshan, Kaohsiung,'])?.confident).toBe(false);
+    expect(splitAddressBlock(['Acme Co'])?.confident).toBe(false);
+    expect(splitAddressBlock(['Acme Co', 'China'])?.confident).toBe(false);
+    expect(splitAddressBlock(['Acme Co', '12 High Street', 'Somewhere Unknown Land'])?.confident).toBe(false);
+    expect(splitAddressBlock([])).toBeNull();
+  });
+});
+
+describe('label tables', () => {
+  it('names the role a party label states, with numbered labels', () => {
+    expect(partyRole('Consignee (not negotiable unless consigned to order)')).toEqual({ role: 'consignee', index: null });
+    expect(partyRole('SHIPPER / EXPORTER')).toEqual({ role: 'shipper', index: null });
+    expect(partyRole('Manufacturer 2')).toEqual({ role: 'manufacturer', index: 2 });
+    expect(partyRole('Sold To:')).toEqual({ role: 'buyer', index: null });
+    expect(partyRole('Bank')).toBeNull();
+    expect(partyRole('Remarks')).toBeNull();
+  });
+
+  it('knows which scalar field a label is printed for', () => {
+    expect(isScalarLabel('bill_number', 'B/L No.')).toBe(true);
+    expect(isScalarLabel('master_bill_reference', 'Master B/L No.')).toBe(true);
+    expect(isScalarLabel('bill_number', 'Master B/L No.')).toBe(false);
+    expect(scalarFieldsForLabel('Sailing Date')).toEqual(['etd']);
+    expect(scalarFieldsForLabel('Shipped on Board Date')).toEqual(['on_board_date']);
+    expect(scalarFieldsForLabel('Vessel/Voy')).toEqual(['vessel_and_voyage']);
+    expect(scalarFieldsForLabel('Our ref')).toEqual([]);
+  });
+
+  it('recognises column headers with units attached', () => {
+    expect(isColumnLabel('gross_weight', 'Gross Weight (KG)')).toBe(true);
+    expect(isColumnLabel('gross_weight', 'G.W. KG')).toBe(true);
+    expect(isColumnLabel('hs_code', 'H.S. Code')).toBe(true);
+    expect(isColumnLabel('hs_code', 'Unit Price (USD)')).toBe(false);
+    expect(isColumnLabel('container_number', 'Our ref')).toBe(false);
+  });
+
+  it('spots a label at the start of a line', () => {
+    expect(looksLikeLabel('SHIPPER: Acme Co')).toBe(true);
+    expect(looksLikeLabel('Port of Discharge')).toBe(true);
+    expect(looksLikeLabel('Acme Co')).toBe(false);
+  });
+
+  it('lets a label fill only the fields the map allows', () => {
+    expect(partyTargets('bill_of_lading_house', 'consignee')[0]).toEqual({ to: 'consignee', basis: 'stated' });
+    expect(partyTargets('bill_of_lading_master', 'consignee')[0]).toEqual({ to: 'consignee', basis: 'assumed' });
+    expect(partyTargets('bill_of_lading_house', 'shipper').every((t) => t.basis === 'assumed')).toBe(true);
+    expect(partyTargets('commercial_invoice', 'seller')).toEqual([{ to: 'seller', basis: 'stated' }]);
+    expect(partyTargets('commercial_invoice', 'bill_to')).toEqual([{ to: 'buyer', basis: 'assumed' }, { to: 'importerName', basis: 'assumed' }]);
+    expect(partyTargets('packing_list', 'shipper')).toEqual([{ to: 'seller', basis: 'assumed' }]);
+    expect(partyTargets('commercial_invoice', 'notify')).toEqual([]);
+  });
+});

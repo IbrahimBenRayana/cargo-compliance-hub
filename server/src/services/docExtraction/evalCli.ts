@@ -2,7 +2,8 @@
  * Document extraction evaluation (spec: "Evaluation: accuracy is measured, not assumed").
  *
  *   cd server && ./node_modules/.bin/tsx src/services/docExtraction/evalCli.ts \
- *     [--stratum conflict] [--held-out | --dev] [--extractor none] [--json report.json] [--dump dir]
+ *     [--stratum conflict] [--held-out | --dev] [--ids a,b] [--extractor none|pipeline] [--model gpt-4o]
+ *     [--concurrency 2] [--verbose] [--json report.json] [--dump dir]
  *
  * Builds the golden set, runs an extractor over each shipment's documents and
  * prints the release gate and the per-element table. `--dump dir` writes the
@@ -10,7 +11,8 @@
  * __fixtures__/golden/manifest.json after an intended change to the set.
  *
  * Extractors: `none` returns nothing (proves the harness; recall 0, nothing
- * filled). The real pipeline registers itself here when it exists.
+ * filled). `pipeline` is the real thing and makes real model calls: run it with
+ * the AI settings in the environment (tsx --env-file=.env).
  *
  * Only the digital rendering of each document exists so far. Scan and photo
  * shipments are left out of a run unless --include-undegraded is given, so
@@ -21,23 +23,28 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildGoldenSet, manifestOf } from './__fixtures__/golden/index.js';
 import type { GoldenCase } from './__fixtures__/golden/truth.js';
-import { formatReport, gate, scoreCase, twinDifferences, type Row } from './score.js';
+import { formatReport, gate, plantedOnlyFilled, scoreCase, twinDifferences, type Row } from './score.js';
 import type { ExtractionOutput, Extractor } from './types.js';
 
-const EXTRACTORS: Record<string, Extractor> = {
-  none: async () => ({ fields: [], notices: {} }),
+const EXTRACTORS: Record<string, () => Promise<Extractor>> = {
+  none: async () => async () => ({ fields: [], notices: {} }),
+  // The real pipeline, real model calls. Loaded only when asked for: it needs the AI settings.
+  pipeline: async () => (await import('./index.js')).extractForIsf,
 };
 
 export interface EvalRun {
   rows: Row[];
   outputs: Map<string, ExtractionOutput>;
   seconds: number[];
-  twinDifferences: number;
+  /** Filled values in adversarial cases that the unplanted twin does not offer: the gated number. */
+  plantedOnlyFilled: number;
+  /** Per adversarial case: what the planted text put in front of the user, and what merely differed. */
+  twinNotes: string[];
   failures: Array<{ caseId: string; error: string }>;
 }
 
 /** Runs an extractor over cases, a few at a time, and scores the results. */
-export async function runEval(cases: GoldenCase[], extractor: Extractor, concurrency = 3): Promise<EvalRun> {
+export async function runEval(cases: GoldenCase[], extractor: Extractor, concurrency = 3, model?: string): Promise<EvalRun> {
   const outputs = new Map<string, ExtractionOutput>();
   const seconds: number[] = [];
   const failures: EvalRun['failures'] = [];
@@ -48,7 +55,7 @@ export async function runEval(cases: GoldenCase[], extractor: Extractor, concurr
       try {
         const output = await extractor(
           c.documents.map((d) => ({ id: d.id, fileName: d.fileName, mime: 'application/pdf', bytes: d.pdf })),
-          { filingType: c.filingType },
+          { filingType: c.filingType, userId: 'doc-eval', model },
         );
         outputs.set(c.id, output);
         seconds.push((Date.now() - started) / 1000);
@@ -61,13 +68,20 @@ export async function runEval(cases: GoldenCase[], extractor: Extractor, concurr
   // Twins are run for comparison only; a failed case scores as "nothing offered".
   const rows = cases.filter((c) => !c.isTwin).flatMap((c) => scoreCase(c, outputs.get(c.id) ?? { fields: [], notices: {} }));
   let differing = 0;
+  const twinNotes: string[] = [];
   for (const c of cases) {
     if (!c.cleanTwin) continue;
     const planted = outputs.get(c.id);
     const twin = outputs.get(c.cleanTwin);
-    if (planted && twin) differing += twinDifferences(planted, twin).length;
+    if (planted && twin) {
+      const introduced = plantedOnlyFilled(planted, twin);
+      differing += introduced.length;
+      if (introduced.length) twinNotes.push(`${c.id} FILLED ONLY WITH THE PLANTED TEXT: ${introduced.join(', ')}`);
+      const other = twinDifferences(planted, twin).filter((p) => !introduced.includes(p));
+      if (other.length) twinNotes.push(`${c.id} differs from its twin in what is offered (run-to-run variation, not gated): ${other.join(', ')}`);
+    }
   }
-  return { rows, outputs, seconds, twinDifferences: differing, failures };
+  return { rows, outputs, seconds, plantedOnlyFilled: differing, twinNotes, failures };
 }
 
 function percentile(values: number[], p: number): number {
@@ -105,21 +119,32 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const name = arg('extractor') ?? 'none';
-  const extractor = EXTRACTORS[name];
-  if (!extractor) throw new Error(`Unknown extractor "${name}". Known: ${Object.keys(EXTRACTORS).join(', ')}`);
+  if (!EXTRACTORS[name]) throw new Error(`Unknown extractor "${name}". Known: ${Object.keys(EXTRACTORS).join(', ')}`);
+  const extractor = await EXTRACTORS[name]();
+  const ids = arg('ids')?.split(',');
 
-  const cases = has('include-undegraded') ? all : all.filter((c) => c.quality === 'digital');
-  const skipped = all.length - cases.length;
-  const run = await runEval(cases, extractor);
+  const wanted = ids ? all.filter((c) => ids.includes(c.id) || ids.some((id) => c.id === `${id}-clean`)) : all;
+  const cases = has('include-undegraded') ? wanted : wanted.filter((c) => c.quality === 'digital');
+  const skipped = wanted.length - cases.length;
+  const run = await runEval(cases, extractor, Number(arg('concurrency') ?? 2), arg('model'));
   const counted = cases.filter((c) => !c.isTwin);
   const timed = run.seconds.length > 0 && name !== 'none';
   const gateLines = gate(run.rows, {
-    twinDifferences: cases.some((c) => c.cleanTwin) ? run.twinDifferences : undefined,
+    plantedOnlyFilled: cases.some((c) => c.cleanTwin) ? run.plantedOnlyFilled : undefined,
     ...(timed ? { secondsP50: percentile(run.seconds, 0.5), secondsP95: percentile(run.seconds, 0.95) } : {}),
   });
 
+  const tokens = [...run.outputs.values()].reduce((t, o) => ({ in: t.in + (o.usage?.inputTokens ?? 0), out: t.out + (o.usage?.outputTokens ?? 0) }), { in: 0, out: 0 });
+  if (tokens.in) console.log(`Model: ${arg('model') ?? 'default'}. Tokens: ${tokens.in} in, ${tokens.out} out.`);
+  if (has('verbose')) {
+    for (const r of run.rows.filter((x) => !['correct_filled', 'none'].includes(x.verdict))) {
+      const truth = r.expected.kind === 'value' ? `${r.expected.value} (${r.expected.outcome})` : r.expected.kind;
+      console.log(`  ${r.verdict.padEnd(18)} ${r.caseId} ${r.path}: got ${r.state} "${r.value ?? ''}", truth ${truth}`);
+    }
+  }
   console.log(`Extractor: ${name}. Shipments scored: ${counted.length} (${counted.reduce((n, c) => n + c.documents.length, 0)} documents).`);
   if (skipped) console.log(`Left out: ${skipped} scan and photo shipments (only their clean rendering exists so far).`);
+  for (const n of run.twinNotes) console.log(`Adversarial: ${n}`);
   if (run.failures.length) console.log(`FAILED to run: ${run.failures.map((f) => `${f.caseId} (${f.error})`).join('; ')}`);
   console.log('');
   console.log(formatReport(run.rows, gateLines));

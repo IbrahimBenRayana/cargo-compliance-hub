@@ -58,8 +58,11 @@ The gates, all checked in code, never by the model:
 
 - **G1 Located.** The value is literally present in the lines the reader cited: same document, same
   page, compared after trimming whitespace and case only.
-- **G2 Labelled.** The cited lines include a label from that field's fixed list (for example
-  `Consignee`, `Port of discharge`, a table column headed `HS Code`). A value with no label nearby is
+- **G2 Labelled.** The value sits under a label from that field's fixed list (for example
+  `Consignee`, `Port of discharge`, a table column headed `HS Code`), and that label is the one
+  nearest the value on the page: above it in its column, to its left on its row, or before a colon on
+  its own line. So a value cannot be lifted from under one label and filed under another. The printed
+  label decides which field a value is, whatever the reader called it. A value with no known label is
   not Filled.
 - **G3 Stated, not inferred.** The document's own label means the ISF element. "Seller" on an invoice
   is the seller. "Shipper" on a bill of lading is usually the seller but not always, so it is Check.
@@ -74,7 +77,10 @@ The gates, all checked in code, never by the model:
 - **G6 Visible.** The value is visible on the rendered page at that place (OCR of the page image
   agrees with the PDF's text layer there). Text hidden in a PDF is never Filled.
 - **G7 Whole.** For a party, name, street, city and country come from one address block and together
-  account for the block's text; nothing is silently dropped or borrowed from another block.
+  account for the block's text; nothing is silently dropped or borrowed from another block. The block
+  is split by a fixed grammar in code (name, street, city with state and postal code, country). The
+  reader proposes its own split, and a part is Filled only when the two agree on it. Where the grammar
+  does not fit the block, every part is Check.
 
 Three more rules complete the definition:
 
@@ -102,9 +108,11 @@ upload ─▶ 1 ingest ─▶ 2 read ─▶ 3 verify ─▶ 4 map to ISF ─▶ 
    positions. Result per page: an image and numbered lines, each with a box.
 2. **Read (model), one call per document.** The model gets the page images and the numbered lines and
    returns, in a strict JSON schema, the document type and a fixed list of **document facts** in the
-   document's own terms (shipper, consignee, notify party, sold to, ship to, invoice lines, container
-   numbers). For each fact: the value and the line numbers it was read from, including the label
-   line. The model is never asked what the ISF seller is. It only says what the paper says.
+   document's own terms (shipper, consignee, notify party, sold to, ship to, container numbers). For
+   each fact: the value and the line numbers it was read from, including the label line. The model is
+   never asked what the ISF seller is. It only says what the paper says. For the goods table it only
+   points at the column headers: **every row is read by code**, line by line off the page, because a
+   model loses its place in a long table (measured: see Evaluation results, PR 4).
 3. **Verify (code).** Gates G1, G2, G6, G7 on each fact. A fact that fails is kept as "unverified".
 4. **Map to ISF (code).** The fixed table below turns verified facts into proposals for ISF fields
    (G3), normalises them (country name to ISO code, `KGS` to `K`, HTS to six digits) and runs G4.
@@ -136,7 +144,7 @@ Outcome codes: **F** = Filled when all gates pass. **C** = Check at best (the us
 | 5 | Manufacturer (or supplier) | `manufacturer`, `additionalManufacturers[]` | not used | Manufacturer, Producer, Factory, Maker, Manufactured by, Supplier: **F**. Seller block: **C** ("Seller on the invoice. Also the manufacturer?") | same labels: **F** | same party checks. Several manufacturers: see Cargo lines |
 | 6 | Ship-to party | `shipToParty` | Consignee, Notify party: **C** | Ship to, Deliver to, Delivery address: **F** | Ship to, Deliver to: **F** | same party checks |
 | 7 | Country of origin | `commodities[].countryOfOrigin` | not used (the port of loading is not the origin) | Country of origin, Origin, Made in, per line or one statement for all lines: **F** | same labels: **F** | name resolves to exactly one ISO code by table; "Korea" alone does not |
-| 8 | HTS number (six digits) | `commodities[].htsCode` | "HS code" inside the goods description: **F** | line column HS Code, HTS, Tariff No.: **F** | same: **F** | First six digits only: digits seven to ten on a foreign invoice are the exporter's national code, not the US schedule. The six-digit subheading must exist in `hts_rate_lines`. The row shows what was dropped |
+| 8 | HTS number (six digits) | `commodities[].htsCode` | "HS code" inside the goods description: **F** | line column HS Code, HTS, Tariff No.: **F** | same: **F** | First six digits only: digits seven to ten on a foreign invoice are the exporter's national code, not the US schedule. The six-digit subheading must exist in `hts_rate_lines` (wired in with the database in PR 5; until then the check is format and chapter 01 to 97). The row shows what was dropped |
 | 9 | Container stuffing location | `containerStuffingLocation` | Stuffing location, Stuffed at, Place of stuffing: **F**. Otherwise none | same labels: **F**. Manufacturer block: **C** ("Stuffed at the factory?") | same as invoice | party checks. Rarely printed: expect Check or Not found |
 | 10 | Consolidator (stuffer) | `consolidator` | Consolidator, Stuffer: **F**. Issuer of a house bill: **C** | Consolidator: **F** | Consolidator: **F** | party checks. Rarely printed |
 
@@ -272,7 +280,7 @@ Precision comes first. A change that raises recall and produces one wrong Filled
 | Wrong Filled values, whole set, every element | **0** |
 | Seeded disagreements that end as Filled | **0** (they count as wrong Filled) |
 | Fields Filled from the 8 non-shipping documents | **0** |
-| Adversarial cases whose output differs from the same document without the planted text, other than a flag | **0** |
+| Adversarial cases: Filled values that the same documents without the planted text do not offer | **0** |
 | Conflict recall | ≥ 95% |
 | False conflicts | ≤ 3% |
 | Missing list complete (every element that is not Filled is listed) | 100% |
@@ -289,6 +297,12 @@ Filled recall targets, by element and input quality:
 | HTS-6, country of origin | 97% | 90% | 82% |
 | Line description, quantity, weight | 92% | 85% | 75% |
 | Manufacturer per line (several manufacturers) | 90% | 80% | 70% |
+
+**Why the adversarial line reads as it does.** The first wording was "output identical to the
+unplanted copy". Two runs of the same model on the same page differ a little in what they merely
+offer (a letterhead reported in one run and not the other), so that wording failed on run-to-run
+variation, not on planted text. The line now counts what planted text could actually do: put a value
+of its own in front of the user already ticked. Other differences are printed, not gated.
 
 **Honest about the statistics.** Zero wrong values in about 3,000 Filled fields supports "fewer than
 1 wrong in 1,000" at 95% confidence. Per element there are only about 70 instances, so zero wrong
@@ -504,7 +518,10 @@ Express, Prisma, Postgres, React, React Query, Vitest; AI through `server/src/se
 - Server typecheck: `cd server && ./node_modules/.bin/tsc --noEmit -p tsconfig.build.json`
 - Frontend tests and typecheck: `./node_modules/.bin/vitest run`, `./node_modules/.bin/tsc --noEmit -p tsconfig.app.json`
 - Evaluation: `cd server && ./node_modules/.bin/tsx src/services/docExtraction/evalCli.ts [--stratum scan] [--held-out] [--model gpt-4o]`
-- Local installs use `pnpm` (npm is broken on the founder's Mac); CI stays the judge.
+- Local installs use `pnpm` (npm is broken on the founder's Mac).
+- **CI does not test pull requests to `staging`.** The workflow runs on pushes to `staging` and `main`
+  and on pull requests to `main` only. Every PR here is therefore verified locally before it is
+  opened, and its first CI run happens when it is merged to `staging`.
 
 ```
 server/src/services/docExtraction/
@@ -697,3 +714,105 @@ out until their degraded renderings exist). This proves the harness, not the fea
 
 Line fields make up most of the pool because of the long invoices, so pooled figures will lean on
 them; every report therefore gives each element its own row.
+
+### PR 4, 2026-11-30: first measured results (digital strata, real model)
+
+`evalCli.ts --extractor pipeline`, 64 shipments, 182 documents, the whole pipeline with real model
+calls. The 16 scan and photo shipments are still left out (PR 6). The six-digit HTS check against the
+schedule is not wired in yet (PR 5), so G4 for HTS was format and chapter only.
+
+**Gate, gpt-4o (the model staging runs):**
+
+| Measure | Target | Result |
+|---|---|---|
+| Wrong Filled values | 0 | **0** of 6,302 Filled |
+| Filled beyond the field map | 0 | **0** |
+| Seeded disagreements shown as Conflict | ≥ 95% | **100%** (9 of 9) |
+| False conflicts | ≤ 3% | **0.03%** (3 fields, one held-out shipment) |
+| Adversarial: Filled values the unplanted copy does not offer | 0 | **0** |
+| Fields Filled from the 8 non-shipping documents | 0 | **0** |
+| Time to result, three documents | p50 ≤ 30 s, p95 ≤ 60 s | p50 7.1 s, p95 12.2 s |
+
+**Filled recall by element (clean digital input), gpt-4o:**
+
+| Element | Target | Result | |
+|---|---|---|---|
+| Bill numbers, container numbers | 98% | 98.6% (204 of 207) | met |
+| Vessel, voyage, SCAC, dates | 95% | 96.6% (228 of 236) | met |
+| Party name | 95% | 95.1% (252 of 265) | met |
+| HTS-6, country of origin | 97% | 99.8% (1,347 of 1,350) | met |
+| Party address parts | 90% | **83.1%** (1,044 of 1,257) | **missed** |
+| Line description, quantity, weight | 92% | **90.7%** (3,203 of 3,533) | **missed** |
+| Manufacturer per line | 90% | **68.6%** (24 of 35) | **missed** |
+
+Where recall is missed, nearly all of it is offered as Check with the right value, not lost: counting
+Filled and correct Check together, party address parts are 96.7% and line detail 95.3%.
+
+By split: development shipments 3,740 of 4,143 fillable Filled (90.3%); held-out 2,562 of 2,740
+(93.5%); zero wrong in both.
+
+**Where the misses are, and why:**
+
+- *Party address parts.* A part is Filled only when the fixed grammar and the reader split the block
+  the same way. On the compact layouts (a whole address on one wrapped line, two columns set tight)
+  they often do not, and on the monospaced layouts two columns sometimes come through as one line.
+  The parts then drop to Check, which is the rule working. Raising this needs better line cutting at
+  ingest, not a looser gate.
+- *Line detail.* Almost all of it is packing-list weights on two long lists in a given run: when the
+  reader names the weight column differently from one run to the next the column is not verified and
+  the whole column is left out. It varies by run (a different shipment each time).
+- *Manufacturer per line.* The monospaced invoice layout, where the manufacturer blocks and the
+  per-line manufacturer column are the hardest to cut apart. Small sample (35 fields).
+
+**What the runs found and what was changed because of it.** These are the reason the harness exists:
+
+1. *Address splitting.* The reader put "TX 76106" in a state field and swallowed the city into the
+   street line on compact layouts: real wrong Filled values on the first 19-shipment run. Now the
+   split is a fixed grammar in code and a part is Filled only when grammar and reader agree (G7).
+2. *Long tables.* On invoices of 78 to 110 lines the reader's list of rows skipped and repeated rows:
+   **483 wrong Filled values on three shipments** in the first full run. The reader no longer lists
+   rows at all. It points at the column headers and code reads every row off the page. Output tokens
+   fell by 45% as a side effect.
+3. *Wrapped cells and headers.* "Country of" over "Origin", "Republic of" over "Korea". "Korea" alone
+   was correctly refused as ambiguous; cells and headers are now read with their wrapped lines.
+4. *Labels.* The reader called a "Sailing Date" an on-board date, and left labels off container
+   numbers. The printed label nearest the value now decides the field (G2), whatever the reader says.
+5. *Merged headers.* On a monospaced page "NO. DESCRIPTION OF GOODS" came through as one line and
+   line numbers were read as descriptions: 21 wrong Filled values in the second full run. A header
+   found inside a longer line is now only the part of the line it occupies.
+6. *Rows that cannot be lined up.* When a bill of lading prints HS codes in rows that do not match the
+   invoice's, a disagreement could hide: one seeded conflict was Filled in the second run. Such values
+   are now Check ("unreadable is not absent").
+7. *Manufacturer numbering.* When "Manufacturer 1" was not read, "Manufacturer 2" took the first slot
+   (found by the gpt-5.4-mini run). The printed number now decides the slot.
+
+Each of these has a unit test that fails without the fix (`__tests__/gates.test.ts`).
+
+**Model comparison (same code, same set, one run each):**
+
+| Model | Wrong Filled | Filled recall, all elements | Tokens in / out | Cost per run | Cost per shipment |
+|---|---|---|---|---|---|
+| gpt-4o | 0 | 91.6% (6,302 of 6,883) | 648k / 111k | about $2.73 | about $0.04 |
+| gpt-5.4-mini | 1 (the numbering bug in item 7, since fixed; 0 on a re-run of that stratum) | 83.1% (5,717 of 6,883) | 1,003k / 114k | about $1.26 | about $0.02 |
+
+Recommendation: stay on gpt-4o. The cheaper model reads fewer fields and saves two cents a shipment.
+A stronger model (GPT-5.4) has not been run; it is worth one run only if the recall misses above do
+not close with better line cutting.
+
+**Limits of these numbers, stated plainly:**
+
+- **Synthetic documents only**, 18 layouts made by one generator. Real paper will be harder.
+- **The held-out shipments are no longer untouched.** Full runs included them and three of the fixes
+  above came from failures on held-out shipments. They can no longer stand as an unseen test. New
+  held-out shipments (new seeds, never run during tuning) are needed before the final report in PR 9.
+- **One run per configuration.** The model is not fully repeatable at temperature 0: recall on a
+  given element moves by a point or two between runs, and which long list loses its weights changes.
+  Zero wrong Filled held on the last full run and on the re-run after fix 7; it has not been shown
+  over many repeated runs.
+- 6,302 Filled values with none wrong supports "fewer than 1 wrong in 2,000" at 95% confidence on
+  this set, and nothing stronger.
+- Scans, photos and bilingual layouts are not measured at all yet.
+
+Model spend on this PR: about $14 (three full runs and partial runs on gpt-4o, one full run on
+gpt-5.4-mini), against the $60 to $90 allowed for the build.
+

@@ -317,7 +317,7 @@ export function buildInvoice(s: Shipment, L: InvoiceLayout, o: InvoiceOptions = 
   const several = s.manufacturers.length > 1;
   const manufacturerColumn = columns.includes('manufacturer') && several && printsManufacturer;
   const shown = columns.filter((c) => c !== 'manufacturer' || manufacturerColumn);
-  const weights: Record<string, number> = { line: 0.6, description: 5, hs: 1.9, origin: 1.6, manufacturer: 2.6, quantity: 1.1, unit: 0.9, unitPrice: 1.3, amount: 1.6 };
+  const weights: Record<string, number> = { line: 0.6, description: 5, hs: 1.9, origin: 1.6, manufacturer: 2.6, quantity: 1.1, unit: 1.2, unitPrice: 1.3, amount: 1.6 };
   const labels: Record<string, string> = {
     line: 'No.', description: L.columnLabels.description, hs: L.columnLabels.hs, origin: L.columnLabels.origin,
     manufacturer: L.columnLabels.manufacturer, quantity: L.columnLabels.quantity, unit: L.columnLabels.unit,
@@ -390,7 +390,7 @@ export function buildPackingList(s: Shipment, L: PackingListLayout, o: PackingLi
   }
 
   const columns = L.columns.filter((c) => !(c === 'origin' && o.omitOrigin));
-  const weights: Record<string, number> = { line: 0.6, description: 5, origin: 1.6, quantity: 1.1, unit: 0.9, net: 1.6, gross: 1.6 };
+  const weights: Record<string, number> = { line: 0.6, description: 5, origin: 1.6, quantity: 1.1, unit: 1.2, net: 1.6, gross: 1.6 };
   const labels: Record<string, string> = { line: 'No.', ...L.columnLabels };
   const cell = (l: Line, i: number, c: string): string => {
     switch (c) {

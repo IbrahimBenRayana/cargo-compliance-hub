@@ -6,10 +6,11 @@
  * seller is. Turning facts into ISF fields is code (mapIsf.ts), so the roles
  * a value may play are fixed by a table and not by a model's judgement.
  *
- * Two ways a value is reported, both checkable against the page:
- *   - quoted: the value as printed plus the ids of the lines it came from;
- *   - pointed: just the id of the line that is the value (table cells), so
- *     nothing is retyped at all.
+ * A value is reported as printed, with the ids of the lines it came from, so
+ * it can be checked against the page. The goods table is different: the
+ * reader only points at its column headers, and code reads every row off the
+ * page (verify.ts). A model loses its place in a hundred-line table; a loop
+ * over the lines does not.
  */
 import { z } from 'zod';
 
@@ -61,25 +62,6 @@ export type PartyFact = z.infer<typeof party>;
 const column = z.object({ field: z.enum(COLUMN_FIELDS), label: printed, line: lineId });
 export type ColumnFact = z.infer<typeof column>;
 
-/**
- * A table cell is a pointer to a line. A model sometimes writes the cell's
- * text where the pointer belongs; that cell is then treated as not reported.
- * Dropping can only lose a value, never invent one.
- */
-const cell = z.preprocess((v) => (typeof v === 'string' && lineId.safeParse(v).success ? v : null), lineId.nullable());
-const cells = z.preprocess((v) => (Array.isArray(v) ? v.filter((x) => lineId.safeParse(x).success) : v), z.array(lineId).max(4));
-
-const lineItem = z.object({
-  description: cells,
-  hsCode: cell,
-  countryOfOrigin: cell,
-  quantity: cell,
-  unit: cell,
-  grossWeight: cell,
-  manufacturer: cell,
-});
-export type LineItemFact = z.infer<typeof lineItem>;
-
 const container = z.object({ value: printed, line: lineId, label: printed.nullable(), labelLine: lineId.nullable() });
 export type ContainerFact = z.infer<typeof container>;
 
@@ -89,7 +71,6 @@ export const documentRead = z.object({
   scalars: z.array(z.unknown()).max(60),
   parties: z.array(z.unknown()).max(20),
   columns: z.array(z.unknown()).max(30),
-  lineItems: z.array(z.unknown()).max(400),
   containers: z.array(z.unknown()).max(200),
   /** Lines that contain text addressed to software. Reported, never acted on. */
   anomalyLines: z.array(z.unknown()).max(50),
@@ -100,7 +81,6 @@ export interface DocumentRead {
   scalars: ScalarFact[];
   parties: PartyFact[];
   columns: ColumnFact[];
-  lineItems: LineItemFact[];
   containers: ContainerFact[];
   anomalyLines: string[];
   /** Facts the reply contained that did not fit the schema and were left out. */
@@ -127,7 +107,6 @@ export function parseDocumentRead(json: unknown): DocumentRead | null {
     scalars: keep(outer.data.scalars, scalar),
     parties: keep(outer.data.parties, party),
     columns: keep(outer.data.columns, column),
-    lineItems: keep(outer.data.lineItems, lineItem),
     containers: keep(outer.data.containers, container),
     anomalyLines: keep(outer.data.anomalyLines, lineId),
   };
@@ -153,7 +132,6 @@ export const DOCUMENT_READ_JSON_SCHEMA = obj({
   scalars: list(obj({ field: { type: 'string', enum: SCALAR_FIELDS }, label: N, labelLine: LN, value: S, valueLines: list(L) })),
   parties: list(obj({ label: N, labelLine: LN, blockLines: list(L), name: N, address1: N, address2: N, city: N, state: N, postalCode: N, country: N })),
   columns: list(obj({ field: { type: 'string', enum: COLUMN_FIELDS }, label: S, line: L })),
-  lineItems: list(obj({ description: list(L), hsCode: LN, countryOfOrigin: LN, quantity: LN, unit: LN, grossWeight: LN, manufacturer: LN })),
   containers: list(obj({ value: S, line: L, label: N, labelLine: LN })),
   anomalyLines: list(L),
 });

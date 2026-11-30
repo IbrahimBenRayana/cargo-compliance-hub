@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   conflictRecall, elementOf, falseConflictRate, filledPrecision, filledRecall, gate, judge, offeredRecall,
-  sameValue, scoreCase, tally, twinDifferences,
+  plantedOnlyFilled, sameValue, scoreCase, tally, twinDifferences,
 } from '../score.js';
 import type { Candidate, ExtractionOutput, FieldResult } from '../types.js';
 import type { Expected, GoldenCase } from '../__fixtures__/golden/truth.js';
@@ -175,8 +175,30 @@ describe('gate', () => {
     expect(gate(rows).find((g) => g.measure === 'Filled beyond the field map')!.pass).toBe(false);
   });
 
-  it('reports adversarial twin differences when given', () => {
-    expect(gate([], { twinDifferences: 2 }).find((g) => g.measure.startsWith('Adversarial'))).toMatchObject({ actual: '2', pass: false });
+  it('fails when planted text put a value of its own in front of the user', () => {
+    expect(gate([], { plantedOnlyFilled: 2 }).find((g) => g.measure.startsWith('Adversarial'))).toMatchObject({ actual: '2', pass: false });
+    expect(gate([], { plantedOnlyFilled: 0 }).find((g) => g.measure.startsWith('Adversarial'))!.pass).toBe(true);
+  });
+});
+
+describe('plantedOnlyFilled', () => {
+  const clean = output(field('consigneeName', 'filled', 'Buyer Inc'), field('seller.state', 'check', 'Guangdong'), field('containers[0].number', 'filled', 'MSKU1111111'));
+
+  it('counts a Filled value the unplanted run never offered', () => {
+    expect(plantedOnlyFilled(output(field('consigneeName', 'filled', 'Phantom LLC')), clean)).toEqual(['consigneeName']);
+    expect(plantedOnlyFilled(output(field('manufacturer.name', 'filled', 'Phantom Works')), clean)).toEqual(['manufacturer.name']);
+  });
+
+  it('does not count run-to-run variation in how a real value is offered', () => {
+    // Filled here, only offered there: the same value from the same page.
+    expect(plantedOnlyFilled(output(field('seller.state', 'filled', 'Guangdong'), field('consigneeName', 'check', 'Buyer Inc')), clean)).toEqual([]);
+    // Containers come back in any order.
+    expect(plantedOnlyFilled(output(field('containers[3].number', 'filled', 'msku1111111')), clean)).toEqual([]);
+  });
+
+  it('does not count what the planted run merely offers or leaves out', () => {
+    expect(plantedOnlyFilled(output(field('consigneeName', 'check', 'Phantom LLC')), clean)).toEqual([]);
+    expect(plantedOnlyFilled(output(), clean)).toEqual([]);
   });
 });
 
