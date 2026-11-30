@@ -40,6 +40,7 @@ model Organization {
   trackedShipments  TrackedShipment[]
   apiKeys           ApiKey[]
   htsClassifications HtsClassification[]
+  documentExtractions DocumentExtraction[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -135,6 +136,7 @@ model User {
   trackedShipments        TrackedShipment[]
   apiKeys                 ApiKey[]                 @relation("ApiKeyCreator")
   htsClassifications      HtsClassification[]
+  documentExtractions DocumentExtraction[]
   chatConversations       ChatConversation[]       @relation("ChatUser")
   assignedChats           ChatConversation[]       @relation("ChatAgent")
   inbondFilings           InbondFiling[]           @relation("InbondCreator")
@@ -383,6 +385,7 @@ model Filing {
   submissionLogs   SubmissionLog[]
   notifications    Notification[]
   documents        FilingDocument[]
+  documentExtractions DocumentExtraction[]
   manifestQueries  ManifestQuery[]
   abiDocuments     AbiDocument[]
   trackedShipments TrackedShipment[]
@@ -657,6 +660,72 @@ model OrgInvitation {
 }
 
 // ─── Filing Documents (file attachments) ───────────────────
+/// One run of document extraction (docs/specs/document-extraction.md): the files
+/// a user supplied, what was proposed from them, and what the user did with it.
+/// It never writes filing fields. Unapplied runs expire and are swept with their files.
+model DocumentExtraction {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  userId          String?   @map("user_id") @db.Uuid
+  /// Set when the run was started from, or applied to, a filing. Deleted with it.
+  filingId        String?   @map("filing_id") @db.Uuid
+  filingType      String    @map("filing_type") @db.VarChar(10)
+  /// queued | reading | ready | failed
+  status          String    @default("queued") @db.VarChar(12)
+  /// Why it failed, as a fixed code (READER_UNAVAILABLE, TIMED_OUT, TOO_MANY_PAGES, ...).
+  failure         String?   @db.VarChar(40)
+  /// Proposals with their sources, the missing list, notices. No document text beyond the proposed values.
+  result          Json?
+  /// What the user accepted, edited or rejected, per field path.
+  decisions       Json?
+  model           String?   @db.VarChar(80)
+  pipelineVersion String    @map("pipeline_version") @db.VarChar(20)
+  pages           Int       @default(0)
+  inputTokens     Int       @default(0) @map("input_tokens")
+  outputTokens    Int       @default(0) @map("output_tokens")
+  latencyMs       Int?      @map("latency_ms")
+  appliedAt       DateTime? @map("applied_at") @db.Timestamptz()
+  /// When an unapplied run and its files are deleted. Null once applied to a filing.
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  filing       Filing?              @relation(fields: [filingId], references: [id], onDelete: Cascade)
+  documents    ExtractionDocument[]
+
+  @@index([orgId, createdAt])
+  @@index([status, updatedAt])
+  @@index([expiresAt])
+  @@map("document_extractions")
+}
+
+/// A file supplied to an extraction. Stored under a random name; becomes a
+/// filing document when the extraction is applied to a filing.
+model ExtractionDocument {
+  id               String   @id @default(uuid()) @db.Uuid
+  extractionId     String   @map("extraction_id") @db.Uuid
+  orgId            String   @map("org_id") @db.Uuid
+  fileName         String   @map("file_name") @db.VarChar(255)
+  fileType         String   @map("file_type") @db.VarChar(100)
+  fileSizeBytes    Int      @map("file_size_bytes")
+  sha256           String   @db.VarChar(64)
+  storagePath      String   @map("storage_path") @db.VarChar(500)
+  /// bill_of_lading_house | bill_of_lading_master | bill_of_lading | commercial_invoice | packing_list | other | not_read
+  detectedType     String?  @map("detected_type") @db.VarChar(30)
+  pages            Int      @default(0)
+  /// Set when the file was attached to the filing as a document.
+  filingDocumentId String?  @map("filing_document_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  extraction DocumentExtraction @relation(fields: [extractionId], references: [id], onDelete: Cascade)
+
+  @@index([extractionId])
+  @@index([orgId])
+  @@map("extraction_documents")
+}
+
 model FilingDocument {
   id            String   @id @default(uuid()) @db.Uuid
   filingId      String   @map("filing_id") @db.Uuid

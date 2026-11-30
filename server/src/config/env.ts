@@ -128,6 +128,16 @@ const envSchema = z.object({
   // off = nobody, staff = platform admins, all = every org filing natively.
   // Off until CBP confirms CQ on our profile (docs/specs/native-manifest-query.md).
   MANIFEST_QUERY_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
+  // shipping documents. off = the routes answer 404 and the wizard is unchanged,
+  // staff = platform admins, all = everyone. Rolling back is setting this to off.
+  DOC_EXTRACTION: z.enum(['off', 'staff', 'all']).default('off'),
+  // Its allowance: one extraction is one set of documents read. About $0.04 of AI each.
+  DOC_LIMIT_USER_DAILY:     z.coerce.number().int().positive().default(20),
+  DOC_LIMIT_ORG_MONTHLY:    z.coerce.number().int().positive().default(100),
+  DOC_LIMIT_GLOBAL_MONTHLY: z.coerce.number().int().positive().default(600),
+  // Days an extraction that was never applied to a filing is kept, with its files.
+  DOC_RETENTION_DAYS:       z.coerce.number().int().positive().default(7),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,

@@ -478,6 +478,24 @@ Reading runs in the server process with a concurrency cap and a per-extraction t
 persisted, and a sweep marks anything stuck in `reading` for five minutes as `failed`. No queue
 infrastructure is added.
 
+As built in PR 5:
+
+- `GET /:id` also returns `failure` when the status is `failed`, as a fixed code: `READER_UNAVAILABLE`
+  (the model provider failed; try again), `TOO_MANY_PAGES`, `TOO_MANY_FILES`, `TIMED_OUT`, `INTERNAL`.
+  A single file that could not be read does not fail the run: it appears in `notices` under its id.
+- At most two extractions are read at once per server process; the rest wait their turn.
+- The sweep runs every five minutes and only when the flag is not `off`. It also deletes extractions
+  that were never applied once they pass `DOC_RETENTION_DAYS` (7).
+- Page images are kept only for pages we rendered from a PDF. An uploaded image gets its page image
+  in PR 6, when images are re-encoded before reading; until then the source viewer has none for it.
+- The server process never loads the PDF library. Only the worker thread that parses a file does, so
+  a fault in it fails that file, not the server.
+- Usage: `DOC_LIMIT_USER_DAILY` (20), `DOC_LIMIT_ORG_MONTHLY` (100), `DOC_LIMIT_GLOBAL_MONTHLY` (600,
+  about $24 a month at $0.04 each), one extraction in flight per user. Runs that never reached the
+  model are not counted. Over a limit: 429 with the limit's name and when it resets.
+- To turn it on for staff on staging: set `DOC_EXTRACTION=staff` in the staging environment file and
+  redeploy. The compose files pass it through and default it to `off`.
+
 **Public API (`/api/public/v1`): not in version 1.** Reasons: the safety design depends on a person
 reviewing each value against its source, and an API client has no such step; accuracy on real
 documents is unproven; cost per API key would need its own limits; and the shape above will change
@@ -815,4 +833,15 @@ not close with better line cutting.
 
 Model spend on this PR: about $14 (three full runs and partial runs on gpt-4o, one full run on
 gpt-5.4-mini), against the $60 to $90 allowed for the build.
+
+### PR 5, 2026-11-30: routes, tables, flag (no change to extraction)
+
+No extraction logic changed, so the PR 4 numbers stand. Two things this PR settles:
+
+- **First CI run.** PRs 1 to 4 were merged to `staging` on 2026-11-30 and the pipeline ran there for
+  the first time on Node 20 Linux: lint, both test suites, Docker build and the staging deploy all
+  passed. The PDF library and the canvas binary work on the image the server runs.
+- **The HS code check against the schedule is wired in** (`hts_rate_lines`, six-digit prefix). It was
+  not active in the PR 4 runs. The golden set uses real subheadings, so recall should not move; the
+  next full run will confirm it against a database with the schedule loaded.
 
