@@ -9,43 +9,8 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { getDocument, type PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { IngestError, type IngestedPage, type PageLine } from './ingestTypes.js';
 import type { Box } from './types.js';
-
-export interface PageLine {
-  /** Stable within a document: "p1.l12". The reader cites these. */
-  id: string;
-  text: string;
-  box: Box;
-}
-
-export interface IngestedPage {
-  /** 1-based. */
-  number: number;
-  /** Where the lines came from. `none` = no text layer; OCR fills these in later. */
-  textSource: 'text_layer' | 'ocr' | 'none';
-  lines: PageLine[];
-  /** The page as an image: a PNG we rendered from a PDF, or the uploaded image itself. */
-  image: Buffer;
-  imageMime: 'image/png' | 'image/jpeg' | 'image/webp';
-  imageWidth: number;
-  imageHeight: number;
-}
-
-export type IngestErrorCode =
-  | 'UNSUPPORTED_TYPE'
-  | 'ENCRYPTED'
-  | 'TOO_MANY_PAGES'
-  | 'IMAGE_TOO_LARGE'
-  | 'IMAGE_TOO_SMALL'
-  | 'UNREADABLE'
-  | 'TIMEOUT';
-
-export class IngestError extends Error {
-  constructor(public readonly code: IngestErrorCode, message: string) {
-    super(message);
-    this.name = 'IngestError';
-  }
-}
 
 /** pdf.js types its canvas factory loosely; in Node it is backed by @napi-rs/canvas. */
 interface CanvasTarget {

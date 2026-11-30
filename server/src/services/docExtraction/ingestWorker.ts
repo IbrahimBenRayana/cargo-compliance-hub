@@ -4,7 +4,8 @@
  * memory limit through the worker's resource limits.
  */
 import { parentPort, workerData } from 'node:worker_threads';
-import { IngestError, readPdf, type IngestedPage, type IngestErrorCode } from './pdfPages.js';
+import { IngestError, type IngestedPage, type IngestErrorCode } from './ingestTypes.js';
+import { readPdf } from './pdfPages.js';
 
 export type WorkerReply =
   | { ok: true; pages: IngestedPage[] }

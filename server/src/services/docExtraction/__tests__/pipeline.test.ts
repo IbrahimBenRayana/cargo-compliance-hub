@@ -111,4 +111,46 @@ describe('extractForIsf', () => {
     await expect(extractForIsf([file('a'), file('b'), file('c'), file('d')], { filingType: 'ISF-10' })).rejects.toMatchObject({ code: 'TOO_MANY_PAGES' });
     expect(readDocumentFacts).not.toHaveBeenCalled();
   });
+
+  it('hands each ingested file to the caller, for keeping page images', async () => {
+    const seen: string[] = [];
+    await extractForIsf([file('a'), file('b')], { filingType: 'ISF-10' }, { ingested: async (d) => { seen.push(d.id); } });
+    expect(seen.sort()).toEqual(['a', 'b']);
+  });
+});
+
+describe('the HS code check against the schedule', () => {
+  const invoiceLines: Array<[string, number, number]> = [
+    ['Commercial Invoice', 0.4, 0.05], ['Description', 0.07, 0.30], ['HS Code', 0.40, 0.30],
+    ['Laptop computer', 0.07, 0.33], ['8471.30.1000', 0.40, 0.33], ['Mystery goods', 0.07, 0.345], ['1234.56.0000', 0.40, 0.345],
+  ];
+  const invoice = (): IngestedDocument => ({
+    ...pages('inv'),
+    pages: [{ ...pages('inv').pages[0], lines: invoiceLines.map(([text, left, top], i) => ({ id: `p1.l${i + 1}`, text, box: [left, top, left + text.length * 0.007, top + 0.011] as [number, number, number, number] })) }],
+  });
+  const facts: DocumentRead = {
+    documentType: 'commercial_invoice', scalars: [], parties: [], containers: [], anomalyLines: [], dropped: 0,
+    columns: [{ field: 'description', label: 'Description', line: 'p1.l2' }, { field: 'hs_code', label: 'HS Code', line: 'p1.l3' }],
+  };
+
+  beforeEach(() => {
+    ingestDocument.mockImplementation(async () => invoice());
+    readDocumentFacts.mockResolvedValue(reply(facts));
+  });
+
+  it('keeps a subheading that is in the schedule and refuses one that is not', async () => {
+    const asked: string[] = [];
+    const out = await extractForIsf([file('inv')], { filingType: 'ISF-10' }, { htsExists: async (code) => { asked.push(code); return code === '847130'; } });
+    expect(out.fields.find((f) => f.path === 'commodities[0].htsCode')).toMatchObject({ state: 'filled', value: '847130' });
+    const refused = out.fields.find((f) => f.path === 'commodities[1].htsCode')!;
+    expect(refused).toMatchObject({ state: 'not_found', reason: 'RULE_FAILED' });
+    expect(refused.value).toBeUndefined();
+    expect(refused.ruleMessage).toContain('1234.56');
+    expect(asked.sort()).toEqual(['123456', '847130']);
+  });
+
+  it('checks shape only when no schedule is supplied', async () => {
+    const out = await extractForIsf([file('inv')], { filingType: 'ISF-10' });
+    expect(out.fields.find((f) => f.path === 'commodities[1].htsCode')).toMatchObject({ state: 'filled', value: '123456' });
+  });
 });

@@ -13,10 +13,10 @@ import { Worker } from 'node:worker_threads';
 import { fileTypeFromBuffer } from 'file-type';
 import { imageSize } from './imageSize.js';
 import type { WorkerReply } from './ingestWorker.js';
-import { IngestError, type IngestedPage } from './pdfPages.js';
+import { IngestError, type IngestedPage } from './ingestTypes.js';
 import type { InputDocument } from './types.js';
 
-export { IngestError, type IngestedPage, type IngestErrorCode, type PageLine } from './pdfPages.js';
+export { IngestError, type IngestedPage, type IngestErrorCode, type PageLine } from './ingestTypes.js';
 
 export interface IngestLimits {
   maxPagesPerDocument: number;

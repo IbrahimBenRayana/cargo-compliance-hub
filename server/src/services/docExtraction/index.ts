@@ -12,7 +12,8 @@ import { compareDocuments } from './compare.js';
 import { IngestError, ingestDocument, MAX_FILES_PER_EXTRACTION, MAX_PAGES_PER_EXTRACTION } from './ingest.js';
 import { mapDocument, type MappedDocument } from './mapIsf.js';
 import { ReadError, readDocumentFacts } from './read.js';
-import type { ExtractionOutput, Extractor } from './types.js';
+import type { ExtractionOutput, FieldResult, InputDocument, FilingType } from './types.js';
+import type { IngestedDocument } from './ingest.js';
 import { verifyDocument } from './verify.js';
 
 export class ExtractionRefused extends Error {
@@ -28,7 +29,35 @@ export class ExtractionRefused extends Error {
  * the model provider is thrown, so the caller can tell "try again" from
  * "this file is no good".
  */
-export const extractForIsf: Extractor = async (documents, opts): Promise<ExtractionOutput> => {
+export interface ExtractionHooks {
+  /** Called with each file once its pages exist: the caller keeps the page images for the source viewer. */
+  ingested?: (doc: IngestedDocument) => Promise<void>;
+  /** True when the six-digit subheading is in the current US schedule. Without it, HS codes are checked for shape only. */
+  htsExists?: (hts6: string) => Promise<boolean>;
+}
+
+/** G4 for HS codes: a subheading that is not in the schedule is never offered as a value. */
+async function checkSchedule(fields: FieldResult[], htsExists: NonNullable<ExtractionHooks['htsExists']>): Promise<FieldResult[]> {
+  const known = new Map<string, boolean>();
+  const inSchedule = async (code: string) => {
+    if (!known.has(code)) known.set(code, await htsExists(code));
+    return known.get(code)!;
+  };
+  return Promise.all(fields.map(async (f): Promise<FieldResult> => {
+    if (!/^commodities\[\d+\]\.htsCode$/.test(f.path) || !f.value || (f.state !== 'filled' && f.state !== 'check')) return f;
+    if (await inSchedule(f.value)) return f;
+    return {
+      path: f.path, state: 'not_found', reason: 'RULE_FAILED', candidates: f.candidates,
+      ruleMessage: `HS subheading ${f.value.slice(0, 4)}.${f.value.slice(4)} is not in the current US tariff schedule.`,
+    };
+  }));
+}
+
+export async function extractForIsf(
+  documents: InputDocument[],
+  opts: { filingType: FilingType; userId?: string; model?: string },
+  hooks: ExtractionHooks = {},
+): Promise<ExtractionOutput> {
   if (documents.length > MAX_FILES_PER_EXTRACTION) {
     throw new ExtractionRefused('TOO_MANY_FILES', `Up to ${MAX_FILES_PER_EXTRACTION} documents can be read at once.`);
   }
@@ -37,7 +66,9 @@ export const extractForIsf: Extractor = async (documents, opts): Promise<Extract
 
   const ingested = (await Promise.all(documents.map(async (d) => {
     try {
-      return await ingestDocument(d);
+      const doc = await ingestDocument(d);
+      await hooks.ingested?.(doc);
+      return doc;
     } catch (err) {
       if (!(err instanceof IngestError)) throw err;
       note(d.id, err.code);
@@ -69,6 +100,7 @@ export const extractForIsf: Extractor = async (documents, opts): Promise<Extract
   }))).filter((d): d is MappedDocument => d !== null);
 
   const compared = compareDocuments(mapped, opts.filingType);
+  if (hooks.htsExists) compared.fields = await checkSchedule(compared.fields, hooks.htsExists);
   // Counts only: never document content.
   logger.info({
     documents: documents.length, read: mapped.length, pages, inputTokens, outputTokens,
@@ -85,4 +117,4 @@ export const extractForIsf: Extractor = async (documents, opts): Promise<Extract
     missing: compared.missing,
     crossChecks: compared.crossChecks,
   };
-};
+}
