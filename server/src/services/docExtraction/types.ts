@@ -1,0 +1,75 @@
+/**
+ * Document extraction: the contract between the pipeline, the API and the
+ * evaluation harness (docs/specs/document-extraction.md).
+ *
+ * A field ends in exactly one of four states. Only `filled` reaches the form
+ * ticked; everything else waits for the user.
+ */
+
+export type FilingType = 'ISF-10' | 'ISF-5';
+
+export type FieldState = 'filled' | 'check' | 'conflict' | 'not_found';
+
+/** Why a field is not filled. Code turns these into the sentences the user reads. */
+export type ReasonCode =
+  | 'NOT_LOCATED'
+  | 'NO_LABEL'
+  | 'ROLE_ASSUMED'
+  | 'RULE_FAILED'
+  | 'UNREADABLE_ELSEWHERE'
+  | 'NOT_VISIBLE'
+  | 'NOT_IN_DOCUMENTS'
+  | 'NEVER_READ';
+
+/** A box on a page, in page fractions: [left, top, right, bottom], each 0..1. */
+export type Box = [number, number, number, number];
+
+export interface SourceRef {
+  documentId: string;
+  /** 1-based. */
+  page: number;
+  /** The label as printed next to the value ("Consignee", "HS Code"). */
+  label: string;
+  boxes: Box[];
+}
+
+export interface Candidate {
+  /** Normalised, ready for the wizard form. */
+  value: string;
+  /** The text exactly as it appears on the page. */
+  asPrinted: string;
+  source: SourceRef;
+}
+
+export interface FieldResult {
+  /** Wizard form path: "seller.name", "commodities[2].htsCode", "containers[0].number". */
+  path: string;
+  state: FieldState;
+  /** Present for filled and check. */
+  value?: string;
+  reason?: ReasonCode;
+  /** The validator's own message when reason is RULE_FAILED. */
+  ruleMessage?: string;
+  /** One for filled/check (more when several assumed roles are offered); two or more for conflict. */
+  candidates: Candidate[];
+}
+
+export interface InputDocument {
+  id: string;
+  fileName: string;
+  mime: string;
+  bytes: Buffer;
+}
+
+export interface ExtractionOutput {
+  fields: FieldResult[];
+  /** Fixed notice codes per document id (e.g. TEXT_ADDRESSED_TO_SOFTWARE). */
+  notices: Record<string, string[]>;
+  usage?: { inputTokens: number; outputTokens: number; pages: number };
+}
+
+/** What the evaluation harness runs: the real pipeline, or a stand-in. */
+export type Extractor = (
+  documents: InputDocument[],
+  opts: { filingType: FilingType },
+) => Promise<ExtractionOutput>;

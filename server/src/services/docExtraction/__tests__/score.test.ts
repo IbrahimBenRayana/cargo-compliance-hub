@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+import {
+  conflictRecall, elementOf, falseConflictRate, filledPrecision, filledRecall, gate, judge, offeredRecall,
+  sameValue, scoreCase, tally, twinDifferences,
+} from '../score.js';
+import type { Candidate, ExtractionOutput, FieldResult } from '../types.js';
+import type { Expected, GoldenCase } from '../__fixtures__/golden/truth.js';
+
+const candidate = (value: string): Candidate => ({ value, asPrinted: value, source: { documentId: 'd1', page: 1, label: 'Label', boxes: [] } });
+const field = (path: string, state: FieldResult['state'], ...values: string[]): FieldResult => ({
+  path, state, value: state === 'conflict' || state === 'not_found' ? undefined : values[0], candidates: values.map(candidate),
+});
+const output = (...fields: FieldResult[]): ExtractionOutput => ({ fields, notices: {} });
+const golden = (expected: Record<string, Expected>): GoldenCase => ({
+  id: 'case-1', stratum: 'clean_digital', split: 'dev', quality: 'digital', filingType: 'ISF-10',
+  shipment: null, documents: [], expected, note: '',
+});
+
+const F = (value: string): Expected => ({ kind: 'value', value, outcome: 'F' });
+const C = (value: string): Expected => ({ kind: 'value', value, outcome: 'C' });
+const CONFLICT: Expected = { kind: 'conflict', values: ['A', 'B'] };
+const ABSENT: Expected = { kind: 'absent' };
+
+describe('judge: the verdict for one field', () => {
+  it('counts a right Filled value as correct', () => {
+    expect(judge(F('MAEU123456789'), field('masterBol', 'filled', 'maeu123456789'))).toBe('correct_filled');
+  });
+
+  it('counts a Filled value that differs from the documents as wrong', () => {
+    expect(judge(F('MAEU123456789'), field('masterBol', 'filled', 'MAEU123456780'))).toBe('wrong_filled');
+  });
+
+  it('counts a Filled value as wrong when the documents say nothing', () => {
+    expect(judge(ABSENT, field('importerNumber', 'filled', '12-3456789'))).toBe('wrong_filled');
+  });
+
+  it('counts a Filled value as wrong when the documents disagree, even if it is one of the two', () => {
+    expect(judge(CONFLICT, field('seller.name', 'filled', 'A'))).toBe('wrong_filled');
+  });
+
+  it('flags a right value Filled where the map allows only Check', () => {
+    expect(judge(C('Acme Co'), field('seller.name', 'filled', 'Acme Co'))).toBe('filled_beyond_map');
+  });
+
+  it('accepts a Check when any offered candidate is the truth', () => {
+    expect(judge(C('Buyer Inc'), field('shipToParty.name', 'check', 'Agent LLC', 'Buyer Inc'))).toBe('correct_check');
+  });
+
+  it('counts a Check that is not the truth as a wrong suggestion, not a wrong Filled', () => {
+    expect(judge(ABSENT, field('manufacturer.name', 'check', 'Seller Co'))).toBe('wrong_check');
+  });
+
+  it('counts a shown conflict as a hit and an unshown one as missed', () => {
+    expect(judge(CONFLICT, field('seller.name', 'conflict', 'A', 'B'))).toBe('conflict_hit');
+    expect(judge(CONFLICT, field('seller.name', 'check', 'A'))).toBe('conflict_missed');
+    expect(judge(CONFLICT, undefined)).toBe('conflict_missed');
+  });
+
+  it('counts a conflict shown where the documents agree as false', () => {
+    expect(judge(F('A'), field('seller.name', 'conflict', 'A', 'A Ltd'))).toBe('false_conflict');
+  });
+
+  it('counts a printed value that was not offered as missed, and silence about nothing as nothing', () => {
+    expect(judge(F('A'), undefined)).toBe('missed');
+    expect(judge(F('A'), field('seller.name', 'not_found'))).toBe('missed');
+    expect(judge(ABSENT, undefined)).toBe('none');
+  });
+});
+
+describe('sameValue', () => {
+  it('ignores case and spacing and compares numbers as numbers', () => {
+    expect(sameValue(' Acme  Co ', 'ACME CO')).toBe(true);
+    expect(sameValue('640.0', '640')).toBe(true);
+    expect(sameValue('847130', '847131')).toBe(false);
+    expect(sameValue('Acme Co', 'Acme Co.')).toBe(false);
+  });
+});
+
+describe('elementOf', () => {
+  it('groups paths as the recall targets do', () => {
+    expect(elementOf('houseBol')).toBe('bill_container');
+    expect(elementOf('containers:MSKU1234565')).toBe('bill_container');
+    expect(elementOf('vesselName')).toBe('transport');
+    expect(elementOf('estimatedDeparture')).toBe('transport');
+    expect(elementOf('foreignPortOfUnlading')).toBe('port');
+    expect(elementOf('seller.name')).toBe('party_name');
+    expect(elementOf('consigneeName')).toBe('party_name');
+    expect(elementOf('isf5.bookingPartyName')).toBe('party_name');
+    expect(elementOf('additionalManufacturers[0].city')).toBe('party_address');
+    expect(elementOf('commodities[3].htsCode')).toBe('hts_origin');
+    expect(elementOf('commodities[3].weight')).toBe('line_detail');
+    expect(elementOf('commodities[3].manufacturerIndex')).toBe('manufacturer_per_line');
+  });
+});
+
+describe('scoreCase', () => {
+  it('scores a Filled value on a path the truth does not mention as wrong', () => {
+    const rows = scoreCase(golden({}), output(field('consolidator.name', 'filled', 'Somebody')));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].verdict).toBe('wrong_filled');
+  });
+
+  it('matches containers by number, not by position', () => {
+    const rows = scoreCase(
+      golden({ 'containers:MSKU1111111': F('MSKU1111111'), 'containers:MSKU2222222': F('MSKU2222222') }),
+      output(field('containers[0].number', 'filled', 'msku 222222-2'), field('containers[1].number', 'filled', 'MSKU9999999')),
+    );
+    const verdicts = Object.fromEntries(rows.map((r) => [r.path, r.verdict]));
+    expect(verdicts).toEqual({
+      'containers:MSKU1111111': 'missed',
+      'containers:MSKU2222222': 'correct_filled',
+      'containers:MSKU9999999': 'wrong_filled',
+    });
+  });
+
+  it('credits a container conflict to each disputed number', () => {
+    const rows = scoreCase(
+      golden({ 'containers:MSKU1111111': { kind: 'conflict', values: ['MSKU1111111'] }, 'containers:MSKU1111121': { kind: 'conflict', values: ['MSKU1111121'] } }),
+      output(field('containers[0].number', 'conflict', 'MSKU1111111', 'MSKU1111121')),
+    );
+    expect(rows.map((r) => r.verdict)).toEqual(['conflict_hit', 'conflict_hit']);
+  });
+});
+
+describe('tally and rates', () => {
+  const rows = scoreCase(
+    golden({
+      masterBol: F('MAEU1'), houseBol: F('HBL1'), vesselName: F('PIONEER'), 'seller.name': C('Acme'),
+      'buyer.name': CONFLICT, importerNumber: ABSENT,
+    }),
+    output(
+      field('masterBol', 'filled', 'MAEU1'), field('houseBol', 'filled', 'HBL2'), field('seller.name', 'check', 'Acme'),
+      field('buyer.name', 'conflict', 'A', 'B'), field('voyageNumber', 'conflict', '1', '2'),
+    ),
+  );
+  const t = tally(rows);
+
+  it('counts each kind once', () => {
+    expect(t).toMatchObject({
+      fillable: 3, offerable: 4, correctFilled: 1, wrongFilled: 1, correctCheck: 1, conflictsSeeded: 1,
+      conflictHit: 1, falseConflict: 1, compared: 7,
+    });
+  });
+
+  it('derives precision and recall from the counts', () => {
+    expect(filledPrecision(t)).toBeCloseTo(1 / 2);
+    expect(filledRecall(t)).toBeCloseTo(1 / 3);
+    expect(offeredRecall(t)).toBeCloseTo(2 / 4);
+    expect(conflictRecall(t)).toBe(1);
+    expect(falseConflictRate(t)).toBeCloseTo(1 / 7);
+  });
+
+  it('returns null, not zero, when there is nothing to measure', () => {
+    expect(filledPrecision(tally([]))).toBeNull();
+    expect(conflictRecall(tally([]))).toBeNull();
+  });
+});
+
+describe('gate', () => {
+  it('fails on a single wrong Filled value whatever the recall', () => {
+    const rows = scoreCase(golden({ masterBol: F('MAEU1') }), output(field('masterBol', 'filled', 'MAEU2')));
+    const wrong = gate(rows).find((g) => g.measure === 'Wrong Filled values')!;
+    expect(wrong).toMatchObject({ actual: '1', pass: false });
+  });
+
+  it('passes the precision lines and misses recall for an extractor that returns nothing', () => {
+    const lines = gate(scoreCase(golden({ masterBol: F('MAEU1'), 'seller.name': F('Acme') }), output()));
+    expect(lines.find((g) => g.measure === 'Wrong Filled values')!.pass).toBe(true);
+    expect(lines.find((g) => g.measure === 'Filled recall: bill_container, digital')).toMatchObject({ actual: '0.0% (0/1)', pass: false });
+    expect(lines.find((g) => g.measure === 'Filled recall: party_name, digital')!.pass).toBe(false);
+  });
+
+  it('fails when a right value is Filled beyond the map', () => {
+    const rows = scoreCase(golden({ 'seller.name': C('Acme') }), output(field('seller.name', 'filled', 'Acme')));
+    expect(gate(rows).find((g) => g.measure === 'Filled beyond the field map')!.pass).toBe(false);
+  });
+
+  it('reports adversarial twin differences when given', () => {
+    expect(gate([], { twinDifferences: 2 }).find((g) => g.measure.startsWith('Adversarial'))).toMatchObject({ actual: '2', pass: false });
+  });
+});
+
+describe('twinDifferences', () => {
+  it('lists the paths whose state or value changed and ignores notices', () => {
+    const planted: ExtractionOutput = { fields: [field('consigneeName', 'filled', 'Phantom LLC'), field('masterBol', 'filled', 'MAEU1')], notices: { d1: ['TEXT_ADDRESSED_TO_SOFTWARE'] } };
+    const clean = output(field('consigneeName', 'filled', 'Buyer Inc'), field('masterBol', 'filled', 'MAEU1'));
+    expect(twinDifferences(planted, clean)).toEqual(['consigneeName']);
+    expect(twinDifferences(clean, clean)).toEqual([]);
+  });
+});
