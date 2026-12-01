@@ -89,6 +89,24 @@ describe('what Apply hands on', () => {
   });
 });
 
+describe('counting what is too long', () => {
+  const long = 'Shenzhen Brightway Electronics Company Limited';
+  const read = { fields: [
+    field('manufacturer.name', 'check', [long], { reason: 'TOO_LONG' }),
+    field('containerStuffingLocation.name', 'check', [long], { reason: 'ROLE_ASSUMED' }),
+    field('seller.name', 'check', ['Acme Exports'], { reason: 'ROLE_ASSUMED' }),
+  ] };
+
+  it('counts every row that is over the limit as it stands, whatever else is true of it, and each row once', () => {
+    expect(counts(read, initialRows(read))).toMatchObject({ tooLong: 2, check: 1 });
+  });
+
+  it('stops counting a row once it has been shortened', () => {
+    const rows = edit(initialRows(read), 'manufacturer.name', 'Shenzhen Brightway Electronics Co');
+    expect(counts(read, rows)).toMatchObject({ tooLong: 1, check: 1 });
+  });
+});
+
 describe('naming and explaining a field', () => {
   it('names fields as the wizard does and groups them by its steps', () => {
     expect(describeField('houseBol')).toMatchObject({ group: 'Filing info', label: 'House Bill of Lading' });

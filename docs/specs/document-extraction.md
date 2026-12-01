@@ -1014,6 +1014,14 @@ small moves in transport (two values) and in unticked offers between the two run
 variation in what the model returned, not this change: every one of the 165 `TOO_LONG` rows scored
 as a correct offer.
 
+**Checked in a browser** (local copy, real model, the same synthetic shipment as before): the review
+opened with "54 values filled, 1 to check, 9 too long for the form" and nine rows marked Too long
+with their counts, none ticked; "Still to enter" listed Seller, Buyer and Manufacturer as read but
+too long. Shortening the seller's name to 34 characters turned its row to Filled and ticked, and the
+count fell to 8. The header counts rows as they stand, so it agrees with the row marks: on the
+first try it counted only the server's `TOO_LONG` fields and was one short, because a value offered
+under an assumed role can be too long as well.
+
 **Not built, and a decision rather than a fix:** suggesting a shortened name (as is already done for
 descriptions over 45 characters). Shortening a company's legal name is a judgement about what CBP
 will match, so for now the user does it.
