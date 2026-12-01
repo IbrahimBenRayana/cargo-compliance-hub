@@ -39,7 +39,11 @@ vi.mock('../../../config/database.js', () => {
       },
       findFirst: async ({ where }: Row) => withDocs(db.extractions.find((e) => matches(e, where))),
       findUnique: async ({ where }: Row) => withDocs(db.extractions.find((e) => e.id === where.id)),
-      findMany: async ({ where }: Row) => db.extractions.filter((e) => matches(e, where)).map(withDocs),
+      findMany: async ({ where, orderBy, take }: Row) => {
+        const rows = db.extractions.filter((e) => matches(e, where));
+        if (orderBy?.createdAt === 'desc') rows.sort((x, y) => +y.createdAt - +x.createdAt);
+        return rows.slice(0, take ?? rows.length).map(withDocs);
+      },
       count: async ({ where }: Row) => db.extractions.filter((e) => matches(e, where)).length,
       update: async ({ where, data }: Row) => Object.assign(db.extractions.find((e) => e.id === where.id)!, data, { updatedAt: new Date() }),
       updateMany: async ({ where, data }: Row) => {
@@ -76,7 +80,7 @@ vi.mock('../index.js', async (original) => ({ ...(await original<typeof import('
 import { ExtractionRefused } from '../index.js';
 import { DocLimitError, reserve, usageFor } from '../limits.js';
 import {
-  createExtraction, deleteExtraction, getExtraction, pageImagePath, recordDecisions, runExtraction, STUCK_AFTER_MS,
+  createExtraction, deleteExtraction, getExtraction, listExtractions, pageImagePath, recordDecisions, runExtraction, STUCK_AFTER_MS,
   submitExtraction, sweepExtractions, uploadsDir,
 } from '../store.js';
 
@@ -230,28 +234,90 @@ describe('recordDecisions', () => {
   });
 });
 
+describe('recordDecisions: a review stays with its filing', () => {
+  it('refuses to move a run that was started from, or applied to, one filing onto another', async () => {
+    db.filings.push({ id: 'filing-c', orgId: ORG });
+    const fromDraft = await start({ filingId: 'filing-a' });
+    expect(await recordDecisions(fromDraft.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-c', decisions: [] })).toBeNull();
+    const applied = await start();
+    await recordDecisions(applied.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-a', decisions: [] });
+    expect(await recordDecisions(applied.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-c', decisions: [] })).toBeNull();
+    expect(db.filingDocuments.every((d) => d.filingId === 'filing-a')).toBe(true);
+    expect((await getExtraction(applied.id, ORG))!.filingId).toBe('filing-a');
+  });
+
+  it('takes later decisions for the same filing', async () => {
+    const row = await start();
+    await recordDecisions(row.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-a', decisions: [] });
+    const again = await recordDecisions(row.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-a', decisions: [{ path: 'houseBol', action: 'accepted' }] });
+    expect(again!.decisions).toEqual([{ path: 'houseBol', action: 'accepted' }]);
+  });
+});
+
+describe('listExtractions', () => {
+  const who = { orgId: ORG, userId: 'user-1' };
+  const at = (row: Row, minutesAgo: number) => { db.extractions.find((e) => e.id === row.id)!.createdAt = new Date(Date.now() - minutesAgo * 60_000); };
+
+  it('without a filing: the caller\'s own runs that were never applied, newest first', async () => {
+    const old = await start(); at(old, 30);
+    const recent = await start(); at(recent, 5);
+    const someoneElses = await start({ userId: 'user-2' });
+    const applied = await start();
+    await recordDecisions(applied.id, who, { filingId: 'filing-a', decisions: [] });
+    const failed = await start();
+    db.extractions.find((e) => e.id === failed.id)!.status = 'failed';
+    const listed = (await listExtractions(who)).map((e) => e.id);
+    expect(listed).toEqual([recent.id, old.id]);
+    expect(listed).not.toContain(someoneElses.id);
+  });
+
+  it('for a filing: that filing\'s runs, whoever started them, and no other filing\'s', async () => {
+    db.filings.push({ id: 'filing-c', orgId: ORG });
+    const mine = await start();
+    await recordDecisions(mine.id, who, { filingId: 'filing-a', decisions: [] });
+    const colleagues = await start({ userId: 'user-2', filingId: 'filing-a' });
+    const other = await start({ filingId: 'filing-c' });
+    const listed = (await listExtractions(who, 'filing-a')).map((e) => e.id);
+    expect(listed.sort()).toEqual([mine.id, colleagues.id].sort());
+    expect(listed).not.toContain(other.id);
+  });
+
+  it('never crosses organizations, even with the right filing id', async () => {
+    const row = await start({ filingId: 'filing-a' });
+    expect(await listExtractions({ orgId: OTHER, userId: 'user-1' }, 'filing-a')).toEqual([]);
+    expect(await listExtractions({ orgId: OTHER, userId: 'user-1' })).toEqual([]);
+    expect((await listExtractions(who, 'filing-a'))[0].id).toBe(row.id);
+  });
+
+  it('returns at most five', async () => {
+    for (let i = 0; i < 7; i += 1) await start();
+    expect(await listExtractions(who)).toHaveLength(5);
+  });
+});
+
 describe('deleteExtraction', () => {
   it('deletes the run, its files and its page images', async () => {
     const row = await start();
     mkdirSync(path.dirname(pageImagePath(row.id, 'd', 1)), { recursive: true });
     writeFileSync(pageImagePath(row.id, 'd', 1), 'png');
-    expect(await deleteExtraction(row.id, ORG)).toBe(true);
+    expect(await deleteExtraction(row.id, ORG)).toBe('deleted');
     expect(await getExtraction(row.id, ORG)).toBeNull();
     expect(existsSync(path.join(uploadsDir(), 'bill.bin'))).toBe(false);
     expect(existsSync(pageImagePath(row.id, 'd', 1))).toBe(false);
   });
 
-  it('keeps a file that has become a filing document', async () => {
+  it('refuses a run that has been applied to a filing: it is that filing\'s record now', async () => {
     const row = await start();
     await recordDecisions(row.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-a', decisions: [] });
-    await deleteExtraction(row.id, ORG);
+    expect(await deleteExtraction(row.id, ORG)).toBe('applied');
+    expect(await getExtraction(row.id, ORG)).not.toBeNull();
     expect(existsSync(path.join(uploadsDir(), 'bill.bin'))).toBe(true);
     expect(db.filingDocuments).toHaveLength(2);
   });
 
   it('does nothing for another organization', async () => {
     const row = await start();
-    expect(await deleteExtraction(row.id, OTHER)).toBe(false);
+    expect(await deleteExtraction(row.id, OTHER)).toBe('not_found');
     expect(await getExtraction(row.id, ORG)).not.toBeNull();
     expect(existsSync(path.join(uploadsDir(), 'bill.bin'))).toBe(true);
   });
