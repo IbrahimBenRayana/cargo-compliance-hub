@@ -580,6 +580,8 @@ export default function ShipmentWizard() {
   // Closed, choosing documents, or looking again at a review (by its id).
   const [documentsOpen, setDocumentsOpen] = useState<false | 'choose' | { review: string }>(false);
   const [fromDocuments, setFromDocuments] = useState<(AppliedDocuments & { applied: number; kept: number }) | null>(null);
+  // Dismissing the banner hides the banner. The link to the review stays: it is what attaches the files on save.
+  const [documentsBannerHidden, setDocumentsBannerHidden] = useState(false);
   // A saved draft remembers the documents it was filled from: that review can be opened again after a reload.
   const filingReviews = useOpenExtractions(id, docExtraction && isEdit);
   const earlierReview = filingReviews.data?.extractions.find((e) => e.appliedAt);
@@ -1216,6 +1218,7 @@ export default function ShipmentWizard() {
             : `${modeLabel} consolidation created — ${result.count} ISF drafts (one per house bill). Each will count as 1 filing when submitted.`,
           { duration: 6500 },
         );
+        // The documents describe the primary house bill, so they go with the first filing.
         await attachDocuments(result.filings[0].id);
         navigate(`/shipments/${result.filings[0].id}`);
       } else {
@@ -2394,6 +2397,7 @@ export default function ShipmentWizard() {
     setForm(result.form);
     setErrors({});
     setFromDocuments({ ...applied, applied: result.applied.length, kept: result.kept.length });
+    setDocumentsBannerHidden(false);
     setDocumentsOpen(false);
     setStep(0);
   };
@@ -2437,7 +2441,7 @@ export default function ShipmentWizard() {
         </div>
       </header>
 
-      {fromDocuments && !documentsOpen && (
+      {fromDocuments && !documentsBannerHidden && !documentsOpen && (
         <div className="flex items-start gap-3 rounded-xl bg-info-tint p-4">
           <FileText className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
           <div className="min-w-0 flex-1">
@@ -2454,22 +2458,25 @@ export default function ShipmentWizard() {
           <Button variant="ghost" size="sm" onClick={() => setDocumentsOpen({ review: fromDocuments.extractionId })} className="h-7 shrink-0 text-[12.5px] text-foreground/75 hover:text-foreground">
             Review again
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setFromDocuments(null)} className="h-7 shrink-0 text-[12.5px] text-foreground/75 hover:text-foreground">
+          <Button variant="ghost" size="sm" onClick={() => setDocumentsBannerHidden(true)} className="h-7 shrink-0 text-[12.5px] text-foreground/75 hover:text-foreground">
             <X className="mr-1 h-3.5 w-3.5" /> Dismiss
           </Button>
         </div>
       )}
 
-      {/* A draft filled from documents on an earlier visit: the review is still there. */}
-      {canUseDocuments && !fromDocuments && earlierReview && !documentsOpen && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted-foreground">
-          <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span>{earlierReview.documents.length === 1 ? '1 document was' : `${earlierReview.documents.length} documents were`} read for this filing.</span>
-          <button type="button" onClick={() => setDocumentsOpen({ review: earlierReview.id })} className="font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none">
-            Review them again
-          </button>
-        </p>
-      )}
+      {/* Filled from documents earlier (an earlier visit to this draft, or a dismissed banner): the review is still there. */}
+      {canUseDocuments && reviewId && (!fromDocuments || documentsBannerHidden) && !documentsOpen && (() => {
+        const count = review.data?.documents.length ?? earlierReview?.documents.length ?? 0;
+        return (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted-foreground">
+            <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span>{count === 1 ? '1 document was' : `${count} documents were`} read for this filing.</span>
+            <button type="button" onClick={() => setDocumentsOpen({ review: reviewId })} className="font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none">
+              Review them again
+            </button>
+          </p>
+        );
+      })()}
 
       {documentsOpen && (
         <section aria-labelledby="documents-title" className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">

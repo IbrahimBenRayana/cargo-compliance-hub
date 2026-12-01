@@ -975,7 +975,7 @@ export const extractionsApi = {
   },
   /** Reviews that can be opened again: a filing's, or the caller's own that were never applied. */
   list(filingId?: string) {
-    return apiFetch<{ extractions: ExtractionSummary[] }>(`/api/v1/extractions${filingId ? `?filingId=${filingId}` : ''}`);
+    return apiFetch<{ extractions: ExtractionSummary[] }>(`/api/v1/extractions${filingId ? `?filingId=${encodeURIComponent(filingId)}` : ''}`);
   },
   /** A page as an image. Fetched with the session, so it cannot be an <img src>. */
   async pageImage(id: string, documentId: string, page: number): Promise<Blob> {
