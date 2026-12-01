@@ -78,6 +78,7 @@ export function ExtractionReview({ extraction, onApply, onLeave, leaveLabel = 'D
         <p role="status" className="text-[13.5px]">
           <span className="font-medium">{plural(tally.filled, 'value')} filled</span>
           {tally.check > 0 && <>, {tally.check} to check</>}
+          {tally.tooLong > 0 && <>, {tally.tooLong} too long for the form</>}
           {tally.conflict > 0 && <>, {plural(tally.conflict, 'conflict')}</>}
           {tally.notFound > 0 && <>, {tally.notFound} not usable</>}
           . Ticked values go to the form when you apply.
@@ -128,6 +129,8 @@ export function ExtractionReview({ extraction, onApply, onLeave, leaveLabel = 'D
                       const over = tooLong(field.path, row.value);
                       const note = over ? `${over.length} characters. The ISF takes ${over.max}: shorten it to use it.` : explain(field, extraction.documents);
                       const shown = field.candidates[row.chosen ?? 0] ?? field.candidates[0];
+                      // A value that was only too long is an ordinary filled value once it has been shortened.
+                      const shownState = field.reason === 'TOO_LONG' ? 'filled' : field.state;
                       const label = meta.section ? `${meta.section}: ${meta.label}` : meta.label;
                       const newSection = meta.section && items[i - 1]?.meta.section !== meta.section;
                       return (
@@ -197,8 +200,8 @@ export function ExtractionReview({ extraction, onApply, onLeave, leaveLabel = 'D
                             <td className="px-2 py-2 text-[12.5px] text-muted-foreground max-md:hidden"><span className="mt-1 block">{shown ? sourceLine(shown, extraction.documents) : ''}</span></td>
                             <td className="py-2 pl-2 pr-5">
                               {/* A value that does not fit the form cannot be used as read, whatever the server's state. */}
-                              <span className={cn('mt-0.5 inline-block whitespace-nowrap rounded-md px-1.5 py-px text-[11.5px] font-medium', over ? STATE_STYLES.check : STATE_STYLES[field.state])}>
-                                {over ? 'Too long' : STATE_WORDS[field.state]}
+                              <span className={cn('mt-0.5 inline-block whitespace-nowrap rounded-md px-1.5 py-px text-[11.5px] font-medium', over ? STATE_STYLES.check : STATE_STYLES[shownState])}>
+                                {over ? 'Too long' : STATE_WORDS[shownState]}
                               </span>
                             </td>
                           </tr>

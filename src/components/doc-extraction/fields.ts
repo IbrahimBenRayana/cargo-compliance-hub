@@ -66,7 +66,9 @@ const words = (key: string) => key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/
 /**
  * Where a proposed field belongs in the wizard and what the form calls it.
  * The lengths are the wizard's own input limits (ShipmentWizard.tsx): a value
- * over one cannot be applied until it is shortened.
+ * over one cannot be applied until it is shortened. The server applies the
+ * same limits when it decides a field's state (isfLengths.ts); a test holds
+ * the two tables together.
  */
 export function describeField(path: string): FieldMeta {
   if (SCALARS[path]) return SCALARS[path];
@@ -137,6 +139,7 @@ const REASONS: Record<ReasonCode, string> = {
   NO_LABEL: 'Found without a label we recognise. Check it against the page.',
   UNREADABLE_ELSEWHERE: 'Another document states this too, but it could not be read there. Check both.',
   RULE_FAILED: 'The value printed is not valid for this field.',
+  TOO_LONG: 'Longer than the ISF takes here. Shorten it to use it.',
   NOT_LOCATED: 'Could not be found on the page.',
   NOT_VISIBLE: 'The text is in the file but not visible on the page.',
   NOT_IN_DOCUMENTS: 'Not in the documents.',
@@ -148,6 +151,8 @@ export function explain(field: ExtractionField, documents: ExtractionDocument[])
   if (field.state === 'filled') return null;
   if (field.state === 'conflict') return 'The documents disagree. Choose one, or type the value.';
   if (field.reason === 'RULE_FAILED' && field.ruleMessage) return field.ruleMessage;
+  // Read correctly; it only had to be shortened. While it is still too long the row says so with the live count.
+  if (field.reason === 'TOO_LONG') return null;
   if (field.reason === 'ROLE_ASSUMED' && field.candidates[0]) {
     const c = field.candidates[0];
     const label = c.source.label ? `Printed as "${c.source.label}" on the ${documentName(documents.find((d) => d.id === c.source.documentId)).toLowerCase()}. ` : '';
@@ -188,5 +193,6 @@ const MISSING_REASONS: Partial<Record<ReasonCode, string>> = {
   NO_LABEL: 'Offered below for you to check.',
   UNREADABLE_ELSEWHERE: 'Offered below for you to check.',
   RULE_FAILED: 'The value printed is not valid.',
+  TOO_LONG: 'Read, but longer than the ISF takes. Shorten it in the table.',
 };
 export const missingText = (reason: ReasonCode) => MISSING_REASONS[reason] ?? 'Not found in these documents.';

@@ -20,7 +20,8 @@ import { readerModel } from './read.js';
 import type { ExtractionOutput, FilingType } from './types.js';
 
 /** Bumped when the pipeline changes in a way that makes old results not comparable. */
-export const PIPELINE_VERSION = '1';
+// 2: a value longer than the ISF form takes is Check (TOO_LONG), no longer Filled.
+export const PIPELINE_VERSION = '2';
 
 /** Where uploads live: the same folder filing documents use, so a file can become one without moving. */
 export const uploadsDir = () => path.resolve(process.cwd(), 'uploads');

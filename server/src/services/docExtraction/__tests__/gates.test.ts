@@ -219,6 +219,23 @@ describe('G4 valid', () => {
   });
 });
 
+describe('G4 valid: the form\'s length limits', () => {
+  it('offers a stated value that is too long for the form, and says the form does not have it yet', () => {
+    // "Guangdong" is what the invoice prints for the seller's state; the form takes four characters there.
+    const r = run([invoice()]);
+    expect(r.field('seller.state')).toMatchObject({ state: 'check', reason: 'TOO_LONG', value: 'Guangdong', ruleMessage: '9 characters. The ISF takes 4.' });
+    expect(r.field('seller.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Co., Ltd.' });
+  });
+
+  it('reports an ISF element whose name is too long as not filled, with that reason', () => {
+    const name = 'Shenzhen Brightway Electronics Company Limited';
+    const lines: Line[] = INVOICE_LINES.map((l) => (l[0] === 'Acme Exports Co., Ltd.' ? [name, l[1], l[2]] : l));
+    const r = run([invoice({ parties: [{ ...SELLER, name }, BUYER] }, lines)]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', reason: 'TOO_LONG', value: name });
+    expect(r.missing.find((m) => m.element === 'Seller')).toMatchObject({ reason: 'TOO_LONG' });
+  });
+});
+
 describe('wrapped cells and headers', () => {
   it('reads a header and a cell that wrap over two lines, whichever header line the reader cites', () => {
     for (const line of ['p1.l14', 'p1.l17']) {
@@ -262,7 +279,8 @@ describe('G7 whole: address parts', () => {
   it('fills address parts when the fixed grammar and the reader agree', () => {
     const r = run([invoice()]);
     expect(r.field('seller.address1')).toMatchObject({ state: 'filled', value: '12 Harbour Road' });
-    expect(r.field('seller.state')).toMatchObject({ state: 'filled', value: 'Guangdong' });
+    expect(r.field('seller.zip')).toMatchObject({ state: 'filled', value: '518103' });
+    expect(r.field('buyer.state')).toMatchObject({ state: 'filled', value: 'NJ' });
     expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'CN' });
   });
 

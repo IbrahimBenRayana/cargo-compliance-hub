@@ -102,7 +102,20 @@ describe('golden set: expected outcomes say what the spec says', () => {
     expect(c.expected.houseBol).toEqual({ kind: 'value', value: s.houseBill, outcome: 'F' });
     expect(c.expected.masterBol).toEqual({ kind: 'value', value: s.masterBill, outcome: 'F' });
     expect(c.expected[`containers:${s.containers[0].number}`]).toEqual({ kind: 'value', value: s.containers[0].number, outcome: 'F' });
-    expect(c.expected.consigneeName).toEqual({ kind: 'value', value: s.consignee.name, outcome: 'F' });
+    // A name over the form's 35 characters is offered for shortening, not filled.
+    expect(c.expected.consigneeName).toEqual({ kind: 'value', value: s.consignee.name, outcome: s.consignee.name.length > 35 ? 'C' : 'F' });
+  });
+
+  it('expects a stated value that is too long for the form to be offered, not filled', () => {
+    const long = 'Shenzhen Brightway Electronics Company Limited';
+    const expected = expectedFrom([[
+      { path: 'seller.name', value: long, outcome: 'F' }, { path: 'seller.city', value: 'Shenzhen', outcome: 'F' },
+      { path: 'seller.state', value: 'Guangdong', outcome: 'F' }, { path: 'seller.country', value: 'CN', outcome: 'F' },
+    ]], byId('clean-digital-01').shipment!, 'ISF-10');
+    expect(expected['seller.name']).toEqual({ kind: 'value', value: long, outcome: 'C' });
+    expect(expected['seller.state']).toEqual({ kind: 'value', value: 'Guangdong', outcome: 'C' });
+    expect(expected['seller.city']).toEqual({ kind: 'value', value: 'Shenzhen', outcome: 'F' });
+    expect(expected['seller.country']).toEqual({ kind: 'value', value: 'CN', outcome: 'F' });
   });
 
   it('never expects tax identifiers or bond data', () => {
@@ -160,7 +173,7 @@ describe('golden set: expected outcomes say what the spec says', () => {
     for (const c of counted().filter((x) => x.stratum === 'house_and_master')) {
       const master = c.documents.find((d) => d.kind === 'bill_of_lading_master')!;
       expect(master.claims.some((k) => /^(seller|buyer|consignee|shipToParty)/.test(k.path)), c.id).toBe(false);
-      expect(c.expected.consigneeName).toEqual({ kind: 'value', value: c.shipment!.consignee.name, outcome: 'F' });
+      expect(c.expected.consigneeName).toEqual({ kind: 'value', value: c.shipment!.consignee.name, outcome: c.shipment!.consignee.name.length > 35 ? 'C' : 'F' });
     }
   });
 
@@ -202,8 +215,8 @@ describe('expectedFrom: how documents combine', () => {
   const s = () => byId('clean-digital-01').shipment as Shipment;
 
   it('fills one stated value and ignores assumed ones that differ', () => {
-    const e = expectedFrom([[{ path: 'seller.name', value: s().seller.name, outcome: 'F' }], [{ path: 'seller.name', value: 'Some Forwarder', outcome: 'C' }]], s(), 'ISF-10');
-    expect(e['seller.name']).toEqual({ kind: 'value', value: s().seller.name, outcome: 'F' });
+    const e = expectedFrom([[{ path: 'seller.name', value: 'Acme Exports Co', outcome: 'F' }], [{ path: 'seller.name', value: 'Some Forwarder', outcome: 'C' }]], s(), 'ISF-10');
+    expect(e['seller.name']).toEqual({ kind: 'value', value: 'Acme Exports Co', outcome: 'F' });
   });
 
   it('turns two different stated values into a conflict', () => {

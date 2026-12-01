@@ -10,6 +10,7 @@
  * stated value exists it wins, and where none does the assumed candidates
  * are offered together as Check.
  */
+import { overLength, tooLongMessage } from './isfLengths.js';
 import { candidateOf, type MappedDocument, type Proposal } from './mapIsf.js';
 import { fold } from './normalize.js';
 import type { Candidate, FieldResult, FilingType, ReasonCode } from './types.js';
@@ -91,6 +92,17 @@ function decide(path: string, all: Proposal[]): FieldResult {
 }
 
 /**
+ * G4 for length: a value that would be Filled and is longer than the form
+ * takes is offered instead, with the count, for the user to shorten. It is
+ * the right value; it just cannot go on the form as printed.
+ */
+export function fitToForm(field: FieldResult): FieldResult {
+  if (field.state !== 'filled' || !field.value) return field;
+  const over = overLength(field.path, field.value);
+  return over ? { ...field, state: 'check', reason: 'TOO_LONG', ruleMessage: tooLongMessage(over) } : field;
+}
+
+/**
  * A container is filled only when every document that lists containers lists
  * it, and its check digit is right. Anything else about the lists is shown as
  * a conflict: one on the bill and not on the packing list, or a number that
@@ -145,7 +157,7 @@ export function compareDocuments(documents: MappedDocument[], filingType: Filing
     const field = decide(path, proposals);
     // Unreadable is not absent: another document states these values too, and a disagreement may be hiding in rows we could not match.
     const kind = /^commodities\[\d+\]\.(.+)$/.exec(path)?.[1];
-    return field.state === 'filled' && kind && unaligned.has(kind) ? { ...field, state: 'check' as const, reason: 'UNREADABLE_ELSEWHERE' as const } : field;
+    return fitToForm(field.state === 'filled' && kind && unaligned.has(kind) ? { ...field, state: 'check' as const, reason: 'UNREADABLE_ELSEWHERE' as const } : field);
   });
   fields.push(...decideContainers(documents));
   fields.sort((a, b) => a.path.localeCompare(b.path, 'en', { numeric: true }));

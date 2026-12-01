@@ -102,12 +102,15 @@ export function choose(rows: ReviewRows, field: ExtractionField, index: number):
 
 export function counts(extraction: Pick<Extraction, 'fields'>, rows: ReviewRows) {
   const fields = reviewable(extraction.fields);
+  const over = (f: ExtractionField) => !!rows[f.path] && !!tooLong(f.path, rows[f.path].value);
   return {
     ticked: fields.filter((f) => rows[f.path]?.checked).length,
     /** Rows where the form's own value stands because the row is not ticked. */
     keptOnForm: fields.filter((f) => rows[f.path] && !rows[f.path].checked && differsFromForm(rows[f.path])).length,
     filled: fields.filter((f) => f.state === 'filled').length,
-    check: fields.filter((f) => f.state === 'check').length,
+    check: fields.filter((f) => f.state === 'check' && f.reason !== 'TOO_LONG' && !over(f)).length,
+    /** Longer than the form takes as the value stands now: waiting to be shortened. Falls as the user shortens them. */
+    tooLong: fields.filter(over).length,
     conflict: fields.filter((f) => f.state === 'conflict').length,
     notFound: fields.filter((f) => f.state === 'not_found').length,
   };

@@ -70,7 +70,9 @@ The gates, all checked in code, never by the model:
 - **G4 Valid.** The value passes the same rule checks the filing must pass later: `validateFiling()`
   and the native ISF mapper's requirements (`abi-engine/isf/fromFiling.ts`), plus structural checks
   listed per field (ISO 6346 container check digit, ISO country, HTS subheading exists in the current
-  schedule, a port name that resolves to exactly one code).
+  schedule, a port name that resolves to exactly one code). A value that is right and longer than
+  the ISF form takes is not Filled either: it is offered as Check (`TOO_LONG`) for the user to
+  shorten.
 - **G5 Unconflicted.** No other supplied document states a different value for the same element under
   the comparison rules. "Unreadable is not absent": if another document has the label but its value
   could not be verified, the field drops to Check, because a disagreement may be hiding there.
@@ -459,8 +461,8 @@ interface ExtractionResult {
     path: string;                     // wizard form path: "seller.name", "commodities[2].htsCode"
     state: 'filled' | 'check' | 'conflict' | 'not_found';
     value?: string;                   // normalised, ready for the form
-    reason?: ReasonCode;              // why it is not filled: ROLE_ASSUMED, NO_LABEL, RULE_FAILED, UNREADABLE_ELSEWHERE, ...
-    ruleMessage?: string;             // the validator's own message when RULE_FAILED
+    reason?: ReasonCode;              // why it is not filled: ROLE_ASSUMED, NO_LABEL, RULE_FAILED, TOO_LONG, UNREADABLE_ELSEWHERE, ...
+    ruleMessage?: string;             // the validator's own message when RULE_FAILED or TOO_LONG
     candidates: Array<{               // one for filled/check; two or more for conflict
       value: string;
       asPrinted: string;              // the text exactly as it appears on the page
@@ -550,8 +552,9 @@ the entry point says extraction is not available.
 - **Ticked to begin with:** only values the server marked Filled, and only when they fit the form.
 - **The form's length limits.** A value longer than the wizard's own limit for its field (35
   characters for a party name, 4 for a state) is shown as "Too long" and cannot be ticked until it is
-  shortened in place. This is checked in the browser from the wizard's limits. It belongs in G4 on
-  the server, with the golden set's expectations updated to match: **follow-up**, see below.
+  shortened in place. Since the field-length follow-up (results at the end) the server decides
+  this too: such a value arrives as Check with reason `TOO_LONG`, and the browser keeps the same
+  table only for what the user types.
 - **Apply** puts ticked values on the form and nothing else. A field that already holds a different
   value is left alone and the banner says how many were. Tax identifiers, bond fields and the filing
   type can never be set, whatever arrives.
@@ -562,11 +565,11 @@ the entry point says extraction is not available.
 Not in PR 7: source notes inside the wizard steps, coming back to a review, and existing drafts
 (all three built in PR 8, below), and page images for uploaded photos and scans (PR 6).
 
-**Follow-up found while building this:** the ISF's field lengths are not yet part of G4. On real
-documents many company names run past 35 characters (three of the four parties on the test shipment
-did), so a correct read still needs a person to shorten it. The server should mark such values Check
-with the reason, and the golden set should expect that; until then the recall figures above slightly
-overstate what can be applied untouched.
+**Follow-up found while building this, since done:** the ISF's field lengths were not part of G4.
+Many company names run past 35 characters (three of the four parties on the test shipment did), so
+a correct read still needs a person to shorten it. The server now marks such values Check with
+reason `TOO_LONG`, the golden set expects that, and Filled recall means values that can go on the
+form untouched. See "Field-length follow-up" under the evaluation results.
 
 ### As built in PR 8 (existing drafts, source notes, reopening a review)
 
@@ -963,3 +966,62 @@ complete, valid ISF). Not checked on staging: the flag is still `off` there.
 Seen while testing and left alone, as unrelated: a seeded demo draft stores its weight unit as `KG`,
 which the filing route refuses, so that draft showed "Save failed" on opening until the local row
 was corrected; and the wizard sends one save when a draft is opened, before anything is edited.
+
+### Field-length follow-up, 2026-12-01: a value too long for the form is offered, not filled
+
+**What changed.** G4 now includes the ISF form's length limits (`isfLengths.ts`: 35 characters for a
+party name, address line or city, 4 for a state, 10 for a postcode, 45 for a description, and the
+bill, vessel and voyage limits). A value that would have been Filled and does not fit is returned
+as Check with reason `TOO_LONG` and the count ("46 characters. The ISF takes 35."). It is still the
+right value; the user shortens it. The golden set expects exactly that, so such a value no longer
+counts as fillable, and a too-long value that came back Filled would be reported as filled beyond
+the map. Stored results carry pipeline version 2. No document in the golden set changed; 66
+expected-outcome fingerprints did.
+
+**Measured.** `evalCli.ts --extractor pipeline --model gpt-4o`, 64 shipments, 182 documents, one
+run. About $2.70 in model calls (648,112 tokens in, 110,541 out).
+
+| Measure | Target | This run | Run before (PR 4) |
+|---|---|---|---|
+| Wrong Filled values | 0 | **0** of 6,165 | 0 of 6,302 |
+| Filled beyond the field map | 0 | 0 | 0 |
+| Conflict recall | ≥ 95% | 100% | 100% |
+| False conflicts | ≤ 3% | 0.0% | 0.0% |
+| Adversarial: Filled values the unplanted twin does not offer | 0 | 0 | 0 |
+| Time to result | p50 ≤ 30 s, p95 ≤ 60 s | 7.1 s, 10.8 s | 7.1 s, 12.2 s |
+| Filled recall: bill and container | ≥ 98% | 98.6% (204/207) | 98.6% (204/207) |
+| Filled recall: transport | ≥ 95% | 95.8% (226/236) | 96.6% (228/236) |
+| Filled recall: party name | ≥ 95% | 95.7% (134/140) | 95.1% (252/265) |
+| Filled recall: party address | ≥ 90% | **85.7%** (1,027/1,199), missed | 83.1% (1,044/1,257), missed |
+| Filled recall: HTS and origin | ≥ 97% | 99.8% (1,347/1,350) | 99.8% (1,347/1,350) |
+| Filled recall: line detail | ≥ 92% | **90.7%** (3,203/3,533), missed | 90.7%, missed |
+| Filled recall: manufacturer per line | ≥ 90% | **68.6%** (24/35), missed | 68.6%, missed |
+
+Overall Filled recall is 92.0% (6,165 of 6,700). The three missed targets are the same three as
+before; this change was not meant to move them.
+
+**What the change shows.** 183 values the documents state are too long for the form: 125 of the 265
+party names that may be filled, and 58 address parts. 165 of them were read and offered with the
+right value (121 names, including 18 consignee names; 34 states; 10 address lines); the other 18
+were not read, as some values of every kind are not. The 165 are in 48 of the 56 shipments that
+carry data, typically three per shipment. So the earlier party-name figure of 95.1% counted, as
+Filled, a hundred-odd names the user could not have applied without editing them. The states are
+provinces printed in full ("Guangdong") against a four-character field.
+
+**Limits, as before:** synthetic documents, whose company names may run longer or shorter than real
+ones; one run; the held-out shipments were used during tuning; scans and photos not measured. The
+small moves in transport (two values) and in unticked offers between the two runs are run-to-run
+variation in what the model returned, not this change: every one of the 165 `TOO_LONG` rows scored
+as a correct offer.
+
+**Checked in a browser** (local copy, real model, the same synthetic shipment as before): the review
+opened with "54 values filled, 1 to check, 9 too long for the form" and nine rows marked Too long
+with their counts, none ticked; "Still to enter" listed Seller, Buyer and Manufacturer as read but
+too long. Shortening the seller's name to 34 characters turned its row to Filled and ticked, and the
+count fell to 8. The header counts rows as they stand, so it agrees with the row marks: on the
+first try it counted only the server's `TOO_LONG` fields and was one short, because a value offered
+under an assumed role can be too long as well.
+
+**Not built, and a decision rather than a fix:** suggesting a shortened name (as is already done for
+descriptions over 45 characters). Shortening a company's legal name is a judgement about what CBP
+will match, so for now the user does it.

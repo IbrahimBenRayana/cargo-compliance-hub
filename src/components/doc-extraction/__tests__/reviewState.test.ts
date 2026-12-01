@@ -14,7 +14,7 @@ const FIELDS: ExtractionField[] = [
   field('buyer.name', 'conflict', ['Buyer Imports Inc.', 'Buyer Imports Incorporated']),
   field('commodities[0].htsCode', 'not_found', ['9999.99'], { reason: 'RULE_FAILED', ruleMessage: 'This is not an HS code.' }),
   field('consolidator.name', 'not_found', [], { reason: 'NOT_LOCATED' }),
-  field('manufacturer.name', 'filled', ['Shenzhen Brightway Electronics Company Limited']),
+  field('manufacturer.name', 'check', ['Shenzhen Brightway Electronics Company Limited'], { reason: 'TOO_LONG', ruleMessage: '46 characters. The ISF takes 35.' }),
 ];
 const rows = () => initialRows({ fields: FIELDS });
 
@@ -85,7 +85,25 @@ describe('what Apply hands on', () => {
   });
 
   it('counts each state', () => {
-    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, keptOnForm: 0, filled: 2, check: 1, conflict: 1, notFound: 1 });
+    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, keptOnForm: 0, filled: 1, check: 1, tooLong: 1, conflict: 1, notFound: 1 });
+  });
+});
+
+describe('counting what is too long', () => {
+  const long = 'Shenzhen Brightway Electronics Company Limited';
+  const read = { fields: [
+    field('manufacturer.name', 'check', [long], { reason: 'TOO_LONG' }),
+    field('containerStuffingLocation.name', 'check', [long], { reason: 'ROLE_ASSUMED' }),
+    field('seller.name', 'check', ['Acme Exports'], { reason: 'ROLE_ASSUMED' }),
+  ] };
+
+  it('counts every row that is over the limit as it stands, whatever else is true of it, and each row once', () => {
+    expect(counts(read, initialRows(read))).toMatchObject({ tooLong: 2, check: 1 });
+  });
+
+  it('stops counting a row once it has been shortened', () => {
+    const rows = edit(initialRows(read), 'manufacturer.name', 'Shenzhen Brightway Electronics Co');
+    expect(counts(read, rows)).toMatchObject({ tooLong: 1, check: 1 });
   });
 });
 

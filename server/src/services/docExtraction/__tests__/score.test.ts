@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  conflictRecall, elementOf, falseConflictRate, filledPrecision, filledRecall, gate, judge, offeredRecall,
+  conflictRecall, elementOf, falseConflictRate, filledPrecision, filledRecall, formatReport, gate, judge, offeredRecall,
   plantedOnlyFilled, sameValue, scoreCase, tally, twinDifferences,
 } from '../score.js';
 import type { Candidate, ExtractionOutput, FieldResult } from '../types.js';
@@ -153,6 +153,31 @@ describe('tally and rates', () => {
   it('returns null, not zero, when there is nothing to measure', () => {
     expect(filledPrecision(tally([]))).toBeNull();
     expect(conflictRecall(tally([]))).toBeNull();
+  });
+});
+
+describe('a value that is right and too long for the form', () => {
+  const long = 'Shenzhen Brightway Electronics Company Limited';
+  const tooLong: FieldResult = { ...field('seller.name', 'check', long), reason: 'TOO_LONG', ruleMessage: '46 characters. The ISF takes 35.' };
+
+  it('is correct when offered, counted apart, and does not lower Filled recall', () => {
+    const rows = scoreCase(golden({ 'seller.name': C(long), masterBol: F('MAEU1') }), output(tooLong, field('masterBol', 'filled', 'MAEU1')));
+    const t = tally(rows);
+    expect(rows.find((r) => r.path === 'seller.name')).toMatchObject({ verdict: 'correct_check', reason: 'TOO_LONG' });
+    expect(t).toMatchObject({ tooLong: 1, fillable: 1, correctFilled: 1, correctCheck: 1 });
+    expect(filledRecall(t)).toBe(1);
+    expect(formatReport(rows, gate(rows))).toContain('READ CORRECTLY, TOO LONG FOR THE FORM (offered for shortening, not counted as fillable): 1');
+  });
+
+  it('is an over-reach if it comes back Filled: the form cannot take it', () => {
+    const rows = scoreCase(golden({ 'seller.name': C(long) }), output(field('seller.name', 'filled', long)));
+    expect(rows[0].verdict).toBe('filled_beyond_map');
+    expect(gate(rows).find((g) => g.measure === 'Filled beyond the field map')!.pass).toBe(false);
+  });
+
+  it('does not count an offered value of another kind as too long', () => {
+    const rows = scoreCase(golden({ 'seller.name': C('Acme') }), output({ ...field('seller.name', 'check', 'Acme'), reason: 'ROLE_ASSUMED' }));
+    expect(tally(rows).tooLong).toBe(0);
   });
 });
 

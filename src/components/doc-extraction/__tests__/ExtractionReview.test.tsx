@@ -29,7 +29,8 @@ const extraction = (over: Partial<Extraction> = {}): Extraction => ({
     field('houseBol', 'filled', [candidate('TOC17336569', 'bol', 'B/L No.')]),
     field('seller.name', 'check', [candidate('Acme Exports', 'bol', 'Shipper')], { reason: 'ROLE_ASSUMED' }),
     field('buyer.name', 'conflict', [candidate('Buyer Imports Inc.', 'inv', 'Buyer'), candidate('Buyer Imports Incorporated', 'bol', 'Consignee')]),
-    field('manufacturer.name', 'filled', [candidate('Shenzhen Brightway Electronics Company Limited', 'inv', 'Manufacturer')]),
+    // As the server sends a value that is right and does not fit the form.
+    field('manufacturer.name', 'check', [candidate('Shenzhen Brightway Electronics Company Limited', 'inv', 'Manufacturer')], { reason: 'TOO_LONG', ruleMessage: '46 characters. The ISF takes 35.' }),
     field('commodities[0].htsCode', 'filled', [candidate('847130', 'inv', 'HS Code')]),
   ],
   notices: { quote: ['NOT_A_SHIPPING_DOCUMENT'] },
@@ -94,7 +95,7 @@ describe('ExtractionReview', () => {
     expect(within(row('Seller: Company / Name')).getByText('Check')).toBeInTheDocument();
     expect(within(row('Buyer: Company / Name')).getByText('Conflict')).toBeInTheDocument();
     expect(within(row('House Bill of Lading')).getByText('House bill of lading, page 1')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('3 values filled, 1 to check, 1 conflict');
+    expect(screen.getByRole('status')).toHaveTextContent('2 values filled, 1 to check, 1 too long for the form, 1 conflict');
   });
 
   it('ticks only what the server marked Filled', () => {
@@ -138,6 +139,15 @@ describe('ExtractionReview', () => {
     expect(within(long).getByText('Too long')).toBeInTheDocument();
     fireEvent.change(within(long).getByRole('textbox'), { target: { value: 'Shenzhen Brightway Electronics Co' } });
     expect(box('Manufacturer / Supplier: Company / Name')).toBeChecked();
+    // Once it fits it is an ordinary value: no warning left behind, and not a "Check".
+    expect(within(long).getByText('Filled')).toBeInTheDocument();
+    expect(within(long).queryByText(/characters|Shorten|Tick it if/)).toBeNull();
+  });
+
+  it('still refuses an over-long value from a result stored before the server checked lengths', () => {
+    show({ fields: [field('manufacturer.name', 'filled', [candidate('Shenzhen Brightway Electronics Company Limited', 'inv', 'Manufacturer')])] });
+    expect(box('Manufacturer / Supplier: Company / Name')).not.toBeChecked();
+    expect(within(row('Manufacturer / Supplier: Company / Name')).getByText('Too long')).toBeInTheDocument();
   });
 
   it('applies only ticked values and reports what was done with each field, without the values', () => {
