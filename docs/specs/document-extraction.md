@@ -70,7 +70,9 @@ The gates, all checked in code, never by the model:
 - **G4 Valid.** The value passes the same rule checks the filing must pass later: `validateFiling()`
   and the native ISF mapper's requirements (`abi-engine/isf/fromFiling.ts`), plus structural checks
   listed per field (ISO 6346 container check digit, ISO country, HTS subheading exists in the current
-  schedule, a port name that resolves to exactly one code).
+  schedule, a port name that resolves to exactly one code). A value that is right and longer than
+  the ISF form takes is not Filled either: it is offered as Check (`TOO_LONG`) for the user to
+  shorten.
 - **G5 Unconflicted.** No other supplied document states a different value for the same element under
   the comparison rules. "Unreadable is not absent": if another document has the label but its value
   could not be verified, the field drops to Check, because a disagreement may be hiding there.
@@ -998,13 +1000,13 @@ run. About $2.70 in model calls (648,112 tokens in, 110,541 out).
 Overall Filled recall is 92.0% (6,165 of 6,700). The three missed targets are the same three as
 before; this change was not meant to move them.
 
-**What the change shows.** 165 values were read correctly and are too long for the form: 121 party
-names (including 18 consignee names), 34 states and 10 address lines. All 165 were offered with the
-right value. They are in 48 of the 56 shipments that carry data, typically three per shipment. Of
-the party names the documents state under a label that may be filled, 121 of 261 do not fit 35
-characters. So the earlier party-name figure of 95.1% counted, as Filled, a hundred-odd names the
-user could not have applied without editing them. The states are provinces printed in full
-("Guangdong") against a four-character field.
+**What the change shows.** 183 values the documents state are too long for the form: 125 of the 265
+party names that may be filled, and 58 address parts. 165 of them were read and offered with the
+right value (121 names, including 18 consignee names; 34 states; 10 address lines); the other 18
+were not read, as some values of every kind are not. The 165 are in 48 of the 56 shipments that
+carry data, typically three per shipment. So the earlier party-name figure of 95.1% counted, as
+Filled, a hundred-odd names the user could not have applied without editing them. The states are
+provinces printed in full ("Guangdong") against a four-character field.
 
 **Limits, as before:** synthetic documents, whose company names may run longer or shorter than real
 ones; one run; the held-out shipments were used during tuning; scans and photos not measured. The
