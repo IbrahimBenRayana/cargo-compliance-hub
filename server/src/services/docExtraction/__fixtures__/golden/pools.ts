@@ -25,7 +25,7 @@ export function rng(seed: number) {
 }
 export type Rng = ReturnType<typeof rng>;
 
-const p = (
+export const p = (
   name: string, address1: string, city: string, country: string, countryName: string,
   extra: Partial<Party> = {},
 ): Party => ({ name, address1, city, country, countryName, ...extra });
@@ -118,7 +118,7 @@ export const DISCHARGE_PORTS = [
   { name: 'Miami, FL', scheduleD: '5201' },
 ] as const;
 
-interface Product {
+export interface Product {
   description: string;
   /** Exporter-style code: six harmonised digits plus national digits. */
   hs: string;
