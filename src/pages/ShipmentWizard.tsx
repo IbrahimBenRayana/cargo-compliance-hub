@@ -5,6 +5,9 @@ import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifi
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useFiling, useCreateFiling, useCreateConsolidation, useUpdateFiling, useFilingAutosave } from '@/hooks/useFilings';
 import { useManifestQuery } from '@/hooks/useManifestQuery';
+import { useCurrentUser } from '@/hooks/useAuth';
+import { DocumentExtraction } from '@/components/doc-extraction/DocumentExtraction';
+import { applyExtraction, type AcceptedValue } from '@/lib/extractionApply';
 import type { PartyInfo, CommodityInfo, ContainerInfo } from '@/types/shipment';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -556,6 +559,14 @@ export default function ShipmentWizard() {
   const setStep = (n: number) => setSearchParams(p => { p.set('step', String(n)); return p; }, { replace: true });
   const [form, setForm] = useState<ISFFormState>(initialForm);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // Start from documents (docs/specs/document-extraction.md). Offered on a new
+  // filing to users the server has rolled it out to; with the flag off nothing
+  // here renders.
+  const { data: currentUser } = useCurrentUser();
+  const canStartFromDocuments = !!currentUser?.features?.docExtraction && !isEdit;
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+  const [fromDocuments, setFromDocuments] = useState<{ applied: number; kept: number; documents: number } | null>(null);
 
   // Dynamic steps based on filing type
   const STEPS = form.filingType === 'ISF-5' ? STEPS_ISF5 : STEPS_ISF10;
@@ -2328,6 +2339,16 @@ export default function ShipmentWizard() {
     ? [renderFilingInfo, renderISF5FilerBookingParty, renderISF5Parties, renderCargo, renderReview]
     : [renderFilingInfo, renderImporterConsignee, renderTradeParties, renderTransport, renderCargo, renderReview];
 
+  /** Puts the values the user accepted in the review step onto the form. Nothing is saved by this. */
+  const applyFromDocuments = (values: AcceptedValue[], documents: number) => {
+    const result = applyExtraction(form, values, { party: emptyParty, commodity: emptyCommodity, container: emptyContainer });
+    setForm(result.form);
+    setErrors({});
+    setFromDocuments({ applied: result.applied.length, kept: result.kept.length, documents });
+    setDocumentsOpen(false);
+    setStep(0);
+  };
+
   // ─── Render ────────────────────────
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 pb-10">
@@ -2356,8 +2377,41 @@ export default function ShipmentWizard() {
               Save failed
             </span>
           )}
+          {canStartFromDocuments && !documentsOpen && (
+            <Button type="button" variant="outline" size="sm" className="ml-auto gap-1.5" onClick={() => setDocumentsOpen(true)}>
+              <FileText className="h-3.5 w-3.5" aria-hidden />Start from documents
+            </Button>
+          )}
         </div>
       </header>
+
+      {fromDocuments && !documentsOpen && (
+        <div className="flex items-start gap-3 rounded-xl bg-info-tint p-4">
+          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium text-foreground">
+              {fromDocuments.applied} {fromDocuments.applied === 1 ? 'value' : 'values'} filled from {fromDocuments.documents} {fromDocuments.documents === 1 ? 'document' : 'documents'}
+            </p>
+            <p className="mt-0.5 text-[12.5px] leading-snug text-foreground/75">
+              {fromDocuments.kept > 0 && `${fromDocuments.kept} ${fromDocuments.kept === 1 ? 'field' : 'fields'} already had a value and ${fromDocuments.kept === 1 ? 'was' : 'were'} left as ${fromDocuments.kept === 1 ? 'it was' : 'they were'}. `}
+              Check each step before you create the filing. Nothing has been saved or sent.
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={() => setFromDocuments(null)} className="h-7 shrink-0 text-[12.5px] text-foreground/75 hover:text-foreground">
+            <X className="mr-1 h-3.5 w-3.5" /> Dismiss
+          </Button>
+        </div>
+      )}
+
+      {documentsOpen && (
+        <section aria-labelledby="documents-title" className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
+          <div className="border-b border-border/70 px-5 pb-4 pt-5 sm:px-6">
+            <h2 id="documents-title" className="text-[20px] font-semibold leading-7 tracking-[-0.01em]">Start from documents</h2>
+            <p className="text-[13.5px] text-muted-foreground">We read the documents and show you each value with the place it came from. You decide what goes on the form.</p>
+          </div>
+          <DocumentExtraction filingType={form.filingType} onApply={applyFromDocuments} onClose={() => setDocumentsOpen(false)} />
+        </section>
+      )}
 
       {/* Pre-fill banner: copy varies by source kind. */}
       {sourceProvenance && !isEdit && (
@@ -2395,7 +2449,7 @@ export default function ShipmentWizard() {
         </div>
       )}
 
-      <section aria-labelledby="step-title" className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
+      <section aria-labelledby="step-title" hidden={documentsOpen} className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
         <StepProgress steps={STEPS} current={step} onSelect={setStep} />
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-border/70 px-5 pb-4 pt-5 sm:px-6">
           <div className="min-w-0">
