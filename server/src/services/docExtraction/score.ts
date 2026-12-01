@@ -37,6 +37,8 @@ export interface Row {
   expected: Expected;
   state: FieldResult['state'] | 'missing';
   value?: string;
+  /** Why the field was not filled, as the pipeline gave it. */
+  reason?: FieldResult['reason'];
   verdict: Verdict;
 }
 
@@ -111,7 +113,7 @@ export function scoreCase(golden: GoldenCase, output: ExtractionOutput): Row[] {
     const field = fields.get(path);
     return {
       caseId: golden.id, path, element: elementOf(path), quality: golden.quality, expected,
-      state: field?.state ?? 'missing', value: field?.value, verdict: judge(expected, field),
+      state: field?.state ?? 'missing', value: field?.value, reason: field?.reason, verdict: judge(expected, field),
     };
   });
 }
@@ -131,11 +133,13 @@ export interface Tally {
   falseConflict: number;
   /** Every field scored, for the false-conflict rate. */
   compared: number;
+  /** Read correctly and offered, because the value is longer than the form takes: the user shortens it. */
+  tooLong: number;
 }
 
 const emptyTally = (): Tally => ({
   fillable: 0, offerable: 0, correctFilled: 0, wrongFilled: 0, filledBeyondMap: 0, correctCheck: 0,
-  wrongCheck: 0, conflictsSeeded: 0, conflictHit: 0, falseConflict: 0, compared: 0,
+  wrongCheck: 0, conflictsSeeded: 0, conflictHit: 0, falseConflict: 0, compared: 0, tooLong: 0,
 });
 
 export function tally(rows: Row[]): Tally {
@@ -151,6 +155,7 @@ export function tally(rows: Row[]): Tally {
     if (r.verdict === 'wrong_filled') t.wrongFilled += 1;
     if (r.verdict === 'filled_beyond_map') t.filledBeyondMap += 1;
     if (r.verdict === 'correct_check') t.correctCheck += 1;
+    if (r.verdict === 'correct_check' && r.reason === 'TOO_LONG') t.tooLong += 1;
     if (r.verdict === 'wrong_check') t.wrongCheck += 1;
     if (r.verdict === 'conflict_hit') t.conflictHit += 1;
     if (r.verdict === 'false_conflict') t.falseConflict += 1;
@@ -253,6 +258,12 @@ export function formatReport(rows: Row[], gateLines: GateLine[]): string {
   for (const e of elements) {
     const t = tally(rows.filter((r) => r.element === e));
     out.push(`  ${e.padEnd(22)}${String(t.fillable).padStart(6)}${String(t.correctFilled).padStart(8)}${pct(filledRecall(t)).padStart(8)}${pct(filledPrecision(t)).padStart(11)}${pct(offeredRecall(t)).padStart(9)}${String(t.wrongFilled).padStart(7)}${String(t.filledBeyondMap).padStart(8)}${String(t.wrongCheck).padStart(12)}`);
+  }
+  const all = tally(rows);
+  out.push('', `READ CORRECTLY, TOO LONG FOR THE FORM (offered for shortening, not counted as fillable): ${all.tooLong}`);
+  for (const e of elements) {
+    const n = tally(rows.filter((r) => r.element === e)).tooLong;
+    if (n) out.push(`  ${e.padEnd(22)}${String(n).padStart(6)}`);
   }
   const wrong = rows.filter((r) => r.verdict === 'wrong_filled' || r.verdict === 'filled_beyond_map');
   if (wrong.length) {

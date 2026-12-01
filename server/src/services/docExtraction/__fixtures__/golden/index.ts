@@ -4,6 +4,7 @@
  * change to the set is always visible in review.
  */
 import { createHash } from 'node:crypto';
+import { overLength } from '../../isfLengths.js';
 import type { FilingType } from '../../types.js';
 import { buildCasePlans, type CasePlan } from './cases.js';
 import { bookingPartyClaims, partyClaims } from './docs.js';
@@ -60,7 +61,8 @@ export function expectedFrom(perDocument: Claim[][], shipment: Shipment, filingT
     }
     const stated = [...new Set(claims.filter((c) => c.outcome === 'F').map((c) => c.value))];
     if (stated.length > 1) expected[path] = { kind: 'conflict', values: stated };
-    else if (stated.length === 1) expected[path] = { kind: 'value', value: stated[0], outcome: 'F' };
+    // A stated value longer than the form takes can only be offered: the user has to shorten it.
+    else if (stated.length === 1) expected[path] = { kind: 'value', value: stated[0], outcome: overLength(path, stated[0]) ? 'C' : 'F' };
     else {
       const offered = [...new Set(claims.map((c) => c.value))];
       const actual = PARTY_PATH.test(path) ? truth.get(path) : offered.length === 1 ? offered[0] : undefined;

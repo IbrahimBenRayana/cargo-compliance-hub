@@ -16,6 +16,8 @@ export type ReasonCode =
   | 'NO_LABEL'
   | 'ROLE_ASSUMED'
   | 'RULE_FAILED'
+  /** Read correctly, and longer than the ISF form takes: offered for the user to shorten. */
+  | 'TOO_LONG'
   | 'UNREADABLE_ELSEWHERE'
   | 'NOT_VISIBLE'
   | 'NOT_IN_DOCUMENTS'
@@ -48,7 +50,7 @@ export interface FieldResult {
   /** Present for filled and check. */
   value?: string;
   reason?: ReasonCode;
-  /** The validator's own message when reason is RULE_FAILED. */
+  /** The validator's own message when reason is RULE_FAILED or TOO_LONG. */
   ruleMessage?: string;
   /** One for filled/check (more when several assumed roles are offered); two or more for conflict. */
   candidates: Candidate[];
