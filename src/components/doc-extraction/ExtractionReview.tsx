@@ -15,7 +15,7 @@ import type { AcceptedValue } from '@/lib/extractionApply';
 import { cn } from '@/lib/utils';
 import type { Extraction, ExtractionDecision, ExtractionField } from '@/types/extraction';
 import { byFieldRank, describeField, documentName, explain, GROUPS, missingText, noticeText, sourceLine, STATE_WORDS, type FieldMeta } from './fields';
-import { acceptedValues, canApply, choose, counts, decisions, edit, initialRows, reviewable, toggle, tooLong, type ReviewRows } from './reviewState';
+import { acceptedValues, alreadyOnForm, canApply, choose, counts, decisions, differsFromForm, edit, initialRows, reviewable, toggle, tooLong, type OnForm, type ReviewRows } from './reviewState';
 import { SourceViewer } from './SourceViewer';
 
 const STATE_STYLES: Record<ExtractionField['state'], string> = {
@@ -24,14 +24,20 @@ const STATE_STYLES: Record<ExtractionField['state'], string> = {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function ExtractionReview({ extraction, onApply, onDiscard, busy }: {
+export function ExtractionReview({ extraction, onApply, onLeave, leaveLabel = 'Discard', onForm, draft, busy }: {
   extraction: Extraction;
   onApply: (values: AcceptedValue[], decided: ExtractionDecision[]) => void;
-  onDiscard: () => void;
+  /** Leaving without applying. "Discard" deletes the documents; "Close" keeps them. The caller decides which this is. */
+  onLeave: () => void;
+  leaveLabel?: 'Discard' | 'Close';
+  /** What the form already holds at a path, so a value there is kept unless the user ticks to replace it. */
+  onForm?: OnForm;
+  /** The form belongs to a saved draft, which saves as it is edited. */
+  draft?: boolean;
   busy?: boolean;
 }) {
   const fields = useMemo(() => reviewable(extraction.fields), [extraction.fields]);
-  const [rows, setRows] = useState<ReviewRows>(() => initialRows(extraction));
+  const [rows, setRows] = useState<ReviewRows>(() => initialRows(extraction, onForm));
   const boxes = useRef(new Map<string, HTMLButtonElement>());
   const inputs = useRef(new Map<string, HTMLInputElement>());
 
@@ -75,6 +81,7 @@ export function ExtractionReview({ extraction, onApply, onDiscard, busy }: {
           {tally.conflict > 0 && <>, {plural(tally.conflict, 'conflict')}</>}
           {tally.notFound > 0 && <>, {tally.notFound} not usable</>}
           . Ticked values go to the form when you apply.
+          {tally.keptOnForm > 0 && <> {tally.keptOnForm === 1 ? '1 field already holds a different value and keeps it' : `${tally.keptOnForm} fields already hold a different value and keep it`} unless you tick {tally.keptOnForm === 1 ? 'it' : 'them'}.</>}
         </p>
         <ul aria-label="Documents read" className="flex flex-col gap-1.5">
           {extraction.documents.map((d) => (
@@ -175,6 +182,12 @@ export function ExtractionReview({ extraction, onApply, onDiscard, busy }: {
                                 </fieldset>
                               )}
                               {note && <p className={cn('mt-1 text-[12.5px] leading-snug', over || field.state === 'conflict' ? 'text-urgent' : 'text-muted-foreground')}>{note}</p>}
+                              {differsFromForm(row) && (
+                                <p className="mt-1 text-[12.5px] leading-snug text-foreground/85">
+                                  {row.checked ? 'Replaces ' : 'The form has '}<span className="font-mono">{row.onForm}</span>{row.checked ? ' on the form.' : '. Tick this row to replace it.'}
+                                </p>
+                              )}
+                              {alreadyOnForm(row) && <p className="mt-1 text-[12.5px] leading-snug text-muted-foreground">Already on the form.</p>}
                             </td>
                             <td className="px-2 py-2 text-[12.5px] text-muted-foreground max-md:hidden"><span className="mt-1 block">{shown ? sourceLine(shown, extraction.documents) : ''}</span></td>
                             <td className="py-2 pl-2 pr-5">
@@ -216,9 +229,11 @@ export function ExtractionReview({ extraction, onApply, onDiscard, busy }: {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-border/70 bg-card px-5 py-3 sm:px-6">
-        <p className="text-[12.5px] text-muted-foreground">Nothing is saved until you create the filing. Nothing is sent to CBP.</p>
+        <p className="text-[12.5px] text-muted-foreground">
+          {draft ? 'Applying changes this draft, which saves as you edit.' : 'Nothing is saved until you create the filing.'} Nothing is sent to CBP.
+        </p>
         <div className="flex gap-2">
-          <Button type="button" variant="ghost" onClick={onDiscard} disabled={busy}>Discard</Button>
+          <Button type="button" variant="ghost" onClick={onLeave} disabled={busy}>{leaveLabel}</Button>
           <Button type="button" onClick={() => onApply(acceptedValues(rows), decisions(rows))} disabled={busy || tally.ticked === 0}>
             Apply {plural(tally.ticked, 'value')} to the ISF
           </Button>

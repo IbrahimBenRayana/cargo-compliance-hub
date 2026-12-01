@@ -6,7 +6,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
-import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus } from '@/types/extraction';
+import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -972,6 +972,10 @@ export const extractionsApi = {
   },
   get(id: string) {
     return apiFetch<Extraction>(`/api/v1/extractions/${id}`);
+  },
+  /** Reviews that can be opened again: a filing's, or the caller's own that were never applied. */
+  list(filingId?: string) {
+    return apiFetch<{ extractions: ExtractionSummary[] }>(`/api/v1/extractions${filingId ? `?filingId=${filingId}` : ''}`);
   },
   /** A page as an image. Fetched with the session, so it cannot be an <img src>. */
   async pageImage(id: string, documentId: string, page: number): Promise<Blob> {

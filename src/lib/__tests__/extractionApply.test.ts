@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyExtraction } from '../extractionApply';
+import { applyExtraction, formValue } from '../extractionApply';
 
 const party = () => ({ name: '', address1: '', address2: '', city: '', state: '', zip: '', country: '' });
 const commodity = (): Record<string, unknown> => ({ htsCode: '', description: '', countryOfOrigin: '', quantity: '', quantityUOM: 'PKG', weight: '', weightUOM: 'K' });
@@ -96,5 +96,61 @@ describe('applyExtraction', () => {
     expect(applied).toEqual([]);
     expect(form).toEqual(blank());
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe('a form that already holds values (an existing draft)', () => {
+  const draft = () => ({
+    ...blank(), houseBol: 'OLD123', vesselName: 'Northsea Pioneer',
+    seller: { ...party(), name: 'Acme Exports Ltd' },
+    commodities: [{ ...commodity(), htsCode: '847130', quantity: '100', quantityUOM: 'CTN' } as Record<string, unknown>],
+    containers: [{ number: 'CSQU3054383', type: 'CN' }],
+  });
+
+  it('says what the form holds at a path, and nothing for a field that is free to take a value', () => {
+    expect(formValue(draft(), 'houseBol')).toBe('OLD123');
+    expect(formValue(draft(), 'seller.name')).toBe('Acme Exports Ltd');
+    expect(formValue(draft(), 'commodities[0].htsCode')).toBe('847130');
+    expect(formValue(draft(), 'seller.city')).toBe('');
+    expect(formValue(draft(), 'commodities[3].htsCode')).toBe('');
+    expect(formValue(draft(), 'notAField')).toBe('');
+  });
+
+  it('treats a pre-selected unit as free only while its number is empty', () => {
+    expect(formValue(blank(), 'commodities[0].quantityUOM')).toBe('');
+    expect(formValue(blank(), 'commodities[0].weightUOM')).toBe('');
+    expect(formValue(draft(), 'commodities[0].quantityUOM')).toBe('CTN');
+    expect(formValue(draft(), 'commodities[0].weightUOM')).toBe('');
+  });
+
+  it('reports a container as on the form only when that number is there', () => {
+    expect(formValue(draft(), 'containers[4].number', 'csqu3054383')).toBe('CSQU3054383');
+    expect(formValue(draft(), 'containers[0].number', 'MSKU1234565')).toBe('');
+  });
+
+  it('keeps a different value unless told to replace it, and replaces it when told', () => {
+    const values = [{ path: 'houseBol', value: 'TOC17336569' }, { path: 'seller.name', value: 'Acme Exports', replace: true }];
+    const { form, applied, kept } = applyExtraction(draft(), values, make);
+    expect(form.houseBol).toBe('OLD123');
+    expect(form.seller.name).toBe('Acme Exports');
+    expect(kept).toEqual(['houseBol']);
+    expect(applied).toEqual(['seller.name']);
+  });
+
+  it('does not let a unit ride in over a quantity the user kept', () => {
+    const { form, kept } = applyExtraction(draft(), accept({ 'commodities[0].quantity': '500', 'commodities[0].quantityUOM': 'PCS' }), make);
+    expect(form.commodities[0]).toMatchObject({ quantity: '100', quantityUOM: 'CTN' });
+    expect(kept).toEqual(['commodities[0].quantity', 'commodities[0].quantityUOM']);
+  });
+
+  it('still takes the unit with its number on an empty line', () => {
+    const { form, kept } = applyExtraction(blank(), accept({ 'commodities[0].quantity': '500', 'commodities[0].quantityUOM': 'PCS' }), make);
+    expect(form.commodities[0]).toMatchObject({ quantity: '500', quantityUOM: 'PCS' });
+    expect(kept).toEqual([]);
+  });
+
+  it('never sets a tax identifier or bond field, even when told to replace', () => {
+    const { form } = applyExtraction(draft(), [{ path: 'importerNumber', value: '12-3456789', replace: true }], make);
+    expect(form.importerNumber).toBe('');
   });
 });

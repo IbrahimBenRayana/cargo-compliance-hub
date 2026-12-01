@@ -36,13 +36,22 @@ export interface ExtractionDocument {
   type: 'bill_of_lading_house' | 'bill_of_lading_master' | 'bill_of_lading' | 'commercial_invoice' | 'packing_list' | 'other' | 'not_read';
 }
 
-export interface Extraction {
+/** Enough to recognise a review in a list: none of what it read. */
+export interface ExtractionSummary {
   id: string;
   status: ExtractionStatus;
-  failure: string | null;
   filingType: ExtractionFilingType;
   filingId: string | null;
+  /** When it was applied to its filing; null while it belongs to none. */
+  appliedAt: string | null;
+  createdAt: string;
   documents: ExtractionDocument[];
+}
+
+export interface Extraction extends ExtractionSummary {
+  failure: string | null;
+  /** What was decided per field when it was last applied. Never values. */
+  decisions: ExtractionDecision[];
   fields: ExtractionField[];
   /** Fixed notice codes per document id. */
   notices: Record<string, string[]>;

@@ -19,7 +19,7 @@ const field = (path: string, state: ExtractionField['state'], candidates: Extrac
 });
 
 const extraction = (over: Partial<Extraction> = {}): Extraction => ({
-  id: 'ext-1', status: 'ready', failure: null, filingType: 'ISF-10', filingId: null,
+  id: 'ext-1', status: 'ready', failure: null, filingType: 'ISF-10', filingId: null, appliedAt: null, createdAt: '2026-12-01T10:00:00.000Z', decisions: [],
   documents: [
     { id: 'bol', fileName: 'house-bill.pdf', pages: 1, type: 'bill_of_lading_house' },
     { id: 'inv', fileName: 'invoice.pdf', pages: 2, type: 'commercial_invoice' },
@@ -41,18 +41,51 @@ const extraction = (over: Partial<Extraction> = {}): Extraction => ({
   ...over,
 });
 
-function show(over: Partial<Extraction> = {}) {
+function show(over: Partial<Extraction> = {}, props: Partial<Parameters<typeof ExtractionReview>[0]> = {}) {
   const onApply = vi.fn();
   const onDiscard = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ExtractionReview extraction={extraction(over)} onApply={onApply} onDiscard={onDiscard} />
+      <ExtractionReview extraction={extraction(over)} onApply={onApply} onLeave={onDiscard} {...props} />
     </QueryClientProvider>,
   );
   return { onApply, onDiscard };
 }
 const row = (label: string) => screen.getByRole('checkbox', { name: `Use ${label}` }).closest('tr')!;
 const box = (label: string) => screen.getByRole('checkbox', { name: `Use ${label}` });
+
+describe('ExtractionReview on a form that already holds values', () => {
+  const held: Record<string, string> = { houseBol: 'OLD123', 'commodities[0].htsCode': '847130' };
+  const onForm = (path: string) => held[path] ?? '';
+
+  it('shows what the form has beside what the document says, and keeps the form\'s value unless the row is ticked', () => {
+    const { onApply } = show({}, { onForm, draft: true });
+    const bill = row('House Bill of Lading');
+    expect(box('House Bill of Lading')).not.toBeChecked();
+    expect(within(bill).getByText('OLD123')).toBeInTheDocument();
+    expect(bill).toHaveTextContent('The form has OLD123. Tick this row to replace it.');
+    expect(row('Line 1: HTS Code')).toHaveTextContent('Already on the form.');
+    expect(screen.getByRole('status')).toHaveTextContent('1 field already holds a different value and keeps it unless you tick it.');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Apply/ }));
+    expect(onApply.mock.calls[0][0].map((v: { path: string }) => v.path)).not.toContain('houseBol');
+  });
+
+  it('replaces the form\'s value only after the user ticks the row, and says so first', () => {
+    const { onApply } = show({}, { onForm });
+    fireEvent.click(box('House Bill of Lading'));
+    expect(row('House Bill of Lading')).toHaveTextContent('Replaces OLD123 on the form.');
+    fireEvent.click(screen.getByRole('button', { name: /^Apply/ }));
+    expect(onApply.mock.calls[0][0]).toContainEqual({ path: 'houseBol', value: 'TOC17336569', replace: true });
+  });
+
+  it('says a draft saves as it is edited, and never offers to discard documents that are being kept', () => {
+    show({}, { onForm, draft: true, leaveLabel: 'Close' });
+    expect(screen.getByText(/Applying changes this draft, which saves as you edit\. Nothing is sent to CBP\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+  });
+});
 
 describe('ExtractionReview', () => {
   it('shows every value with its state as a word and where it was read', () => {

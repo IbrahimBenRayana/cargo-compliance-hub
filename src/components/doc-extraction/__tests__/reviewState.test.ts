@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtractionCandidate, ExtractionField } from '@/types/extraction';
 import { byFieldRank, describeField, explain } from '../fields';
-import { acceptedValues, canApply, choose, counts, decisions, edit, initialRows, reviewable, toggle, tooLong } from '../reviewState';
+import { acceptedValues, alreadyOnForm, canApply, choose, counts, decisions, differsFromForm, edit, initialRows, reviewable, toggle, tooLong } from '../reviewState';
 
 const candidate = (value: string, documentId = 'inv', label = 'Seller'): ExtractionCandidate => ({ value, asPrinted: value, source: { documentId, page: 1, label, boxes: [[0.1, 0.1, 0.4, 0.12]] } });
 const field = (path: string, state: ExtractionField['state'], values: string[] = [], over: Partial<ExtractionField> = {}): ExtractionField => ({
@@ -85,7 +85,7 @@ describe('what Apply hands on', () => {
   });
 
   it('counts each state', () => {
-    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, filled: 2, check: 1, conflict: 1, notFound: 1 });
+    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, keptOnForm: 0, filled: 2, check: 1, conflict: 1, notFound: 1 });
   });
 });
 
@@ -131,5 +131,46 @@ describe('naming and explaining a field', () => {
     expect(explain(FIELDS[3], docs)).toBe('This is not an HS code.');
     expect(explain(FIELDS[2], docs)).toBe('The documents disagree. Choose one, or type the value.');
     expect(explain(FIELDS[0], docs)).toBeNull();
+  });
+});
+
+describe('a form that already holds values', () => {
+  const onForm = (held: Record<string, string>) => (path: string) => held[path] ?? '';
+  const read = { fields: [
+    { path: 'houseBol', state: 'filled' as const, value: 'TOC17336569', candidates: [] },
+    { path: 'vesselName', state: 'filled' as const, value: 'NORTHSEA PIONEER', candidates: [] },
+    { path: 'scacCode', state: 'filled' as const, value: 'MAEU', candidates: [] },
+  ] };
+
+  it('leaves a row unticked when the form holds something different, and ticks the rest as usual', () => {
+    const rows = initialRows(read, onForm({ houseBol: 'OLD123', vesselName: 'Northsea Pioneer' }));
+    expect(rows.houseBol).toMatchObject({ checked: false, onForm: 'OLD123' });
+    expect(differsFromForm(rows.houseBol)).toBe(true);
+    expect(rows.vesselName.checked).toBe(true);
+    expect(alreadyOnForm(rows.vesselName)).toBe(true);
+    expect(rows.scacCode).toMatchObject({ checked: true, onForm: '' });
+    expect(counts(read, rows).keptOnForm).toBe(1);
+  });
+
+  it('ticks a value the form already holds, even one that would otherwise wait for the user', () => {
+    const rows = initialRows({ fields: [field('seller.name', 'check', ['Acme Exports'], { reason: 'ROLE_ASSUMED' })] }, onForm({ 'seller.name': 'ACME EXPORTS' }));
+    expect(rows['seller.name'].checked).toBe(true);
+    expect(decisions(rows)).toEqual([{ path: 'seller.name', action: 'accepted' }]);
+  });
+
+  it('hands on only what was ticked, and marks a ticked difference as a replacement', () => {
+    const rows = toggle(initialRows(read, onForm({ houseBol: 'OLD123' })), 'houseBol', true);
+    expect(acceptedValues(rows)).toEqual([
+      { path: 'houseBol', value: 'TOC17336569', replace: true },
+      { path: 'vesselName', value: 'NORTHSEA PIONEER' },
+      { path: 'scacCode', value: 'MAEU' },
+    ]);
+    expect(counts(read, rows).keptOnForm).toBe(0);
+  });
+
+  it('stops being a difference when the value is typed to match the form', () => {
+    const rows = edit(initialRows(read, onForm({ houseBol: 'OLD123' })), 'houseBol', 'old123');
+    expect(differsFromForm(rows.houseBol)).toBe(false);
+    expect(acceptedValues(rows).find((v) => v.path === 'houseBol')).toEqual({ path: 'houseBol', value: 'old123' });
   });
 });

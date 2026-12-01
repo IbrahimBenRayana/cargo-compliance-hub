@@ -18,7 +18,18 @@ export interface ReviewRow {
   edited: boolean;
   /** Which candidate the value came from, when it came from one. */
   chosen: number | null;
+  /** What the form already holds here; '' when the field is free to take a value. */
+  onForm: string;
 }
+
+/** Looks up what the form holds at a path (see `formValue`). */
+export type OnForm = (path: string, value: string) => string;
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** The form holds a different value here: it stays unless the row is ticked. */
+export const differsFromForm = (row: ReviewRow) => row.onForm !== '' && row.value.trim() !== '' && !same(row.onForm, row.value);
+/** The form already holds this very value. */
+export const alreadyOnForm = (row: ReviewRow) => row.onForm !== '' && same(row.onForm, row.value);
 
 export type ReviewRows = Record<string, ReviewRow>;
 
@@ -31,16 +42,17 @@ export function tooLong(path: string, value: string): { length: number; max: num
   return max && value.length > max ? { length: value.length, max } : null;
 }
 
-export function initialRows(extraction: Pick<Extraction, 'fields'>): ReviewRows {
+export function initialRows(extraction: Pick<Extraction, 'fields'>, onForm: OnForm = () => ''): ReviewRows {
   const rows: ReviewRows = {};
   for (const f of reviewable(extraction.fields)) {
     const value = f.state === 'filled' || f.state === 'check' ? f.value ?? '' : '';
-    rows[f.path] = {
-      path: f.path, value, edited: false,
-      // A conflict or a refused value starts empty and unticked. A value too long for the form cannot start ticked.
-      checked: f.state === 'filled' && !!value && !tooLong(f.path, value),
-      chosen: value && f.candidates.length > 0 ? 0 : null,
-    };
+    // For a conflict, what the form holds is compared with whichever value the user goes on to pick.
+    const row: ReviewRow = { path: f.path, value, edited: false, checked: false, chosen: value && f.candidates.length > 0 ? 0 : null, onForm: onForm(f.path, value || (f.candidates[0]?.value ?? '')) };
+    // A conflict or a refused value starts empty and unticked. A value too long for the form cannot start ticked.
+    // Nor can one that would replace what the form already holds: that is the user's call.
+    // A value the form already holds is ticked whatever its state: using it changes nothing, and it keeps its source.
+    row.checked = !!value && !tooLong(f.path, value) && ((f.state === 'filled' && !differsFromForm(row)) || alreadyOnForm(row));
+    rows[f.path] = row;
   }
   return rows;
 }
@@ -75,6 +87,8 @@ export function counts(extraction: Pick<Extraction, 'fields'>, rows: ReviewRows)
   const fields = reviewable(extraction.fields);
   return {
     ticked: fields.filter((f) => rows[f.path]?.checked).length,
+    /** Rows where the form's own value stands because the row is not ticked. */
+    keptOnForm: fields.filter((f) => rows[f.path] && !rows[f.path].checked && differsFromForm(rows[f.path])).length,
     filled: fields.filter((f) => f.state === 'filled').length,
     check: fields.filter((f) => f.state === 'check').length,
     conflict: fields.filter((f) => f.state === 'conflict').length,
@@ -82,9 +96,10 @@ export function counts(extraction: Pick<Extraction, 'fields'>, rows: ReviewRows)
   };
 }
 
-/** What Apply puts on the form: ticked rows only. */
+/** What Apply puts on the form: ticked rows only. Ticking a row whose field holds something else is the choice to replace it. */
 export function acceptedValues(rows: ReviewRows): AcceptedValue[] {
-  return Object.values(rows).filter((r) => r.checked && canApply(r)).map((r) => ({ path: r.path, value: r.value.trim() }));
+  return Object.values(rows).filter((r) => r.checked && canApply(r))
+    .map((r) => ({ path: r.path, value: r.value.trim(), ...(differsFromForm(r) ? { replace: true } : {}) }));
 }
 
 /** What the server records: per field, whether its value was used as read, changed, or left. Never the values. */
