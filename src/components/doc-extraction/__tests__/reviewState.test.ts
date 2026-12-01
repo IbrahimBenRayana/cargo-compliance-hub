@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtractionCandidate, ExtractionField } from '@/types/extraction';
 import { byFieldRank, describeField, explain } from '../fields';
-import { acceptedValues, canApply, choose, counts, decisions, edit, initialRows, reviewable, toggle, tooLong } from '../reviewState';
+import { acceptedValues, alreadyOnForm, canApply, choose, counts, decisions, differsFromForm, edit, initialRows, reviewable, toggle, tooLong } from '../reviewState';
 
 const candidate = (value: string, documentId = 'inv', label = 'Seller'): ExtractionCandidate => ({ value, asPrinted: value, source: { documentId, page: 1, label, boxes: [[0.1, 0.1, 0.4, 0.12]] } });
 const field = (path: string, state: ExtractionField['state'], values: string[] = [], over: Partial<ExtractionField> = {}): ExtractionField => ({
@@ -85,7 +85,7 @@ describe('what Apply hands on', () => {
   });
 
   it('counts each state', () => {
-    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, filled: 2, check: 1, conflict: 1, notFound: 1 });
+    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, keptOnForm: 0, filled: 2, check: 1, conflict: 1, notFound: 1 });
   });
 });
 
@@ -131,5 +131,90 @@ describe('naming and explaining a field', () => {
     expect(explain(FIELDS[3], docs)).toBe('This is not an HS code.');
     expect(explain(FIELDS[2], docs)).toBe('The documents disagree. Choose one, or type the value.');
     expect(explain(FIELDS[0], docs)).toBeNull();
+  });
+});
+
+describe('a form that already holds values', () => {
+  const onForm = (held: Record<string, string>) => (path: string) => held[path] ?? '';
+  const read = { fields: [
+    { path: 'houseBol', state: 'filled' as const, value: 'TOC17336569', candidates: [] },
+    { path: 'vesselName', state: 'filled' as const, value: 'NORTHSEA PIONEER', candidates: [] },
+    { path: 'scacCode', state: 'filled' as const, value: 'MAEU', candidates: [] },
+  ] };
+
+  it('leaves a row unticked when the form holds something different, and ticks the rest as usual', () => {
+    const rows = initialRows(read, onForm({ houseBol: 'OLD123', vesselName: 'Northsea Pioneer' }));
+    expect(rows.houseBol).toMatchObject({ checked: false, onForm: 'OLD123' });
+    expect(differsFromForm(rows.houseBol)).toBe(true);
+    expect(rows.vesselName.checked).toBe(true);
+    expect(alreadyOnForm(rows.vesselName)).toBe(true);
+    expect(rows.scacCode).toMatchObject({ checked: true, onForm: '' });
+    expect(counts(read, rows).keptOnForm).toBe(1);
+  });
+
+  it('ticks a value the form already holds, even one that would otherwise wait for the user', () => {
+    const rows = initialRows({ fields: [field('seller.name', 'check', ['Acme Exports'], { reason: 'ROLE_ASSUMED' })] }, onForm({ 'seller.name': 'ACME EXPORTS' }));
+    expect(rows['seller.name'].checked).toBe(true);
+    expect(decisions(rows)).toEqual([{ path: 'seller.name', action: 'accepted' }]);
+  });
+
+  it('hands on only what was ticked, and marks a ticked difference as a replacement', () => {
+    const rows = toggle(initialRows(read, onForm({ houseBol: 'OLD123' })), 'houseBol', true);
+    expect(acceptedValues(rows)).toEqual([
+      { path: 'houseBol', value: 'TOC17336569', replace: true },
+      { path: 'vesselName', value: 'NORTHSEA PIONEER' },
+      { path: 'scacCode', value: 'MAEU' },
+    ]);
+    expect(counts(read, rows).keptOnForm).toBe(0);
+  });
+
+  it('stops being a difference when the value is typed to match the form', () => {
+    const rows = edit(initialRows(read, onForm({ houseBol: 'OLD123' })), 'houseBol', 'old123');
+    expect(differsFromForm(rows.houseBol)).toBe(false);
+    expect(acceptedValues(rows).find((v) => v.path === 'houseBol')).toEqual({ path: 'houseBol', value: 'old123' });
+  });
+});
+
+describe('a party or a cargo line is not mixed with a different one on the form', () => {
+  const onForm = (held: Record<string, string>) => (path: string) => held[path] ?? '';
+  const filled = (path: string, value: string) => field(path, 'filled', [value]);
+  const read = { fields: [
+    filled('seller.name', 'Monterrey Sierra Lighting'), filled('seller.city', 'Apodaca'), filled('seller.state', 'NL'), filled('seller.zip', '66600'),
+    filled('buyer.name', 'Bluewater Electronics'), filled('buyer.zip', '08837'),
+    filled('consigneeName', 'Bluewater Electronics'), filled('consigneeAddress.city', 'Edison'),
+    filled('commodities[0].htsCode', '940540'), filled('commodities[0].quantity', '120'),
+    filled('commodities[1].htsCode', '853950'), filled('commodities[1].quantity', '40'),
+    filled('vesselName', 'EVER GIVEN'),
+  ] };
+
+  it('leaves the empty parts unticked when the party on the form is a different one', () => {
+    const rows = initialRows(read, onForm({ 'seller.name': 'Global Trade Ltd.', 'seller.city': 'Hong Kong' }));
+    expect(rows['seller.state']).toMatchObject({ checked: false, heldBack: true });
+    expect(rows['seller.zip']).toMatchObject({ checked: false, heldBack: true });
+    // Other parties, and fields that belong to no group, are unaffected.
+    expect(rows['buyer.zip']).toMatchObject({ checked: true, heldBack: false });
+    expect(rows.vesselName.checked).toBe(true);
+  });
+
+  it('still ticks the parts that match when the rest of the party matches too', () => {
+    const rows = initialRows(read, onForm({ 'seller.name': 'monterrey sierra lighting' }));
+    expect(rows['seller.state'].checked).toBe(true);
+    expect(rows['seller.name'].checked).toBe(true);
+  });
+
+  it('treats the consignee\'s name and address as one party', () => {
+    const rows = initialRows(read, onForm({ consigneeName: 'US Imports Warehouse' }));
+    expect(rows['consigneeAddress.city']).toMatchObject({ checked: false, heldBack: true });
+  });
+
+  it('does not put a document\'s quantity on a line that holds a different product', () => {
+    const rows = initialRows(read, onForm({ 'commodities[0].htsCode': '847130' }));
+    expect(rows['commodities[0].quantity']).toMatchObject({ checked: false, heldBack: true });
+    expect(rows['commodities[1].quantity'].checked).toBe(true);
+  });
+
+  it('lets the user tick a held-back value: it is their call', () => {
+    const rows = toggle(initialRows(read, onForm({ 'seller.name': 'Global Trade Ltd.' })), 'seller.zip', true);
+    expect(acceptedValues(rows)).toContainEqual({ path: 'seller.zip', value: '66600' });
   });
 });

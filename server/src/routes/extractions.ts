@@ -2,10 +2,11 @@
  * Document extraction routes (docs/specs/document-extraction.md, "API").
  *
  *   POST   /api/v1/extractions                              upload documents, start reading
+ *   GET    /api/v1/extractions                              reviews that can be opened again (the caller's, or a filing's)
  *   GET    /api/v1/extractions/:id                          status and, when ready, the proposals
  *   GET    /api/v1/extractions/:id/documents/:docId/pages/:n  a page image, for showing a value's source
  *   POST   /api/v1/extractions/:id/decisions                what the user accepted; attaches the files to a filing
- *   DELETE /api/v1/extractions/:id                          discard, with its files
+ *   DELETE /api/v1/extractions/:id                          discard, with its files (not once applied to a filing)
  *
  * Behind DOC_EXTRACTION: when the caller does not see the rollout every route
  * answers 404, as if it did not exist. No route here writes a filing's fields
@@ -26,7 +27,7 @@ import { getRequestMeta, writeAuditLog } from '../services/auditLog.js';
 import { MAX_FILE_BYTES, MAX_FILES_PER_EXTRACTION } from '../services/docExtraction/ingest.js';
 import { DocLimitError, usageFor } from '../services/docExtraction/limits.js';
 import {
-  deleteExtraction, getExtraction, pageImagePath, recordDecisions, submitExtraction, uploadsDir, type StoredExtraction,
+  deleteExtraction, getExtraction, listExtractions, pageImagePath, recordDecisions, submitExtraction, uploadsDir, type StoredExtraction,
 } from '../services/docExtraction/store.js';
 import { seesRollout } from '../services/rollout.js';
 
@@ -79,17 +80,27 @@ const decisionsBody = z.object({
   decisions: z.array(z.object({ path: z.string().min(1).max(120), action: z.enum(['accepted', 'edited', 'rejected']) })).max(2000),
 });
 
+/** What a list shows: enough to recognise a review, none of what it read. */
+function summary(row: StoredExtraction) {
+  return {
+    id: row.id,
+    status: row.status,
+    filingType: row.filingType,
+    filingId: row.filingId,
+    appliedAt: row.appliedAt,
+    createdAt: row.createdAt,
+    documents: row.documents.map((d) => ({ id: d.id, fileName: d.fileName, pages: d.pages, type: d.detectedType ?? 'not_read' })),
+  };
+}
+
 /** The stored row as the client sees it. Storage paths and hashes stay on the server. */
 function present(row: StoredExtraction) {
   const result = (row.result ?? {}) as { fields?: unknown[]; notices?: unknown; missing?: unknown[]; crossChecks?: unknown[] };
   return {
-    id: row.id,
-    status: row.status,
+    ...summary(row),
     failure: row.failure,
-    filingType: row.filingType,
-    filingId: row.filingId,
-    appliedAt: row.appliedAt,
-    documents: row.documents.map((d) => ({ id: d.id, fileName: d.fileName, pages: d.pages, type: d.detectedType ?? 'not_read' })),
+    // Per field: accepted, edited or rejected. Never values.
+    decisions: row.decisions ?? [],
     fields: result.fields ?? [],
     notices: result.notices ?? {},
     missing: result.missing ?? [],
@@ -161,6 +172,22 @@ async function own(req: AuthRequest, res: Response): Promise<StoredExtraction | 
   if (!row) res.status(404).json({ error: 'Extraction not found' });
   return row;
 }
+
+// ─── GET / ────────────────────────────────────────────────
+router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const filingId = z.object({ filingId: uuid.optional() }).safeParse(req.query);
+    if (!filingId.success) {
+      res.status(400).json({ error: 'That is not a filing id.' });
+      return;
+    }
+    const rows = await listExtractions({ orgId: req.user!.orgId, userId: req.user!.id }, filingId.data.filingId);
+    res.json({ extractions: rows.map(summary) });
+  } catch (err) {
+    logger.error({ err: err instanceof Error ? err.message : String(err) }, '[Extractions] list failed');
+    res.status(500).json({ error: 'The reviews could not be loaded.' });
+  }
+});
 
 // ─── GET /:id ─────────────────────────────────────────────
 router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
@@ -240,7 +267,12 @@ router.post('/:id/decisions', async (req: AuthRequest, res: Response): Promise<v
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const id = uuid.safeParse(req.params.id);
-    if (!id.success || !(await deleteExtraction(id.data, req.user!.orgId))) {
+    const outcome = id.success ? await deleteExtraction(id.data, req.user!.orgId) : 'not_found';
+    if (outcome === 'applied') {
+      res.status(409).json({ error: 'These documents belong to a filing now. They stay with it.' });
+      return;
+    }
+    if (!id.success || outcome === 'not_found') {
       res.status(404).json({ error: 'Extraction not found' });
       return;
     }

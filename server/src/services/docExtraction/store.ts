@@ -71,6 +71,20 @@ export function getExtraction(id: string, orgId: string): Promise<StoredExtracti
   return prisma.documentExtraction.findFirst({ where: { id, orgId }, include: WITH_DOCUMENTS });
 }
 
+/**
+ * Reviews that can be opened again, newest first. For a filing: that filing's
+ * runs. Otherwise: the caller's own runs that were never applied to anything.
+ */
+export function listExtractions(who: { orgId: string; userId: string }, filingId?: string): Promise<StoredExtraction[]> {
+  const open = { in: ['queued', 'reading', 'ready'] };
+  return prisma.documentExtraction.findMany({
+    where: filingId
+      ? { orgId: who.orgId, filingId, status: open }
+      : { orgId: who.orgId, userId: who.userId, filingId: null, appliedAt: null, status: open },
+    include: WITH_DOCUMENTS, orderBy: { createdAt: 'desc' }, take: 3,
+  });
+}
+
 // ─── Reading, in the background ───────────────────────────
 
 let active = 0;
@@ -170,13 +184,16 @@ export interface Decision {
 /**
  * Records the user's decisions and, when a filing is named, attaches the files
  * to it as documents. Safe to call twice: a file is attached once. Returns
- * null when the extraction or the filing is not this organization's.
+ * null when the extraction or the filing is not this organization's, or the
+ * extraction already belongs to a different filing.
  */
 export async function recordDecisions(
   id: string, who: { orgId: string; userId: string }, input: { filingId?: string; decisions: Decision[] },
 ): Promise<StoredExtraction | null> {
   const row = await getExtraction(id, who.orgId);
   if (!row) return null;
+  // A run started from, or applied to, a filing stays with that filing.
+  if (row.filingId && input.filingId && input.filingId !== row.filingId) return null;
   const filingId = input.filingId ?? row.filingId ?? undefined;
   if (filingId) {
     const filing = await prisma.filing.findFirst({ where: { id: filingId, orgId: who.orgId }, select: { id: true } });
@@ -219,13 +236,17 @@ async function removeFiles(row: StoredExtraction): Promise<void> {
   await rm(pagesDir(row.id), { recursive: true, force: true });
 }
 
-/** Deletes the extraction and its files. False when it is not this organization's. */
-export async function deleteExtraction(id: string, orgId: string): Promise<boolean> {
+/**
+ * Deletes the extraction and its files. Once applied to a filing it is that
+ * filing's record of where its values came from, and goes only with the filing.
+ */
+export async function deleteExtraction(id: string, orgId: string): Promise<'deleted' | 'not_found' | 'applied'> {
   const row = await getExtraction(id, orgId);
-  if (!row) return false;
-  await prisma.documentExtraction.deleteMany({ where: { id, orgId } });
+  if (!row) return 'not_found';
+  if (row.appliedAt) return 'applied';
+  await prisma.documentExtraction.deleteMany({ where: { id, orgId, appliedAt: null } });
   await removeFiles(row);
-  return true;
+  return 'deleted';
 }
 
 /**

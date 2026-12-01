@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 const store = vi.hoisted(() => ({
   dir: '',
-  submitExtraction: vi.fn(), getExtraction: vi.fn(), recordDecisions: vi.fn(), deleteExtraction: vi.fn(),
+  submitExtraction: vi.fn(), getExtraction: vi.fn(), recordDecisions: vi.fn(), deleteExtraction: vi.fn(), listExtractions: vi.fn(),
 }));
 const ai = vi.hoisted(() => ({ configured: true }));
 const filings = vi.hoisted(() => ({ rows: [] as Array<{ id: string; orgId: string }> }));
@@ -86,11 +86,12 @@ afterAll(() => {
 
 beforeEach(() => {
   store.dir = mkdtempSync(path.join(tmpdir(), 'extraction-routes-'));
-  for (const fn of [store.submitExtraction, store.getExtraction, store.recordDecisions, store.deleteExtraction]) fn.mockReset();
+  for (const fn of [store.submitExtraction, store.getExtraction, store.recordDecisions, store.deleteExtraction, store.listExtractions]) fn.mockReset();
+  store.listExtractions.mockResolvedValue([]);
   store.submitExtraction.mockResolvedValue(stored({ status: 'queued' }));
   store.getExtraction.mockResolvedValue(stored());
   store.recordDecisions.mockResolvedValue(stored({ filingId: FILING }));
-  store.deleteExtraction.mockResolvedValue(true);
+  store.deleteExtraction.mockResolvedValue('deleted');
   ai.configured = true;
   filings.rows = [{ id: FILING, orgId: 'org-a' }];
   (env as { DOC_EXTRACTION: string }).DOC_EXTRACTION = 'all';
@@ -267,8 +268,51 @@ describe('DELETE /:id', () => {
   });
 
   it('answers 404 when it is not the caller\'s', async () => {
-    store.deleteExtraction.mockResolvedValue(false);
+    store.deleteExtraction.mockResolvedValue('not_found');
     expect((await call('DELETE', `/${ID}`, { ...MEMBER, orgId: 'org-b' })).status).toBe(404);
+  });
+});
+
+describe('DELETE /:id of a review that belongs to a filing', () => {
+  it('answers 409 and says why', async () => {
+    store.deleteExtraction.mockResolvedValue('applied');
+    const res = await call('DELETE', `/${ID}`, MEMBER);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/filing/);
+  });
+});
+
+describe('GET /: reviews that can be opened again', () => {
+  it('lists the caller\'s unapplied runs as summaries: no values, no storage details', async () => {
+    store.listExtractions.mockResolvedValue([stored({ createdAt: new Date('2026-12-01T10:00:00Z') })]);
+    const res = await call('GET', '/', MEMBER);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.extractions).toEqual([{
+      id: ID, status: 'ready', filingType: 'ISF-10', filingId: null, appliedAt: null, createdAt: '2026-12-01T10:00:00.000Z',
+      documents: [{ id: DOC, fileName: 'bill.pdf', pages: 2, type: 'bill_of_lading_house' }],
+    }]);
+    expect(JSON.stringify(body)).not.toMatch(/secret-name|TOC17336569|sha256/);
+    expect(store.listExtractions).toHaveBeenCalledWith({ orgId: 'org-a', userId: 'user-1' }, undefined);
+  });
+
+  it('lists a filing\'s runs when asked for one', async () => {
+    await call('GET', `/?filingId=${FILING}`, MEMBER);
+    expect(store.listExtractions).toHaveBeenCalledWith({ orgId: 'org-a', userId: 'user-1' }, FILING);
+  });
+
+  it('refuses a filing id that is not an id, without looking', async () => {
+    expect((await call('GET', '/?filingId=1%20OR%201', MEMBER)).status).toBe(400);
+    expect(store.listExtractions).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /:id of a review that was decided', () => {
+  it('returns the decisions, so the form can say where a value came from', async () => {
+    store.getExtraction.mockResolvedValue(stored({ decisions: [{ path: 'houseBol', action: 'accepted' }], appliedAt: new Date('2026-12-01T10:00:00Z'), filingId: FILING }));
+    const body = await (await call('GET', `/${ID}`, MEMBER)).json();
+    expect(body.decisions).toEqual([{ path: 'houseBol', action: 'accepted' }]);
+    expect(body.appliedAt).toBe('2026-12-01T10:00:00.000Z');
   });
 });
 
@@ -276,6 +320,6 @@ describe('what the routes cannot do', () => {
   it('has no route that writes a filing or sends to CBP', () => {
     const routes = (router as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> }).stack
       .filter((l) => l.route).map((l) => `${Object.keys(l.route!.methods)[0].toUpperCase()} ${l.route!.path}`).sort();
-    expect(routes).toEqual(['DELETE /:id', 'GET /:id', 'GET /:id/documents/:docId/pages/:n', 'POST /', 'POST /:id/decisions']);
+    expect(routes).toEqual(['DELETE /:id', 'GET /', 'GET /:id', 'GET /:id/documents/:docId/pages/:n', 'POST /', 'POST /:id/decisions']);
   });
 });

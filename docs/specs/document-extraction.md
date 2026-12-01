@@ -496,6 +496,17 @@ As built in PR 5:
 - To turn it on for staff on staging: set `DOC_EXTRACTION=staff` in the staging environment file and
   redeploy. The compose files pass it through and default it to `off`.
 
+As built in PR 8:
+
+- `GET /api/v1/extractions` lists reviews that can be opened again, newest first, at most three, as
+  summaries (id, status, dates, file names and types: none of what was read). With `?filingId=` it
+  lists that filing's runs; without, the caller's own runs that were never applied to a filing.
+- `GET /:id` also returns `decisions`, `appliedAt` and `createdAt`.
+- A run started from, or applied to, a filing stays with that filing: `POST /:id/decisions` naming a
+  different filing answers 404.
+- `DELETE /:id` answers 409 once the run has been applied to a filing. It is then that filing's
+  record of where its values came from and goes only with the filing, as the retention table says.
+
 **Public API (`/api/public/v1`): not in version 1.** Reasons: the safety design depends on a person
 reviewing each value against its source, and an API client has no such step; accuracy on real
 documents is unproven; cost per API key would need its own limits; and the shape above will change
@@ -548,20 +559,50 @@ the entry point says extraction is not available.
 - **After applying**, a banner states how many values were filled from how many documents and that
   nothing has been saved or sent.
 
-Not in PR 7, and said so here rather than left implied:
-
-- **A source note on each applied field inside the wizard steps.** The wizard's fields carry no path,
-  so this needs a change at each of its sixty-odd fields. Planned for PR 8.
-- **Coming back to a review.** Leaving the page loses the review (the files and result stay on the
-  server until they expire). Reopening one is planned for PR 8.
-- **Existing drafts** and the side-by-side choice when a field already has a value: PR 8.
-- **Page images for uploaded photos and scans:** PR 6.
+Not in PR 7: source notes inside the wizard steps, coming back to a review, and existing drafts
+(all three built in PR 8, below), and page images for uploaded photos and scans (PR 6).
 
 **Follow-up found while building this:** the ISF's field lengths are not yet part of G4. On real
 documents many company names run past 35 characters (three of the four parties on the test shipment
 did), so a correct read still needs a person to shorten it. The server should mark such values Check
 with the reason, and the golden set should expect that; until then the recall figures above slightly
 overstate what can be applied untouched.
+
+### As built in PR 8 (existing drafts, source notes, reopening a review)
+
+- **Entry on a draft.** "Fill from documents" in the wizard header of a saved draft (status `draft`
+  only). The run is started from that filing.
+- **A value already on the form is kept unless the user ticks to replace it.** The review shows both:
+  "The form has X. Tick this row to replace it.", and once ticked, "Replaces X on the form." A value
+  the form already holds is marked "Already on the form". This applies to a new ISF too, when
+  something was typed or carried over before the documents were read.
+- **A party or a cargo line is not mixed with a different one.** When any part of a party on the
+  form differs from the document's (a different seller, say), none of the document's other parts of
+  that party start ticked, even where the form's field is empty; the row says why. The same holds
+  for a cargo line, and the consignee's name and address count as one party. Found in the browser
+  check: without this, a document's state and postcode were pre-ticked onto another company's
+  address.
+- **A unit goes with its number.** The form pre-selects a quantity and a weight unit. The
+  document's unit replaces that only while the number beside it is empty; otherwise it is a value
+  like any other and is kept unless ticked.
+- **Files and decisions on save.** On a draft, applying records the decisions and attaches the files
+  to the filing at once; the form then saves as a draft always does. On a new ISF the files are
+  attached when the filing is created. If attaching fails the filing is still saved and the user is
+  told.
+- **Source notes.** A field filled from a document says "From the commercial invoice, page 1" under
+  it. The note is worked out, not stored: it shows while the form's value equals a value the user
+  accepted at that field, so it disappears when the value is edited and comes back after a reload
+  of a draft. A value the user rejected or typed over in the review never gets a note.
+- **Reopening.** After applying, "Review again" reopens the same review. A draft that was filled
+  from documents on an earlier visit says so and offers "Review them again". Documents that were
+  read and never applied are listed in the picker ("Read earlier and not applied") with Open review
+  and Discard.
+- **What leaving deletes.** Only documents read in the panel that is being left, and only with
+  Discard. A reopened review closes with Close and is never deleted from there.
+
+Not built: restoring the exact ticks and typed-over values of an earlier review (decisions are
+stored per field as accepted, edited or rejected, never values; a reopened review compares with the
+form instead). Rejected filings being amended do not offer documents; only drafts do.
 
 ## Tech stack, commands, structure
 
@@ -897,3 +938,28 @@ Not checked in the browser: wizard steps 3 to 5 after applying (the form's own v
 there without a real importer number; covered by unit tests of the applier), and the feature on
 staging, which needs `DOC_EXTRACTION=staff` set there.
 
+### PR 8, 2026-12-01: existing drafts, source notes, reopening (no change to extraction)
+
+Checked in a browser against the local copy (own database, real model, flag `all`) with the same
+synthetic shipment:
+
+- **New ISF with a house bill already typed.** The review left that row unticked and showed the
+  typed value beside the document's; after Apply the typed value was still on the form and the
+  master bill carried "From the house bill of lading, page 1".
+- **Left the page before saving.** "Start from documents" listed the set under "Read earlier and not
+  applied"; opening it showed the review again with Close, not Discard.
+- **A seeded draft with every party already filled in differently.** 42 fields kept the form's
+  value and showed both; with the party rule above, 12 values were ticked, down from 19 before it.
+  Apply recorded the decisions (200), the draft saved (PATCH 200), and the database held three
+  filing documents (`bol`, `commercial_invoice`, `packing_list`) and the run marked applied with no
+  expiry.
+- **Reload of that draft.** "3 documents were read for this filing. Review them again", and the
+  source note was back under the house bill. Reopening showed 12 values as already on the form.
+
+Not checked in the browser: attaching files when a new filing is created (the wizard makes the same
+call that was checked on the draft, with the new filing's id; creating a filing by hand needs a
+complete, valid ISF). Not checked on staging: the flag is still `off` there.
+
+Seen while testing and left alone, as unrelated: a seeded demo draft stores its weight unit as `KG`,
+which the filing route refuses, so that draft showed "Save failed" on opening until the local row
+was corrected; and the wizard sends one save when a draft is opened, before anything is edited.
