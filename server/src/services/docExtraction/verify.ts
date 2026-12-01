@@ -213,7 +213,9 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
         continue;
       }
       parts[key] = value;
-      agreed[key] = whole && !!a && !!b && fold(a) === fold(b);
+      // Agreement is not enough for a part the print itself leaves open: there the two can be wrong together.
+      const open = (grammar?.doubt as string[] | undefined)?.includes(key) ?? false;
+      agreed[key] = whole && !open && !!a && !!b && fold(a) === fold(b);
     }
 
     const labelled = located && !!label && !!named && nearestLabel(block[0])?.id === label.id &&

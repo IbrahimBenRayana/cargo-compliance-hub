@@ -154,14 +154,14 @@ describe('splitAddressBlock', () => {
   it('splits an address printed a part per line', () => {
     expect(splitAddressBlock(['Shenzhen Brightway Electronics Co., Ltd.', 'No. 88 Fuhai Avenue, Baoan District', 'Shenzhen, Guangdong 518103', 'China'])).toEqual({
       name: 'Shenzhen Brightway Electronics Co., Ltd.', address1: 'No. 88 Fuhai Avenue, Baoan District', city: 'Shenzhen',
-      state: 'Guangdong', zip: '518103', country: 'China', confident: true,
+      state: 'Guangdong', zip: '518103', country: 'China', confident: true, doubt: [],
     });
   });
 
   it('splits a comma-separated address, wrapped or not', () => {
     const one = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan']);
     const wrapped = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung,', '820, Taiwan']);
-    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true };
+    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true, doubt: [] };
     expect(one).toEqual(expected);
     expect(wrapped).toEqual(expected);
     expect(splitAddressBlock(['Red Mesa Apparel Group, Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])).toMatchObject({
@@ -233,5 +233,50 @@ describe('label tables', () => {
     expect(partyTargets('commercial_invoice', 'bill_to')).toEqual([{ to: 'buyer', basis: 'assumed' }, { to: 'importerName', basis: 'assumed' }]);
     expect(partyTargets('packing_list', 'shipper')).toEqual([{ to: 'seller', basis: 'assumed' }]);
     expect(partyTargets('commercial_invoice', 'notify')).toEqual([]);
+  });
+});
+
+describe('splitAddressBlock: what it cannot be sure of', () => {
+  // Shapes that produced wrong Filled values on the first held-out run (2026-12-01), with other names.
+  it('doubts a name when the next line may be more of the name', () => {
+    const split = splitAddressBlock(['Cedar Hollow Home Furnishings', 'Fulfilment Centre', '4100 Granite Parkway, Reno, NV 89506,', 'United States'])!;
+    expect(split.doubt).toContain('name');
+    // The street it worked out starts with what may be the rest of the name: not to be trusted either.
+    expect(split.doubt).toContain('address1');
+  });
+
+  it('is sure of a name whose next line starts the address with a number', () => {
+    const split = splitAddressBlock(['Cedar Hollow Home Furnishings', '4100 Granite Parkway, Reno, NV 89506,', 'United States'])!;
+    expect(split).toMatchObject({ name: 'Cedar Hollow Home Furnishings', address1: '4100 Granite Parkway', city: 'Reno', state: 'NV', zip: '89506', confident: true });
+    expect(split.doubt).toEqual([]);
+  });
+
+  it('is sure of a name that ends in a legal form, whatever follows', () => {
+    const split = splitAddressBlock(['Vale do Sol Calcados Ltda.', 'Zona Industrial Norte', 'Franca, SP 14406-000', 'Brazil'])!;
+    expect(split.name).toBe('Vale do Sol Calcados Ltda.');
+    expect(split.doubt).not.toContain('name');
+  });
+
+  it('still joins a wrapped name that ends in a legal form', () => {
+    const split = splitAddressBlock(['Long Thanh Evergreen Timber', 'Industries Co., Ltd.', 'Lot A-2, Long Duc Industrial Park, Long Thanh,', 'Dong Nai, Vietnam'])!;
+    expect(split.name).toBe('Long Thanh Evergreen Timber Industries Co., Ltd.');
+    expect(split.doubt).not.toContain('name');
+  });
+
+  it('doubts the city when two place names sit before the country and no postcode says which is which', () => {
+    const split = splitAddressBlock(['Long Thanh Evergreen Timber Industries Co., Ltd.', 'Lot A-2, Long Duc Industrial Park, Long Thanh,', 'Dong Nai, Vietnam'])!;
+    expect(split.doubt).toEqual(expect.arrayContaining(['city', 'address1']));
+    expect(split.doubt).not.toContain('country');
+  });
+
+  it('is sure of the city when what comes before it is plainly part of the street', () => {
+    expect(splitAddressBlock(['Trans-Orient Consolidators Ltd.', 'Room 1208, Shun Hing Square, Shenzhen, China'])!.doubt).toEqual([]);
+    expect(splitAddressBlock(['Mekong Bridge Freight Services', '12 Nguyen Hue Boulevard, District 1, Ho Chi Minh City, Vietnam'])!.doubt).toEqual([]);
+    expect(splitAddressBlock(['Saigon Lotus Garment Joint Stock Company', 'Lot B2, Tan Thuan Export Processing Zone', 'Ho Chi Minh City', 'Vietnam'])!.doubt).toEqual([]);
+  });
+
+  it('is sure of the city when a postcode or a state code anchors it', () => {
+    expect(splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan'])!.doubt).toEqual([]);
+    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive', 'Edison, NJ 08837', 'USA'])!.doubt).toEqual([]);
   });
 });

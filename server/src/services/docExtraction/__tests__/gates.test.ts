@@ -302,6 +302,32 @@ describe('G7 whole: address parts', () => {
   });
 });
 
+describe('G7 whole: what the block itself leaves open', () => {
+  // The reader and the grammar can agree and both be wrong. Where the print leaves it open, neither is believed.
+  it('does not fill a name that may continue on the next line, even when the reader gives the same short name', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (
+      i === 4 ? ['Buyer Imports', l[1], l[2]] : i === 6 ? ['Distribution Centre', l[1], l[2]] : i === 8 ? ['455 Commerce Drive, Edison, NJ 08837', l[1], l[2]] : l));
+    const short = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ', postalCode: '08837', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, short] }, lines)]);
+    expect(r.field('buyer.name')).toMatchObject({ state: 'check', value: 'Buyer Imports' });
+    expect(r.field('buyer.address1')!.state).not.toBe('filled');
+    // What the print does settle is still filled.
+    expect(r.field('buyer.zip')).toMatchObject({ state: 'filled', value: '08837' });
+    expect(r.field('buyer.country')).toMatchObject({ state: 'filled', value: 'US' });
+  });
+
+  it('does not fill a city when a province could be the city and no postcode settles it', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (
+      i === 5 ? ['Lot A-2, Long Duc Industrial Park,', l[1], l[2]] : i === 7 ? ['Long Thanh, Dong Nai,', l[1], l[2]] : i === 9 ? ['Vietnam', l[1], l[2]] : l));
+    const both = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: 'Lot A-2, Long Duc Industrial Park, Long Thanh', city: 'Dong Nai', country: 'Vietnam' });
+    const r = run([invoice({ parties: [both, BUYER] }, lines)]);
+    expect(r.field('seller.city')).toMatchObject({ state: 'check', value: 'Dong Nai' });
+    expect(r.field('seller.address1')!.state).not.toBe('filled');
+    expect(r.field('seller.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Co., Ltd.' });
+    expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'VN' });
+  });
+});
+
 describe('G5 unconflicted', () => {
   const packingList = (sellerName: string): Input => ({
     doc: page('packing-list', INVOICE_LINES.slice(0, 11).map((l, i) => (i === 3 ? [sellerName, l[1], l[2]] : i === 0 ? ['Packing List', l[1], l[2]] : l))),
