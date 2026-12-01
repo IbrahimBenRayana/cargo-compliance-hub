@@ -20,6 +20,18 @@ export interface ReviewRow {
   chosen: number | null;
   /** What the form already holds here; '' when the field is free to take a value. */
   onForm: string;
+  /** Left unticked because the party or cargo line it belongs to is a different one on the form. */
+  heldBack: boolean;
+}
+
+/**
+ * The party or cargo line a field belongs to: "seller", "commodities[2]".
+ * Its parts go on the form together or wait for the user together, so half of
+ * one company's address never lands on another company.
+ */
+export function unitOf(path: string): string | null {
+  if (path === 'consigneeName') return 'consigneeAddress';
+  return /^(\w+(?:\[\d+\])?)\.\w+$/.exec(path)?.[1] ?? null;
 }
 
 /** Looks up what the form holds at a path (see `formValue`). */
@@ -47,12 +59,17 @@ export function initialRows(extraction: Pick<Extraction, 'fields'>, onForm: OnFo
   for (const f of reviewable(extraction.fields)) {
     const value = f.state === 'filled' || f.state === 'check' ? f.value ?? '' : '';
     // For a conflict, what the form holds is compared with whichever value the user goes on to pick.
-    const row: ReviewRow = { path: f.path, value, edited: false, checked: false, chosen: value && f.candidates.length > 0 ? 0 : null, onForm: onForm(f.path, value || (f.candidates[0]?.value ?? '')) };
+    const row: ReviewRow = { path: f.path, value, edited: false, checked: false, heldBack: false, chosen: value && f.candidates.length > 0 ? 0 : null, onForm: onForm(f.path, value || (f.candidates[0]?.value ?? '')) };
     // A conflict or a refused value starts empty and unticked. A value too long for the form cannot start ticked.
     // Nor can one that would replace what the form already holds: that is the user's call.
     // A value the form already holds is ticked whatever its state: using it changes nothing, and it keeps its source.
     row.checked = !!value && !tooLong(f.path, value) && ((f.state === 'filled' && !differsFromForm(row)) || alreadyOnForm(row));
     rows[f.path] = row;
+  }
+  // Where the form holds a different party or line, none of the document's parts start ticked.
+  const different = new Set(Object.values(rows).filter(differsFromForm).map((r) => unitOf(r.path)).filter(Boolean));
+  for (const row of Object.values(rows)) {
+    if (row.checked && !alreadyOnForm(row) && different.has(unitOf(row.path))) Object.assign(row, { checked: false, heldBack: true });
   }
   return rows;
 }

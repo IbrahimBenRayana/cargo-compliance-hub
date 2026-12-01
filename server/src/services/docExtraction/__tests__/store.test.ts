@@ -289,9 +289,9 @@ describe('listExtractions', () => {
     expect((await listExtractions(who, 'filing-a'))[0].id).toBe(row.id);
   });
 
-  it('returns at most five', async () => {
-    for (let i = 0; i < 7; i += 1) await start();
-    expect(await listExtractions(who)).toHaveLength(5);
+  it('returns at most three', async () => {
+    for (let i = 0; i < 5; i += 1) await start();
+    expect(await listExtractions(who)).toHaveLength(3);
   });
 });
 

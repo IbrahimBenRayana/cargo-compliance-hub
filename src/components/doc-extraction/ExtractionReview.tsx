@@ -188,6 +188,11 @@ export function ExtractionReview({ extraction, onApply, onLeave, leaveLabel = 'D
                                 </p>
                               )}
                               {alreadyOnForm(row) && <p className="mt-1 text-[12.5px] leading-snug text-muted-foreground">Already on the form.</p>}
+                              {row.heldBack && !row.checked && !differsFromForm(row) && (
+                                <p className="mt-1 text-[12.5px] leading-snug text-foreground/85">
+                                  Left unticked: the form has a different {/^commodities/.test(field.path) ? 'cargo line' : 'party'} here.
+                                </p>
+                              )}
                             </td>
                             <td className="px-2 py-2 text-[12.5px] text-muted-foreground max-md:hidden"><span className="mt-1 block">{shown ? sourceLine(shown, extraction.documents) : ''}</span></td>
                             <td className="py-2 pl-2 pr-5">

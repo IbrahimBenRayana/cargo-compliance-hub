@@ -81,7 +81,7 @@ export function listExtractions(who: { orgId: string; userId: string }, filingId
     where: filingId
       ? { orgId: who.orgId, filingId, status: open }
       : { orgId: who.orgId, userId: who.userId, filingId: null, appliedAt: null, status: open },
-    include: WITH_DOCUMENTS, orderBy: { createdAt: 'desc' }, take: 5,
+    include: WITH_DOCUMENTS, orderBy: { createdAt: 'desc' }, take: 3,
   });
 }
 
