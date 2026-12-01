@@ -14,7 +14,7 @@ const FIELDS: ExtractionField[] = [
   field('buyer.name', 'conflict', ['Buyer Imports Inc.', 'Buyer Imports Incorporated']),
   field('commodities[0].htsCode', 'not_found', ['9999.99'], { reason: 'RULE_FAILED', ruleMessage: 'This is not an HS code.' }),
   field('consolidator.name', 'not_found', [], { reason: 'NOT_LOCATED' }),
-  field('manufacturer.name', 'filled', ['Shenzhen Brightway Electronics Company Limited']),
+  field('manufacturer.name', 'check', ['Shenzhen Brightway Electronics Company Limited'], { reason: 'TOO_LONG', ruleMessage: '46 characters. The ISF takes 35.' }),
 ];
 const rows = () => initialRows({ fields: FIELDS });
 
@@ -85,7 +85,7 @@ describe('what Apply hands on', () => {
   });
 
   it('counts each state', () => {
-    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, keptOnForm: 0, filled: 2, check: 1, conflict: 1, notFound: 1 });
+    expect(counts({ fields: FIELDS }, rows())).toEqual({ ticked: 1, keptOnForm: 0, filled: 1, check: 1, tooLong: 1, conflict: 1, notFound: 1 });
   });
 });
 

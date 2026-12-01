@@ -5,7 +5,7 @@ export type ExtractionStatus = 'queued' | 'reading' | 'ready' | 'failed';
 export type FieldState = 'filled' | 'check' | 'conflict' | 'not_found';
 
 export type ReasonCode =
-  | 'NOT_LOCATED' | 'NO_LABEL' | 'ROLE_ASSUMED' | 'RULE_FAILED' | 'UNREADABLE_ELSEWHERE'
+  | 'NOT_LOCATED' | 'NO_LABEL' | 'ROLE_ASSUMED' | 'RULE_FAILED' | 'TOO_LONG' | 'UNREADABLE_ELSEWHERE'
   | 'NOT_VISIBLE' | 'NOT_IN_DOCUMENTS' | 'NEVER_READ';
 
 /** A box on a page, in page fractions: left, top, right, bottom. */
