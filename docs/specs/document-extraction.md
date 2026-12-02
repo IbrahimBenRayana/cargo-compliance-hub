@@ -254,6 +254,14 @@ two missing-data kinds are never tuned on.
 **Development and held-out split.** 48 shipments are for tuning; 24, spread across every stratum, are
 held out and run only for a release report, so prompts cannot be fitted to them.
 
+Since 2026-12-01 the held-out shipments are drawn from their own content (`poolsHeldOut.ts`:
+companies, addresses, goods and ships) and their own seeds. That content was written by a separate
+agent that was shown only the fixture's types, never the reader, so it could not lean towards what
+the reader handles. Carriers, US ports and the layouts are shared with the development set: what is
+held out is the content, not the forms. A held-out set that has been looked at while changing the
+reader is spent; `HELD_OUT_SEED` in `cases.ts` retires it, and a clean number then needs new content
+as well, because the same companies would come round again.
+
 **What the golden set cannot prove.** Synthetic documents test the pipeline, not the variety of real
 paper. Two additions cover that: a **wild set** of real documents (redacted, supplied by Ibrahim or
 a prospect, kept outside the repository; see Open questions), and **live measurement**: every Apply
@@ -902,6 +910,8 @@ not close with better line cutting.
 - **The held-out shipments are no longer untouched.** Full runs included them and three of the fixes
   above came from failures on held-out shipments. They can no longer stand as an unseen test. New
   held-out shipments (new seeds, never run during tuning) are needed before the final report in PR 9.
+  (Replaced on 2026-12-01: see "Held-out run" at the end, where the count of wrong Filled values on
+  unseen content is not zero.)
 - **One run per configuration.** The model is not fully repeatable at temperature 0: recall on a
   given element moves by a point or two between runs, and which long list loses its weights changes.
   Zero wrong Filled held on the last full run and on the re-run after fix 7; it has not been shown
@@ -1025,3 +1035,163 @@ under an assumed role can be too long as well.
 **Not built, and a decision rather than a fix:** suggesting a shortened name (as is already done for
 descriptions over 45 characters). Shortening a company's legal name is a judgement about what CBP
 will match, so for now the user does it.
+
+### Held-out run, 2026-12-01: first run on content the reader had never seen
+
+**The set.** The 24 held-out shipments were replaced before this run and committed before it
+(`f8f967a`): new seeds and new content, written blind as described under "Development and held-out
+split". All 56 development entries in the manifest are unchanged, documents and expectations alike.
+The new content brought shapes the development pools never had: a second address line, a province
+with no postcode, hyphenated postcodes, HS codes printed as eight dotted digits, and long company
+names that do not end in a legal form.
+
+**The run.** `evalCli.ts --held-out --extractor pipeline --model gpt-4o`, once, with the reader
+exactly as merged in #274. 19 shipments with data and 3 documents that are not shipping documents
+(62 documents; the 5 scan and photo shipments are left out as before). About $0.96 in model calls.
+Nothing in the reader was changed after seeing the result.
+
+| Measure | Target | Held-out | Development and old held-out together (same reader) |
+|---|---|---|---|
+| Wrong Filled values | 0 | **3 of 2,362, missed** | 0 of 6,165 |
+| Filled beyond the field map | 0 | 0 | 0 |
+| Conflict recall | ≥ 95% | 100% | 100% |
+| False conflicts | ≤ 3% | 0.0% | 0.0% |
+| Adversarial: Filled values the unplanted twin does not offer | 0 | 0 | 0 |
+| Time to result | p50 ≤ 30 s, p95 ≤ 60 s | 8.4 s, 11.3 s | 7.1 s, 10.8 s |
+| Filled recall: bill and container | ≥ 98% | 100% (62/62) | 98.6% |
+| Filled recall: transport | ≥ 95% | 96.3% (77/80) | 95.8% |
+| Filled recall: party name | ≥ 95% | 98.3% (59/60) | 95.7% |
+| Filled recall: party address | ≥ 90% | **84.2%** (336/399), missed | 85.7%, missed |
+| Filled recall: HTS and origin | ≥ 97% | 100% (513/513) | 99.8% |
+| Filled recall: line detail | ≥ 92% | **88.3%** (1,293/1,465), missed | 90.7%, missed |
+| Filled recall: manufacturer per line | ≥ 90% | 100% (19/19) | 68.6%, missed |
+
+**The release gate is not met on unseen content.** The three wrong Filled values, all in party
+blocks printed in the compact style (label and value on one line, the address run together with
+commas and wrapped):
+
+1. **A company name cut short.** The invoice prints "SHIP TO: Mesa Verde Home Furnishings" and
+   continues on the next line with "Distribution Center". The ship-to name was Filled as "Mesa Verde
+   Home Furnishings". Likely cause, not yet confirmed in the code: a second line is taken as more
+   of the name only when it ends in a legal form (Co., Ltd., Inc.). This is the failure the product
+   must not have: a value that looks complete, ticked, and is not what the document says.
+2. **A province in the city field.** "…, Tan Uyen, Binh Duong, Vietnam", with no postcode. The
+   second manufacturer's city was Filled as "Binh Duong", which is the province; the city went into
+   the street line, which was only offered. Likely cause, not yet confirmed: without a postcode the
+   last two names before the country cannot be told apart by position, and the reader took the
+   last one as the city.
+3. **A different split of the same address.** "39 West 37th Street, 9th Floor, New York, NY 10018".
+   Address line 1 was Filled as "39 West 37th Street, 9th Floor" where the truth keeps "9th Floor"
+   as line 2. Nothing was lost or invented, and an ISF with this in line 1 is not wrong; the scorer
+   counts it because the split differs. It is listed for completeness, not excused.
+
+So on development content the count was zero, and on content written by someone else it is two
+plainly wrong values and one arguable, in 2,362. Zero on the development set was partly a property
+of the development set.
+
+**Also measured.** 65 values that are too long for the form were offered rather than filled, 64 of
+them with the right value (30 names, 34 address parts). Manufacturer per line was 19 of 19, against
+68.6% on development content, on only 19 values: too few to call it better. Recall is otherwise
+close to the development figures, and the same two targets are missed.
+
+**What this run is and is not.** It is one run on 19 synthetic shipments, in the same eight, six
+and four layouts the reader was built on. It says the reader's zero does not carry over to unseen
+content in those layouts. It says nothing about layouts it has never seen, scans or real paper,
+where more of this should be expected. This held-out set has now been looked at: once the reader
+is changed because of it, it is spent, and the next clean number needs new content again.
+
+**Before the flag goes beyond `staff`:** stop filling a party name when the block's next line may be
+more of the name, and stop filling city or state from a run of comma-separated names with no
+postcode to anchor them. Both should become Check, with the development set gaining cases of each
+shape so the fix is tested on content that is not the held-out set.
+
+### Wrong fills on unseen content: fixes and three held-out sets, 2026-12-02
+
+The first held-out run (above) found three wrong Filled values. Fixing them and running a second
+blind set found twelve more, of a different kind. Those were fixed and a third blind set came back
+with none. All three sets were written by a separate agent that saw the fixture's types and never
+the reader, and each was committed before its first run.
+
+**What was wrong, and what changed in the reader**
+
+1. **A party name or city the print leaves open** (set 1). A name with no legal form at its end,
+   followed by a line with no number in it, may continue on that line. Two place names before the
+   country, with no postcode or state code, do not say which is the city. In both the grammar and
+   the model made the same mistake, so their agreement did not catch it. The grammar now lists such
+   parts as open and they are offered, never filled, whatever the model says. More legal forms are
+   recognised (Ltda., Lda., LLP, S.L., S.p.A., K.K., N.V., Co. KG, Co.) so fewer names are doubted.
+2. **Obsolete country codes** (set 2, 11 values). "France" was normalised to `FX` and "United
+   Kingdom" to `UK`. The name table asked the runtime for every two-letter combination, and
+   withdrawn and alias codes share their English names with the real ones; Russia (`SU`), Serbia
+   (`YU`) and Timor-Leste (`TP`) were wrong the same way and had simply never been tested. The
+   table is now built from the 249 assigned ISO codes only, a name two codes answer to is nobody's,
+   and the tests go over every country and check each against the wizard's own list. The
+   development pools happened to contain neither France nor the United Kingdom.
+3. **A block that is not the block as printed** (set 2, 1 value). A wrapped company name was Filled
+   cut short when the model cited the first line and the address but skipped the line between. A
+   party block must now be one run of lines in one column, with none skipped and none borrowed from
+   the next column, or nothing from it is filled.
+4. **A wrapped list of container numbers** (set 2, recall only). The model gave three numbers as one
+   value on the first line, which was then not found there, and the documents were shown as
+   disagreeing. The printed list is now followed down from the cited line.
+
+The scorer changed in one respect: address line 1 carrying line 2 as well ("39 West 37th Street, 9th
+Floor") is accepted, because a document that prints them on one line does not say where line 1
+ends. Under that rule the first run's count would have been two, not three. Stored results carry
+pipeline version 3.
+
+**Every run of this round** (gpt-4o, one run each; held-out sets have 19 shipments with data and 62
+documents, the development set 39 shipments and 120 documents):
+
+| Content | Reader | Wrong Filled | Note |
+|---|---|---|---|
+| Held-out set 1, first run | as merged in #274 | 3 of 2,362 | recorded above |
+| Held-out set 1, again | after fix 1 | 0 of 2,348 | set already looked at: a regression check, not a clean number |
+| Held-out set 2, first run | after fix 1 | **12 of 2,470** | new faults: country codes, a skipped line |
+| Held-out set 2, again | after fixes 2 to 4 | 0 of 2,444 | regression check |
+| **Held-out set 3, first run** | **final** | **0 of 2,224** | **the only clean number** |
+| Development | final | 0 of 3,612 | regression check |
+
+**Held-out set 3 against the gate** (reader not changed after seeing it):
+
+| Measure | Target | Set 3 |
+|---|---|---|
+| Wrong Filled values | 0 | 0 of 2,224 |
+| Filled beyond the field map | 0 | 0 |
+| Conflict recall | ≥ 95% | 100% |
+| False conflicts | ≤ 3% | 0.0% |
+| Adversarial: Filled values the unplanted twin does not offer | 0 | 0 |
+| Time to result | p50 ≤ 30 s, p95 ≤ 60 s | 6.8 s, 9.3 s |
+| Filled recall: bill and container | ≥ 98% | 100% (71/71) |
+| Filled recall: transport | ≥ 95% | 100% (80/80) |
+| Filled recall: party name | ≥ 95% | **90.4%** (47/52), missed |
+| Filled recall: party address | ≥ 90% | **69.5%** (266/383), missed |
+| Filled recall: HTS and origin | ≥ 97% | 99.4% (508/511) |
+| Filled recall: line detail | ≥ 92% | **86.0%** (1,238/1,440), missed |
+| Filled recall: manufacturer per line | ≥ 90% | **73.7%** (14/19), missed |
+
+**How to read this.** Two blind sets in a row each found a fault the development set could not
+have found, and the third found none. That is one clean set of 19 synthetic shipments, in layouts
+the reader was built on. It is evidence that these particular faults are gone, not that none are
+left: the honest expectation for real documents, new layouts and scans is that more will turn up,
+and the way to find them is the same (content the reader has not seen, run before it is looked at).
+Set 3 stays usable as an unseen set only until the reader is next changed because of it; what was
+looked at so far is the report above and a count of why party values were not filled.
+
+**The price in recall.** On unseen content the party address parts that can be Filled fell to 69.5%,
+from 84% in the first held-out run: most of the rest are offered as Check because the reader could
+not tie the block to its label or the two splits disagreed. Offered recall for addresses is 95.4%,
+so the values are on the screen for the user to tick; they are just not pre-ticked. That trade is
+the intended one, and it also means the time saved over typing is smaller than the development
+figures suggest. Party name, line detail and manufacturer per line are below target as well.
+
+**Not fixed in this change.**
+- A seeded disagreement between the bill's HS code and the invoice's was missed on set 2 when the
+  bill's goods lines wrapped: the field fell back to Check ("another document states this too, but
+  it could not be read there") instead of Conflict. Nothing was filled wrongly; the conflict was
+  not shown as one.
+- The four recall targets above.
+- Only the country table has been tested over its whole reference set. Units and ports are built
+  from fixed tables and files and deserve the same treatment.
+
+**Model spend for this round:** about $9, for seven evaluation runs (the development set was run after each fix) and a few diagnostic reads of single documents.

@@ -8,6 +8,7 @@ import { validateFiling } from '../../validation.js';
 import { compareDocuments } from '../compare.js';
 import type { DocumentRead, PartyFact, ScalarFact } from '../facts.js';
 import type { IngestedDocument } from '../ingest.js';
+import { containerCheckDigit } from '../iso6346.js';
 import { billKind, mapDocument } from '../mapIsf.js';
 import type { FieldResult, FilingType } from '../types.js';
 import { verifyDocument } from '../verify.js';
@@ -299,6 +300,82 @@ describe('G7 whole: address parts', () => {
     const glued = party('Buyer', 3, [5, 7], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive, Edison, NJ 08837, USA No. 6 Bengong Road, Kaohsiung,' });
     const r = run([invoice({ parties: [SELLER, glued] }, lines)]);
     expect(r.fields.filter((f) => f.path.startsWith('buyer.') && f.state === 'filled')).toEqual([]);
+  });
+});
+
+describe('G7 whole: what the block itself leaves open', () => {
+  // The reader and the grammar can agree and both be wrong. Where the print leaves it open, neither is believed.
+  it('does not fill a name that may continue on the next line, even when the reader gives the same short name', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (
+      i === 4 ? ['Buyer Imports', l[1], l[2]] : i === 6 ? ['Distribution Centre', l[1], l[2]] : i === 8 ? ['455 Commerce Drive, Edison, NJ 08837', l[1], l[2]] : l));
+    const short = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ', postalCode: '08837', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, short] }, lines)]);
+    expect(r.field('buyer.name')).toMatchObject({ state: 'check', value: 'Buyer Imports' });
+    expect(r.field('buyer.address1')!.state).not.toBe('filled');
+    // What the print does settle is still filled.
+    expect(r.field('buyer.zip')).toMatchObject({ state: 'filled', value: '08837' });
+    expect(r.field('buyer.country')).toMatchObject({ state: 'filled', value: 'US' });
+  });
+
+  it('does not fill a city when a province could be the city and no postcode settles it', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (
+      i === 5 ? ['Lot A-2, Long Duc Industrial Park,', l[1], l[2]] : i === 7 ? ['Long Thanh, Dong Nai,', l[1], l[2]] : i === 9 ? ['Vietnam', l[1], l[2]] : l));
+    const both = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: 'Lot A-2, Long Duc Industrial Park, Long Thanh', city: 'Dong Nai', country: 'Vietnam' });
+    const r = run([invoice({ parties: [both, BUYER] }, lines)]);
+    expect(r.field('seller.city')).toMatchObject({ state: 'check', value: 'Dong Nai' });
+    expect(r.field('seller.address1')!.state).not.toBe('filled');
+    expect(r.field('seller.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Co., Ltd.' });
+    expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'VN' });
+  });
+});
+
+describe('G7 whole: the block as printed, not as cited', () => {
+  it('fills nothing from a block when the reader skipped a line inside it', () => {
+    // The name wraps: "…Sanayi ve" / "Ticaret Ltd. Sti.". The reader cites the first half and the address, not the line between.
+    const lines: Line[] = [...INVOICE_LINES.map((l, i): Line => (i === 3 ? ['Acme Makina Sanayi ve', l[1], l[2]] : l)), ['Ticaret Ltd. Sti.', 0.07, 0.1225]];
+    const skipped = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Makina Sanayi ve', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [skipped, BUYER] }, lines)]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Makina Sanayi ve' });
+    expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
+    // The block beside it is untouched by this.
+    expect(r.field('buyer.name')).toMatchObject({ state: 'filled', value: 'Buyer Imports Inc.' });
+  });
+
+  it('fills nothing from a block when the reader pulled in a line from the next column', () => {
+    const mixed = party('Seller', 2, [4, 6, 7, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [mixed, BUYER] })]);
+    expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Exports Co., Ltd.' });
+  });
+});
+
+describe('a list of container numbers that wraps', () => {
+  const second = `MSKU123456${containerCheckDigit('MSKU123456')}`;
+  const wrapped: Line[] = [...HOUSE_LINES.map((l, i): Line => (i === 30 ? ['CSQU3054383,', l[1], l[2]] : l)), [second, 0.07, 0.45]];
+
+  it('takes the number on the line below a trailing comma, even when the reader cited only the first line', () => {
+    const r = run([house({}, wrapped)]);
+    const numbers = r.fields.filter((f) => f.path.startsWith('containers[') && f.state === 'filled').map((f) => f.value).sort();
+    expect(numbers).toEqual(['CSQU3054383', second].sort());
+  });
+
+  it('takes them all when the reader gives the whole list as one value on the first line', () => {
+    const joined = house({ containers: [{ value: `CSQU3054383, ${second}`, line: 'p1.l31', label: 'Container No.', labelLine: 'p1.l29' }] }, wrapped);
+    const numbers = run([joined]).fields.filter((f) => f.path.startsWith('containers[') && f.state === 'filled').map((f) => f.value).sort();
+    expect(numbers).toEqual(['CSQU3054383', second].sort());
+  });
+
+  it('still refuses a continued number whose check digit is wrong', () => {
+    const bad: Line[] = [...wrapped.slice(0, -1), ['MSKU1234560', 0.07, 0.45]];
+    const r = run([house({}, bad)]);
+    expect(r.fields.filter((f) => f.path.startsWith('containers[') && f.state === 'filled').map((f) => f.value)).toEqual(['CSQU3054383']);
+    expect(r.fields.some((f) => f.path.startsWith('containers[') && f.reason === 'RULE_FAILED')).toBe(true);
+  });
+
+  it('does not read on past a line that does not end the list with a comma', () => {
+    const lines: Line[] = [...HOUSE_LINES, [second, 0.07, 0.45]];
+    const r = run([house({}, lines)]);
+    expect(r.fields.filter((f) => f.path.startsWith('containers[')).map((f) => f.value)).toEqual(['CSQU3054383']);
   });
 });
 

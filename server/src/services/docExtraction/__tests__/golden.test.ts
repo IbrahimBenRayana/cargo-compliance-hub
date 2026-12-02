@@ -5,7 +5,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildGoldenSet, expectedFrom, manifestOf } from '../__fixtures__/golden/index.js';
 import { shortenDescription } from '../__fixtures__/golden/docs.js';
 import { dateIsAmbiguous, printDate } from '../__fixtures__/golden/layouts.js';
+import { AGENTS, BUYERS, FORWARDERS, PRODUCTS, SUPPLIERS, VESSELS, WAREHOUSES } from '../__fixtures__/golden/pools.js';
+import {
+  HELD_OUT_AGENTS, HELD_OUT_BUYERS, HELD_OUT_FORWARDERS, HELD_OUT_LOADING_PORTS, HELD_OUT_PRODUCTS, HELD_OUT_SUPPLIERS,
+  HELD_OUT_VESSELS, HELD_OUT_WAREHOUSES,
+} from '../__fixtures__/golden/poolsHeldOut.js';
 import type { GoldenCase, Shipment } from '../__fixtures__/golden/truth.js';
+import { OCEAN_CARRIER_SCACS } from '../normalize.js';
 import { containerCheckDigit, isValidContainerNumber, normalizeContainerNumber } from '../iso6346.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -80,6 +86,64 @@ describe('golden set: shape', () => {
 
   it('gives every container a correct check digit', () => {
     for (const c of counted()) for (const k of c.shipment!.containers) expect(isValidContainerNumber(k.number), `${c.id} ${k.number}`).toBe(true);
+  });
+});
+
+describe('held-out shipments: content the pipeline was not built on', () => {
+  const dev = { parties: [...SUPPLIERS, ...BUYERS, ...WAREHOUSES, ...FORWARDERS, ...AGENTS], products: PRODUCTS, vessels: [...VESSELS] as string[] };
+  const fresh = {
+    parties: [...HELD_OUT_SUPPLIERS, ...HELD_OUT_BUYERS, ...HELD_OUT_WAREHOUSES, ...HELD_OUT_FORWARDERS, ...HELD_OUT_AGENTS],
+    products: HELD_OUT_PRODUCTS, vessels: [...HELD_OUT_VESSELS] as string[],
+  };
+  const heldOut = () => cases.filter((c) => c.split === 'held_out' && c.shipment);
+  const development = () => cases.filter((c) => c.split === 'dev' && c.shipment);
+  const names = (c: GoldenCase) => {
+    const s = c.shipment!;
+    return [s.seller, s.buyer, s.shipTo, s.consignee, s.forwarder, ...s.manufacturers].map((x) => x.name);
+  };
+
+  it('has pools of the same size as the development ones', () => {
+    expect([HELD_OUT_SUPPLIERS, HELD_OUT_BUYERS, HELD_OUT_WAREHOUSES, HELD_OUT_FORWARDERS, HELD_OUT_AGENTS, HELD_OUT_PRODUCTS].map((x) => x.length))
+      .toEqual([SUPPLIERS, BUYERS, WAREHOUSES, FORWARDERS, AGENTS, PRODUCTS].map((x) => x.length));
+  });
+
+  it('shares no company, address, product or vessel with the development pools', () => {
+    const seen = new Set([...dev.parties.flatMap((x) => [x.name, x.address1]), ...dev.products.map((x) => x.description), ...dev.vessels].map((v) => v.toLowerCase()));
+    const repeated = [...fresh.parties.flatMap((x) => [x.name, x.address1]), ...fresh.products.map((x) => x.description), ...fresh.vessels].filter((v) => seen.has(v.toLowerCase()));
+    expect(repeated).toEqual([]);
+  });
+
+  it('draws every held-out shipment from the held-out pools, and no development shipment from them', () => {
+    const freshNames = new Set(fresh.parties.map((x) => x.name));
+    for (const c of heldOut()) expect(names(c).every((n) => freshNames.has(n)), c.id).toBe(true);
+    for (const c of development()) expect(names(c).some((n) => freshNames.has(n)), c.id).toBe(false);
+  });
+
+  it('is true to the world: real country codes, US states and ZIPs, units the form has, a loading port per country', () => {
+    const region = new Intl.DisplayNames(['en'], { type: 'region' });
+    for (const x of fresh.parties) {
+      expect(x.country, x.name).toMatch(/^[A-Z]{2}$/);
+      expect(region.of(x.country), x.name).not.toBe(x.country);
+    }
+    for (const x of [...HELD_OUT_BUYERS, ...HELD_OUT_WAREHOUSES, ...HELD_OUT_AGENTS.slice(1)]) {
+      expect(x.country, x.name).toBe('US');
+      expect(x.state, x.name).toMatch(/^[A-Z]{2}$/);
+      expect(x.zip, x.name).toMatch(/^\d{5}$/);
+    }
+    const units = new Set(PRODUCTS.map((x) => `${x.unit}/${x.uom}`));
+    for (const x of HELD_OUT_PRODUCTS) {
+      expect(units.has(`${x.unit}/${x.uom}`), x.description).toBe(true);
+      expect(x.hs.replace(/\D/g, ''), x.description).toMatch(/^\d{8}(\d{2})?$/);
+    }
+    for (const x of HELD_OUT_SUPPLIERS) expect(HELD_OUT_LOADING_PORTS[x.country]?.length, x.name).toBeGreaterThan(0);
+  });
+
+  it('gives forwarders invented codes, not a real ocean carrier\'s', () => {
+    for (const f of HELD_OUT_FORWARDERS) {
+      expect(f.scac, f.name).toMatch(/^[A-Z]{4}$/);
+      expect(OCEAN_CARRIER_SCACS.has(f.scac), f.name).toBe(false);
+    }
+    expect(new Set(HELD_OUT_FORWARDERS.map((f) => f.scac)).size).toBe(HELD_OUT_FORWARDERS.length);
   });
 });
 

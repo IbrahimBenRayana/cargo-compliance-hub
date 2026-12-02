@@ -6,6 +6,7 @@
  * handed as ticked that is not what the documents say. Everything else here
  * is recall, reported so it can be traded away knowingly.
  */
+import { overLength } from './isfLengths.js';
 import type { ExtractionOutput, FieldResult } from './types.js';
 import type { Expected, GoldenCase, Quality } from './__fixtures__/golden/truth.js';
 
@@ -105,11 +106,36 @@ function byComparablePath(fields: FieldResult[]): Map<string, FieldResult> {
   return out;
 }
 
+/**
+ * A document that prints "39 West 37th Street, 9th Floor" on one line does not
+ * say where address line 1 ends. Line 1 carrying both is the same address, so
+ * it is accepted (as fillable only if it fits the form), and line 2 then has
+ * nothing left to carry: if it comes back filled as well, that is a wrong value.
+ */
+function withJoinedAddressLines(expected: Record<string, Expected>, fields: Map<string, FieldResult>): Record<string, Expected> {
+  const out = { ...expected };
+  for (const [path, one] of Object.entries(expected)) {
+    const m = /^(.+\.)address1$|^(isf5\.bookingParty)Address1$/.exec(path);
+    if (!m || one.kind !== 'value') continue;
+    const twoPath = m[1] ? `${m[1]}address2` : `${m[2]}Address2`;
+    const two = expected[twoPath];
+    if (!two || two.kind !== 'value') continue;
+    const both = `${one.value}, ${two.value}`;
+    const got = fields.get(path);
+    const offered = got ? [got.value, ...got.candidates.map((c) => c.value)] : [];
+    if (!offered.some((v) => !!v && sameValue(v, both))) continue;
+    out[path] = { kind: 'value', value: both, outcome: one.outcome === 'F' && !overLength(path, both) ? 'F' : 'C' };
+    out[twoPath] = ABSENT;
+  }
+  return out;
+}
+
 export function scoreCase(golden: GoldenCase, output: ExtractionOutput): Row[] {
   const fields = byComparablePath(output.fields);
-  const paths = new Set([...Object.keys(golden.expected), ...fields.keys()]);
+  const truth = withJoinedAddressLines(golden.expected, fields);
+  const paths = new Set([...Object.keys(truth), ...fields.keys()]);
   return [...paths].sort().map((path) => {
-    const expected = golden.expected[path] ?? ABSENT;
+    const expected = truth[path] ?? ABSENT;
     const field = fields.get(path);
     return {
       caseId: golden.id, path, element: elementOf(path), quality: golden.quality, expected,

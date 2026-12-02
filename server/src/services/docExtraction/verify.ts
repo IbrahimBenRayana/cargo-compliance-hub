@@ -173,6 +173,26 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     });
   }
 
+  /**
+   * G7 by position: a party block is one run of lines in one column. If the reader cited a line
+   * from the next column, or skipped a line that sits inside the block (the second half of a wrapped
+   * name, say), then what it read is not the block as printed, and nothing from it may be filled.
+   */
+  const oneBlock = (block: Placed[]): boolean => {
+    if (block.length < 2) return true;
+    const first = block[0];
+    const sameColumn = (l: Placed) => l.page === first.page && Math.min(l.box[2], first.box[2]) - Math.max(l.box[0], first.box[0]) > 0;
+    if (!block.every(sameColumn)) return false;
+    const top = Math.min(...block.map((l) => l.box[1]));
+    const bottom = Math.max(...block.map((l) => l.box[3]));
+    const cited = new Set(block.map((l) => l.id));
+    for (const l of lines.values()) {
+      const middle = (l.box[1] + l.box[3]) / 2;
+      if (!cited.has(l.id) && sameColumn(l) && middle > top && middle < bottom) return false;
+    }
+    return true;
+  };
+
   // ─── Parties ────────────────────────────────────────────
   const parties: VerifiedParty[] = read.parties.map((p) => {
     const block = get(p.blockLines);
@@ -197,7 +217,7 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     // The fixed grammar splits the same block on its own. Where it fits, its parts are the
     // ones used, and a part is eligible to be Filled only when the reader's split says the same.
     const grammar = located ? splitAddressBlock(texts) : null;
-    const whole = !!grammar?.confident;
+    const whole = !!grammar?.confident && oneBlock(block);
     const fromGrammar: Partial<Record<PartyPart, string>> = grammar
       ? { name: grammar.name, address1: grammar.address1, city: grammar.city, state: grammar.state, zip: grammar.zip, country: grammar.country }
       : {};
@@ -213,7 +233,9 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
         continue;
       }
       parts[key] = value;
-      agreed[key] = whole && !!a && !!b && fold(a) === fold(b);
+      // Agreement is not enough for a part the print itself leaves open: there the two can be wrong together.
+      const open = (grammar?.doubt as string[] | undefined)?.includes(key) ?? false;
+      agreed[key] = whole && !open && !!a && !!b && fold(a) === fold(b);
     }
 
     const labelled = located && !!label && !!named && nearestLabel(block[0])?.id === label.id &&
@@ -372,9 +394,26 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
   }
 
   // ─── Containers ─────────────────────────────────────────
+  // A list of numbers that wraps ("FCIU8951080, HLXU8142209," / "MSCU2731443"): the line below a trailing
+  // comma continues the list, whether the reader cited one line, gave one number, or gave them all as one value.
+  const listLines = (start: Placed): Placed[] => {
+    const out = [start];
+    while (/,\s*$/.test(out[out.length - 1].text)) {
+      const above = out[out.length - 1];
+      const below = [...lines.values()]
+        .filter((l) => l.page === above.page && l.box[1] > above.box[1] && l.box[1] - above.box[3] < 2 * (above.box[3] - above.box[1]) && overlap(l.box, above.box) > 0)
+        .sort((x, y) => x.box[1] - y.box[1])[0];
+      if (!below) break;
+      out.push(below);
+    }
+    return out;
+  };
+  const tight = (text: string) => squash(text).replace(/[\s-]/g, '');
   const containers: Checked[] = read.containers.map((c) => {
     const line = lines.get(c.line);
-    const located = !!line && squash(line.text).replace(/[\s-]/g, '').includes(squash(c.value).replace(/[\s-]/g, ''));
+    const printed = line ? listLines(line) : [];
+    const text = printed.map((l) => l.text).join(' ');
+    const located = !!line && tight(text).includes(tight(c.value));
     // The label is whatever the page prints above the number, whether or not the reader cited it.
     const found = labelFor(c.label, c.labelLine, line);
     const known = !!found && isColumnLabel('container_number', found.text);
@@ -383,7 +422,8 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       nearestLabel(line)?.id === found.line.id ||
       (line.page > found.line.page && sameColumn(line.box, found.line.box))
     );
-    return { text: c.value, located, labelled: located && known && attached, source: source(line ? [line] : [], found?.text ?? c.label) };
+    // Across a wrapped list every number printed is taken (each still has to pass its check digit).
+    return { text: located && printed.length > 1 ? text : c.value, located, labelled: located && known && attached, source: source(printed, found?.text ?? c.label) };
   });
 
   const title = scalars.find((s) => s.field === 'document_title' && s.located)?.text ?? null;

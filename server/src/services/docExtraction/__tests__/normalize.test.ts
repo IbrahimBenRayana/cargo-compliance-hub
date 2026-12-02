@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { splitAddressBlock } from '../address.js';
 import { isColumnLabel, isScalarLabel, looksLikeLabel, partyRole, partyTargets, scalarFieldsForLabel } from '../labels.js';
 import {
+  ISO_COUNTRY_CODES,
   billNumber, containerNumber, countryCode, hts6, parseDate, positiveNumber, quantityUnit, resolvePort, scac,
   scacFromBillNumber, shortenDescription, splitVesselVoyage, weightUnitFromHeader,
 } from '../normalize.js';
@@ -154,14 +155,14 @@ describe('splitAddressBlock', () => {
   it('splits an address printed a part per line', () => {
     expect(splitAddressBlock(['Shenzhen Brightway Electronics Co., Ltd.', 'No. 88 Fuhai Avenue, Baoan District', 'Shenzhen, Guangdong 518103', 'China'])).toEqual({
       name: 'Shenzhen Brightway Electronics Co., Ltd.', address1: 'No. 88 Fuhai Avenue, Baoan District', city: 'Shenzhen',
-      state: 'Guangdong', zip: '518103', country: 'China', confident: true,
+      state: 'Guangdong', zip: '518103', country: 'China', confident: true, doubt: [],
     });
   });
 
   it('splits a comma-separated address, wrapped or not', () => {
     const one = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan']);
     const wrapped = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung,', '820, Taiwan']);
-    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true };
+    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true, doubt: [] };
     expect(one).toEqual(expected);
     expect(wrapped).toEqual(expected);
     expect(splitAddressBlock(['Red Mesa Apparel Group, Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])).toMatchObject({
@@ -233,5 +234,110 @@ describe('label tables', () => {
     expect(partyTargets('commercial_invoice', 'bill_to')).toEqual([{ to: 'buyer', basis: 'assumed' }, { to: 'importerName', basis: 'assumed' }]);
     expect(partyTargets('packing_list', 'shipper')).toEqual([{ to: 'seller', basis: 'assumed' }]);
     expect(partyTargets('commercial_invoice', 'notify')).toEqual([]);
+  });
+});
+
+describe('splitAddressBlock: what it cannot be sure of', () => {
+  // Shapes that produced wrong Filled values on the first held-out run (2026-12-01), with other names.
+  it('doubts a name when the next line may be more of the name', () => {
+    const split = splitAddressBlock(['Cedar Hollow Home Furnishings', 'Fulfilment Centre', '4100 Granite Parkway, Reno, NV 89506,', 'United States'])!;
+    expect(split.doubt).toContain('name');
+    // The street it worked out starts with what may be the rest of the name: not to be trusted either.
+    expect(split.doubt).toContain('address1');
+  });
+
+  it('is sure of a name whose next line starts the address with a number', () => {
+    const split = splitAddressBlock(['Cedar Hollow Home Furnishings', '4100 Granite Parkway, Reno, NV 89506,', 'United States'])!;
+    expect(split).toMatchObject({ name: 'Cedar Hollow Home Furnishings', address1: '4100 Granite Parkway', city: 'Reno', state: 'NV', zip: '89506', confident: true });
+    expect(split.doubt).toEqual([]);
+  });
+
+  it('is sure of a name that ends in a legal form, whatever follows', () => {
+    const split = splitAddressBlock(['Vale do Sol Calcados Ltda.', 'Zona Industrial Norte', 'Franca, SP 14406-000', 'Brazil'])!;
+    expect(split.name).toBe('Vale do Sol Calcados Ltda.');
+    expect(split.doubt).not.toContain('name');
+  });
+
+  it('still joins a wrapped name that ends in a legal form', () => {
+    const split = splitAddressBlock(['Long Thanh Evergreen Timber', 'Industries Co., Ltd.', 'Lot A-2, Long Duc Industrial Park, Long Thanh,', 'Dong Nai, Vietnam'])!;
+    expect(split.name).toBe('Long Thanh Evergreen Timber Industries Co., Ltd.');
+    expect(split.doubt).not.toContain('name');
+  });
+
+  it('doubts the city when two place names sit before the country and no postcode says which is which', () => {
+    const split = splitAddressBlock(['Long Thanh Evergreen Timber Industries Co., Ltd.', 'Lot A-2, Long Duc Industrial Park, Long Thanh,', 'Dong Nai, Vietnam'])!;
+    expect(split.doubt).toEqual(expect.arrayContaining(['city', 'address1']));
+    expect(split.doubt).not.toContain('country');
+  });
+
+  it('is sure of the city when what comes before it is plainly part of the street', () => {
+    expect(splitAddressBlock(['Trans-Orient Consolidators Ltd.', 'Room 1208, Shun Hing Square, Shenzhen, China'])!.doubt).toEqual([]);
+    expect(splitAddressBlock(['Mekong Bridge Freight Services', '12 Nguyen Hue Boulevard, District 1, Ho Chi Minh City, Vietnam'])!.doubt).toEqual([]);
+    expect(splitAddressBlock(['Saigon Lotus Garment Joint Stock Company', 'Lot B2, Tan Thuan Export Processing Zone', 'Ho Chi Minh City', 'Vietnam'])!.doubt).toEqual([]);
+  });
+
+  it('is sure of the city when a postcode or a state code anchors it', () => {
+    expect(splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan'])!.doubt).toEqual([]);
+    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive', 'Edison, NJ 08837', 'USA'])!.doubt).toEqual([]);
+  });
+});
+
+describe('countryCode: every country, not a sample', () => {
+  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+
+  it('knows the 249 assigned codes and no withdrawn or alias code', () => {
+    expect(ISO_COUNTRY_CODES).toHaveLength(249);
+    expect(new Set(ISO_COUNTRY_CODES).size).toBe(249);
+    for (const gone of ['FX', 'UK', 'SU', 'YU', 'TP', 'BU', 'ZR', 'DD', 'AN', 'CS', 'EU', 'XK', 'ZZ']) expect(ISO_COUNTRY_CODES, gone).not.toContain(gone);
+  });
+
+  it('never answers with a code that is not an assigned one, whatever is printed', () => {
+    for (let a = 65; a <= 90; a += 1) {
+      for (let b = 65; b <= 90; b += 1) {
+        const code = String.fromCharCode(a, b);
+        let name: string | undefined;
+        try { name = names.of(code); } catch { name = undefined; }
+        for (const printed of [code, name ?? '']) {
+          const got = countryCode(printed);
+          if (got !== null) expect(ISO_COUNTRY_CODES, `${printed} gave ${got}`).toContain(got);
+        }
+      }
+    }
+  });
+
+  it('maps every country\'s own English name back to its own code, or declines: never to another country', () => {
+    const declined: string[] = [];
+    for (const code of ISO_COUNTRY_CODES) {
+      const got = countryCode(names.of(code)!);
+      if (got === null) declined.push(code);
+      else expect(got, names.of(code)).toBe(code);
+    }
+    // Declining is allowed only where the plain name is shared or needs its qualifier.
+    expect(declined.length, declined.join(' ')).toBeLessThanOrEqual(4);
+  });
+
+  it('gets right the countries it once got wrong, and the ones most cargo comes from', () => {
+    const expected: Record<string, string> = {
+      France: 'FR', 'United Kingdom': 'GB', Russia: 'RU', Serbia: 'RS', 'Timor-Leste': 'TL', Myanmar: 'MM', Burma: 'MM',
+      China: 'CN', Vietnam: 'VN', India: 'IN', Germany: 'DE', Italy: 'IT', Japan: 'JP', Mexico: 'MX', Canada: 'CA', Thailand: 'TH',
+      Malaysia: 'MY', Indonesia: 'ID', Bangladesh: 'BD', Pakistan: 'PK', Turkiye: 'TR', Turkey: 'TR', Taiwan: 'TW', 'South Korea': 'KR',
+      Spain: 'ES', Portugal: 'PT', Brazil: 'BR', Poland: 'PL', Egypt: 'EG', Morocco: 'MA', Colombia: 'CO', Philippines: 'PH',
+      Netherlands: 'NL', Belgium: 'BE', Switzerland: 'CH', Ireland: 'IE', Israel: 'IL', 'Sri Lanka': 'LK', Cambodia: 'KH', 'Hong Kong': 'HK',
+      Singapore: 'SG', Australia: 'AU', 'New Zealand': 'NZ', 'South Africa': 'ZA', 'United Arab Emirates': 'AE', 'Saudi Arabia': 'SA', 'Czechia': 'CZ',
+    };
+    for (const [printed, code] of Object.entries(expected)) expect(countryCode(printed), printed).toBe(code);
+  });
+
+  it('still declines a name that could be two countries', () => {
+    expect(countryCode('Korea')).toBeNull();
+    expect(countryCode('Congo')).toBeNull();
+  });
+
+  it('takes a printed two-letter code only when it is an assigned one', () => {
+    expect(countryCode('FR')).toBe('FR');
+    expect(countryCode('gb')).toBe('GB');
+    expect(countryCode('UK')).toBe('GB');
+    expect(countryCode('FX')).toBeNull();
+    expect(countryCode('XX')).toBeNull();
   });
 });

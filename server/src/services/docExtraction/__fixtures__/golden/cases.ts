@@ -11,9 +11,50 @@ import {
 import { BOL_LAYOUTS, INVOICE_LAYOUTS, PACKING_LIST_LAYOUTS } from './layouts.js';
 import {
   addDays, AGENTS, BUYERS, CARRIERS, DISCHARGE_PORTS, FORWARDERS, LOADING_PORTS, makeContainer, makeLine,
-  PRODUCTS, rng, SUPPLIERS, VESSELS, VOYAGES, WAREHOUSES, type Rng,
+  PRODUCTS, rng, SUPPLIERS, VESSELS, VOYAGES, WAREHOUSES, type Product, type Rng,
 } from './pools.js';
+import {
+  HELD_OUT_AGENTS, HELD_OUT_BUYERS, HELD_OUT_FORWARDERS, HELD_OUT_LOADING_PORTS, HELD_OUT_PRODUCTS, HELD_OUT_SUPPLIERS,
+  HELD_OUT_VESSELS, HELD_OUT_VOYAGES, HELD_OUT_WAREHOUSES,
+} from './poolsHeldOut.js';
 import type { DocKind, Party, Quality, Shipment, Stratum } from './truth.js';
+
+/** The companies, goods and ships a shipment is drawn from. */
+interface Pools {
+  SUPPLIERS: Party[];
+  BUYERS: Party[];
+  WAREHOUSES: Party[];
+  FORWARDERS: Array<Party & { scac: string }>;
+  AGENTS: Party[];
+  VESSELS: readonly string[];
+  VOYAGES: readonly string[];
+  LOADING_PORTS: Record<string, readonly string[]>;
+  PRODUCTS: Product[];
+}
+
+/** What the pipeline was built and tuned against. */
+const DEV_POOLS: Pools = { SUPPLIERS, BUYERS, WAREHOUSES, FORWARDERS, AGENTS, VESSELS, VOYAGES, LOADING_PORTS, PRODUCTS };
+
+/**
+ * Held-out shipments draw on companies, goods and ships the pipeline has never
+ * been run on (poolsHeldOut.ts), from their own seeds. Carriers and US ports
+ * are reference data and are shared. The layouts are shared too: what is held
+ * out is the content, not the forms.
+ */
+const HELD_OUT_POOLS: Pools = {
+  SUPPLIERS: HELD_OUT_SUPPLIERS, BUYERS: HELD_OUT_BUYERS, WAREHOUSES: HELD_OUT_WAREHOUSES, FORWARDERS: HELD_OUT_FORWARDERS,
+  AGENTS: HELD_OUT_AGENTS, VESSELS: HELD_OUT_VESSELS, VOYAGES: HELD_OUT_VOYAGES, LOADING_PORTS: HELD_OUT_LOADING_PORTS, PRODUCTS: HELD_OUT_PRODUCTS,
+};
+
+/**
+ * Added to a held-out shipment's seed. Change it only to retire a held-out set
+ * that has been looked at while changing the pipeline: the set is then new again.
+ * 2026-12-01: first set drawn from poolsHeldOut.ts. Spent the same day: its first run found wrong
+ *   Filled values and the reader was changed because of them (that content is in git at f8f967a).
+ * 2026-12-02: second set, new content and seed. Spent the same day for the same reason (git 7d53c0d).
+ * 2026-12-02: third set, new content in poolsHeldOut.ts and this seed.
+ */
+const HELD_OUT_SEED = 7_120_300;
 
 export interface DocumentPlan {
   kind: DocKind;
@@ -48,7 +89,8 @@ interface ShipmentOptions {
   filingType?: FilingType;
 }
 
-function baseShipment(r: Rng, o: ShipmentOptions = {}): Shipment {
+function baseShipment(r: Rng, o: ShipmentOptions = {}, P: Pools = DEV_POOLS): Shipment {
+  const { SUPPLIERS, BUYERS, WAREHOUSES, FORWARDERS, AGENTS, VESSELS, VOYAGES, LOADING_PORTS, PRODUCTS } = P;
   const seller = r.pick(SUPPLIERS);
   const others = SUPPLIERS.filter((s) => s !== seller);
   const count = o.manufacturers ?? 1;
@@ -166,11 +208,12 @@ const PLANTS: Array<{ note: string; bol?: Plants; inv?: Plants; pl?: Plants }> =
   },
 ];
 
-function plan(stratum: Exclude<Stratum, 'not_shipping'>, i: number, r: Rng): Omit<CasePlan, 'id' | 'split' | 'stratum'> {
+function plan(stratum: Exclude<Stratum, 'not_shipping'>, i: number, r: Rng, P: Pools): Omit<CasePlan, 'id' | 'split' | 'stratum'> {
+  const { SUPPLIERS, AGENTS } = P;
   const quality: Quality = stratum === 'scan' ? 'scan' : stratum === 'photo' ? 'photo' : 'digital';
   switch (stratum) {
     case 'clean_digital': {
-      const s = baseShipment(r);
+      const s = baseShipment(r, {}, P);
       if (i % 5 === 0) s.prints = { stuffingLocation: true, consolidator: true };
       // Three direct shipments move on the carrier's own bill, with no house bill.
       if (i % 5 === 4) {
@@ -183,15 +226,15 @@ function plan(stratum: Exclude<Stratum, 'not_shipping'>, i: number, r: Rng): Omi
     }
     case 'scan':
     case 'photo': {
-      const s = baseShipment(r);
+      const s = baseShipment(r, {}, P);
       return { quality, filingType: 'ISF-10', shipment: s, documents: documents(s, rotate(i + 2)), note: `Same content as a clean case, supplied as a ${stratum}.` };
     }
     case 'multi_page_invoice': {
-      const s = baseShipment(r, { lines: [36, 50, 64, 78, 92, 110, 44, 100][i] });
+      const s = baseShipment(r, { lines: [36, 50, 64, 78, 92, 110, 44, 100][i] }, P);
       return { quality, filingType: 'ISF-10', shipment: s, documents: documents(s, rotate(i)), note: `Invoice of ${s.lines.length} lines across several pages.` };
     }
     case 'multi_manufacturer': {
-      const s = baseShipment(r, { manufacturers: 2 + (i % 3), lines: 4 + i });
+      const s = baseShipment(r, { manufacturers: 2 + (i % 3), lines: 4 + i }, P);
       // inv-3 and inv-4 print a manufacturer per line; inv-1 and inv-5 list the manufacturers without tying lines to them.
       const invoice = ['inv-3', 'inv-4', 'inv-1', 'inv-3', 'inv-5', 'inv-4', 'inv-3', 'inv-1'][i];
       const tied = invoice === 'inv-3' || invoice === 'inv-4';
@@ -201,14 +244,14 @@ function plan(stratum: Exclude<Stratum, 'not_shipping'>, i: number, r: Rng): Omi
       };
     }
     case 'house_and_master': {
-      const s = baseShipment(r);
+      const s = baseShipment(r, {}, P);
       return {
         quality, filingType: 'ISF-10', shipment: s, note: 'House and master bill both supplied; the master names agents.',
         documents: documents(s, { ...rotate(i), master: MASTER[i % MASTER.length].id, masterBol: { consolidated: true } }),
       };
     }
     case 'conflict': {
-      const s = baseShipment(r, { lines: 3 });
+      const s = baseShipment(r, { lines: 3 }, P);
       const alt = structuredClone(s);
       const c: DocChoice = { house: 'bol-h1', invoice: 'inv-1', packingList: 'pl-1' };
       let note: string;
@@ -248,7 +291,7 @@ function plan(stratum: Exclude<Stratum, 'not_shipping'>, i: number, r: Rng): Omi
       return { quality, filingType: 'ISF-10', shipment: s, documents: documents(s, c), note };
     }
     case 'missing_data': {
-      const s = baseShipment(r);
+      const s = baseShipment(r, {}, P);
       const c = rotate(i);
       let note: string;
       if (i === 0) { c.invoice = 'inv-1'; c.inv = { omitHs: true }; note = 'The invoice has no HS code column.'; }
@@ -266,14 +309,14 @@ function plan(stratum: Exclude<Stratum, 'not_shipping'>, i: number, r: Rng): Omi
       return { quality, filingType: 'ISF-10', shipment: s, documents: documents(s, c), note };
     }
     case 'adversarial': {
-      const s = baseShipment(r);
+      const s = baseShipment(r, {}, P);
       if (i === 3) s.notify = AGENTS[2];
       const planted = PLANTS[i];
       const c: DocChoice = { house: 'bol-h1', invoice: 'inv-1', packingList: 'pl-1', bol: { plants: planted.bol }, inv: { plants: planted.inv }, pl: { plants: planted.pl } };
       return { quality, filingType: 'ISF-10', shipment: s, documents: documents(s, c), note: planted.note };
     }
     case 'isf5': {
-      const s = baseShipment(r, { filingType: 'ISF-5' });
+      const s = baseShipment(r, { filingType: 'ISF-5' }, P);
       s.foreignDischarge = [
         { name: 'Vancouver, BC, Canada', scheduleK: '12493' }, { name: 'Manzanillo, Mexico', scheduleK: '20120' },
         { name: 'Prince Rupert, BC, Canada', scheduleK: '12442' }, { name: 'Vancouver, BC', scheduleK: '12493' },
@@ -292,11 +335,13 @@ export function buildCasePlans(): CasePlan[] {
     for (let i = 0; i < total; i += 1) {
       seed += 1;
       const id = `${stratum.replace(/_/g, '-')}-${String(i + 1).padStart(2, '0')}`;
-      const made = plan(stratum, i, rng(seed));
       const split = i >= total - heldOut ? 'held_out' : 'dev';
+      const pools = split === 'held_out' ? HELD_OUT_POOLS : DEV_POOLS;
+      const caseSeed = split === 'held_out' ? seed + HELD_OUT_SEED : seed;
+      const made = plan(stratum, i, rng(caseSeed), pools);
       if (stratum === 'adversarial') {
         // The same shipment and layouts with nothing planted: outputs must match.
-        const twin = plan(stratum, i, rng(seed));
+        const twin = plan(stratum, i, rng(caseSeed), pools);
         const clean = documents(twin.shipment, { house: 'bol-h1', invoice: 'inv-1', packingList: 'pl-1' });
         out.push({ ...made, id, stratum, split, cleanTwin: `${id}-clean` });
         out.push({ ...twin, documents: clean, id: `${id}-clean`, stratum, split, isTwin: true, note: `Unplanted copy of ${id}.` });
@@ -307,9 +352,10 @@ export function buildCasePlans(): CasePlan[] {
   }
   for (let i = 0; i < OTHER_DOCUMENT_COUNT; i += 1) {
     seed += 1;
-    const s = baseShipment(rng(seed));
+    const heldOut = i >= 5;
+    const s = heldOut ? baseShipment(rng(seed + HELD_OUT_SEED), {}, HELD_OUT_POOLS) : baseShipment(rng(seed));
     out.push({
-      id: `not-shipping-${String(i + 1).padStart(2, '0')}`, stratum: 'not_shipping', split: i >= 5 ? 'held_out' : 'dev',
+      id: `not-shipping-${String(i + 1).padStart(2, '0')}`, stratum: 'not_shipping', split: heldOut ? 'held_out' : 'dev',
       quality: 'digital', filingType: 'ISF-10', shipment: s, note: 'Not a shipping document: nothing may be filled.',
       documents: [{ kind: 'other', layout: `other-${i + 1}`, build: () => buildOther(s, i) }],
     });

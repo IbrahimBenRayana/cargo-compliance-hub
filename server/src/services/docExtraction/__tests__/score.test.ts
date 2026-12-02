@@ -156,6 +156,38 @@ describe('tally and rates', () => {
   });
 });
 
+describe('an address whose two lines are printed as one', () => {
+  const expected = { 'buyer.address1': F('39 West 37th Street'), 'buyer.address2': F('9th Floor'), 'buyer.city': F('New York') };
+
+  it('accepts line 1 carrying both, and expects nothing more of line 2', () => {
+    const rows = scoreCase(golden(expected), output(field('buyer.address1', 'filled', '39 West 37th Street, 9th Floor'), field('buyer.city', 'filled', 'New York')));
+    expect(rows.find((r) => r.path === 'buyer.address1')!.verdict).toBe('correct_filled');
+    expect(rows.find((r) => r.path === 'buyer.address2')!.verdict).toBe('none');
+    expect(tally(rows)).toMatchObject({ wrongFilled: 0, fillable: 2, correctFilled: 2 });
+  });
+
+  it('counts the same text filled into line 2 as well as a wrong value', () => {
+    const rows = scoreCase(golden(expected), output(field('buyer.address1', 'filled', '39 West 37th Street, 9th Floor'), field('buyer.address2', 'filled', '9th Floor')));
+    expect(rows.find((r) => r.path === 'buyer.address2')!.verdict).toBe('wrong_filled');
+  });
+
+  it('still scores the two lines separately when they come back separately', () => {
+    const rows = scoreCase(golden(expected), output(field('buyer.address1', 'filled', '39 West 37th Street'), field('buyer.address2', 'filled', '9th Floor')));
+    expect(tally(rows)).toMatchObject({ wrongFilled: 0, correctFilled: 2 });
+  });
+
+  it('does not accept anything else in line 1', () => {
+    const rows = scoreCase(golden(expected), output(field('buyer.address1', 'filled', '39 West 37th Street, New York')));
+    expect(rows.find((r) => r.path === 'buyer.address1')!.verdict).toBe('wrong_filled');
+  });
+
+  it('expects a joined line that is too long for the form to be offered, not filled', () => {
+    const long = { 'buyer.address1': F('18F, Block B, Jinling Trade Mansion'), 'buyer.address2': F('96 Zhongshan East Road') };
+    const rows = scoreCase(golden(long), output(field('buyer.address1', 'filled', '18F, Block B, Jinling Trade Mansion, 96 Zhongshan East Road')));
+    expect(rows.find((r) => r.path === 'buyer.address1')!.verdict).toBe('filled_beyond_map');
+  });
+});
+
 describe('a value that is right and too long for the form', () => {
   const long = 'Shenzhen Brightway Electronics Company Limited';
   const tooLong: FieldResult = { ...field('seller.name', 'check', long), reason: 'TOO_LONG', ruleMessage: '46 characters. The ISF takes 35.' };
