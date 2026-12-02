@@ -1192,6 +1192,63 @@ figures suggest. Party name, line detail and manufacturer per line are below tar
   not shown as one.
 - The four recall targets above.
 - Only the country table has been tested over its whole reference set. Units and ports are built
-  from fixed tables and files and deserve the same treatment.
+  from fixed tables and files and deserve the same treatment. (Done the same day: next section.)
 
 **Model spend for this round:** about $9, for seven evaluation runs (the development set was run after each fix) and a few diagnostic reads of single documents.
+
+### Unit and port tables tested over every entry, 2026-12-02
+
+The country table had been wrong for France and the United Kingdom because its tests tried only
+the countries someone thought of. The unit and port tables were given the same treatment: every
+entry, checked both ways, with no model involved.
+
+**Ports: wrong, now fixed.** Counted with the lookup as it was, over the same combinations the new
+tests try: of 27,500 US port names paired with a state or territory code, 606 resolved to a port in
+a different state; of the 3,942 foreign port names paired with every other country in the table,
+133 resolved to a port in another country; and 10 names that two ports share resolved as if only
+one had them. Most of those combinations nobody would print ("Bangor, NE"). The fault was real all
+the same, and some are forms a bill could carry.
+
+- **A state the table did not have was looked for as a piece of text.** "Portland, NE" resolved to
+  Portland, Maine, because "maine" contains "ne"; "Bridgeport, CO" to Bridgeport, Connecticut.
+  Twenty-two states and territories were missing from the abbreviation table.
+- **A country was looked for anywhere in the entry.** "Acevedo, Uruguay" resolved to an Argentine
+  entry because that entry lists Concepcion del Uruguay; "Fort Frances, ONT, France" to Fort
+  Frances, Ontario; "Pago Pago Harbor, Samoa" to American Samoa.
+- **A shared name looked unique.** "Devonport" (Tasmania and England) resolved to the English port,
+  because the Tasmanian one was the last name listed in a long entry and carried the table's
+  "(+3 more)" on its end.
+
+A qualifier is now compared whole with where the port is: its state, the province printed beside
+its name, or its country (by country code where both are known). All fifty states, DC and the
+territories are in the table. The schedules are indexed once at start instead of being reread on
+every lookup.
+
+**What this had cost.** The port of discharge is only ever offered, never filled, so none of these
+was a wrong Filled value and none shows in the counts above. They were wrong suggestions, which a
+user in a hurry could have ticked.
+
+**Units: nothing wrong with the mappings.** Every unit the form offers is read from its code and
+its name, every printed form in the table maps to its own unit, and the two lists (server table,
+wizard options) are now held together by a test. One fault of a different kind turned up: the
+lookup was a plain object, so a printed "constructor" came back as a function instead of "no
+equivalent". Lookups now use own keys only.
+
+**Tests added** (server, about a second for all of them):
+
+| Table | What is tried | Property |
+|---|---|---|
+| US ports, 516 | each as printed; each as "Name, ST"; each name against all 55 state and territory codes; each bare name | its own code, or nothing |
+| Foreign ports, 2,146 | every listed name with its country; every name bare; every name under every other country in the table | its own code, or nothing |
+| Port copy | the generator rerun with `--check` | the server's copy is what the wizard's tables say today |
+| Units | every form unit, every printed form, punctuation and case variants, built-in object keys | its own unit, or none |
+| Countries (earlier) | all 249 codes and every two-letter combination | its own code, or nothing; each selectable in the wizard |
+
+After the change 505 of the 516 US ports resolve from the table's own wording. The other eleven
+are regional offices that share a name, preclearance posts, one Canadian entry, and three entries
+the table prints with extra words after the state, which do resolve as "Name, ST". Stored results carry pipeline version 4. No
+evaluation run was needed: ports are not part of any Filled measure, and the pipeline's own tests
+pass unchanged.
+
+**Still built from a fixed list and not checked against an outside source:** the ocean carriers'
+SCACs (42 codes). A carrier missing from it costs a suggestion; it cannot produce a wrong code.

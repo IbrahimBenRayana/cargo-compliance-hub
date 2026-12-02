@@ -3,6 +3,7 @@
 // JSON the server can read, for resolving a port name printed on a bill of lading.
 // Run from the repository root after the port tables change:
 //   node server/scripts/gen-doc-extraction-ports.mjs
+// With --check it writes nothing and fails if the copy is out of date.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const ENTRY = /\{ value: '(\d+)', label: '((?:[^'\\]|\\.)*)'(?:, keywords: \[((?:'(?:[^'\\]|\\.)*'(?:, )?)*)\])? \}/g;
@@ -19,5 +20,16 @@ function table(file) {
 }
 
 const data = { scheduleD: table('src/data/schedule-d-ports.ts'), scheduleK: table('src/data/schedule-k-ports.ts') };
-writeFileSync('server/src/services/docExtraction/ports.generated.json', `${JSON.stringify(data)}\n`);
-console.log(`Schedule D: ${data.scheduleD.length} ports. Schedule K: ${data.scheduleK.length} ports.`);
+const out = 'server/src/services/docExtraction/ports.generated.json';
+const next = `${JSON.stringify(data)}\n`;
+if (process.argv.includes('--check')) {
+  // For the test that keeps the copy honest: exits 1 when the wizard's tables have changed since it was made.
+  if (readFileSync(out, 'utf8') !== next) {
+    console.error('ports.generated.json is out of date. Run: node server/scripts/gen-doc-extraction-ports.mjs');
+    process.exit(1);
+  }
+  console.log(`Up to date. Schedule D: ${data.scheduleD.length} ports. Schedule K: ${data.scheduleK.length} ports.`);
+} else {
+  writeFileSync(out, next);
+  console.log(`Schedule D: ${data.scheduleD.length} ports. Schedule K: ${data.scheduleK.length} ports.`);
+}
