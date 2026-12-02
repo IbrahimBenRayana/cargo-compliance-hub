@@ -1104,3 +1104,94 @@ is changed because of it, it is spent, and the next clean number needs new conte
 more of the name, and stop filling city or state from a run of comma-separated names with no
 postcode to anchor them. Both should become Check, with the development set gaining cases of each
 shape so the fix is tested on content that is not the held-out set.
+
+### Wrong fills on unseen content: fixes and three held-out sets, 2026-12-02
+
+The first held-out run (above) found three wrong Filled values. Fixing them and running a second
+blind set found twelve more, of a different kind. Those were fixed and a third blind set came back
+with none. All three sets were written by a separate agent that saw the fixture's types and never
+the reader, and each was committed before its first run.
+
+**What was wrong, and what changed in the reader**
+
+1. **A party name or city the print leaves open** (set 1). A name with no legal form at its end,
+   followed by a line with no number in it, may continue on that line. Two place names before the
+   country, with no postcode or state code, do not say which is the city. In both the grammar and
+   the model made the same mistake, so their agreement did not catch it. The grammar now lists such
+   parts as open and they are offered, never filled, whatever the model says. More legal forms are
+   recognised (Ltda., Lda., LLP, S.L., S.p.A., K.K., N.V., Co. KG, Co.) so fewer names are doubted.
+2. **Obsolete country codes** (set 2, 11 values). "France" was normalised to `FX` and "United
+   Kingdom" to `UK`. The name table asked the runtime for every two-letter combination, and
+   withdrawn and alias codes share their English names with the real ones; Russia (`SU`), Serbia
+   (`YU`) and Timor-Leste (`TP`) were wrong the same way and had simply never been tested. The
+   table is now built from the 249 assigned ISO codes only, a name two codes answer to is nobody's,
+   and the tests go over every country and check each against the wizard's own list. The
+   development pools happened to contain neither France nor the United Kingdom.
+3. **A block that is not the block as printed** (set 2, 1 value). A wrapped company name was Filled
+   cut short when the model cited the first line and the address but skipped the line between. A
+   party block must now be one run of lines in one column, with none skipped and none borrowed from
+   the next column, or nothing from it is filled.
+4. **A wrapped list of container numbers** (set 2, recall only). The model gave three numbers as one
+   value on the first line, which was then not found there, and the documents were shown as
+   disagreeing. The printed list is now followed down from the cited line.
+
+The scorer changed in one respect: address line 1 carrying line 2 as well ("39 West 37th Street, 9th
+Floor") is accepted, because a document that prints them on one line does not say where line 1
+ends. Under that rule the first run's count would have been two, not three. Stored results carry
+pipeline version 3.
+
+**Every run of this round** (gpt-4o, one run each; held-out sets have 19 shipments with data and 62
+documents, the development set 39 shipments and 120 documents):
+
+| Content | Reader | Wrong Filled | Note |
+|---|---|---|---|
+| Held-out set 1, first run | as merged in #274 | 3 of 2,362 | recorded above |
+| Held-out set 1, again | after fix 1 | 0 of 2,348 | set already looked at: a regression check, not a clean number |
+| Held-out set 2, first run | after fix 1 | **12 of 2,470** | new faults: country codes, a skipped line |
+| Held-out set 2, again | after fixes 2 to 4 | 0 of 2,444 | regression check |
+| **Held-out set 3, first run** | **final** | **0 of 2,224** | **the only clean number** |
+| Development | final | 0 of 3,612 | regression check |
+
+**Held-out set 3 against the gate** (reader not changed after seeing it):
+
+| Measure | Target | Set 3 |
+|---|---|---|
+| Wrong Filled values | 0 | 0 of 2,224 |
+| Filled beyond the field map | 0 | 0 |
+| Conflict recall | ≥ 95% | 100% |
+| False conflicts | ≤ 3% | 0.0% |
+| Adversarial: Filled values the unplanted twin does not offer | 0 | 0 |
+| Time to result | p50 ≤ 30 s, p95 ≤ 60 s | 6.8 s, 9.3 s |
+| Filled recall: bill and container | ≥ 98% | 100% (71/71) |
+| Filled recall: transport | ≥ 95% | 100% (80/80) |
+| Filled recall: party name | ≥ 95% | **90.4%** (47/52), missed |
+| Filled recall: party address | ≥ 90% | **69.5%** (266/383), missed |
+| Filled recall: HTS and origin | ≥ 97% | 99.4% (508/511) |
+| Filled recall: line detail | ≥ 92% | **86.0%** (1,238/1,440), missed |
+| Filled recall: manufacturer per line | ≥ 90% | **73.7%** (14/19), missed |
+
+**How to read this.** Two blind sets in a row each found a fault the development set could not
+have found, and the third found none. That is one clean set of 19 synthetic shipments, in layouts
+the reader was built on. It is evidence that these particular faults are gone, not that none are
+left: the honest expectation for real documents, new layouts and scans is that more will turn up,
+and the way to find them is the same (content the reader has not seen, run before it is looked at).
+Set 3 stays usable as an unseen set only until the reader is next changed because of it; what was
+looked at so far is the report above and a count of why party values were not filled.
+
+**The price in recall.** On unseen content the party address parts that can be Filled fell to 69.5%,
+from 84% in the first held-out run: most of the rest are offered as Check because the reader could
+not tie the block to its label or the two splits disagreed. Offered recall for addresses is 95.4%,
+so the values are on the screen for the user to tick; they are just not pre-ticked. That trade is
+the intended one, and it also means the time saved over typing is smaller than the development
+figures suggest. Party name, line detail and manufacturer per line are below target as well.
+
+**Not fixed in this change.**
+- A seeded disagreement between the bill's HS code and the invoice's was missed on set 2 when the
+  bill's goods lines wrapped: the field fell back to Check ("another document states this too, but
+  it could not be read there") instead of Conflict. Nothing was filled wrongly; the conflict was
+  not shown as one.
+- The four recall targets above.
+- Only the country table has been tested over its whole reference set. Units and ports are built
+  from fixed tables and files and deserve the same treatment.
+
+**Model spend for this round:** about $9, for seven evaluation runs (the development set was run after each fix) and a few diagnostic reads of single documents.
