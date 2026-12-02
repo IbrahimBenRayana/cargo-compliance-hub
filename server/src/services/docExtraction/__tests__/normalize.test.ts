@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { splitAddressBlock } from '../address.js';
 import { isColumnLabel, isScalarLabel, looksLikeLabel, partyRole, partyTargets, scalarFieldsForLabel } from '../labels.js';
 import {
+  ISO_COUNTRY_CODES,
   billNumber, containerNumber, countryCode, hts6, parseDate, positiveNumber, quantityUnit, resolvePort, scac,
   scacFromBillNumber, shortenDescription, splitVesselVoyage, weightUnitFromHeader,
 } from '../normalize.js';
@@ -278,5 +279,65 @@ describe('splitAddressBlock: what it cannot be sure of', () => {
   it('is sure of the city when a postcode or a state code anchors it', () => {
     expect(splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan'])!.doubt).toEqual([]);
     expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive', 'Edison, NJ 08837', 'USA'])!.doubt).toEqual([]);
+  });
+});
+
+describe('countryCode: every country, not a sample', () => {
+  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+
+  it('knows the 249 assigned codes and no withdrawn or alias code', () => {
+    expect(ISO_COUNTRY_CODES).toHaveLength(249);
+    expect(new Set(ISO_COUNTRY_CODES).size).toBe(249);
+    for (const gone of ['FX', 'UK', 'SU', 'YU', 'TP', 'BU', 'ZR', 'DD', 'AN', 'CS', 'EU', 'XK', 'ZZ']) expect(ISO_COUNTRY_CODES, gone).not.toContain(gone);
+  });
+
+  it('never answers with a code that is not an assigned one, whatever is printed', () => {
+    for (let a = 65; a <= 90; a += 1) {
+      for (let b = 65; b <= 90; b += 1) {
+        const code = String.fromCharCode(a, b);
+        let name: string | undefined;
+        try { name = names.of(code); } catch { name = undefined; }
+        for (const printed of [code, name ?? '']) {
+          const got = countryCode(printed);
+          if (got !== null) expect(ISO_COUNTRY_CODES, `${printed} gave ${got}`).toContain(got);
+        }
+      }
+    }
+  });
+
+  it('maps every country\'s own English name back to its own code, or declines: never to another country', () => {
+    const declined: string[] = [];
+    for (const code of ISO_COUNTRY_CODES) {
+      const got = countryCode(names.of(code)!);
+      if (got === null) declined.push(code);
+      else expect(got, names.of(code)).toBe(code);
+    }
+    // Declining is allowed only where the plain name is shared or needs its qualifier.
+    expect(declined.length, declined.join(' ')).toBeLessThanOrEqual(4);
+  });
+
+  it('gets right the countries it once got wrong, and the ones most cargo comes from', () => {
+    const expected: Record<string, string> = {
+      France: 'FR', 'United Kingdom': 'GB', Russia: 'RU', Serbia: 'RS', 'Timor-Leste': 'TL', Myanmar: 'MM', Burma: 'MM',
+      China: 'CN', Vietnam: 'VN', India: 'IN', Germany: 'DE', Italy: 'IT', Japan: 'JP', Mexico: 'MX', Canada: 'CA', Thailand: 'TH',
+      Malaysia: 'MY', Indonesia: 'ID', Bangladesh: 'BD', Pakistan: 'PK', Turkiye: 'TR', Turkey: 'TR', Taiwan: 'TW', 'South Korea': 'KR',
+      Spain: 'ES', Portugal: 'PT', Brazil: 'BR', Poland: 'PL', Egypt: 'EG', Morocco: 'MA', Colombia: 'CO', Philippines: 'PH',
+      Netherlands: 'NL', Belgium: 'BE', Switzerland: 'CH', Ireland: 'IE', Israel: 'IL', 'Sri Lanka': 'LK', Cambodia: 'KH', 'Hong Kong': 'HK',
+      Singapore: 'SG', Australia: 'AU', 'New Zealand': 'NZ', 'South Africa': 'ZA', 'United Arab Emirates': 'AE', 'Saudi Arabia': 'SA', 'Czechia': 'CZ',
+    };
+    for (const [printed, code] of Object.entries(expected)) expect(countryCode(printed), printed).toBe(code);
+  });
+
+  it('still declines a name that could be two countries', () => {
+    expect(countryCode('Korea')).toBeNull();
+    expect(countryCode('Congo')).toBeNull();
+  });
+
+  it('takes a printed two-letter code only when it is an assigned one', () => {
+    expect(countryCode('FR')).toBe('FR');
+    expect(countryCode('gb')).toBe('GB');
+    expect(countryCode('UK')).toBe('GB');
+    expect(countryCode('FX')).toBeNull();
+    expect(countryCode('XX')).toBeNull();
   });
 });

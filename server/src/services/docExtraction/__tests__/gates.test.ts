@@ -328,6 +328,26 @@ describe('G7 whole: what the block itself leaves open', () => {
   });
 });
 
+describe('G7 whole: the block as printed, not as cited', () => {
+  it('fills nothing from a block when the reader skipped a line inside it', () => {
+    // The name wraps: "…Sanayi ve" / "Ticaret Ltd. Sti.". The reader cites the first half and the address, not the line between.
+    const lines: Line[] = [...INVOICE_LINES.map((l, i): Line => (i === 3 ? ['Acme Makina Sanayi ve', l[1], l[2]] : l)), ['Ticaret Ltd. Sti.', 0.07, 0.1225]];
+    const skipped = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Makina Sanayi ve', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [skipped, BUYER] }, lines)]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Makina Sanayi ve' });
+    expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
+    // The block beside it is untouched by this.
+    expect(r.field('buyer.name')).toMatchObject({ state: 'filled', value: 'Buyer Imports Inc.' });
+  });
+
+  it('fills nothing from a block when the reader pulled in a line from the next column', () => {
+    const mixed = party('Seller', 2, [4, 6, 7, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [mixed, BUYER] })]);
+    expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Exports Co., Ltd.' });
+  });
+});
+
 describe('G5 unconflicted', () => {
   const packingList = (sellerName: string): Input => ({
     doc: page('packing-list', INVOICE_LINES.slice(0, 11).map((l, i) => (i === 3 ? [sellerName, l[1], l[2]] : i === 0 ? ['Packing List', l[1], l[2]] : l))),

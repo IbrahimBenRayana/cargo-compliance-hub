@@ -9,6 +9,9 @@
  */
 import ports from './ports.generated.json' with { type: 'json' };
 import { isValidContainerNumber, normalizeContainerNumber } from './iso6346.js';
+import { ISO_COUNTRY_CODES } from './isoCountries.js';
+
+export { ISO_COUNTRY_CODES };
 
 /** Case, spacing and punctuation folded away: for comparing what two pages print. */
 export function fold(text: string): string {
@@ -20,13 +23,26 @@ export function fold(text: string): string {
 const COUNTRY_BY_NAME = new Map<string, string>();
 {
   const names = new Intl.DisplayNames(['en'], { type: 'region' });
-  for (let a = 65; a <= 90; a += 1) {
-    for (let b = 65; b <= 90; b += 1) {
-      const code = String.fromCharCode(a, b);
-      let name: string | undefined;
-      try { name = names.of(code); } catch { name = undefined; }
-      if (name && name !== code && !/unknown/i.test(name)) COUNTRY_BY_NAME.set(fold(name), code);
+  /** Names that more than one code answers to: nobody's. */
+  const shared = new Set<string>();
+  const put = (name: string, code: string) => {
+    const key = fold(name);
+    if (!key || shared.has(key)) return;
+    const held = COUNTRY_BY_NAME.get(key);
+    if (held && held !== code) {
+      COUNTRY_BY_NAME.delete(key);
+      shared.add(key);
+      return;
     }
+    COUNTRY_BY_NAME.set(key, code);
+  };
+  for (const code of ISO_COUNTRY_CODES) {
+    const name = names.of(code);
+    if (!name || name === code) continue;
+    put(name, code);
+    // "Myanmar (Burma)", "Congo - Kinshasa": the part before the bracket is a name people print; a dash form is not.
+    const plain = name.replace(/\s*\(.*\)\s*$/, '');
+    if (plain !== name) put(plain, code);
   }
   const aliases: Record<string, string[]> = {
     US: ['usa', 'u s a', 'u s', 'united states of america', 'america'],
@@ -35,9 +51,10 @@ const COUNTRY_BY_NAME = new Map<string, string>();
     KR: ['republic of korea', 'korea republic of', 'south korea', 'korea south', 'rok'],
     TW: ['taiwan r o c', 'taiwan roc', 'chinese taipei', 'taiwan china', 'taiwan province of china'],
     HK: ['hong kong', 'hong kong sar', 'hong kong china', 'hongkong'],
+    MO: ['macau', 'macao', 'macau sar', 'macao sar'],
     GB: ['uk', 'u k', 'great britain', 'england', 'united kingdom of great britain and northern ireland'],
     AE: ['uae', 'u a e'],
-    TR: ['turkey', 'turkiye', 'republic of turkey'],
+    TR: ['turkey', 'turkiye', 'republic of turkey', 'republic of turkiye'],
     RU: ['russian federation'],
     CZ: ['czech republic'],
     TH: ['kingdom of thailand'],
@@ -45,12 +62,15 @@ const COUNTRY_BY_NAME = new Map<string, string>();
     MX: ['united mexican states', 'estados unidos mexicanos'],
     DE: ['federal republic of germany'],
     NL: ['holland', 'the netherlands'],
-    MM: ['burma'],
+    MM: ['burma', 'myanmar'],
     CI: ['ivory coast'],
+    PH: ['the philippines', 'republic of the philippines'],
+    ID: ['republic of indonesia'],
   };
   for (const [code, list] of Object.entries(aliases)) for (const alias of list) COUNTRY_BY_NAME.set(alias, code);
-  // "Korea" alone could be either country.
+  // "Korea" alone could be either country; "Congo" alone, either Congo.
   COUNTRY_BY_NAME.delete('korea');
+  COUNTRY_BY_NAME.delete('congo');
 }
 
 /** ISO 3166-1 alpha-2 for a printed country, or null when the name is unknown or could mean two countries. */
@@ -62,7 +82,7 @@ export function countryCode(printed: string): string | null {
   // A printed two-letter code is taken as a code only when it is one.
   if (/^[A-Za-z]{2}$/.test(printed.trim())) {
     const code = printed.trim().toUpperCase();
-    return [...COUNTRY_BY_NAME.values()].includes(code) ? code : null;
+    return ISO_COUNTRY_CODES.includes(code) ? code : null;
   }
   return null;
 }

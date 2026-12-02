@@ -173,6 +173,26 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     });
   }
 
+  /**
+   * G7 by position: a party block is one run of lines in one column. If the reader cited a line
+   * from the next column, or skipped a line that sits inside the block (the second half of a wrapped
+   * name, say), then what it read is not the block as printed, and nothing from it may be filled.
+   */
+  const oneBlock = (block: Placed[]): boolean => {
+    if (block.length < 2) return true;
+    const first = block[0];
+    const sameColumn = (l: Placed) => l.page === first.page && Math.min(l.box[2], first.box[2]) - Math.max(l.box[0], first.box[0]) > 0;
+    if (!block.every(sameColumn)) return false;
+    const top = Math.min(...block.map((l) => l.box[1]));
+    const bottom = Math.max(...block.map((l) => l.box[3]));
+    const cited = new Set(block.map((l) => l.id));
+    for (const l of lines.values()) {
+      const middle = (l.box[1] + l.box[3]) / 2;
+      if (!cited.has(l.id) && sameColumn(l) && middle > top && middle < bottom) return false;
+    }
+    return true;
+  };
+
   // ─── Parties ────────────────────────────────────────────
   const parties: VerifiedParty[] = read.parties.map((p) => {
     const block = get(p.blockLines);
@@ -197,7 +217,7 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     // The fixed grammar splits the same block on its own. Where it fits, its parts are the
     // ones used, and a part is eligible to be Filled only when the reader's split says the same.
     const grammar = located ? splitAddressBlock(texts) : null;
-    const whole = !!grammar?.confident;
+    const whole = !!grammar?.confident && oneBlock(block);
     const fromGrammar: Partial<Record<PartyPart, string>> = grammar
       ? { name: grammar.name, address1: grammar.address1, city: grammar.city, state: grammar.state, zip: grammar.zip, country: grammar.country }
       : {};
