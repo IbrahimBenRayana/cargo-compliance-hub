@@ -359,6 +359,12 @@ describe('a list of container numbers that wraps', () => {
     expect(numbers).toEqual(['CSQU3054383', second].sort());
   });
 
+  it('takes them all when the reader gives the whole list as one value on the first line', () => {
+    const joined = house({ containers: [{ value: `CSQU3054383, ${second}`, line: 'p1.l31', label: 'Container No.', labelLine: 'p1.l29' }] }, wrapped);
+    const numbers = run([joined]).fields.filter((f) => f.path.startsWith('containers[') && f.state === 'filled').map((f) => f.value).sort();
+    expect(numbers).toEqual(['CSQU3054383', second].sort());
+  });
+
   it('still refuses a continued number whose check digit is wrong', () => {
     const bad: Line[] = [...wrapped.slice(0, -1), ['MSKU1234560', 0.07, 0.45]];
     const r = run([house({}, bad)]);
