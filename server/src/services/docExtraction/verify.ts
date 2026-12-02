@@ -407,6 +407,26 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     );
     return { text: c.value, located, labelled: located && known && attached, source: source(line ? [line] : [], found?.text ?? c.label) };
   });
+  // A list of numbers that wraps ("FCIU8951080, HLXU8142209," / "MSCU2731443"): the line below a trailing
+  // comma continues the list whether or not the reader cited it. Each number still has to pass its check digit.
+  const shape = (text: string) => text.replace(/[\s-]/g, '').toUpperCase();
+  const listed = new Set(containers.map((c) => shape(c.text)));
+  read.containers.forEach((c, i) => {
+    let line = lines.get(c.line);
+    while (line && containers[i].located && /,\s*$/.test(line.text)) {
+      const above: Placed = line;
+      const below = [...lines.values()]
+        .filter((l) => l.page === above.page && l.box[1] > above.box[1] && l.box[1] - above.box[3] < 2 * (above.box[3] - above.box[1]) && overlap(l.box, above.box) > 0)
+        .sort((x, y) => x.box[1] - y.box[1])[0];
+      if (!below) break;
+      for (const number of below.text.match(/[A-Za-z]{4}[\s-]?\d{6}[\s-]?\d/g) ?? []) {
+        if (listed.has(shape(number))) continue;
+        listed.add(shape(number));
+        containers.push({ text: number, located: true, labelled: containers[i].labelled, source: { ...containers[i].source, boxes: [below.box] } });
+      }
+      line = below;
+    }
+  });
 
   const title = scalars.find((s) => s.field === 'document_title' && s.located)?.text ?? null;
   return {

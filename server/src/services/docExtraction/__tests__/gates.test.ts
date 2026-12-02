@@ -8,6 +8,7 @@ import { validateFiling } from '../../validation.js';
 import { compareDocuments } from '../compare.js';
 import type { DocumentRead, PartyFact, ScalarFact } from '../facts.js';
 import type { IngestedDocument } from '../ingest.js';
+import { containerCheckDigit } from '../iso6346.js';
 import { billKind, mapDocument } from '../mapIsf.js';
 import type { FieldResult, FilingType } from '../types.js';
 import { verifyDocument } from '../verify.js';
@@ -345,6 +346,30 @@ describe('G7 whole: the block as printed, not as cited', () => {
     const r = run([invoice({ parties: [mixed, BUYER] })]);
     expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
     expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Exports Co., Ltd.' });
+  });
+});
+
+describe('a list of container numbers that wraps', () => {
+  const second = `MSKU123456${containerCheckDigit('MSKU123456')}`;
+  const wrapped: Line[] = [...HOUSE_LINES.map((l, i): Line => (i === 30 ? ['CSQU3054383,', l[1], l[2]] : l)), [second, 0.07, 0.45]];
+
+  it('takes the number on the line below a trailing comma, even when the reader cited only the first line', () => {
+    const r = run([house({}, wrapped)]);
+    const numbers = r.fields.filter((f) => f.path.startsWith('containers[') && f.state === 'filled').map((f) => f.value).sort();
+    expect(numbers).toEqual(['CSQU3054383', second].sort());
+  });
+
+  it('still refuses a continued number whose check digit is wrong', () => {
+    const bad: Line[] = [...wrapped.slice(0, -1), ['MSKU1234560', 0.07, 0.45]];
+    const r = run([house({}, bad)]);
+    expect(r.fields.filter((f) => f.path.startsWith('containers[') && f.state === 'filled').map((f) => f.value)).toEqual(['CSQU3054383']);
+    expect(r.fields.some((f) => f.path.startsWith('containers[') && f.reason === 'RULE_FAILED')).toBe(true);
+  });
+
+  it('does not read on past a line that does not end the list with a comma', () => {
+    const lines: Line[] = [...HOUSE_LINES, [second, 0.07, 0.45]];
+    const r = run([house({}, lines)]);
+    expect(r.fields.filter((f) => f.path.startsWith('containers[')).map((f) => f.value)).toEqual(['CSQU3054383']);
   });
 });
 
