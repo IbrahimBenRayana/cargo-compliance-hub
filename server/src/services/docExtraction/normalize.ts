@@ -226,32 +226,91 @@ export function billNumber(printed: string): string | null {
 
 type PortRow = [code: string, names: string, keywords?: string[]];
 
+/** Every state and territory a US port sits in: postal abbreviation to name, both folded. */
 const US_STATES: Record<string, string> = {
-  al: 'alabama', ak: 'alaska', az: 'arizona', ca: 'california', ct: 'connecticut', de: 'delaware', fl: 'florida',
-  ga: 'georgia', hi: 'hawaii', il: 'illinois', in: 'indiana', la: 'louisiana', me: 'maine', md: 'maryland',
-  ma: 'massachusetts', mi: 'michigan', mn: 'minnesota', ms: 'mississippi', nh: 'new hampshire', nj: 'new jersey',
-  ny: 'new york', nc: 'north carolina', oh: 'ohio', or: 'oregon', pa: 'pennsylvania', pr: 'puerto rico',
-  ri: 'rhode island', sc: 'south carolina', tx: 'texas', va: 'virginia', wa: 'washington', wi: 'wisconsin',
+  al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california', co: 'colorado', ct: 'connecticut', de: 'delaware',
+  fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois', in: 'indiana', ia: 'iowa', ks: 'kansas', ky: 'kentucky',
+  la: 'louisiana', me: 'maine', md: 'maryland', ma: 'massachusetts', mi: 'michigan', mn: 'minnesota', ms: 'mississippi', mo: 'missouri',
+  mt: 'montana', ne: 'nebraska', nv: 'nevada', nh: 'new hampshire', nj: 'new jersey', nm: 'new mexico', ny: 'new york',
+  nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma', or: 'oregon', pa: 'pennsylvania', ri: 'rhode island',
+  sc: 'south carolina', sd: 'south dakota', tn: 'tennessee', tx: 'texas', ut: 'utah', vt: 'vermont', va: 'virginia', wa: 'washington',
+  wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming', dc: 'dc', pr: 'puerto rico', vi: 'virgin islands', gu: 'guam',
 };
+const STATE_NAMES = [...new Set(Object.values(US_STATES))].sort((a, b) => b.length - a.length);
+
+/** The state a Schedule D entry ends with. The table prints a few with extra words ("Texas Marcelino Serna POE"). */
+function stateIn(printed: string): string {
+  const text = fold(printed);
+  if (US_STATES[text]) return US_STATES[text];
+  return STATE_NAMES.find((name) => ` ${text} `.includes(` ${name} `)) ?? text;
+}
+
+interface IndexedPort {
+  code: string;
+  /** Folded: the state (Schedule D) or the country (Schedule K) the entry ends with. */
+  place: string;
+  placeCode: string | null;
+  placeWords: Set<string>;
+  /** Folded parts printed between this name and the place: a facility's city, a province ("NFLD", "Tasmania"). */
+  regions: Set<string>;
+}
+
+/**
+ * Each schedule indexed once by the names a port answers to. A table entry
+ * reads "Name[, region]; Other name[, region], Place", and long entries end
+ * their last listed name with "(+3 more)", the rest being in the keywords.
+ */
+function indexPorts(rows: PortRow[], schedule: 'D' | 'K'): { byName: Map<string, IndexedPort[]>; places: Set<string> } {
+  const byName = new Map<string, IndexedPort[]>();
+  const places = new Set<string>();
+  for (const [code, label, keywords] of rows) {
+    const at = label.lastIndexOf(',');
+    const place = schedule === 'D' ? stateIn(label.slice(at + 1)) : fold(label.slice(at + 1));
+    places.add(place);
+    const shared = { code, place, placeCode: schedule === 'K' ? countryCode(label.slice(at + 1)) : null, placeWords: new Set(place.split(' ')) };
+    const entries = [...label.slice(0, at).split(';'), ...(keywords ?? []).flatMap((k) => k.split(';'))];
+    for (const entry of entries) {
+      const [name, ...regions] = entry.replace(/\s*\(\+\d+ more\)\s*$/, '').split(',').map((part) => fold(part));
+      if (!name) continue;
+      const held = byName.get(name) ?? [];
+      const same = held.find((port) => port.code === code);
+      if (same) regions.forEach((r) => same.regions.add(r));
+      else byName.set(name, [...held, { ...shared, regions: new Set(regions.filter(Boolean)) }]);
+    }
+  }
+  return { byName, places };
+}
+const PORT_INDEX = { D: indexPorts(ports.scheduleD as PortRow[], 'D'), K: indexPorts(ports.scheduleK as PortRow[], 'K') };
+
+/**
+ * Whether a printed qualifier ("SC", "NFLD", "P.R. China") is where this port
+ * is. Compared whole, never as a piece of text: "NE" once matched Portland,
+ * Maine because "maine" contains it, and "Uruguay" an Argentine entry that
+ * lists Concepcion del Uruguay.
+ */
+function isWhere(qualifier: string, port: IndexedPort, schedule: 'D' | 'K'): boolean {
+  if (port.regions.has(qualifier)) return true;
+  if (schedule === 'D') return (US_STATES[qualifier] ?? qualifier) === port.place || countryCode(qualifier) === 'US';
+  if (qualifier === port.place) return true;
+  const code = countryCode(qualifier);
+  if (code) return code === port.placeCode;
+  // Not a country we know by that name. If the table has a place of exactly that name it is a different
+  // place; otherwise a shortened form of this one ("Korea" for "Korea, South") is taken, the port name deciding.
+  if (PORT_INDEX.K.places.has(qualifier)) return false;
+  return qualifier.split(' ').every((word) => port.placeWords.has(word));
+}
 
 /**
  * The one port code a printed port name resolves to, or null when it matches
  * none or more than one. The first part of the printed name must be a port's
- * own name; every further part (a state, a province, a country) must appear
- * in that port's entry. "Charleston, SC" is 1601; "Charleston" alone is not
- * resolved, because there are two.
+ * own name; every further part (a state, a province, a country) must be where
+ * that port is. "Charleston, SC" is 1601; "Charleston" alone is not resolved,
+ * because there are two.
  */
 export function resolvePort(printed: string, schedule: 'D' | 'K'): string | null {
   const parts = printed.split(',').map((p) => fold(p)).filter(Boolean);
   if (parts.length === 0) return null;
   const [city, ...qualifiers] = parts;
-  const rows = (schedule === 'D' ? ports.scheduleD : ports.scheduleK) as PortRow[];
-  const matches = rows.filter(([, names, keywords]) => {
-    const entries = names.split(';').map((n) => n.split(',').map((x) => fold(x)));
-    const own = [...entries.map((e) => e[0]), ...(keywords ?? []).flatMap((k) => k.split(';').map((x) => fold(x)))];
-    if (!own.includes(city)) return false;
-    const haystack = fold(names);
-    return qualifiers.every((q) => haystack.includes(US_STATES[q] ?? q) || haystack.split(' ').includes(q));
-  });
-  return matches.length === 1 ? matches[0][0] : null;
+  const matches = (PORT_INDEX[schedule].byName.get(city) ?? []).filter((port) => qualifiers.every((q) => isWhere(q, port, schedule)));
+  return matches.length === 1 ? matches[0].code : null;
 }
