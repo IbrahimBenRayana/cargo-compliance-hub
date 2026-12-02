@@ -6,6 +6,7 @@ import {
   billNumber, containerNumber, countryCode, hts6, parseDate, positiveNumber, quantityUnit, resolvePort, scac,
   scacFromBillNumber, shortenDescription, splitVesselVoyage, weightUnitFromHeader,
 } from '../normalize.js';
+import { QUANTITY_UNITS, WEIGHT_UNIT_CODES } from '../unitTable.js';
 
 describe('countryCode', () => {
   it('maps the names documents print', () => {
@@ -339,5 +340,46 @@ describe('countryCode: every country, not a sample', () => {
     expect(countryCode('UK')).toBe('GB');
     expect(countryCode('FX')).toBeNull();
     expect(countryCode('XX')).toBeNull();
+  });
+});
+
+describe('quantityUnit: every unit, and nothing that is not one', () => {
+  const FORM_UNITS = ['PKG', 'PCS', 'CTN', 'PLT', 'BX', 'EA'];
+
+  it('answers only with a unit the ISF form has', () => {
+    expect([...new Set(Object.values(QUANTITY_UNITS))].sort()).toEqual([...FORM_UNITS].sort());
+  });
+
+  it('reads every form unit from its own code, in any case', () => {
+    for (const unit of FORM_UNITS) {
+      expect(quantityUnit(unit), unit).toBe(unit);
+      expect(quantityUnit(unit.toLowerCase()), unit).toBe(unit);
+    }
+  });
+
+  it('reads every printed form in the table, with the punctuation documents add', () => {
+    for (const [printed, unit] of Object.entries(QUANTITY_UNITS)) {
+      for (const form of [printed, printed.toUpperCase(), `${printed}.`, ` ${printed} `, `${printed.toUpperCase()}S`.replace(/SS$/, 'S')]) {
+        const got = quantityUnit(form);
+        // A plural the table does not list may be unknown; it may never be another unit.
+        if (got !== null) expect(got, form).toBe(unit);
+      }
+      expect(quantityUnit(printed), printed).toBe(unit);
+    }
+  });
+
+  it('has no equivalent for units the form does not have, and says so', () => {
+    for (const printed of ['SETS', 'ROLLS', 'BAGS', 'DRUMS', 'BALES', 'KGS', 'M3', 'DOZ', '', '12']) expect(quantityUnit(printed), printed).toBeNull();
+  });
+
+  it('is not fooled by words every object answers to', () => {
+    for (const printed of ['constructor', 'CONSTRUCTOR', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) expect(quantityUnit(printed), printed).toBeNull();
+  });
+
+  it('takes a weight unit only from a header that names kilograms or pounds', () => {
+    expect(WEIGHT_UNIT_CODES).toEqual(['K', 'L']);
+    for (const header of ['Gross Weight (KG)', 'G.W. KGS', 'Weight in kilograms', 'KG']) expect(weightUnitFromHeader(header), header).toBe('K');
+    for (const header of ['Gross Weight (LBS)', 'Weight lb', 'Pounds']) expect(weightUnitFromHeader(header), header).toBe('L');
+    for (const header of ['Gross Weight', 'Weight', 'G.W.', 'Tons', 'MT', 'Packages', 'KGM3']) expect(weightUnitFromHeader(header), header).toBeNull();
   });
 });

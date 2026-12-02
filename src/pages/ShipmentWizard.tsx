@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, memo, useId, useRef } from '
 import { billTypeOf } from '@/lib/isfBillType';
 import { perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
 import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifier } from '@/lib/isfForm';
+import { QUANTITY_UOMS, WEIGHT_UOMS } from '@/lib/isfUnits';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useFiling, useCreateFiling, useCreateConsolidation, useUpdateFiling, useFilingAutosave } from '@/hooks/useFilings';
 import { useManifestQuery } from '@/hooks/useManifestQuery';
@@ -51,19 +52,6 @@ const BOND_TYPES = [
 ];
 
 
-const WEIGHT_UOMS = [
-  { value: 'K', label: 'KG — Kilograms' },
-  { value: 'L', label: 'LBS — Pounds' },
-];
-
-const QUANTITY_UOMS = [
-  { value: 'PKG', label: 'PKG — Packages' },
-  { value: 'PCS', label: 'PCS — Pieces' },
-  { value: 'CTN', label: 'CTN — Cartons' },
-  { value: 'PLT', label: 'PLT — Pallets' },
-  { value: 'BX', label: 'BX — Boxes' },
-  { value: 'EA', label: 'EA — Each' },
-];
 
 // ─── Wizard Step Definitions ───────────────────────────────
 

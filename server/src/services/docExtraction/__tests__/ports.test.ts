@@ -4,6 +4,9 @@
  * (The country table was once wrong for France and the United Kingdom and no
  * test noticed, because the tests only tried the countries someone thought of.)
  */
+import { execFileSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import ports from '../ports.generated.json' with { type: 'json' };
 import { fold, resolvePort } from '../normalize.js';
@@ -39,6 +42,15 @@ function ownOrNothing(printed: string, schedule: 'D' | 'K', allowed: string[], w
   if (got !== null && !allowed.includes(got)) wrong.push(`"${printed}" gave ${got}, not ${allowed.join(' or ')}`);
   return got !== null;
 }
+
+describe('the server\'s copy of the port tables', () => {
+  it('is what the wizard\'s tables say today', () => {
+    // The generator rereads src/data/schedule-*-ports.ts and fails if the copy differs.
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
+    const said = execFileSync('node', ['server/scripts/gen-doc-extraction-ports.mjs', '--check'], { cwd: root, encoding: 'utf8' });
+    expect(said).toMatch(/^Up to date\./);
+  });
+});
 
 describe('US ports (Schedule D), every one', () => {
   it('has the whole table', () => {

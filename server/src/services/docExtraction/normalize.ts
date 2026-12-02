@@ -10,6 +10,7 @@
 import ports from './ports.generated.json' with { type: 'json' };
 import { isValidContainerNumber, normalizeContainerNumber } from './iso6346.js';
 import { ISO_COUNTRY_CODES } from './isoCountries.js';
+import { QUANTITY_UNITS } from './unitTable.js';
 
 export { ISO_COUNTRY_CODES };
 
@@ -137,18 +138,11 @@ export function hts6(printed: string): string | null {
   return chapter >= 1 && chapter <= 97 ? digits.slice(0, 6) : null;
 }
 
-const QUANTITY_UNITS: Record<string, string> = {
-  ctn: 'CTN', ctns: 'CTN', carton: 'CTN', cartons: 'CTN',
-  pcs: 'PCS', pc: 'PCS', piece: 'PCS', pieces: 'PCS',
-  pkg: 'PKG', pkgs: 'PKG', package: 'PKG', packages: 'PKG',
-  plt: 'PLT', plts: 'PLT', pallet: 'PLT', pallets: 'PLT',
-  bx: 'BX', box: 'BX', boxes: 'BX',
-  ea: 'EA', each: 'EA',
-};
-
 /** The wizard's quantity unit for a printed one, or null when there is no equivalent ("SETS"). */
 export function quantityUnit(printed: string): string | null {
-  return QUANTITY_UNITS[fold(printed)] ?? null;
+  const key = fold(printed);
+  // Own keys only: a table is an object, and "constructor" is not a unit.
+  return Object.hasOwn(QUANTITY_UNITS, key) ? QUANTITY_UNITS[key] : null;
 }
 
 /** K or L when a weight column's header names kilograms or pounds; null when it names neither. */
@@ -241,7 +235,7 @@ const STATE_NAMES = [...new Set(Object.values(US_STATES))].sort((a, b) => b.leng
 /** The state a Schedule D entry ends with. The table prints a few with extra words ("Texas Marcelino Serna POE"). */
 function stateIn(printed: string): string {
   const text = fold(printed);
-  if (US_STATES[text]) return US_STATES[text];
+  if (Object.hasOwn(US_STATES, text)) return US_STATES[text];
   return STATE_NAMES.find((name) => ` ${text} `.includes(` ${name} `)) ?? text;
 }
 
@@ -290,7 +284,7 @@ const PORT_INDEX = { D: indexPorts(ports.scheduleD as PortRow[], 'D'), K: indexP
  */
 function isWhere(qualifier: string, port: IndexedPort, schedule: 'D' | 'K'): boolean {
   if (port.regions.has(qualifier)) return true;
-  if (schedule === 'D') return (US_STATES[qualifier] ?? qualifier) === port.place || countryCode(qualifier) === 'US';
+  if (schedule === 'D') return (Object.hasOwn(US_STATES, qualifier) ? US_STATES[qualifier] : qualifier) === port.place || countryCode(qualifier) === 'US';
   if (qualifier === port.place) return true;
   const code = countryCode(qualifier);
   if (code) return code === port.placeCode;
