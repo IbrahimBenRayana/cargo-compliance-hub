@@ -49,9 +49,11 @@ const HELD_OUT_POOLS: Pools = {
 /**
  * Added to a held-out shipment's seed. Change it only to retire a held-out set
  * that has been looked at while changing the pipeline: the set is then new again.
- * 2026-12-01: first set drawn from poolsHeldOut.ts.
+ * 2026-12-01: first set drawn from poolsHeldOut.ts. Spent the same day: its first run found wrong
+ *   Filled values and the reader was changed because of them (that content is in git at f8f967a).
+ * 2026-12-02: second set, new content in poolsHeldOut.ts and this seed.
  */
-const HELD_OUT_SEED = 7_120_100;
+const HELD_OUT_SEED = 7_120_200;
 
 export interface DocumentPlan {
   kind: DocKind;
