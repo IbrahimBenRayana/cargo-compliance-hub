@@ -363,6 +363,14 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     }
   }
 
+  // "QTY UOM" is one header over one column of "169 CTNS" cells. Read as two headers side by side, a cell
+  // falls under one half or the other by its width, and a row whose cell falls under the unit is lost.
+  const quantityHeader = headers.get('quantity');
+  if (quantityHeader && headers.get('unit')?.line.id === quantityHeader.line.id) {
+    headers.set('quantity', { label: quantityHeader.line.text, line: quantityHeader.line, box: quantityHeader.line.box });
+    headers.delete('unit');
+  }
+
   const rows: VerifiedRow[] = [];
   if (headers.size > 0) {
     const all = [...headers.values()];

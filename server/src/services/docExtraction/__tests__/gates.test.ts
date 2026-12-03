@@ -615,6 +615,28 @@ describe('tables the page makes hard', () => {
     }
   });
 
+  it('reads every row when quantity and unit share one column and one header ("QTY UOM")', () => {
+    // Right-aligned cells of different widths: each must land in the one column, or its row is lost.
+    const right = (text: string, edge: number, top: number): Line => [text, edge - text.length * 0.007, top];
+    const lines: Line[] = [
+      ['Packing List', 0.4, 0.05],
+      ['DESCRIPTION OF GOODS', 0.11, 0.30], ['QTY UOM', 0.564, 0.30], ['G.W. KG', 0.885, 0.30],
+      ['Cotton bath towels', 0.11, 0.33], right('169 CTNS', 0.630, 0.33), right('2332.2', 0.936, 0.33),
+      ['Cookware sets', 0.11, 0.345], right('74 PCS', 0.630, 0.345), right('547.6', 0.936, 0.345),
+      ['Garden hose reels', 0.11, 0.36], right('5 PLT', 0.630, 0.36), right('90.5', 0.936, 0.36),
+    ];
+    const asTwo = [{ field: 'quantity' as const, label: 'QTY', line: 'p1.l3' }, { field: 'unit' as const, label: 'UOM', line: 'p1.l3' }];
+    const asOne = [{ field: 'quantity' as const, label: 'QTY UOM', line: 'p1.l3' }];
+    for (const quantityColumns of [asTwo, asOne]) {
+      const r = run([{ doc: page('packing-list', lines), read: read({ documentType: 'packing_list', columns: [
+        { field: 'description', label: 'DESCRIPTION OF GOODS', line: 'p1.l2' }, ...quantityColumns, { field: 'gross_weight', label: 'G.W. KG', line: 'p1.l4' },
+      ] }) }]);
+      expect(r.fields.filter((f) => f.path.endsWith('.weight')).map((f) => f.value)).toEqual(['2332.2', '547.6', '90.5']);
+      expect(r.fields.filter((f) => f.path.endsWith('.quantity')).map((f) => [f.state, f.value])).toEqual([['filled', '169'], ['filled', '74'], ['filled', '5']]);
+      expect(r.fields.filter((f) => f.path.endsWith('.quantityUOM')).map((f) => f.value)).toEqual(['CTN', 'PCS', 'PLT']);
+    }
+  });
+
   const billWithGoods = (goods: Array<[string, number]>): Input => ({
     doc: page('house', [...HOUSE_LINES.slice(0, 31), ...goods.map(([text, top]): Line => [text, 0.42, top])]),
     read: houseRead({ columns: [{ field: 'description', label: 'Description of Goods', line: 'p1.l30' }] }),

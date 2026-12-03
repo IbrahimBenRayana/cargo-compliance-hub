@@ -52,7 +52,8 @@ const COLUMN_LABELS: Record<ColumnField, string[]> = {
   description: ['description', 'description of goods', 'goods', 'commodity', 'goods description'],
   hs_code: ['hs code', 'h s code', 'hts', 'hts code', 'tariff no', 'hs no', 'harmonized code', 'hts no', 'tariff code'],
   country_of_origin: ['country of origin', 'origin', 'made in', 'coo'],
-  quantity: ['quantity', 'qty'],
+  // One header over one column of "169 CTNS" cells is the quantity column: the unit rides in the cell.
+  quantity: ['quantity', 'qty', 'qty uom', 'quantity unit', 'qty unit', 'quantity uom'],
   unit: ['unit', 'uom'],
   gross_weight: ['gross weight', 'g w', 'gw'],
   net_weight: ['net weight', 'n w', 'nw'],
