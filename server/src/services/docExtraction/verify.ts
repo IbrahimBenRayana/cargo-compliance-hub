@@ -243,26 +243,69 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     return true;
   };
 
+  /**
+   * The block as printed: the run of lines under a party label, in its column, down to the next label or
+   * the first gap. Used when the lines the reader cited turn out not to be one block.
+   */
+  const blockUnder = (label: Placed): Placed[] => {
+    const column = [...lines.values()]
+      .filter((l) => l.page === label.page && Math.abs(l.box[0] - label.box[0]) <= 0.012 && l.box[1] >= label.box[1])
+      .sort((a, b) => a.box[1] - b.box[1]);
+    const tightBelow = (above: Placed, below: Placed) => below.box[1] - above.box[3] <= height(above.box) * 0.6;
+    // "SHIPPER: Acme Co" carries the name on the label's own line; otherwise the name is the line beneath the label.
+    const inline = label.text.includes(':') && label.text.slice(label.text.indexOf(':') + 1).trim() !== '';
+    const out: Placed[] = [];
+    let above = label;
+    for (const l of column) {
+      if (l.id === label.id) { if (inline) out.push(l); continue; }
+      if (!tightBelow(above, l) || looksLikeLabel(l.text) || out.length >= 12) break;
+      out.push(l);
+      above = l;
+    }
+    return out;
+  };
+
   // ─── Parties ────────────────────────────────────────────
   const parties: VerifiedParty[] = read.parties.map((p) => {
-    const block = get(p.blockLines);
-    const found = labelFor(p.label, p.labelLine, block[0]);
+    const cited = get(p.blockLines);
+    const found = labelFor(p.label, p.labelLine, cited[0]);
     // Only a party label counts: a letterhead has other labels somewhere above it and is still unlabelled.
     const named = found ? partyRole(found.text) : null;
     const label = named ? found!.line : null;
-    // An inline label ("SHIPPER: Acme Co") shares the name's line: take it off before comparing.
-    const texts = block.map((l) => afterLabel(l, label).trim());
-    const blockText = squash(texts.join(' '));
     const raw: Partial<Record<PartyPart, string | null>> = {
       name: p.name, address1: p.address1, address2: p.address2, city: p.city, state: p.state, zip: p.postalCode, country: p.country,
     };
-    const fromReader: Partial<Record<PartyPart, string>> = {};
-    let located = block.length === p.blockLines.length && block.length > 0;
-    for (const [key, value] of Object.entries(raw) as Array<[PartyPart, string | null]>) {
-      if (!value) continue;
-      if (blockText.includes(squash(value))) fromReader[key] = value.trim();
-      else located = false;
+    /** The reader's parts held to a set of lines: a part counts only when it is literally in them. */
+    const readIn = (from: Placed[], complete: boolean) => {
+      // An inline label ("SHIPPER: Acme Co") shares the name's line: take it off before comparing.
+      const lineTexts = from.map((l) => afterLabel(l, label).trim());
+      const joined = squash(lineTexts.join(' '));
+      const parts: Partial<Record<PartyPart, string>> = {};
+      let allThere = complete && from.length > 0;
+      for (const [key, value] of Object.entries(raw) as Array<[PartyPart, string | null]>) {
+        if (!value) continue;
+        if (joined.includes(squash(value))) parts[key] = value.trim();
+        else allThere = false;
+      }
+      return { texts: lineTexts, fromReader: parts, located: allThere };
+    };
+    const underLabel = (from: Placed[]) => !!label && from.length > 0 && nearestLabel(from[0])?.id === label.id &&
+      from.every((l) => l.id === label.id || nearestLabel(l)?.id === label.id);
+
+    let block = cited;
+    let reading = readIn(cited, cited.length === p.blockLines.length);
+    const sound = reading.located && oneBlock(cited) && underLabel(cited);
+    if (label && !(sound && splitAddressBlock(reading.texts)?.confident)) {
+      // The cited lines are not the block (a line from the next column, a line skipped, a line too many or
+      // too few). Read the block off the page and hold the reader's parts to that instead.
+      const printed = blockUnder(label);
+      const again = printed.length > 0 ? readIn(printed, true) : null;
+      if (again?.located && (!sound || splitAddressBlock(again.texts)?.confident)) {
+        block = printed;
+        reading = again;
+      }
     }
+    const { texts, fromReader, located } = reading;
 
     // The fixed grammar splits the same block on its own. Where it fits, its parts are the
     // ones used, and a part is eligible to be Filled only when the reader's split says the same.
@@ -293,8 +336,7 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       agreed[key] = whole && !open && settled;
     }
 
-    const labelled = located && !!label && !!named && nearestLabel(block[0])?.id === label.id &&
-      block.every((l) => l.id === label.id || nearestLabel(l)?.id === label.id);
+    const labelled = located && !!named && underLabel(block);
     return {
       role: named?.role ?? null, index: named?.index ?? null, unlabelled: !named && !p.label, parts, agreed, located, labelled, whole,
       source: source(block, named ? found!.text : p.label), order: (block[0]?.page ?? 1) * 10 + (block[0]?.box[1] ?? 0),

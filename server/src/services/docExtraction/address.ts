@@ -45,6 +45,7 @@ const POSTAL = new RegExp(`^(?:${POSTCODE})$`);
 const STATE_AND_POSTAL = new RegExp(`^(.+?)\\s+(${POSTCODE})$`);
 const STATE_ALONE = /^[A-Z]{2,3}$/;
 const US_ZIP = /^\d{5}(-\d{4})?$/;
+const STATE_ZIP = /^[A-Z]{2}\s+\d{5}(-\d{4})?$/;
 /** Words that mark a part as street, building or district, not as a town. Kept to terms that are not also town names. */
 const STREET_WORD = /\b(?:road|rd|street|avenue|ave|boulevard|blvd|lane|drive|highway|hwy|parkway|square|plaza|zone|estate|building|bldg|block|floor|tower|centre|center|mansion|industrial|district|phase|sector|suite|unit|room)\b/i;
 /** Could be the name of a town or province: a few words, no number, nothing that marks it as street. */
@@ -94,7 +95,7 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   } else if (countryCode(parts[at]) || isSharedCountryName(parts[at])) {
     out.country = parts[at];
     at -= 1;
-  } else if (!/^[A-Z]{2}\s+\d{5}(-\d{4})?$/.test(parts[at])) {
+  } else if (!STATE_ZIP.test(parts[at])) {
     return out;
   }
   if (at >= 0 && POSTAL.test(parts[at])) {
@@ -122,6 +123,8 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   if (!out.zip && !out.state && placeLike(parts[at])) {
     for (const part of ['city', 'address1'] as const) if (!out.doubt.includes(part)) out.doubt.push(part);
   }
+  // A street does not hold a state and ZIP of its own: that is two addresses run together.
+  if (parts.slice(0, at + 1).some((part) => STATE_ZIP.test(part))) return out;
   out.address1 = parts.slice(0, at + 1).join(', ');
   out.confident = true;
   out.usShape = !!out.state && isUsStateCode(out.state) && !!out.zip && US_ZIP.test(out.zip) &&

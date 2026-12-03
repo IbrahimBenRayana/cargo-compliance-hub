@@ -186,6 +186,8 @@ describe('splitAddressBlock', () => {
   it('says it is not confident when the block does not fit the grammar', () => {
     // Two columns glued together by a bad line cut.
     expect(splitAddressBlock(['Alliance Regional Distribution', '15201 Heritage Parkway, Fort Worth, TX 76177, USA No. 6 Bengong 2nd Road, Gangshan, Kaohsiung,'])?.confident).toBe(false);
+    // The same, with the rest of the first address still printed beneath: a street does not hold a state and ZIP.
+    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive, Edison, NJ 08837, USA No. 6 Bengong Road, Kaohsiung,', 'Edison, NJ 08837', 'USA'])?.confident).toBe(false);
     expect(splitAddressBlock(['Acme Co'])?.confident).toBe(false);
     expect(splitAddressBlock(['Acme Co', 'China'])?.confident).toBe(false);
     expect(splitAddressBlock(['Acme Co', '12 High Street', 'Somewhere Unknown Land'])?.confident).toBe(false);

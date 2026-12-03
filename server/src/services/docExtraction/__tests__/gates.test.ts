@@ -416,22 +416,75 @@ describe('G7 whole: what the block itself leaves open', () => {
 });
 
 describe('G7 whole: the block as printed, not as cited', () => {
-  it('fills nothing from a block when the reader skipped a line inside it', () => {
+  // A party block is the run of lines under its label, in its column. When the lines the reader cited are not
+  // that run, the block is read off the page instead, and the reader's parts are held to it.
+  it('reads a wrapped name off the page when the reader skipped its second line, and does not fill the name', () => {
     // The name wraps: "…Sanayi ve" / "Ticaret Ltd. Sti.". The reader cites the first half and the address, not the line between.
     const lines: Line[] = [...INVOICE_LINES.map((l, i): Line => (i === 3 ? ['Acme Makina Sanayi ve', l[1], l[2]] : l)), ['Ticaret Ltd. Sti.', 0.07, 0.1225]];
     const skipped = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Makina Sanayi ve', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
     const r = run([invoice({ parties: [skipped, BUYER] }, lines)]);
+    // Half a name is never filled, and neither is a street that may start with the other half.
     expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Makina Sanayi ve' });
-    expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
-    // The block beside it is untouched by this.
+    expect(r.field('seller.address1')!.state).toBe('check');
+    // What the page settles and the reader agrees on is.
+    expect(r.field('seller.city')).toMatchObject({ state: 'filled', value: 'Shenzhen' });
+    expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'CN' });
     expect(r.field('buyer.name')).toMatchObject({ state: 'filled', value: 'Buyer Imports Inc.' });
   });
 
-  it('fills nothing from a block when the reader pulled in a line from the next column', () => {
+  it('fills a wrapped name when its second line ends it and the reader gave the whole name', () => {
+    const lines: Line[] = [...INVOICE_LINES.map((l, i): Line => (i === 3 ? ['Acme Exports Private', l[1], l[2]] : l)), ['Limited', 0.07, 0.1225]];
+    const whole = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Private Limited', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [whole, BUYER] }, lines)]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Private Limited' });
+    expect(r.field('seller.address1')).toMatchObject({ state: 'filled', value: '12 Harbour Road' });
+  });
+
+  it('does not fill a wrapped name the reader gave only half of', () => {
+    const lines: Line[] = [...INVOICE_LINES.map((l, i): Line => (i === 3 ? ['Acme Exports Private', l[1], l[2]] : l)), ['Limited', 0.07, 0.1225]];
+    const half = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Private', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [half, BUYER] }, lines)]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Exports Private Limited' });
+  });
+
+  it('leaves out a line the reader pulled in from the next column', () => {
     const mixed = party('Seller', 2, [4, 6, 7, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
     const r = run([invoice({ parties: [mixed, BUYER] })]);
+    expect(r.field('seller.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Co., Ltd.' });
+    expect(r.field('seller.address1')).toMatchObject({ state: 'filled', value: '12 Harbour Road' });
+    // The value shown to the user points at the block's own lines, not at the neighbour's.
+    expect(r.field('seller.name')!.candidates[0].source.boxes).toHaveLength(4);
+  });
+
+  it('fills nothing the reader took from the next column', () => {
+    // The reader gives the buyer's street as the seller's. It is not in the seller's block as printed.
+    const lifted = party('Seller', 2, [4, 7, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '455 Commerce Drive', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [lifted, BUYER] })]);
     expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled')).toEqual([]);
-    expect(r.field('seller.name')).toMatchObject({ state: 'check', value: 'Acme Exports Co., Ltd.' });
+  });
+
+  it('ends the block at the next label and at a gap', () => {
+    // A second manufacturer is printed straight under the first, and a remark stands apart below it.
+    const lines: Line[] = [
+      ['Commercial Invoice', 0.4, 0.05],
+      ['MANUFACTURER 1: Acme Exports Co., Ltd.', 0.07, 0.10], ['12 Harbour Road, Shenzhen, Guangdong 518103, China', 0.07, 0.112],
+      ['MANUFACTURER 2: Delta Knit Ltd.', 0.07, 0.124], ['Plot 9, Export Zone, Dhaka, 1341, Bangladesh', 0.07, 0.136],
+      ['Goods of mixed origin', 0.07, 0.17],
+    ];
+    // The reader cites the right first lines and then runs each block on too far.
+    const first = party('MANUFACTURER 1', 2, [2, 3, 4], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const second = party('MANUFACTURER 2', 4, [4, 5, 6], { name: 'Delta Knit Ltd.', address1: 'Plot 9, Export Zone', city: 'Dhaka', postalCode: '1341', country: 'Bangladesh' });
+    const r = run([invoice({ parties: [first, second], columns: [] }, lines)]);
+    expect(r.field('manufacturer.name')).toMatchObject({ state: 'filled', value: 'Acme Exports Co., Ltd.' });
+    expect(r.field('manufacturer.city')).toMatchObject({ state: 'filled', value: 'Shenzhen' });
+    expect(r.field('additionalManufacturers[0].name')).toMatchObject({ state: 'filled', value: 'Delta Knit Ltd.' });
+    expect(r.field('additionalManufacturers[0].city')).toMatchObject({ state: 'filled', value: 'Dhaka' });
+  });
+
+  it('leaves a block alone when the lines the reader cited are the block', () => {
+    const r = run([invoice()]);
+    expect(r.field('seller.name')!.candidates[0].source.boxes).toHaveLength(4);
+    expect(r.fields.filter((f) => f.path.startsWith('seller.') && f.state === 'filled').length).toBeGreaterThanOrEqual(5);
   });
 });
 
