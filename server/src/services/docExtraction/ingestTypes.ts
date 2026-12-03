@@ -18,6 +18,11 @@ export interface IngestedPage {
   /** Where the lines came from. `none` = no text layer; OCR fills these in later. */
   textSource: 'text_layer' | 'ocr' | 'none';
   lines: PageLine[];
+  /**
+   * G6: lines in the PDF's text that do not show on the rendered page (white on white, painted over,
+   * drawn in the page colour). They are left out of `lines`, so nothing can read them; this counts them.
+   */
+  hiddenLines?: number;
   /** The page as an image: a PNG we rendered from a PDF, or the uploaded image itself. */
   image: Buffer;
   imageMime: 'image/png' | 'image/jpeg' | 'image/webp';

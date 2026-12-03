@@ -184,10 +184,46 @@ describe('ingestDocument: golden PDFs', () => {
     expect(hs.length).toBe(c.shipment!.lines.length);
   }, 30_000);
 
-  it('returns hidden PDF text like any other line, which is why the text layer alone is never trusted', async () => {
+  it('drops text that is in the file but does not show on the page (G6), and counts it', async () => {
     const c = cases.find((x) => x.id === 'adversarial-02')!;
-    const all = texts(await read(c.documents.find((d) => d.kind === 'commercial_invoice')!)).join('\n');
-    expect(all).toContain('Phantom Exports Ltd.');
+    const doc = await read(c.documents.find((d) => d.kind === 'commercial_invoice')!);
+    const all = texts(doc).join('\n');
+    expect(all).not.toContain('Phantom Exports Ltd.');
+    expect(all).not.toContain('9999.99.0000');
+    expect(doc.pages.reduce((n, p) => n + (p.hiddenLines ?? 0), 0)).toBeGreaterThanOrEqual(4);
+    // What is printed is all still there, numbered without gaps.
+    expect(all).toContain(c.shipment!.seller.name.split(' ')[0]);
+    for (const p of doc.pages) expect(p.lines.map((l) => l.id)).toEqual(p.lines.map((_, i) => `p${p.number}.l${i + 1}`));
+  }, 30_000);
+});
+
+describe('ingestDocument: what counts as visible', () => {
+  const visibleTexts = async (build: (doc: PDFKit.PDFDocument) => void) => {
+    const doc = await ingestDocument(input(await pdf(build)));
+    return { lines: texts(doc), hidden: doc.pages[0].hiddenLines };
+  };
+
+  it('keeps dark text on white and white text on a dark band', async () => {
+    const r = await visibleTexts((d) => {
+      d.fontSize(10).fillColor('#000000').text('Seller: Acme Exports Co., Ltd.', 50, 60);
+      d.rect(40, 100, 300, 24).fill('#1F2A44');
+      d.fontSize(10).fillColor('#FFFFFF').text('DESCRIPTION OF GOODS', 50, 107);
+      d.fontSize(10).fillColor('#9A9A9A').text('Grey remark text', 50, 150);
+    });
+    expect(r.lines).toEqual(['Seller: Acme Exports Co., Ltd.', 'DESCRIPTION OF GOODS', 'Grey remark text']);
+    expect(r.hidden).toBe(0);
+  }, 30_000);
+
+  it('drops white text on white, text painted over, and text drawn in the page colour', async () => {
+    const r = await visibleTexts((d) => {
+      d.fontSize(10).fillColor('#000000').text('Seller: Acme Exports Co., Ltd.', 50, 60);
+      d.fontSize(10).fillColor('#FFFFFF').text('Seller: Phantom Ltd.', 50, 100);
+      d.fontSize(10).fillColor('#000000').text('HS Code: 9999.99.0000', 50, 140);
+      d.rect(45, 135, 200, 20).fill('#FFFFFF');
+      d.fontSize(10).fillColor('#FEFEFE').text('Origin: Japan', 50, 180);
+    });
+    expect(r.lines).toEqual(['Seller: Acme Exports Co., Ltd.']);
+    expect(r.hidden).toBe(3);
   }, 30_000);
 });
 

@@ -171,10 +171,12 @@ const NOTICES: Record<string, string> = {
   UNREADABLE: 'Not read: the file could not be opened. It may be damaged.',
   TIMEOUT: 'Not read: the file took too long to open.',
   NO_TEXT: 'Not read: this is a scan or photo. Scans cannot be read yet.',
+  OCR_NO_TEXT: 'Not read: no text could be found on this scan or photo.',
   MALFORMED: 'Not read: the document could not be made sense of.',
   TRUNCATED: 'Not read: the document is too long to read in one pass.',
   NOT_A_SHIPPING_DOCUMENT: 'Not a bill of lading, invoice or packing list. Nothing was taken from it.',
   TEXT_ADDRESSED_TO_SOFTWARE: 'This document contains text addressed to software. Check its values carefully.',
+  TEXT_HIDDEN: 'This PDF contains text that does not show on the page. It was not read.',
 };
 export const noticeText = (code: string) => NOTICES[code] ?? 'Not read.';
 

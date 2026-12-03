@@ -11,6 +11,7 @@ import logger from '../../config/logger.js';
 import { compareDocuments } from './compare.js';
 import { IngestError, ingestDocument, MAX_FILES_PER_EXTRACTION, MAX_PAGES_PER_EXTRACTION } from './ingest.js';
 import { mapDocument, type MappedDocument } from './mapIsf.js';
+import { configuredOcr, ocrPages, type Ocr } from './ocr.js';
 import { ReadError, readDocumentFacts } from './read.js';
 import type { ExtractionOutput, FieldResult, InputDocument, FilingType } from './types.js';
 import type { IngestedDocument } from './ingest.js';
@@ -34,6 +35,8 @@ export interface ExtractionHooks {
   ingested?: (doc: IngestedDocument) => Promise<void>;
   /** True when the six-digit subheading is in the current US schedule. Without it, HS codes are checked for shape only. */
   htsExists?: (hts6: string) => Promise<boolean>;
+  /** OCR for pages with no text layer. Defaults to the configured service; null turns it off. */
+  ocr?: Ocr | null;
 }
 
 /** G4 for HS codes: a subheading that is not in the schedule is never offered as a value. */
@@ -64,9 +67,20 @@ export async function extractForIsf(
   const notices: Record<string, string[]> = {};
   const note = (id: string, code: string) => { notices[id] = [...(notices[id] ?? []), code]; };
 
+  const ocr = hooks.ocr === undefined ? configuredOcr() : hooks.ocr;
+  let ocrPagesRead = 0;
   const ingested = (await Promise.all(documents.map(async (d) => {
     try {
-      const doc = await ingestDocument(d);
+      let doc = await ingestDocument(d);
+      // A scan or photo has no text layer: its lines come from OCR. An OCR failure is thrown, like a reader failure.
+      if (ocr && doc.pages.some((p) => p.textSource === 'none')) {
+        const read = await ocrPages(doc, ocr);
+        doc = read.doc;
+        ocrPagesRead += read.pagesRead;
+        if (!doc.pages.some((p) => p.lines.length > 0)) note(d.id, 'OCR_NO_TEXT');
+      }
+      // G6: text in the file that does not show on the page was left out. The user is told it was there.
+      if (doc.pages.some((p) => (p.hiddenLines ?? 0) > 0)) note(d.id, 'TEXT_HIDDEN');
       await hooks.ingested?.(doc);
       return doc;
     } catch (err) {
@@ -84,6 +98,8 @@ export async function extractForIsf(
   let inputTokens = 0;
   let outputTokens = 0;
   const mapped = (await Promise.all(ingested.map(async (doc): Promise<MappedDocument | null> => {
+    // OCR ran and found nothing: already reported, nothing to read.
+    if (notices[doc.id]?.includes('OCR_NO_TEXT')) return null;
     try {
       const result = await readDocumentFacts(doc, { userId: opts.userId ?? 'system', model: opts.model });
       inputTokens += result.inputTokens;
@@ -103,7 +119,7 @@ export async function extractForIsf(
   if (hooks.htsExists) compared.fields = await checkSchedule(compared.fields, hooks.htsExists);
   // Counts only: never document content.
   logger.info({
-    documents: documents.length, read: mapped.length, pages, inputTokens, outputTokens,
+    documents: documents.length, read: mapped.length, pages, ocrPages: ocrPagesRead, inputTokens, outputTokens,
     filled: compared.fields.filter((f) => f.state === 'filled').length,
     check: compared.fields.filter((f) => f.state === 'check').length,
     conflict: compared.fields.filter((f) => f.state === 'conflict').length,
@@ -112,7 +128,7 @@ export async function extractForIsf(
   return {
     fields: compared.fields,
     notices,
-    usage: { inputTokens, outputTokens, pages },
+    usage: { inputTokens, outputTokens, pages, ...(ocrPagesRead ? { ocrPages: ocrPagesRead } : {}) },
     documents: ingested.map((d) => ({ id: d.id, kind: mapped.find((m) => m.id === d.id)?.kind ?? 'not_read', pages: d.pages.length })),
     missing: compared.missing,
     crossChecks: compared.crossChecks,

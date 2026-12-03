@@ -115,7 +115,7 @@ afterEach(() => {
 describe('createExtraction', () => {
   it('stores the run queued, with each file fingerprinted and an expiry seven days out', async () => {
     const row = await start();
-    expect(row).toMatchObject({ orgId: ORG, userId: 'user-1', filingType: 'ISF-10', status: 'queued', pipelineVersion: '5' });
+    expect(row).toMatchObject({ orgId: ORG, userId: 'user-1', filingType: 'ISF-10', status: 'queued', pipelineVersion: '6' });
     expect(row.documents.map((d) => d.fileName)).toEqual(['bill.pdf', 'invoice.pdf']);
     expect(row.documents[0].sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(row.documents[0].sha256).not.toBe(row.documents[1].sha256);

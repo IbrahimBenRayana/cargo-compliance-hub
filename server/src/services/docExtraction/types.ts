@@ -67,7 +67,7 @@ export interface ExtractionOutput {
   fields: FieldResult[];
   /** Fixed notice codes per document id (e.g. TEXT_ADDRESSED_TO_SOFTWARE). */
   notices: Record<string, string[]>;
-  usage?: { inputTokens: number; outputTokens: number; pages: number };
+  usage?: { inputTokens: number; outputTokens: number; pages: number; /** Pages read by OCR (scans and photos). */ ocrPages?: number };
   /** What each file turned out to be. */
   documents?: Array<{ id: string; kind: string; pages: number }>;
   /** ISF elements that are not Filled, with why. */
@@ -80,4 +80,6 @@ export interface ExtractionOutput {
 export type Extractor = (
   documents: InputDocument[],
   opts: { filingType: FilingType; userId?: string; model?: string },
+  /** The evaluation's stand-in for OCR, when it uses one. */
+  hooks?: { ocr?: (image: Buffer, mime: 'image/png' | 'image/jpeg' | 'image/webp', page: { documentId: string; number: number }) => Promise<Array<{ text: string; box: Box }>> },
 ) => Promise<ExtractionOutput>;
