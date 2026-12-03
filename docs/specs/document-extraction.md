@@ -1334,3 +1334,64 @@ section. That is two clean blind sets of 22 shipments each, digital pages only. 
 
 Stored results carry pipeline version 5. Model cost of this round: about $19 (recordings for the
 offline replays, two blind runs, two live development runs).
+
+### PR 6, 2026-12-03: scans and photos, built; not yet run on the OCR service
+
+Built so scans and photos work the moment the OCR key is on staging. Nothing here is measured on
+real OCR yet: the Azure Document Intelligence resource and key do not exist.
+
+**What was built.**
+
+- **G6 visible, for PDFs, without OCR.** Each line of a PDF's text layer is checked against the
+  rendered page: its box must hold ink that stands out from the box's own background. White on
+  white, text painted over and text in the page colour fail; white text on a dark band passes. Lines
+  that fail are left out before the reader sees the page, and the user is told the PDF held hidden
+  text. Over all 242 golden documents (20,189 lines) the only lines dropped are the four planted
+  hidden lines in `adversarial-02`. The spec had G6 as "OCR agrees with the text layer"; this is
+  cheaper, needs no OCR call per digital page, and catches the same planted cases. It does not catch
+  text that shows but differs from the text layer (a font whose glyphs are remapped). That would need
+  OCR on digital pages too, and is not built.
+- **OCR behind `ocr.ts`.** Azure Read, REST API 2024-11-30, for every page with no text layer (an
+  image-only PDF page, an uploaded JPEG, PNG or WebP). Only the page image is sent. Its lines become
+  the page's numbered lines with boxes, so every later step works the same on a scan. Lines are
+  straightened by the page angle the service reports: on a page turned 3 degrees, cells of one table
+  row otherwise sit three line heights apart across the page and the row reading fails. Off until
+  `DOC_OCR_ENDPOINT` and `DOC_OCR_KEY` are set; until then a scan is reported "not read" as before.
+  An OCR outage is "try again", like a reader outage; a scan with no text found says so.
+- **Scan and photo fixtures.** Each clean page rendered and degraded from a fixed seed. Scan: grey,
+  turned up to 1.2 degrees, blurred, speckled, 150 to 200 dpi, wrapped in an image-only PDF. Photo:
+  turned up to 3.5 degrees, leaning (a shear, not a true perspective warp), uneven light, on a darker
+  surface, one JPEG per page. The transform is kept, and a test checks that every printed line still
+  shows where it says. Missing from the photos: glare, motion blur, curled paper, fingers. Bilingual
+  layouts are still not built (they need a bundled CJK font).
+- **Evaluation.** The 16 scan and photo shipments run on their degraded files when OCR is
+  configured, and are left out otherwise. `--ocr perfect` stands in for the service with an OCR that
+  reads every degraded page perfectly.
+
+**Measured with the perfect-OCR stand-in** (gpt-4o, development scan and photo shipments, one run).
+This measures everything after OCR: straightening, row reading on a turned page, the gates. It says
+nothing about how well OCR reads a poor scan, which is the open question.
+
+| Filled recall | Scan target | Scan (7 shipments) | Photo target | Photo (4 shipments) |
+|---|---|---|---|---|
+| Bill and containers | 92% | 100% (24/24) | 85% | 100% (15/15) |
+| Vessel, voyage, dates | 88% | 100% (29/29) | 80% | 100% (16/16) |
+| Party name | 88% | 100% (21/21) | 78% | 100% (16/16) |
+| Party address | 80% | 90.0% (135/150) | 70% | 91.7% (77/84) |
+| HS code and origin | 90% | 100% (36/36) | 82% | 100% (19/19) |
+| Cargo line detail | 85% | 100% (97/97) | 75% | 100% (51/51) |
+
+No wrong Filled value; no false conflict; p95 12.4 s. The held-out scan and photo shipments are part
+of blind set 4 and were not run.
+
+**Left for when the key exists** (Ibrahim: create the Azure AI Document Intelligence resource, S0
+tier, and add `DOC_OCR_ENDPOINT` and `DOC_OCR_KEY` to staging):
+
+1. Run the scan and photo strata through the real service, development shipments first, then once
+   on blind set 4's. That is the scan measurement this section does not have.
+2. Confirm the service's retention of analyze results and record it under "What leaves our server".
+3. OCR misreads (an 8 for a B in a container number) are caught by the same gates as reader
+   mistakes: the check digit, the schedule, the address grammar, agreement between documents. How
+   often they cost recall rather than produce a wrong value is what step 1 will show.
+
+Stored results carry pipeline version 6. Model cost of this PR: about $1.
