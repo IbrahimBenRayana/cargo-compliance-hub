@@ -53,6 +53,26 @@ describe('groupLines', () => {
     expect(lines.map((l) => l.text)).toEqual(['MAEU123456 Northsea']);
   });
 
+  it('cuts a row where the next column starts, however close the text before it runs', () => {
+    // A long name in the left column ends a word space short of the right column. Lines above and below show where that column starts.
+    const lines = groupLines([
+      item('EXPORTER: Tirupur Exports', 40, 100), item('BILL TO: Bluewater Corp.', 310, 100),
+      item('42 Avinashi Road', 40, 114), item('455 Commerce Drive', 310, 114),
+      item('India', 40, 128), item('USA', 310, 128),
+      item('SHIP TO: Bluewater Electronics Distribution Corporation', 40, 150, 266), item('MANUFACTURER 1: Busan Cable Co.', 310, 150),
+    ], 1, 612, 792);
+    expect(lines.map((l) => l.text)).toContain('SHIP TO: Bluewater Electronics Distribution Corporation');
+    expect(lines.map((l) => l.text)).toContain('MANUFACTURER 1: Busan Cable Co.');
+  });
+
+  it('does not cut a row at a place only one other line starts', () => {
+    const lines = groupLines([
+      item('Shipped on board the vessel named', 40, 100, 165), item('above in apparent good order', 208, 100),
+      item('Freight prepaid', 208, 128),
+    ], 1, 612, 792);
+    expect(lines.map((l) => l.text)).toEqual(['Shipped on board the vessel named above in apparent good order', 'Freight prepaid']);
+  });
+
   it('gives each line a box in page fractions', () => {
     const [line] = groupLines([item('Total', 306, 396, 61.2, 7.92)], 1, 612, 792);
     expect(line.box[0]).toBeCloseTo(0.5);

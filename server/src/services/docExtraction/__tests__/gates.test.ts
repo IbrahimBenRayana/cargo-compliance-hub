@@ -321,7 +321,7 @@ describe('G7 whole: a reader that read the address and did not cut it up', () =>
   });
 
   it('fills it when the whole address is one line in one part, country and all', () => {
-    const lines: Line[] = INVOICE_LINES.map((l, i) => (i === 6 ? ['455 Commerce Drive, Suite 300, Edison, NJ 08837, USA', l[1], l[2]] : l)).filter((_, i) => i !== 8 && i !== 10);
+    const lines: Line[] = INVOICE_LINES.map((l, i): Line => (i === 6 ? ['455 Commerce Drive, Suite 300, Edison, NJ 08837, USA', l[1], l[2]] : l)).filter((_, i) => i !== 8 && i !== 10);
     const oneLine = party('Buyer', 3, [5, 7], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive, Suite 300, Edison, NJ 08837, USA' });
     const seller = party('Seller', 2, [4, 6, 8, 9], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
     const r = run([invoice({ parties: [seller, oneLine], columns: [] }, lines)]);
