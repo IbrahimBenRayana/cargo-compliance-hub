@@ -20,8 +20,11 @@ export interface OcrLine {
   box: Box;
 }
 
-/** Reads one page image. Throws OcrUnavailable when the service cannot be reached or refuses. */
-export type Ocr = (image: Buffer, mime: IngestedPage['imageMime']) => Promise<OcrLine[]>;
+/**
+ * Reads one page image. Throws OcrUnavailable when the service cannot be reached or refuses.
+ * `page` says which page it is; the service is never told (the evaluation's stand-in uses it).
+ */
+export type Ocr = (image: Buffer, mime: IngestedPage['imageMime'], page: { documentId: string; number: number }) => Promise<OcrLine[]>;
 
 export class OcrUnavailable extends Error {
   constructor(message: string) {
@@ -38,6 +41,8 @@ interface AzurePage {
   width: number;
   height: number;
   unit: string;
+  /** Degrees, clockwise: how far the text on the page is turned. */
+  angle?: number;
   lines?: Array<{ content: string; polygon?: number[] }>;
 }
 
@@ -50,14 +55,35 @@ export function polygonBox(polygon: number[], width: number, height: number): Bo
   return [clamp(Math.min(...xs) / width), clamp(Math.min(...ys) / height), clamp(Math.max(...xs) / width), clamp(Math.max(...ys) / height)];
 }
 
-/** The lines of Azure's first page, in page fractions. */
+/**
+ * Turns a polygon back by the page's angle, about the page's centre. On a page photographed a few
+ * degrees askew, cells of one table row sit at different heights across the page; straightened, they
+ * share a baseline again, which is what the row reading in verify.ts relies on.
+ */
+export function straighten(polygon: number[], angleDegrees: number, width: number, height: number): number[] {
+  if (!angleDegrees) return polygon;
+  const t = (-angleDegrees * Math.PI) / 180;
+  const cos = Math.cos(t);
+  const sin = Math.sin(t);
+  const cx = width / 2;
+  const cy = height / 2;
+  const out: number[] = [];
+  for (let i = 0; i + 1 < polygon.length; i += 2) {
+    const x = polygon[i] - cx;
+    const y = polygon[i + 1] - cy;
+    out.push(cx + x * cos - y * sin, cy + x * sin + y * cos);
+  }
+  return out;
+}
+
+/** The lines of Azure's first page, straightened by the page's angle, in page fractions. */
 export function linesFromAnalyzeResult(result: unknown): OcrLine[] {
   const page = (result as { analyzeResult?: { pages?: AzurePage[] } })?.analyzeResult?.pages?.[0];
   if (!page) return [];
   const out: OcrLine[] = [];
   for (const line of page.lines ?? []) {
     const text = line.content?.replace(/\s+/g, ' ').trim();
-    const box = line.polygon ? polygonBox(line.polygon, page.width, page.height) : null;
+    const box = line.polygon ? polygonBox(straighten(line.polygon, page.angle ?? 0, page.width, page.height), page.width, page.height) : null;
     if (text && box) out.push({ text, box });
   }
   return out;
@@ -125,7 +151,7 @@ export async function ocrPages(doc: IngestedDocument, ocr: Ocr): Promise<{ doc: 
   let pagesRead = 0;
   const pages = await Promise.all(doc.pages.map(async (page): Promise<IngestedPage> => {
     if (page.textSource !== 'none') return page;
-    const found = inReadingOrder(await ocr(page.image, page.imageMime));
+    const found = inReadingOrder(await ocr(page.image, page.imageMime, { documentId: doc.id, number: page.number }));
     pagesRead += 1;
     const lines: PageLine[] = found.map((l, i) => ({ id: `p${page.number}.l${i + 1}`, text: l.text, box: l.box }));
     return { ...page, textSource: 'ocr', lines };

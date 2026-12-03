@@ -80,4 +80,6 @@ export interface ExtractionOutput {
 export type Extractor = (
   documents: InputDocument[],
   opts: { filingType: FilingType; userId?: string; model?: string },
+  /** The evaluation's stand-in for OCR, when it uses one. */
+  hooks?: { ocr?: (image: Buffer, mime: 'image/png' | 'image/jpeg' | 'image/webp', page: { documentId: string; number: number }) => Promise<Array<{ text: string; box: Box }>> },
 ) => Promise<ExtractionOutput>;

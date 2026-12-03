@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { IngestedDocument } from '../ingest.js';
-import { azureRead, linesFromAnalyzeResult, OcrUnavailable, ocrPages, polygonBox, type Ocr } from '../ocr.js';
+import { azureRead, linesFromAnalyzeResult, OcrUnavailable, ocrPages, polygonBox, straighten, type Ocr } from '../ocr.js';
 
 const result = (lines: Array<[string, number[]]>, width = 1275, height = 1650) => ({
   status: 'succeeded',
@@ -36,6 +36,35 @@ describe('linesFromAnalyzeResult', () => {
   });
 });
 
+describe('a page photographed askew', () => {
+  // Two cells of one table row, at the left and right of a 1000 x 1000 page turned 3 degrees clockwise.
+  const turn = (x: number, y: number, deg: number): [number, number] => {
+    const t = (deg * Math.PI) / 180;
+    const dx = x - 500;
+    const dy = y - 500;
+    return [500 + dx * Math.cos(t) - dy * Math.sin(t), 500 + dx * Math.sin(t) + dy * Math.cos(t)];
+  };
+  const cell = (x0: number, x1: number, y0: number, y1: number, deg: number) =>
+    [turn(x0, y0, deg), turn(x1, y0, deg), turn(x1, y1, deg), turn(x0, y1, deg)].flat();
+
+  it('puts the cells of one row back on one baseline', () => {
+    const left = cell(80, 200, 400, 412, 3);
+    const right = cell(800, 920, 400, 412, 3);
+    // Askew, the right cell sits about 37 units lower than the left one: three line heights.
+    expect(right[1] - left[1]).toBeGreaterThan(30);
+    const lines = linesFromAnalyzeResult({
+      analyzeResult: { pages: [{ pageNumber: 1, width: 1000, height: 1000, unit: 'pixel', angle: 3, lines: [{ content: 'Qty', polygon: left }, { content: '120', polygon: right }] }] },
+    });
+    expect(Math.abs(lines[0].box[1] - lines[1].box[1])).toBeLessThan(0.002);
+    expect(lines[0].box[1]).toBeCloseTo(0.4, 2);
+  });
+
+  it('leaves a straight page alone', () => {
+    const polygon = [1, 2, 3, 2, 3, 4, 1, 4];
+    expect(straighten(polygon, 0, 100, 100)).toBe(polygon);
+  });
+});
+
 describe('azureRead', () => {
   it('sends the page as base64 with the key, polls until it is read, and returns its lines', async () => {
     const fetchImpl = vi.fn()
@@ -43,7 +72,7 @@ describe('azureRead', () => {
       .mockResolvedValueOnce(json({ status: 'running' }))
       .mockResolvedValueOnce(json(result([['B/L NO.: TOC17336569', [100, 100, 400, 100, 400, 120, 100, 120]]])));
     const ocr = azureRead('https://ocr.example/', 'secret-key', fetchImpl as unknown as typeof fetch, 1);
-    const lines = await ocr(Buffer.from('page'), 'image/png');
+    const lines = await ocr(Buffer.from('page'), 'image/png', { documentId: 'd', number: 1 });
     expect(lines.map((l) => l.text)).toEqual(['B/L NO.: TOC17336569']);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe('https://ocr.example/documentintelligence/documentModels/prebuilt-read:analyze?_overload=analyzeDocument&api-version=2024-11-30');
@@ -54,11 +83,11 @@ describe('azureRead', () => {
 
   it('says the service is unavailable when it refuses, fails, or cannot be reached', async () => {
     const refuse = vi.fn().mockResolvedValue(json({ error: { code: 'InvalidRequest' } }, { status: 400 }));
-    await expect(azureRead('https://x', 'k', refuse as unknown as typeof fetch, 1)(Buffer.from('p'), 'image/png')).rejects.toBeInstanceOf(OcrUnavailable);
+    await expect(azureRead('https://x', 'k', refuse as unknown as typeof fetch, 1)(Buffer.from('p'), 'image/png', { documentId: 'd', number: 1 })).rejects.toBeInstanceOf(OcrUnavailable);
     const fail = vi.fn().mockResolvedValueOnce(accepted()).mockResolvedValueOnce(json({ status: 'failed' }));
-    await expect(azureRead('https://x', 'k', fail as unknown as typeof fetch, 1)(Buffer.from('p'), 'image/png')).rejects.toBeInstanceOf(OcrUnavailable);
+    await expect(azureRead('https://x', 'k', fail as unknown as typeof fetch, 1)(Buffer.from('p'), 'image/png', { documentId: 'd', number: 1 })).rejects.toBeInstanceOf(OcrUnavailable);
     const down = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
-    await expect(azureRead('https://x', 'k', down as unknown as typeof fetch, 1)(Buffer.from('p'), 'image/png')).rejects.toBeInstanceOf(OcrUnavailable);
+    await expect(azureRead('https://x', 'k', down as unknown as typeof fetch, 1)(Buffer.from('p'), 'image/png', { documentId: 'd', number: 1 })).rejects.toBeInstanceOf(OcrUnavailable);
   });
 });
 
