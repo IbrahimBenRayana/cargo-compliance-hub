@@ -57,6 +57,18 @@ describe('extractForIsf', () => {
     expect(out.notices).toEqual({});
   });
 
+  it('says when a PDF held text that does not show on the page', async () => {
+    ingestDocument.mockImplementation(async (d: InputDocument) => {
+      const doc = pages(d.id);
+      doc.pages[0].hiddenLines = 4;
+      return doc;
+    });
+    const out = await extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'u1' });
+    expect(out.notices).toEqual({ a: ['TEXT_HIDDEN'] });
+    // The rest of the document is read as usual.
+    expect(out.fields.find((f) => f.path === 'houseBol')).toMatchObject({ state: 'filled' });
+  });
+
   it('passes the caller\'s user and model to the reader', async () => {
     await extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'user-7', model: 'gpt-5.4-mini' });
     expect(readDocumentFacts.mock.calls[0][1]).toEqual({ userId: 'user-7', model: 'gpt-5.4-mini' });

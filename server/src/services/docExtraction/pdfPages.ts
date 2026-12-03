@@ -15,7 +15,7 @@ import type { Box } from './types.js';
 /** pdf.js types its canvas factory loosely; in Node it is backed by @napi-rs/canvas. */
 interface CanvasTarget {
   canvas: { width: number; height: number; toBuffer(mime: 'image/png'): Buffer };
-  context: unknown;
+  context: { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } };
 }
 interface CanvasFactory {
   create(width: number, height: number): CanvasTarget;
@@ -143,6 +143,37 @@ async function pageItems(page: PDFPageProxy): Promise<{ items: Item[]; width: nu
   return { items, width: viewport.width, height: viewport.height };
 }
 
+/**
+ * G6: a line of the text layer shows on the rendered page when its box holds ink, that is, pixels that
+ * stand out from the box's own background. White text on white, text painted over, or text in the page
+ * colour leaves the box one flat colour. Measured against the box's commonest shade, so white text on a
+ * dark band counts as shown.
+ */
+const INK_CONTRAST = 48;
+export function visible(box: Box, pixels: Uint8ClampedArray, width: number, height: number): boolean {
+  const x0 = Math.max(0, Math.floor(box[0] * width));
+  const x1 = Math.min(width, Math.ceil(box[2] * width));
+  const y0 = Math.max(0, Math.floor(box[1] * height));
+  const y1 = Math.min(height, Math.ceil(box[3] * height));
+  if (x1 <= x0 || y1 <= y0) return false;
+  const histogram = new Uint32Array(256);
+  const shades: number[] = [];
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const i = (y * width + x) * 4;
+      // Transparent pixels are the page: white.
+      const alpha = pixels[i + 3] / 255;
+      const shade = Math.round((0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]) * alpha + 255 * (1 - alpha));
+      histogram[shade] += 1;
+      shades.push(shade);
+    }
+  }
+  let background = 0;
+  for (let v = 1; v < 256; v += 1) if (histogram[v] > histogram[background]) background = v;
+  const ink = shades.filter((v) => Math.abs(v - background) >= INK_CONTRAST).length;
+  return ink >= Math.max(3, shades.length * 0.005);
+}
+
 export interface PdfLimits {
   maxPages: number;
 }
@@ -184,10 +215,14 @@ export async function readPdf(bytes: Uint8Array, limits: PdfLimits): Promise<Ing
       const target = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
       await page.render({ canvas: target.canvas, canvasContext: target.context, viewport } as unknown as Parameters<PDFPageProxy['render']>[0]).promise;
       const image = target.canvas.toBuffer('image/png');
+      const pixels = target.context.getImageData(0, 0, target.canvas.width, target.canvas.height).data;
+      const shown = lines.filter((l) => visible(l.box, pixels, target.canvas.width, target.canvas.height))
+        .map((l, i) => ({ ...l, id: `p${n}.l${i + 1}` }));
       pages.push({
         number: n,
-        textSource: lines.length ? 'text_layer' : 'none',
-        lines,
+        textSource: shown.length ? 'text_layer' : 'none',
+        lines: shown,
+        hiddenLines: lines.length - shown.length,
         image,
         imageMime: 'image/png',
         imageWidth: target.canvas.width,

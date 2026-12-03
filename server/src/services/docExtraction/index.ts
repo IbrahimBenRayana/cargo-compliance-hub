@@ -67,6 +67,8 @@ export async function extractForIsf(
   const ingested = (await Promise.all(documents.map(async (d) => {
     try {
       const doc = await ingestDocument(d);
+      // G6: text in the file that does not show on the page was left out. The user is told it was there.
+      if (doc.pages.some((p) => (p.hiddenLines ?? 0) > 0)) note(d.id, 'TEXT_HIDDEN');
       await hooks.ingested?.(doc);
       return doc;
     } catch (err) {
