@@ -18,8 +18,12 @@
  * together (held-out run, 2026-12-01).
  *
  * One shape is settled by its own print: a US address ending "City, ST 12345"
- * with a real state code (`usShape`). There the reader does not have to make
- * the same cuts, only to have read the same text (verify.ts).
+ * with a real state code. The parts it fixes are listed in `settled`; for those
+ * the reader does not have to make the same cuts, only to have read the same
+ * text (verify.ts). The state, ZIP and country always are. The town, and with
+ * it the street, only when the town stands whole on one line after a printed
+ * comma: "…West, Salt Lake" over "City, UT 84104" would otherwise give a town
+ * called "City".
  */
 import { countryCode, isSharedCountryName, isUsStateCode } from './normalize.js';
 
@@ -34,11 +38,11 @@ export interface AddressSplit {
   confident: boolean;
   /** Parts the print leaves open. Offered, never filled. */
   doubt: Array<'name' | 'address1' | 'city'>;
-  /** "…, City, ST 12345[, USA]": a real state code and a five-digit ZIP fix where the town, state and ZIP are. */
-  usShape: boolean;
+  /** Parts a US "…, City, ST 12345[, USA]" ending fixes by itself. Empty for any other address. */
+  settled: Array<'address1' | 'city' | 'state' | 'zip' | 'country'>;
 }
 
-const COMPANY_SUFFIX = /(?:\bco\.?,?\s*ltd|\bltda|\blda|\bltd|\blimited|\binc|\bllc|\bl\.l\.c|\bllp|\bcorp|\bcorporation|\bcompany|\bco|\bgmbh|\bco\.?\s*kg|\bs\.?\s?l\.?(?:\s?u)?|\bs\.?\s?p\.?\s?a|\bk\.?\s?k|\bn\.?\s?v|\bs\.?\s?a\.?(?:\s+de\s+c\.?\s?v)?|\bs\.?r\.?l|\ba\.?s|\bsdn\.?\s*bhd|\bpvt\.?\s*ltd|\bjoint stock company|\bplc|\bb\.?v|\bpte\.?\s*ltd)\.?$/i;
+const COMPANY_SUFFIX = /(?:\bco\.?,?\s*ltd|\bltda|\blda|\bltd|\blimited|\binc|\bllc|\bl\.l\.c|\bllp|\bcorp|\bcorporation|\bcompany|\bco|\bgmbh|\bco\.?\s*kg|\bs\.?\s?l\.?(?:\s?u)?|\bs\.?\s?p\.?\s?a|\bk\.?\s?k|\bn\.?\s?v|\bs\.?\s?a\.?(?:\s+de\s+c\.?\s?v)?|\bs\.?r\.?l|\ba\.?s|\bsdn\.?\s*bhd|\bpvt\.?\s*ltd|\bjoint stock company|\bplc|\bb\.?v|\bpte\.?\s*ltd|\bltd\.?\s*[sş]ti|\bs\.?\s?a\.?\s?r\.?\s?l|\bs\.?\s?a\.?\s?s|\bp?jsc|\bs\.?\s?r\.?\s?o|\bd\.?\s?o\.?\s?o|\bsp\.?\s*z\s*o\.?\s?o|\bkft|\btbk)\.?$/i;
 /** A postcode: digits first ("518103", "4535-382"), or the British ("HD6 2RW") and Canadian ("M5X 1A9") letter-first forms. */
 const POSTCODE = String.raw`\d[\dA-Za-z-]{2,9}|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}|[A-Z]\d[A-Z]\s?\d[A-Z]\d`;
 const POSTAL = new RegExp(`^(?:${POSTCODE})$`);
@@ -55,6 +59,8 @@ interface Part {
   text: string;
   /** A comma was printed before this part; otherwise it starts a new line. */
   afterComma: boolean;
+  /** The part stands whole on one printed line, after a comma on that line. */
+  inLine: boolean;
 }
 
 /**
@@ -69,8 +75,10 @@ function partsOf(rest: string[], wrapped: boolean): Part[] {
     row.split(',').forEach((piece, j) => {
       const text = piece.trim();
       if (!text) return;
-      if (j === 0 && open && wrapped) parts[parts.length - 1].text += ` ${text}`;
-      else parts.push({ text, afterComma: j > 0 || (wrapped && parts.length > 0) });
+      if (j === 0 && open && wrapped) {
+        parts[parts.length - 1].text += ` ${text}`;
+        parts[parts.length - 1].inLine = false;
+      } else parts.push({ text, afterComma: j > 0 || (wrapped && parts.length > 0), inLine: j > 0 });
     });
     open = !row.endsWith(',') && parts.length > 0;
   });
@@ -78,7 +86,7 @@ function partsOf(rest: string[], wrapped: boolean): Part[] {
 }
 
 function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): AddressSplit {
-  const out: AddressSplit = { name, confident: false, doubt: [...doubt], usShape: false };
+  const out: AddressSplit = { name, confident: false, doubt: [...doubt], settled: [] };
   const parts = all.map((p) => p.text);
   if (parts.length < 2) return out;
 
@@ -116,6 +124,7 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   // The city: words, no digits. Anything else here means the grammar does not fit.
   if (at < 0 || /\d/.test(parts[at]) || parts[at].split(' ').length > 4) return out;
   out.city = parts[at];
+  const cityInLine = all[at].inLine;
   at -= 1;
   if (at < 0) return out;
   // "…, Tan Uyen, Binh Duong, Vietnam": with no postcode and no state code, the last place name may be
@@ -127,8 +136,10 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   if (parts.slice(0, at + 1).some((part) => STATE_ZIP.test(part))) return out;
   out.address1 = parts.slice(0, at + 1).join(', ');
   out.confident = true;
-  out.usShape = !!out.state && isUsStateCode(out.state) && !!out.zip && US_ZIP.test(out.zip) &&
-    (!out.country || countryCode(out.country) === 'US') && !STREET_WORD.test(out.city);
+  if (out.state && isUsStateCode(out.state) && out.zip && US_ZIP.test(out.zip) && (!out.country || countryCode(out.country) === 'US')) {
+    out.settled = ['state', 'zip', 'country'];
+    if (cityInLine && !STREET_WORD.test(out.city)) out.settled.push('city', 'address1');
+  }
   return out;
 }
 

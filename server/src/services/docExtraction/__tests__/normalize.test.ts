@@ -156,14 +156,14 @@ describe('splitAddressBlock', () => {
   it('splits an address printed a part per line', () => {
     expect(splitAddressBlock(['Shenzhen Brightway Electronics Co., Ltd.', 'No. 88 Fuhai Avenue, Baoan District', 'Shenzhen, Guangdong 518103', 'China'])).toEqual({
       name: 'Shenzhen Brightway Electronics Co., Ltd.', address1: 'No. 88 Fuhai Avenue, Baoan District', city: 'Shenzhen',
-      state: 'Guangdong', zip: '518103', country: 'China', confident: true, doubt: [], usShape: false,
+      state: 'Guangdong', zip: '518103', country: 'China', confident: true, doubt: [], settled: [],
     });
   });
 
   it('splits a comma-separated address, wrapped or not', () => {
     const one = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung, 820, Taiwan']);
     const wrapped = splitAddressBlock(['Kaohsiung Formosa Fasteners Corp.', 'No. 6 Bengong 2nd Road, Gangshan, Kaohsiung,', '820, Taiwan']);
-    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true, doubt: [], usShape: false };
+    const expected = { name: 'Kaohsiung Formosa Fasteners Corp.', address1: 'No. 6 Bengong 2nd Road, Gangshan', city: 'Kaohsiung', zip: '820', country: 'Taiwan', confident: true, doubt: [], settled: [] };
     expect(one).toEqual(expected);
     expect(wrapped).toEqual(expected);
     expect(splitAddressBlock(['Red Mesa Apparel Group, Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])).toMatchObject({
@@ -331,23 +331,52 @@ describe('splitAddressBlock: formats it used to give up on', () => {
   });
 });
 
-describe('splitAddressBlock: the US shape', () => {
-  it('recognises "City, ST 12345" with a real state code, with or without the country', () => {
-    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive', 'Edison, NJ 08837', 'USA'])!.usShape).toBe(true);
-    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive, Suite 300, Edison, NJ 08837-1204'])!.usShape).toBe(true);
-    expect(splitAddressBlock(['Buyer Imports Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])!.usShape).toBe(true);
+describe('splitAddressBlock: legal forms beyond the English ones', () => {
+  it('joins a name that wraps before a Turkish, French or Slavic legal form', () => {
+    const split = splitAddressBlock(['Ege Makina Sanayi ve', 'Ticaret Ltd. Sti.', 'Kemalpasa Asfalti No: 42, Pinarbasi, Bornova,', 'Izmir 35060, Turkiye'])!;
+    expect(split.name).toBe('Ege Makina Sanayi ve Ticaret Ltd. Sti.');
+    expect(split.doubt).not.toContain('name');
+    for (const form of ['SARL', 'S.A.R.L.', 'S.A.S.', 'JSC', 'PJSC', 's.r.o.', 'd.o.o.', 'Sp. z o.o.', 'Kft.', 'Tbk']) {
+      const named = splitAddressBlock([`Atlas Leather ${form}`, 'Zone Industrielle Nord', 'Casablanca, 20600', 'Morocco'])!;
+      expect(named.doubt, form).not.toContain('name');
+    }
+  });
+});
+
+describe('splitAddressBlock: what a US ending settles by itself', () => {
+  const all = ['state', 'zip', 'country', 'city', 'address1'];
+
+  it('settles every part of "…, City, ST 12345" when the town stands on one line after a comma', () => {
+    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive, Suite 300, Edison, NJ 08837-1204'])!.settled).toEqual(all);
+    expect(splitAddressBlock(['Buyer Imports Inc.', '4801 Jennings Lane, Louisville, KY 40218, USA'])!.settled).toEqual(all);
+    expect(splitAddressBlock(['Buyer Imports Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])!.settled).toEqual(all);
   });
 
-  it('is not the US shape without a real state code, a five-digit ZIP, or when the country is another one', () => {
-    expect(splitAddressBlock(['Acme Co., Ltd.', '12 Harbour Road', 'Shenzhen, Guangdong 518103', 'China'])!.usShape).toBe(false);
-    expect(splitAddressBlock(['Acme Inc.', '12 Main Street', 'Springfield, ZZ 12345', 'USA'])!.usShape).toBe(false);
-    expect(splitAddressBlock(['Acme Inc.', '12 Main Street', 'Springfield, IL 6270', 'USA'])!.usShape).toBe(false);
-    expect(splitAddressBlock(['Acme GmbH', 'Hauptstrasse 5', 'Springfield, IL 62701', 'Germany'])!.usShape).toBe(false);
-    expect(splitAddressBlock(['Acme Co'])!.usShape).toBe(false);
+  it('settles the state, ZIP and country but not the town when the town starts a line or runs over one', () => {
+    // "Edison" may be the whole town or the end of one that began on the line above.
+    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive', 'Edison, NJ 08837', 'USA'])!.settled).toEqual(['state', 'zip', 'country']);
+    // Read part per line this is a town called "City"; the reader has to say it is Salt Lake City.
+    const perLine = splitAddressBlock(['Wasatch Goods Inc.', '1475 South 5070 West, Salt Lake', 'City, UT 84104', 'USA'])!;
+    expect(perLine.city).toBe('City');
+    expect(perLine.settled).toEqual(['state', 'zip', 'country']);
+    // Read as one wrapped address the town is right, and still not settled: a line break ran through it.
+    const wrapped = splitAddressBlock(['Wasatch Goods Inc.', '1475 South 5070 West, Salt Lake', 'City, UT 84104, USA'])!;
+    expect(wrapped.city).toBe('Salt Lake City');
+    expect(wrapped.settled).toEqual(['state', 'zip', 'country']);
+    // A line of the street that ends at a comma, then a line with no number: that line is not known to be part of the town.
+    expect(splitAddressBlock(['Acme Inc.', '455 Commerce Drive, Suite 300,', 'North Campus', 'Edison, NJ 08837, USA'])!.settled).not.toContain('city');
   });
 
-  it('is not the US shape when what stands where the town should be reads like part of the street', () => {
-    expect(splitAddressBlock(['Acme Inc.', '12 Main Street, Building C, NJ 08837', 'USA'])!.usShape).toBe(false);
+  it('settles nothing without a real state code, a five-digit ZIP, or when the country is another one', () => {
+    expect(splitAddressBlock(['Acme Co., Ltd.', '12 Harbour Road, Shenzhen, Guangdong 518103, China'])!.settled).toEqual([]);
+    expect(splitAddressBlock(['Acme Inc.', '12 Main Street, Springfield, ZZ 12345, USA'])!.settled).toEqual([]);
+    expect(splitAddressBlock(['Acme Inc.', '12 Main Street, Springfield, IL 6270, USA'])!.settled).toEqual([]);
+    expect(splitAddressBlock(['Acme GmbH', 'Hauptstrasse 5, Springfield, IL 62701, Germany'])!.settled).toEqual([]);
+    expect(splitAddressBlock(['Acme Co'])!.settled).toEqual([]);
+  });
+
+  it('does not settle the town when what stands there reads like part of the street', () => {
+    expect(splitAddressBlock(['Acme Inc.', '12 Main Street, Building C, NJ 08837, USA'])!.settled).toEqual(['state', 'zip', 'country']);
   });
 });
 

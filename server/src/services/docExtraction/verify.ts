@@ -16,7 +16,7 @@ import type { ColumnField, DocumentRead, DocumentType, ScalarField } from './fac
 import type { IngestedDocument, PageLine } from './ingest.js';
 import { splitAddressBlock } from './address.js';
 import { isColumnLabel, isScalarLabel, looksLikeLabel, foldLabel, partyRole, scalarFieldsForLabel, type PartyRole } from './labels.js';
-import { countryCode, fold } from './normalize.js';
+import { countryCode, fold, splitVesselVoyage } from './normalize.js';
 import type { Box, SourceRef } from './types.js';
 
 interface Placed extends PageLine {
@@ -85,6 +85,9 @@ const height = (b: Box) => b[3] - b[1];
 const sameRow = (a: Placed, b: Placed) => a.page === b.page && Math.abs(a.box[1] - b.box[1]) <= Math.max(height(a.box), height(b.box)) * 0.6;
 /** Left edges line up, or the two overlap horizontally: the same column. */
 const sameColumn = (a: Box, b: Box) => Math.abs(a[0] - b[0]) <= 0.035 || overlap(a, b) > 0;
+
+/** Fields of the voyage and the bill that may be read off a line of their own when the reader left them out. */
+const PAGE_FIELDS: ScalarField[] = ['bill_number', 'master_bill_reference', 'scac', 'vessel', 'voyage', 'vessel_and_voyage', 'port_of_discharge', 'etd', 'eta', 'on_board_date'];
 
 const CELL_COLUMNS: Record<CellField, ColumnField> = {
   description: 'description', hsCode: 'hs_code', countryOfOrigin: 'country_of_origin', quantity: 'quantity',
@@ -214,9 +217,45 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     }
     scalars.push({ field, text: s.value, located, labelled, source: source(cited, found?.text ?? s.label) });
   }
+  // A field of the voyage or the bill that the reader did not report, printed on a line of its own behind its
+  // label ("SAILING DATE: Dec 20, 2026"), is read off that line. The label is in the table, the value is the rest
+  // of the line, and the rules for the field still decide whether it is one. Only where the page is plain about
+  // it: one such line for the field, nothing else labelled on it, and not a line the reader flagged.
+  const vesselFields: ScalarField[] = ['vessel', 'voyage', 'vessel_and_voyage'];
+  const reported = new Set<ScalarField>(scalars.map((s) => s.field));
+  if (combined.size > 0 || vesselFields.some((f) => reported.has(f))) for (const f of vesselFields) reported.add(f);
+  const flagged = new Set(read.anomalyLines);
+  const behindLabel = new Map<ScalarField, Placed[]>();
+  for (const l of lines.values()) {
+    const colon = l.text.indexOf(':');
+    const value = l.text.slice(colon + 1).trim();
+    if (colon < 0 || !value || value.includes(':') || flagged.has(l.id)) continue;
+    const fields = scalarFieldsForLabel(l.text.slice(0, colon));
+    if (fields.length === 1) behindLabel.set(fields[0], [...(behindLabel.get(fields[0]) ?? []), l]);
+  }
+  for (const field of PAGE_FIELDS) {
+    const found = behindLabel.get(field) ?? [];
+    if (found.length !== 1 || reported.has(field)) continue;
+    const [l] = found;
+    if (field === 'vessel_and_voyage') combined.set(l.id, { label: l, cited: [l], printed: null });
+    else scalars.push({ field, text: afterLabel(l, l).trim(), located: true, labelled: true, source: source([l], l.text.split(':')[0].trim()) });
+    if (vesselFields.includes(field)) for (const f of vesselFields) reported.add(f);
+  }
+
   for (const { label, cited, printed } of combined.values()) {
     const ordered = [...cited].sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
-    const text = ordered.map((l) => afterLabel(l, label)).join(' ').replace(/\s+/g, ' ').trim();
+    const joined = (from: Placed[]) => from.map((l) => afterLabel(l, label)).join(' ').replace(/\s+/g, ' ').trim();
+    // The field may wrap ("JIN HE YUAN 7" over "V.UH512A") with only its first line cited. The line beneath is
+    // taken as the rest of it when the field has no voyage without that line and has one with it.
+    if (!splitVesselVoyage(joined(ordered))?.certain) {
+      const last = ordered[ordered.length - 1];
+      const below = [...lines.values()]
+        .filter((l) => l.page === last.page && !ordered.includes(l) && Math.abs(l.box[0] - last.box[0]) <= 0.012 && l.box[1] > last.box[1] &&
+          l.box[1] - last.box[3] <= height(last.box) * 0.6 && !l.text.includes(':') && !looksLikeLabel(l.text))
+        .sort((a, b) => a.box[1] - b.box[1])[0];
+      if (below && splitVesselVoyage(joined([...ordered, below]))?.certain) ordered.push(below);
+    }
+    const text = joined(ordered);
     scalars.push({
       field: 'vessel_and_voyage', text: printed && squash(text).includes(squash(printed)) && ordered.length === 1 ? printed : text,
       located: true, labelled: nearestLabel(ordered[0])?.id === label.id, source: source(ordered, label.text.split(':')[0]),
@@ -330,9 +369,9 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       parts[key] = value;
       // Agreement is not enough for a part the print itself leaves open: there the two can be wrong together.
       const open = (grammar?.doubt as string[] | undefined)?.includes(key) ?? false;
-      // A US "City, ST 12345" address fixes its own cuts: there the reader need only have read the same text.
+      // A US "City, ST 12345" ending fixes some cuts by itself: for those the reader need only have read the same text.
       const settled = key === 'name' ? !!a && !!b && fold(a) === fold(b)
-        : relation[key] === 'same' || (relation[key] === 'unsplit' && !!grammar?.usShape);
+        : relation[key] === 'same' || (relation[key] === 'unsplit' && !!(grammar?.settled as string[] | undefined)?.includes(key));
       agreed[key] = whole && !open && settled;
     }
 
@@ -423,6 +462,8 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       let best: ColumnField | null = null;
       let bestScore = 0;
       for (const [field, h] of headers) {
+        // Text that starts well to the left of a header and does not end with it runs across the page: a remark, not a cell.
+        if (l.box[0] < h.box[0] - 0.1 && Math.abs(l.box[2] - h.box[2]) > 0.015) continue;
         const shared = overlap(l.box, h.box);
         const edge = Math.min(Math.abs(l.box[0] - h.box[0]), Math.abs(l.box[2] - h.box[2]));
         const score = shared > 0 ? 1 + shared : edge <= 0.015 ? 1 - edge : 0;
