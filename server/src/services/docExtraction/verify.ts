@@ -16,7 +16,7 @@ import type { ColumnField, DocumentRead, DocumentType, ScalarField } from './fac
 import type { IngestedDocument, PageLine } from './ingest.js';
 import { splitAddressBlock } from './address.js';
 import { isColumnLabel, isScalarLabel, looksLikeLabel, foldLabel, partyRole, scalarFieldsForLabel, type PartyRole } from './labels.js';
-import { fold } from './normalize.js';
+import { countryCode, fold } from './normalize.js';
 import type { Box, SourceRef } from './types.js';
 
 interface Placed extends PageLine {
@@ -93,6 +93,56 @@ const CELL_COLUMNS: Record<CellField, ColumnField> = {
 
 /** "HS CODE: 8471.30" printed inside a goods description, as bills of lading do. */
 const INLINE_HS = /\bH\.?\s?S\.?\s?(?:CODE|NO\.?)?\s*[:#]\s*(\d[\d.\s]{4,12}\d)/i;
+
+type Parts = Partial<Record<PartyPart, string>>;
+const ADDRESS_ORDER = ['address1', 'city', 'state', 'zip', 'country'] as const;
+
+/**
+ * How the reader's split of an address stands to the grammar's, part by part.
+ *
+ *   same     the reader has this part, with the same text;
+ *   unsplit  the reader has the same text and did not cut it here: its part runs
+ *            on over two or more of the grammar's ("Edison, NJ 08837" as one).
+ *
+ * A part with neither is one the reader left out, cut differently or put under
+ * another name. `covered` says the reader's parts, read in order, are the
+ * grammar's address and nothing else: only then can a part be `unsplit`.
+ */
+export function relateSplits(grammar: Parts, reader: Parts): { relation: Partial<Record<PartyPart, 'same' | 'unsplit'>>; covered: boolean } {
+  // Two street lines are one street: the grammar does not tell them apart.
+  const street = [reader.address1, reader.address2].filter(Boolean).join(' ');
+  // The same country in other words ("P.R. China" and "China") is the same country.
+  const sameCountry = !!grammar.country && !!reader.country && !!countryCode(grammar.country) && countryCode(grammar.country) === countryCode(reader.country);
+  const theirs: Parts = { ...reader, address1: street || undefined, country: sameCountry ? grammar.country : reader.country };
+  const ours = ADDRESS_ORDER.filter((key) => grammar[key]).map((key) => ({ key, text: fold(grammar[key]!) }));
+  const units = ADDRESS_ORDER.map((key) => ({ key, text: fold(theirs[key] ?? '') })).filter((u) => u.text);
+
+  const walked: Partial<Record<PartyPart, 'same' | 'unsplit'>> = {};
+  let at = 0;
+  let covered = units.length > 0;
+  for (const unit of units) {
+    const start = at;
+    let text = '';
+    while (at < ours.length && text.length < unit.text.length) {
+      text = text ? `${text} ${ours[at].text}` : ours[at].text;
+      at += 1;
+    }
+    if (text !== unit.text) { covered = false; break; }
+    const run = ours.slice(start, at);
+    if (run.length > 1) for (const part of run) walked[part.key] = 'unsplit';
+    else if (run[0].key === unit.key) walked[unit.key] = 'same';
+  }
+  if (covered && at === ours.length) return { relation: walked, covered: true };
+
+  // The reader's parts do not add up to the address as the grammar read it: part by part, the same text or nothing.
+  const relation: Partial<Record<PartyPart, 'same' | 'unsplit'>> = {};
+  for (const key of ADDRESS_ORDER) {
+    const a = grammar[key];
+    const b = key === 'address1' ? reader.address1 : theirs[key];
+    if (a && b && fold(a) === fold(b)) relation[key] = 'same';
+  }
+  return { relation, covered: false };
+}
 
 export function verifyDocument(doc: IngestedDocument, read: DocumentRead): VerifiedDocument {
   const lines = new Map<string, Placed>();
@@ -223,19 +273,24 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       : {};
     const parts: Partial<Record<PartyPart, string>> = {};
     const agreed: Partial<Record<PartyPart, boolean>> = {};
+    const { relation, covered } = whole ? relateSplits(fromGrammar, fromReader) : { relation: {}, covered: false };
     for (const key of ['name', 'address1', 'address2', 'city', 'state', 'zip', 'country'] as const) {
       const a = fromGrammar[key];
       const b = fromReader[key];
       const value = whole ? a ?? undefined : b ?? a;
       if (!value) {
-        // The reader saw a part the grammar says is not there: offered, never filled.
-        if (whole && b) { parts[key] = b; agreed[key] = false; }
+        // The reader saw a part the grammar says is not there: offered, never filled. A second street
+        // line whose text the grammar has already placed is not offered a second time.
+        if (whole && b && !(key === 'address2' && covered)) { parts[key] = b; agreed[key] = false; }
         continue;
       }
       parts[key] = value;
       // Agreement is not enough for a part the print itself leaves open: there the two can be wrong together.
       const open = (grammar?.doubt as string[] | undefined)?.includes(key) ?? false;
-      agreed[key] = whole && !open && !!a && !!b && fold(a) === fold(b);
+      // A US "City, ST 12345" address fixes its own cuts: there the reader need only have read the same text.
+      const settled = key === 'name' ? !!a && !!b && fold(a) === fold(b)
+        : relation[key] === 'same' || (relation[key] === 'unsplit' && !!grammar?.usShape);
+      agreed[key] = whole && !open && settled;
     }
 
     const labelled = located && !!label && !!named && nearestLabel(block[0])?.id === label.id &&

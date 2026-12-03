@@ -286,13 +286,14 @@ describe('G7 whole: address parts', () => {
   });
 
   it('only offers the parts they disagree on, using the grammar', () => {
-    // The reader puts "NJ 08837" in the state and no postal code.
-    const sloppy = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ 08837', country: 'USA' });
-    const r = run([invoice({ parties: [SELLER, sloppy] })]);
-    expect(r.field('buyer.name')!.state).toBe('filled');
-    expect(r.field('buyer.city')!.state).toBe('filled');
-    expect(r.field('buyer.state')).toMatchObject({ state: 'check', value: 'NJ' });
-    expect(r.field('buyer.zip')).toMatchObject({ state: 'check', value: '08837' });
+    // The reader has the province and the town the other way round.
+    const swapped = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Guangdong', state: 'Shenzhen', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [swapped, BUYER] })]);
+    expect(r.field('seller.name')!.state).toBe('filled');
+    expect(r.field('seller.address1')!.state).toBe('filled');
+    expect(r.field('seller.zip')!.state).toBe('filled');
+    expect(r.field('seller.city')).toMatchObject({ state: 'check', value: 'Shenzhen' });
+    expect(r.field('seller.state')).toMatchObject({ state: 'check', value: 'Guangdong' });
   });
 
   it('fills nothing from a block the grammar cannot account for', () => {
@@ -300,6 +301,91 @@ describe('G7 whole: address parts', () => {
     const glued = party('Buyer', 3, [5, 7], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive, Edison, NJ 08837, USA No. 6 Bengong Road, Kaohsiung,' });
     const r = run([invoice({ parties: [SELLER, glued] }, lines)]);
     expect(r.fields.filter((f) => f.path.startsWith('buyer.') && f.state === 'filled')).toEqual([]);
+  });
+});
+
+describe('G7 whole: a reader that read the address and did not cut it up', () => {
+  // The commonest reason an address was only offered: the reader copies "street, town, ST 12345, USA" into one
+  // part. It has not disagreed with the grammar, it has not split. What happens next depends on the address.
+  const lumpedBuyer = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', address2: 'Edison, NJ 08837', country: 'USA' });
+
+  it('fills a US address the reader left in one piece: "City, ST 12345" says where the cuts are', () => {
+    const r = run([invoice({ parties: [SELLER, lumpedBuyer] })]);
+    expect(r.field('buyer.address1')).toMatchObject({ state: 'filled', value: '455 Commerce Drive' });
+    expect(r.field('buyer.city')).toMatchObject({ state: 'filled', value: 'Edison' });
+    expect(r.field('buyer.state')).toMatchObject({ state: 'filled', value: 'NJ' });
+    expect(r.field('buyer.zip')).toMatchObject({ state: 'filled', value: '08837' });
+    expect(r.field('buyer.country')).toMatchObject({ state: 'filled', value: 'US' });
+    // The reader's second address line is the town line: it is not offered again as a street line.
+    expect(r.field('buyer.address2')).toBeUndefined();
+  });
+
+  it('fills it when the whole address is one line in one part, country and all', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (i === 6 ? ['455 Commerce Drive, Suite 300, Edison, NJ 08837, USA', l[1], l[2]] : l)).filter((_, i) => i !== 8 && i !== 10);
+    const oneLine = party('Buyer', 3, [5, 7], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive, Suite 300, Edison, NJ 08837, USA' });
+    const seller = party('Seller', 2, [4, 6, 8, 9], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [seller, oneLine], columns: [] }, lines)]);
+    expect(r.field('buyer.address1')).toMatchObject({ state: 'filled', value: '455 Commerce Drive, Suite 300' });
+    expect(r.field('buyer.city')).toMatchObject({ state: 'filled', value: 'Edison' });
+    expect(r.field('buyer.state')).toMatchObject({ state: 'filled', value: 'NJ' });
+    expect(r.field('buyer.zip')).toMatchObject({ state: 'filled', value: '08837' });
+    expect(r.field('buyer.country')).toMatchObject({ state: 'filled', value: 'US' });
+  });
+
+  it('fills the state and ZIP of a US address when the reader gave them as one part', () => {
+    const sloppy = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'Edison', state: 'NJ 08837', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, sloppy] })]);
+    expect(r.field('buyer.state')).toMatchObject({ state: 'filled', value: 'NJ' });
+    expect(r.field('buyer.zip')).toMatchObject({ state: 'filled', value: '08837' });
+  });
+
+  it('only offers a foreign address the reader left in one piece: there the grammar alone can be wrong', () => {
+    // "Shenzhen, Guangdong 518103" reads the same as "Bornova, Izmir 35060", where Izmir is the town and not a province.
+    const lumped = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', address2: 'Shenzhen, Guangdong 518103', country: 'China' });
+    const r = run([invoice({ parties: [lumped, BUYER] })]);
+    expect(r.field('seller.name')!.state).toBe('filled');
+    expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'CN' });
+    for (const part of ['address1', 'city', 'state', 'zip']) expect(r.field(`seller.${part}`)!.state, part).toBe('check');
+  });
+
+  it('does not fill a US address when the reader left out some of its text', () => {
+    // The reader's parts do not add up to the address as printed: it did not read what the grammar read.
+    const partial = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, partial] })]);
+    for (const part of ['city', 'state', 'zip']) expect(r.field(`buyer.${part}`)!.state, part).toBe('check');
+    expect(r.field('buyer.address1')!.state).toBe('filled');
+  });
+
+  it('does not fill a US address when the reader puts a part somewhere else', () => {
+    const moved = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'NJ', state: 'Edison', postalCode: '08837', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, moved] })]);
+    expect(r.field('buyer.city')!.state).toBe('check');
+    expect(r.field('buyer.state')!.state).toBe('check');
+    expect(r.field('buyer.zip')!.state).toBe('filled');
+  });
+
+  it('takes two street lines from the reader as the one street the grammar read', () => {
+    const lines: Line[] = [...INVOICE_LINES.map((l, i): Line => (i === 5 ? ['Lot 5, Block 2', l[1], l[2]] : l)), ['Harbour Estate', 0.07, 0.1375]];
+    const twoLines = party('Seller', 2, [4, 6, 24, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: 'Lot 5, Block 2', address2: 'Harbour Estate', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'China' });
+    const r = run([invoice({ parties: [twoLines, BUYER] }, lines)]);
+    expect(r.field('seller.address1')).toMatchObject({ state: 'filled', value: 'Lot 5, Block 2, Harbour Estate' });
+    expect(r.field('seller.address2')).toBeUndefined();
+    expect(r.field('seller.city')).toMatchObject({ state: 'filled', value: 'Shenzhen' });
+  });
+
+  it('takes the country as agreed when both name the same country in different words', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (i === 7 ? ['Shenzhen, Guangdong 518103, P.R.', l[1], l[2]] : l));
+    const r = run([invoice({}, lines)]);
+    // The grammar reads "P.R. China" across the line break; the reader gave "China".
+    expect(r.field('seller.country')).toMatchObject({ state: 'filled', value: 'CN' });
+  });
+
+  it('reads the rest of a block whose country it cannot pin to one country', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i) => (i === 9 ? ['Korea', l[1], l[2]] : l));
+    const seller = party('Seller', 2, [4, 6, 8, 10], { name: 'Acme Exports Co., Ltd.', address1: '12 Harbour Road', city: 'Shenzhen', state: 'Guangdong', postalCode: '518103', country: 'Korea' });
+    const r = run([invoice({ parties: [seller, BUYER] }, lines)]);
+    expect(r.field('seller.city')).toMatchObject({ state: 'filled', value: 'Shenzhen' });
+    expect(r.field('seller.country')).toMatchObject({ state: 'not_found', reason: 'RULE_FAILED' });
   });
 });
 

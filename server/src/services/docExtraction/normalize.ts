@@ -22,6 +22,8 @@ export function fold(text: string): string {
 // ─── Countries ────────────────────────────────────────────
 
 const COUNTRY_BY_NAME = new Map<string, string>();
+/** Names that are a country's, but more than one country's ("Korea"): recognised as a country, never given a code. */
+const SHARED_COUNTRY_NAMES = new Set<string>(['korea', 'congo']);
 {
   const names = new Intl.DisplayNames(['en'], { type: 'region' });
   /** Names that more than one code answers to: nobody's. */
@@ -33,6 +35,7 @@ const COUNTRY_BY_NAME = new Map<string, string>();
     if (held && held !== code) {
       COUNTRY_BY_NAME.delete(key);
       shared.add(key);
+      SHARED_COUNTRY_NAMES.add(key);
       return;
     }
     COUNTRY_BY_NAME.set(key, code);
@@ -86,6 +89,11 @@ export function countryCode(printed: string): string | null {
     return ISO_COUNTRY_CODES.includes(code) ? code : null;
   }
   return null;
+}
+
+/** True for a printed name that is a country's but not one country's: the address grammar still knows it is the country line. */
+export function isSharedCountryName(printed: string): boolean {
+  return SHARED_COUNTRY_NAMES.has(fold(printed));
 }
 
 // ─── Dates ────────────────────────────────────────────────
@@ -230,6 +238,11 @@ const US_STATES: Record<string, string> = {
   sc: 'south carolina', sd: 'south dakota', tn: 'tennessee', tx: 'texas', ut: 'utah', vt: 'vermont', va: 'virginia', wa: 'washington',
   wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming', dc: 'dc', pr: 'puerto rico', vi: 'virgin islands', gu: 'guam',
 };
+/** True for the two-letter postal code of a US state or territory. */
+export function isUsStateCode(printed: string): boolean {
+  return /^[A-Za-z]{2}$/.test(printed.trim()) && Object.hasOwn(US_STATES, printed.trim().toLowerCase());
+}
+
 const STATE_NAMES = [...new Set(Object.values(US_STATES))].sort((a, b) => b.length - a.length);
 
 /** The state a Schedule D entry ends with. The table prints a few with extra words ("Texas Marcelino Serna POE"). */
