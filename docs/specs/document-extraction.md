@@ -1252,3 +1252,85 @@ pass unchanged.
 
 **Still built from a fixed list and not checked against an outside source:** the ocean carriers'
 SCACs (42 codes). A carrier missing from it costs a suggestion; it cannot produce a wrong code.
+
+### Recall work, 2026-12-03: why right values were offered and not filled
+
+Four recall targets were missed on the third held-out set's first run (2026-12-02). This round
+went after the reasons. Nothing here loosens the rule that a value is filled only when it cannot
+be wrong: every change either reads more of the page in code, or tells apart two things that were
+being treated as one.
+
+**Method.** The model's reads for the development set and the two spent held-out sets were
+recorded once and replayed offline, so each change could be measured on 258 documents without a
+model call and without run-to-run variation. Every part of every party block that was not filled
+was sorted by its cause. The third set was not looked at until its one blind run was done.
+
+**What was wrong, in order of how much it cost:**
+
+| Cause | What happened | What changed |
+|---|---|---|
+| The reader does not cut an address up | "4801 Jennings Lane, Louisville, KY 40218, USA" copied into one part. Counted as disagreeing with the grammar, so every part was only offered. | A reader that has the same text and did not cut it is told apart from one that cut it differently. For a US ending "City, ST 12345" with a real state code, the print fixes the state, ZIP and country; and the town and street too when the print also fixes where the town begins (after a comma, or at the start of a line under a line that ends in a street word or a number). A foreign address the reader left whole is still only offered: "Bornova, Izmir 35060" reads like "Shenzhen, Guangdong 518103" and there the grammar alone is wrong. |
+| A shared quantity and unit column | One header "QTY UOM" over cells like "169 CTNS" was read as two headers; cells fell under either by their width and, on a packing list, a row whose cell fell under the unit half was lost (51 of 64 rows on one shipment). Quantities and weights for the whole shipment were then held back, because the documents could not be lined up row for row. | One header, one column. |
+| Two columns read as one line | A long name in the left column ended a word space short of the right column: "SHIP TO: … Corp. MANUFACTURER 1: … Co., Ltd." came through as one line. Both blocks were lost, and with a manufacturer the link from each cargo line to it. | A run of text that begins where a stack of lines begins (three on the page, one of them on the row above or below, to half a point) begins a line. |
+| The lines the reader cited were not the block | On two-column pages the reader cites a line from the neighbouring block, or skips the second line of a wrapped name. Those blocks were refused whole. | The block is read off the page instead (the lines under the label, in its column, to the next label or the first gap) and the reader's parts are held to that. Only tried where the cited lines failed. Half a wrapped name is still never filled. |
+| Address shapes the grammar gave up on | A country with a comma or a line break in it ("Taiwan, R.O.C.", "P.R." over "China"); British, Canadian, Czech and Swedish postcodes; a country in its own spelling ("Brasil"); a name two countries share ("Korea": still refused as a country, the rest of the block now read); a town with a district number ("Colombo 02, 00200"); a part-per-line address whose first line wraps at a comma. | Each added to the grammar, with the shapes it must still refuse beside it in the tests. |
+| Fields the reader cut short or skipped | "VESSEL/VOY: JIN HE YUAN 7" over "V.UH512A" with only the first line cited: the 7 was offered as the voyage. "SAILING DATE: Dec 20, 2026" not reported at all. | The line beneath a vessel field is taken as the rest of it when the field has no voyage without it and has one with it. A voyage or bill field printed on a line of its own behind a label from the table is read off that line when the reader left it out. |
+| Tables | A remark printed across the page under the goods table counted as a cargo line (and hid a real HS conflict between bill and invoice as a value to check). A wrapped header reported line by line ("GROSS" and "WEIGHT (KG)" as two columns). A cell wrapped over more than four lines cut short. | Each fixed. "NET" over "WEIGHT (KG)" is still not a gross weight. |
+
+Two mistakes made during this round, caught before they reached a measured result. The first US address rule would have
+filled a town called "City" from "…West, Salt Lake" over "City, UT 84104"; it was found by review
+before any run and is why the town needs its start fixed by the print. The first column cut was
+too eager and cut "s.r.o." off the end of a name on the third set; a column start now needs a
+neighbouring row.
+
+**Measured (gpt-4o, digital documents). Wrong Filled values: 0 on every run.**
+
+| Filled recall | Target | Dev, before | Dev, after | Third set, before | Third set, blind run | Fourth set, blind run |
+|---|---|---|---|---|---|---|
+| Bill and containers | 98% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% (71/71) |
+| Vessel, voyage, dates | 95% | 96.2% | 100.0% | 100.0% | 100.0% | 100.0% (79/79) |
+| Party name | 95% | 94.6% | 98.9% | 90.4% | 90.4% | 97.0% (32/33) |
+| Party address | 90% | 87.2% | 94.3% | 69.5% | 83.6% | **85.3% (325/381), missed** |
+| HS code and origin | 97% | 99.6% | 99.6% | 99.4% | 99.4% | 97.9% (510/521) |
+| Cargo line detail | 92% | 85.4% | 100.0% | 86.0% | 99.6% | 100.0% (1,290/1,290) |
+| Manufacturer per line | 90% | 62.5% | 100.0% | 73.7% | 73.7% | 100.0% (19/19) |
+
+How to read the columns:
+
+- **Third set, blind run** is the first half of this round (through the wrapped vessel field) run
+  once on content it had never been tried on: no wrong Filled value among 2,475, cargo lines
+  fixed, addresses up 14 points, names and the manufacturer link not moved at all. The sets the
+  work was done on had overstated the gain. The set was then opened; what it showed is the second
+  half of the table above (postcodes with a space, "Brasil", the eager column cut, wrapped headers
+  and cells, the town on its own line). Replayed afterwards it reads 100% names, 90.3% addresses,
+  but it is spent and that is not a measurement.
+- **Fourth set, blind run** is the measurement. New content written by a separate agent that never
+  saw the reader, sixteen supplier countries, eleven of them in no earlier set, committed before
+  its one run. No wrong Filled value among 2,326. Conflict recall 100%, false conflicts 0%, nothing
+  filled only because of planted text, p95 10.5 s. Six of seven recall targets met. Addresses are
+  not: 85.3% filled against 90%, with 93.4% offered. The set has not been opened and stays the
+  test for the next change.
+- The two spent sets, replayed with the final reader: names 100% on both, addresses 95.0% and
+  94.5%, no wrong Filled value. Development, not measurement.
+
+**What "never wrong" rests on after this round.** Four sets of unseen content have now been run
+blind. The first found 3 wrong Filled values, the second 12, the third none, the fourth none. The
+last two are after the fixes of 2026-12-02 and, for the fourth, after every change in this
+section. That is two clean blind sets of 22 shipments each, digital pages only. It is not a proof.
+
+**Not done.**
+
+- Party address recall on unseen content, 85.3% against 90%. What is left, as far as the spent
+  sets show it, is mostly a foreign address the reader copies whole or cuts at the line and not
+  at the comma. The grammar may not decide those alone. The next step there is the reader (asking
+  it to cut at commas, then checking it against the grammar as now), which needs its own blind set.
+- A country of origin printed as "Korea" is refused, by design. On one spent set that was 11 cargo
+  lines. Offering "South Korea, check" would need a reason code and wording of its own.
+- An unlabelled letterhead the reader does not report (the forwarder on a house bill, offered as
+  the consolidator) is not looked for by code.
+- Two street lines the reader gave separately are joined into one, which can then be too long for
+  the form's 35 characters where the two lines would have fitted.
+- Scans, photos and bilingual documents are still not built (PR 6).
+
+Stored results carry pipeline version 5. Model cost of this round: about $19 (recordings for the
+offline replays, two blind runs, two live development runs).

@@ -52,9 +52,11 @@ const HELD_OUT_POOLS: Pools = {
  * 2026-12-01: first set drawn from poolsHeldOut.ts. Spent the same day: its first run found wrong
  *   Filled values and the reader was changed because of them (that content is in git at f8f967a).
  * 2026-12-02: second set, new content and seed. Spent the same day for the same reason (git 7d53c0d).
- * 2026-12-02: third set, new content in poolsHeldOut.ts and this seed.
+ * 2026-12-02: third set, new content and seed. Its first run found no wrong Filled value. Spent on 2026-12-03:
+ *   after one blind run of the recall work it was opened to see what it still missed (git c04e3b2).
+ * 2026-12-03: fourth set, new content in poolsHeldOut.ts and this seed.
  */
-const HELD_OUT_SEED = 7_120_300;
+const HELD_OUT_SEED = 7_120_400;
 
 export interface DocumentPlan {
   kind: DocKind;

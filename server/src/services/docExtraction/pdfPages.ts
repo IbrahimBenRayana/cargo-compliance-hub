@@ -47,6 +47,9 @@ interface Item {
  */
 const WORD_SPACE = { proportional: 0.28, monospace: 0.6 };
 const COLUMN_GAP_IN_WORD_SPACES = 1.8;
+/** Lines that must start at the same place, to the point, before that place counts as the start of a column. */
+const COLUMN_EDGE_LINES = 3;
+const COLUMN_EDGE_TOLERANCE = 0.5;
 
 /**
  * Groups text items into lines. Items on one baseline form a row; a row is cut
@@ -76,8 +79,36 @@ export function groupLines(items: Item[], pageNumber: number, pageWidth: number,
     }
     if (current.length) segments.push(current);
   }
+  // A column is also where several lines start, one under another. A run that begins exactly there begins a
+  // line, even when the text before it on the row ends a word space away: a long name in the left column
+  // must not swallow the label at the top of the right one.
+  // A word in running text can begin where lines begin somewhere else on the page ("s.r.o." above a field three
+  // lines down). So one of those lines has to be the row directly above or below: a column is a stack of lines.
+  const starts = segments.map((segment) => segment[0]);
+  const columnStart = (item: Item) => {
+    const there = starts.filter((s) => Math.abs(s.left - item.left) <= COLUMN_EDGE_TOLERANCE);
+    const nextRow = (s: Item) => {
+      const apart = Math.abs(s.bottom - item.bottom);
+      return apart > Math.max(s.height, item.height) * 0.5 && apart <= Math.max(s.height, item.height) * 1.6;
+    };
+    return there.length >= COLUMN_EDGE_LINES && there.some(nextRow);
+  };
+  const cut: Item[][] = [];
+  for (const segment of segments) {
+    let current: Item[] = [];
+    for (const item of segment) {
+      const previous = current[current.length - 1];
+      if (previous && item.left - previous.right > previous.height * 0.15 && columnStart(item)) {
+        cut.push(current);
+        current = [];
+      }
+      current.push(item);
+    }
+    cut.push(current);
+  }
+
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
-  return segments.map((segment, index) => {
+  return cut.map((segment, index) => {
     let text = '';
     segment.forEach((item, i) => {
       const previous = segment[i - 1];

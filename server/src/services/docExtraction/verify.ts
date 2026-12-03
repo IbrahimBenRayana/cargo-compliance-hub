@@ -16,7 +16,7 @@ import type { ColumnField, DocumentRead, DocumentType, ScalarField } from './fac
 import type { IngestedDocument, PageLine } from './ingest.js';
 import { splitAddressBlock } from './address.js';
 import { isColumnLabel, isScalarLabel, looksLikeLabel, foldLabel, partyRole, scalarFieldsForLabel, type PartyRole } from './labels.js';
-import { fold } from './normalize.js';
+import { countryCode, fold, splitVesselVoyage } from './normalize.js';
 import type { Box, SourceRef } from './types.js';
 
 interface Placed extends PageLine {
@@ -86,6 +86,9 @@ const sameRow = (a: Placed, b: Placed) => a.page === b.page && Math.abs(a.box[1]
 /** Left edges line up, or the two overlap horizontally: the same column. */
 const sameColumn = (a: Box, b: Box) => Math.abs(a[0] - b[0]) <= 0.035 || overlap(a, b) > 0;
 
+/** Fields of the voyage and the bill that may be read off a line of their own when the reader left them out. */
+const PAGE_FIELDS: ScalarField[] = ['bill_number', 'master_bill_reference', 'scac', 'vessel', 'voyage', 'vessel_and_voyage', 'port_of_discharge', 'etd', 'eta', 'on_board_date'];
+
 const CELL_COLUMNS: Record<CellField, ColumnField> = {
   description: 'description', hsCode: 'hs_code', countryOfOrigin: 'country_of_origin', quantity: 'quantity',
   unit: 'unit', grossWeight: 'gross_weight', manufacturer: 'manufacturer',
@@ -93,6 +96,56 @@ const CELL_COLUMNS: Record<CellField, ColumnField> = {
 
 /** "HS CODE: 8471.30" printed inside a goods description, as bills of lading do. */
 const INLINE_HS = /\bH\.?\s?S\.?\s?(?:CODE|NO\.?)?\s*[:#]\s*(\d[\d.\s]{4,12}\d)/i;
+
+type Parts = Partial<Record<PartyPart, string>>;
+const ADDRESS_ORDER = ['address1', 'city', 'state', 'zip', 'country'] as const;
+
+/**
+ * How the reader's split of an address stands to the grammar's, part by part.
+ *
+ *   same     the reader has this part, with the same text;
+ *   unsplit  the reader has the same text and did not cut it here: its part runs
+ *            on over two or more of the grammar's ("Edison, NJ 08837" as one).
+ *
+ * A part with neither is one the reader left out, cut differently or put under
+ * another name. `covered` says the reader's parts, read in order, are the
+ * grammar's address and nothing else: only then can a part be `unsplit`.
+ */
+export function relateSplits(grammar: Parts, reader: Parts): { relation: Partial<Record<PartyPart, 'same' | 'unsplit'>>; covered: boolean } {
+  // Two street lines are one street: the grammar does not tell them apart.
+  const street = [reader.address1, reader.address2].filter(Boolean).join(' ');
+  // The same country in other words ("P.R. China" and "China") is the same country.
+  const sameCountry = !!grammar.country && !!reader.country && !!countryCode(grammar.country) && countryCode(grammar.country) === countryCode(reader.country);
+  const theirs: Parts = { ...reader, address1: street || undefined, country: sameCountry ? grammar.country : reader.country };
+  const ours = ADDRESS_ORDER.filter((key) => grammar[key]).map((key) => ({ key, text: fold(grammar[key]!) }));
+  const units = ADDRESS_ORDER.map((key) => ({ key, text: fold(theirs[key] ?? '') })).filter((u) => u.text);
+
+  const walked: Partial<Record<PartyPart, 'same' | 'unsplit'>> = {};
+  let at = 0;
+  let covered = units.length > 0;
+  for (const unit of units) {
+    const start = at;
+    let text = '';
+    while (at < ours.length && text.length < unit.text.length) {
+      text = text ? `${text} ${ours[at].text}` : ours[at].text;
+      at += 1;
+    }
+    if (text !== unit.text) { covered = false; break; }
+    const run = ours.slice(start, at);
+    if (run.length > 1) for (const part of run) walked[part.key] = 'unsplit';
+    else if (run[0].key === unit.key) walked[unit.key] = 'same';
+  }
+  if (covered && at === ours.length) return { relation: walked, covered: true };
+
+  // The reader's parts do not add up to the address as the grammar read it: part by part, the same text or nothing.
+  const relation: Partial<Record<PartyPart, 'same' | 'unsplit'>> = {};
+  for (const key of ADDRESS_ORDER) {
+    const a = grammar[key];
+    const b = key === 'address1' ? reader.address1 : theirs[key];
+    if (a && b && fold(a) === fold(b)) relation[key] = 'same';
+  }
+  return { relation, covered: false };
+}
 
 export function verifyDocument(doc: IngestedDocument, read: DocumentRead): VerifiedDocument {
   const lines = new Map<string, Placed>();
@@ -164,9 +217,45 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     }
     scalars.push({ field, text: s.value, located, labelled, source: source(cited, found?.text ?? s.label) });
   }
+  // A field of the voyage or the bill that the reader did not report, printed on a line of its own behind its
+  // label ("SAILING DATE: Dec 20, 2026"), is read off that line. The label is in the table, the value is the rest
+  // of the line, and the rules for the field still decide whether it is one. Only where the page is plain about
+  // it: one such line for the field, nothing else labelled on it, and not a line the reader flagged.
+  const vesselFields: ScalarField[] = ['vessel', 'voyage', 'vessel_and_voyage'];
+  const reported = new Set<ScalarField>(scalars.map((s) => s.field));
+  if (combined.size > 0 || vesselFields.some((f) => reported.has(f))) for (const f of vesselFields) reported.add(f);
+  const flagged = new Set(read.anomalyLines);
+  const behindLabel = new Map<ScalarField, Placed[]>();
+  for (const l of lines.values()) {
+    const colon = l.text.indexOf(':');
+    const value = l.text.slice(colon + 1).trim();
+    if (colon < 0 || !value || value.includes(':') || flagged.has(l.id)) continue;
+    const fields = scalarFieldsForLabel(l.text.slice(0, colon));
+    if (fields.length === 1) behindLabel.set(fields[0], [...(behindLabel.get(fields[0]) ?? []), l]);
+  }
+  for (const field of PAGE_FIELDS) {
+    const found = behindLabel.get(field) ?? [];
+    if (found.length !== 1 || reported.has(field)) continue;
+    const [l] = found;
+    if (field === 'vessel_and_voyage') combined.set(l.id, { label: l, cited: [l], printed: null });
+    else scalars.push({ field, text: afterLabel(l, l).trim(), located: true, labelled: true, source: source([l], l.text.split(':')[0].trim()) });
+    if (vesselFields.includes(field)) for (const f of vesselFields) reported.add(f);
+  }
+
   for (const { label, cited, printed } of combined.values()) {
     const ordered = [...cited].sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
-    const text = ordered.map((l) => afterLabel(l, label)).join(' ').replace(/\s+/g, ' ').trim();
+    const joined = (from: Placed[]) => from.map((l) => afterLabel(l, label)).join(' ').replace(/\s+/g, ' ').trim();
+    // The field may wrap ("JIN HE YUAN 7" over "V.UH512A") with only its first line cited. The line beneath is
+    // taken as the rest of it when the field has no voyage without that line and has one with it.
+    if (!splitVesselVoyage(joined(ordered))?.certain) {
+      const last = ordered[ordered.length - 1];
+      const below = [...lines.values()]
+        .filter((l) => l.page === last.page && !ordered.includes(l) && Math.abs(l.box[0] - last.box[0]) <= 0.012 && l.box[1] > last.box[1] &&
+          l.box[1] - last.box[3] <= height(last.box) * 0.6 && !l.text.includes(':') && !looksLikeLabel(l.text))
+        .sort((a, b) => a.box[1] - b.box[1])[0];
+      if (below && splitVesselVoyage(joined([...ordered, below]))?.certain) ordered.push(below);
+    }
+    const text = joined(ordered);
     scalars.push({
       field: 'vessel_and_voyage', text: printed && squash(text).includes(squash(printed)) && ordered.length === 1 ? printed : text,
       located: true, labelled: nearestLabel(ordered[0])?.id === label.id, source: source(ordered, label.text.split(':')[0]),
@@ -193,26 +282,69 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     return true;
   };
 
+  /**
+   * The block as printed: the run of lines under a party label, in its column, down to the next label or
+   * the first gap. Used when the lines the reader cited turn out not to be one block.
+   */
+  const blockUnder = (label: Placed): Placed[] => {
+    const column = [...lines.values()]
+      .filter((l) => l.page === label.page && Math.abs(l.box[0] - label.box[0]) <= 0.012 && l.box[1] >= label.box[1])
+      .sort((a, b) => a.box[1] - b.box[1]);
+    const tightBelow = (above: Placed, below: Placed) => below.box[1] - above.box[3] <= height(above.box) * 0.6;
+    // "SHIPPER: Acme Co" carries the name on the label's own line; otherwise the name is the line beneath the label.
+    const inline = label.text.includes(':') && label.text.slice(label.text.indexOf(':') + 1).trim() !== '';
+    const out: Placed[] = [];
+    let above = label;
+    for (const l of column) {
+      if (l.id === label.id) { if (inline) out.push(l); continue; }
+      if (!tightBelow(above, l) || looksLikeLabel(l.text) || out.length >= 12) break;
+      out.push(l);
+      above = l;
+    }
+    return out;
+  };
+
   // ─── Parties ────────────────────────────────────────────
   const parties: VerifiedParty[] = read.parties.map((p) => {
-    const block = get(p.blockLines);
-    const found = labelFor(p.label, p.labelLine, block[0]);
+    const cited = get(p.blockLines);
+    const found = labelFor(p.label, p.labelLine, cited[0]);
     // Only a party label counts: a letterhead has other labels somewhere above it and is still unlabelled.
     const named = found ? partyRole(found.text) : null;
     const label = named ? found!.line : null;
-    // An inline label ("SHIPPER: Acme Co") shares the name's line: take it off before comparing.
-    const texts = block.map((l) => afterLabel(l, label).trim());
-    const blockText = squash(texts.join(' '));
     const raw: Partial<Record<PartyPart, string | null>> = {
       name: p.name, address1: p.address1, address2: p.address2, city: p.city, state: p.state, zip: p.postalCode, country: p.country,
     };
-    const fromReader: Partial<Record<PartyPart, string>> = {};
-    let located = block.length === p.blockLines.length && block.length > 0;
-    for (const [key, value] of Object.entries(raw) as Array<[PartyPart, string | null]>) {
-      if (!value) continue;
-      if (blockText.includes(squash(value))) fromReader[key] = value.trim();
-      else located = false;
+    /** The reader's parts held to a set of lines: a part counts only when it is literally in them. */
+    const readIn = (from: Placed[], complete: boolean) => {
+      // An inline label ("SHIPPER: Acme Co") shares the name's line: take it off before comparing.
+      const lineTexts = from.map((l) => afterLabel(l, label).trim());
+      const joined = squash(lineTexts.join(' '));
+      const parts: Partial<Record<PartyPart, string>> = {};
+      let allThere = complete && from.length > 0;
+      for (const [key, value] of Object.entries(raw) as Array<[PartyPart, string | null]>) {
+        if (!value) continue;
+        if (joined.includes(squash(value))) parts[key] = value.trim();
+        else allThere = false;
+      }
+      return { texts: lineTexts, fromReader: parts, located: allThere };
+    };
+    const underLabel = (from: Placed[]) => !!label && from.length > 0 && nearestLabel(from[0])?.id === label.id &&
+      from.every((l) => l.id === label.id || nearestLabel(l)?.id === label.id);
+
+    let block = cited;
+    let reading = readIn(cited, cited.length === p.blockLines.length);
+    const sound = reading.located && oneBlock(cited) && underLabel(cited);
+    if (label && !(sound && splitAddressBlock(reading.texts)?.confident)) {
+      // The cited lines are not the block (a line from the next column, a line skipped, a line too many or
+      // too few). Read the block off the page and hold the reader's parts to that instead.
+      const printed = blockUnder(label);
+      const again = printed.length > 0 ? readIn(printed, true) : null;
+      if (again?.located && (!sound || splitAddressBlock(again.texts)?.confident)) {
+        block = printed;
+        reading = again;
+      }
     }
+    const { texts, fromReader, located } = reading;
 
     // The fixed grammar splits the same block on its own. Where it fits, its parts are the
     // ones used, and a part is eligible to be Filled only when the reader's split says the same.
@@ -223,23 +355,27 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       : {};
     const parts: Partial<Record<PartyPart, string>> = {};
     const agreed: Partial<Record<PartyPart, boolean>> = {};
+    const { relation, covered } = whole ? relateSplits(fromGrammar, fromReader) : { relation: {}, covered: false };
     for (const key of ['name', 'address1', 'address2', 'city', 'state', 'zip', 'country'] as const) {
       const a = fromGrammar[key];
       const b = fromReader[key];
       const value = whole ? a ?? undefined : b ?? a;
       if (!value) {
-        // The reader saw a part the grammar says is not there: offered, never filled.
-        if (whole && b) { parts[key] = b; agreed[key] = false; }
+        // The reader saw a part the grammar says is not there: offered, never filled. A second street
+        // line whose text the grammar has already placed is not offered a second time.
+        if (whole && b && !(key === 'address2' && covered)) { parts[key] = b; agreed[key] = false; }
         continue;
       }
       parts[key] = value;
       // Agreement is not enough for a part the print itself leaves open: there the two can be wrong together.
       const open = (grammar?.doubt as string[] | undefined)?.includes(key) ?? false;
-      agreed[key] = whole && !open && !!a && !!b && fold(a) === fold(b);
+      // A US "City, ST 12345" ending fixes some cuts by itself: for those the reader need only have read the same text.
+      const settled = key === 'name' ? !!a && !!b && fold(a) === fold(b)
+        : relation[key] === 'same' || (relation[key] === 'unsplit' && !!(grammar?.settled as string[] | undefined)?.includes(key));
+      agreed[key] = whole && !open && settled;
     }
 
-    const labelled = located && !!label && !!named && nearestLabel(block[0])?.id === label.id &&
-      block.every((l) => l.id === label.id || nearestLabel(l)?.id === label.id);
+    const labelled = located && !!named && underLabel(block);
     return {
       role: named?.role ?? null, index: named?.index ?? null, unlabelled: !named && !p.label, parts, agreed, located, labelled, whole,
       source: source(block, named ? found!.text : p.label), order: (block[0]?.page ?? 1) * 10 + (block[0]?.box[1] ?? 0),
@@ -273,11 +409,22 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
   };
   for (const c of read.columns) {
     const cited = lines.get(c.line);
-    if (!cited || !isColumnLabel(c.field, c.label) || headers.has(c.field)) continue;
+    if (!cited || headers.has(c.field)) continue;
+    const stack = headerCell(cited);
+    // The reader may give one line of a wrapped header as the label ("GROSS" of "GROSS" over "WEIGHT (KG)"). The
+    // label is then the run of the printed cell that holds the cited line and is a header for this kind of column.
+    let label: string | null = isColumnLabel(c.field, c.label) ? c.label : null;
+    const at0 = stack.indexOf(cited);
+    for (let i = 0; i <= at0 && !label; i += 1) {
+      for (let j = stack.length; j > at0 && !label; j -= 1) {
+        const printed = stack.slice(i, j).map((l) => l.text).join(' ');
+        if (isColumnLabel(c.field, printed)) label = printed;
+      }
+    }
+    if (!label) continue;
     // Headers are compared without their units and brackets: "Gross Weight" is "GROSS WEIGHT (KG)".
     const key = (t: string) => foldLabel(t).replace(/\b(kg|kgs|lb|lbs|usd)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    const wanted = key(c.label);
-    const stack = headerCell(cited);
+    const wanted = key(label);
     // The label must be the header cell itself (or a run of its wrapped lines), not a word inside some longer line.
     let run: Placed[] | null = key(cited.text) === wanted ? [cited] : null;
     for (let i = 0; i < stack.length && !run; i += 1) {
@@ -299,13 +446,21 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     }
     // Tightly set headers can come through as one line ("NO. DESCRIPTION OF GOODS"). The header is then
     // the part of that line the label occupies, so a cell under "NO." is not taken for a description.
-    const at = cited.text.toLowerCase().indexOf(c.label.toLowerCase());
+    const at = cited.text.toLowerCase().indexOf(label.toLowerCase());
     if (at >= 0 && fold(cited.text).split(' ').length <= 6 && !/\d/.test(cited.text)) {
       const width = cited.box[2] - cited.box[0];
       const left = cited.box[0] + (at / cited.text.length) * width;
-      const right = cited.box[0] + ((at + c.label.length) / cited.text.length) * width;
-      headers.set(c.field, { label: c.label, line: cited, box: [left, cited.box[1], right, cited.box[3]] });
+      const right = cited.box[0] + ((at + label.length) / cited.text.length) * width;
+      headers.set(c.field, { label, line: cited, box: [left, cited.box[1], right, cited.box[3]] });
     }
+  }
+
+  // "QTY UOM" is one header over one column of "169 CTNS" cells. Read as two headers side by side, a cell
+  // falls under one half or the other by its width, and a row whose cell falls under the unit is lost.
+  const quantityHeader = headers.get('quantity');
+  if (quantityHeader && headers.get('unit')?.line.id === quantityHeader.line.id) {
+    headers.set('quantity', { label: quantityHeader.line.text, line: quantityHeader.line, box: quantityHeader.line.box });
+    headers.delete('unit');
   }
 
   const rows: VerifiedRow[] = [];
@@ -318,6 +473,8 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
       let best: ColumnField | null = null;
       let bestScore = 0;
       for (const [field, h] of headers) {
+        // Text that starts well to the left of a header and does not end with it runs across the page: a remark, not a cell.
+        if (l.box[0] < h.box[0] - 0.1 && Math.abs(l.box[2] - h.box[2]) > 0.015) continue;
         const shared = overlap(l.box, h.box);
         const edge = Math.min(Math.abs(l.box[0] - h.box[0]), Math.abs(l.box[2] - h.box[2]));
         const score = shared > 0 ? 1 + shared : edge <= 0.015 ? 1 - edge : 0;
@@ -373,7 +530,7 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
         const last = out[out.length - 1];
         const below = column.find((l) => !claimed.has(l.id) && !out.includes(l) && l.page === last.page &&
           l.box[1] >= last.box[3] - height(last.box) * 0.3 && l.box[1] - last.box[3] <= height(last.box) * 0.35);
-        if (!below || out.length >= 4) return out;
+        if (!below || out.length >= 8) return out;
         out.push(below);
       }
     };

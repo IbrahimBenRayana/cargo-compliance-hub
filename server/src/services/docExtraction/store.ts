@@ -23,7 +23,8 @@ import type { ExtractionOutput, FilingType } from './types.js';
 // 2: a value longer than the ISF form takes is Check (TOO_LONG), no longer Filled.
 // 3: a party name or city the print leaves open is Check, even when both splits agree.
 // 4: a port's state or country must match whole; some port suggestions change.
-export const PIPELINE_VERSION = '4';
+// 5: recall work: more addresses, cargo lines and voyage fields are Filled; lines are cut at column starts.
+export const PIPELINE_VERSION = '5';
 
 /** Where uploads live: the same folder filing documents use, so a file can become one without moving. */
 export const uploadsDir = () => path.resolve(process.cwd(), 'uploads');
