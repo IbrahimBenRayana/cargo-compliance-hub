@@ -309,16 +309,27 @@ describe('G7 whole: a reader that read the address and did not cut it up', () =>
   // part. It has not disagreed with the grammar, it has not split. What happens next depends on the address.
   const lumpedBuyer = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', address2: 'Edison, NJ 08837', country: 'USA' });
 
-  it('fills the state, ZIP and country of a US address the reader left in one piece, and offers a town that starts its line', () => {
+  it('fills a US address printed a part per line when the reader copied the town line whole', () => {
+    // "455 Commerce Drive" ends the street: "Edison" on the next line is the whole town.
     const r = run([invoice({ parties: [SELLER, lumpedBuyer] })]);
+    expect(r.field('buyer.address1')).toMatchObject({ state: 'filled', value: '455 Commerce Drive' });
+    expect(r.field('buyer.city')).toMatchObject({ state: 'filled', value: 'Edison' });
     expect(r.field('buyer.state')).toMatchObject({ state: 'filled', value: 'NJ' });
     expect(r.field('buyer.zip')).toMatchObject({ state: 'filled', value: '08837' });
     expect(r.field('buyer.country')).toMatchObject({ state: 'filled', value: 'US' });
-    // "Edison" starts its line: it may be the end of a town that began on the line above. The reader did not say.
-    expect(r.field('buyer.city')).toMatchObject({ state: 'check', value: 'Edison' });
-    expect(r.field('buyer.address1')).toMatchObject({ state: 'check', value: '455 Commerce Drive' });
     // The reader's second address line is the town line: it is not offered again as a street line.
     expect(r.field('buyer.address2')).toBeUndefined();
+    // The same when the reader calls the whole town line the city.
+    const asCity = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: '455 Commerce Drive', city: 'Edison, NJ 08837', country: 'USA' });
+    expect(run([invoice({ parties: [SELLER, asCity] })]).field('buyer.city')).toMatchObject({ state: 'filled', value: 'Edison' });
+  });
+
+  it('offers the town when the line above does not end in the street', () => {
+    const lines: Line[] = INVOICE_LINES.map((l, i): Line => (i === 6 ? ['One Harbour Way', l[1], l[2]] : l));
+    const lumped = party('Buyer', 3, [5, 7, 9, 11], { name: 'Buyer Imports Inc.', address1: 'One Harbour Way', address2: 'Edison, NJ 08837', country: 'USA' });
+    const r = run([invoice({ parties: [SELLER, lumped] }, lines)]);
+    expect(r.field('buyer.city')).toMatchObject({ state: 'check', value: 'Edison' });
+    expect(r.field('buyer.state')).toMatchObject({ state: 'filled', value: 'NJ' });
   });
 
   it('never fills half a town that wraps, however the reader lumped the address', () => {

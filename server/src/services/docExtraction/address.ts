@@ -21,9 +21,10 @@
  * with a real state code. The parts it fixes are listed in `settled`; for those
  * the reader does not have to make the same cuts, only to have read the same
  * text (verify.ts). The state, ZIP and country always are. The town, and with
- * it the street, only when the town stands whole on one line after a printed
- * comma: "…West, Salt Lake" over "City, UT 84104" would otherwise give a town
- * called "City".
+ * it the street, only when the print also fixes where the town begins: after a
+ * comma, or at the start of a line when the line above ends in a street word
+ * or a number. "…West, Salt Lake" over "City, UT 84104" would otherwise give a
+ * town called "City".
  */
 import { countryCode, isSharedCountryName, isUsStateCode } from './normalize.js';
 
@@ -66,9 +67,16 @@ interface Part {
   text: string;
   /** A comma was printed before this part; otherwise it starts a new line. */
   afterComma: boolean;
-  /** The part stands whole on one printed line, after a comma on that line. */
-  inLine: boolean;
+  /**
+   * Where this part begins is fixed by the print: a comma stands before it, or it starts a line and the
+   * line above ends in a street word or a number, so nothing of it can have been left up there.
+   * False for a part that runs over a line break.
+   */
+  anchored: boolean;
 }
+
+/** The last word of a line that ends in the street: "…Cimarron Road", "…Suite 804", "…25th Street". Not "…Salt Lake". */
+const STREET_END = /(?:\b(?:road|rd|street|avenue|ave|boulevard|blvd|lane|drive|highway|hwy|parkway|pkwy)|\S*\d\S*)\.?$/i;
 
 /**
  * The address lines as parts. Printed a part per line, every line break is a
@@ -77,18 +85,22 @@ interface Part {
  */
 function partsOf(rest: string[], wrapped: boolean): Part[] {
   const parts: Part[] = [];
-  let open = false;
-  rest.forEach((row) => {
+  let above: string | null = null;
+  for (const row of rest) {
+    const open = above !== null && !above.endsWith(',') && parts.length > 0;
     row.split(',').forEach((piece, j) => {
       const text = piece.trim();
       if (!text) return;
       if (j === 0 && open && wrapped) {
         parts[parts.length - 1].text += ` ${text}`;
-        parts[parts.length - 1].inLine = false;
-      } else parts.push({ text, afterComma: j > 0 || (wrapped && parts.length > 0), inLine: j > 0 });
+        parts[parts.length - 1].anchored = false;
+        return;
+      }
+      const afterPrintedComma = j > 0 || (above !== null && above.endsWith(','));
+      parts.push({ text, afterComma: j > 0 || (wrapped && parts.length > 0), anchored: afterPrintedComma || (above !== null && STREET_END.test(above)) });
     });
-    open = !row.endsWith(',') && parts.length > 0;
-  });
+    above = row;
+  }
   return parts;
 }
 
@@ -135,7 +147,7 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   const district = at >= 0 && zipApart && !out.state && DISTRICT_TOWN.test(parts[at]) && !STREET_WORD.test(parts[at]) && !NUMBERED_PREMISES.test(parts[at]);
   if (at < 0 || (/\d/.test(parts[at]) && !district) || parts[at].split(' ').length > 4) return out;
   out.city = parts[at];
-  const cityInLine = all[at].inLine;
+  const cityAnchored = all[at].anchored;
   at -= 1;
   if (at < 0) return out;
   // "…, Tan Uyen, Binh Duong, Vietnam": with no postcode and no state code, the last place name may be
@@ -149,7 +161,7 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   out.confident = true;
   if (out.state && isUsStateCode(out.state) && out.zip && US_ZIP.test(out.zip) && (!out.country || countryCode(out.country) === 'US')) {
     out.settled = ['state', 'zip', 'country'];
-    if (cityInLine && !STREET_WORD.test(out.city)) out.settled.push('city', 'address1');
+    if (cityAnchored && !STREET_WORD.test(out.city)) out.settled.push('city', 'address1');
   }
   return out;
 }

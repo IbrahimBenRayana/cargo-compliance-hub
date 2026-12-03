@@ -385,19 +385,36 @@ describe('splitAddressBlock: what a US ending settles by itself', () => {
     expect(splitAddressBlock(['Buyer Imports Inc.', '1201 South Santa Fe Avenue, Los Angeles, CA', '90021, United States of America'])!.settled).toEqual(all);
   });
 
-  it('settles the state, ZIP and country but not the town when the town starts a line or runs over one', () => {
-    // "Edison" may be the whole town or the end of one that began on the line above.
-    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive', 'Edison, NJ 08837', 'USA'])!.settled).toEqual(['state', 'zip', 'country']);
+  it('settles the town at the start of a line when the line above ends in the street', () => {
+    // Nothing of the town can have been left on a line that ends "Drive", "Road", "Suite 804" or "Bay 12".
+    for (const above of ['455 Commerce Drive', '5350 Cimarron Road', '150 Boush Street, Suite 804', '8300 NW 25th Street, Bay 12', '1570 Pruden Blvd.']) {
+      expect(splitAddressBlock(['Buyer Imports Inc.', above, 'Edison, NJ 08837', 'USA'])!.settled, above).toEqual(all);
+    }
+    // A street and unit on two lines, the second ending the street part.
+    expect(splitAddressBlock(['Buyer Imports Inc.', '149-09 183rd Street', 'Suite 201', 'Jamaica, NY 11413', 'United States'])!.settled).toEqual(all);
+    // A line that ends at a comma: the comma is printed, whatever the word before it.
+    expect(splitAddressBlock(['Buyer Imports Inc.', '455 Commerce Drive, North Campus,', 'Edison, NJ 08837, USA'])!.settled).toEqual(all);
+  });
+
+  it('settles the state, ZIP and country but not the town when the town may have begun on the line above, or runs over a line', () => {
     // Read part per line this is a town called "City"; the reader has to say it is Salt Lake City.
     const perLine = splitAddressBlock(['Wasatch Goods Inc.', '1475 South 5070 West, Salt Lake', 'City, UT 84104', 'USA'])!;
     expect(perLine.city).toBe('City');
     expect(perLine.settled).toEqual(['state', 'zip', 'country']);
+    // The same with no comma before the town at all.
+    expect(splitAddressBlock(['Wasatch Goods Inc.', '455 Commerce Drive Salt Lake', 'City, UT 84104', 'USA'])!.settled).toEqual(['state', 'zip', 'country']);
+    // "St." may be the end of a street or the start of St. Louis; "Center" the start of Center Line.
+    expect(splitAddressBlock(['Gateway Goods Inc.', '100 Market, St.', 'Louis, MO 63101', 'USA'])!.settled).toEqual(['state', 'zip', 'country']);
+    expect(splitAddressBlock(['Macomb Goods Inc.', '100 Van Dyke, Center', 'Line, MI 48015', 'USA'])!.settled).toEqual(['state', 'zip', 'country']);
+    // A line above that names no street word and no number: not known to be the end of the street.
+    expect(splitAddressBlock(['Buyer Imports Inc.', 'One Harbour Way', 'Edison, NJ 08837', 'USA'])!.settled).toEqual(['state', 'zip', 'country']);
     // Read as one wrapped address the town is right, and still not settled: a line break ran through it.
     const wrapped = splitAddressBlock(['Wasatch Goods Inc.', '1475 South 5070 West, Salt Lake', 'City, UT 84104, USA'])!;
     expect(wrapped.city).toBe('Salt Lake City');
     expect(wrapped.settled).toEqual(['state', 'zip', 'country']);
     // A line of the street that ends at a comma, then a line with no number: that line is not known to be part of the town.
     expect(splitAddressBlock(['Acme Inc.', '455 Commerce Drive, Suite 300,', 'North Campus', 'Edison, NJ 08837, USA'])!.settled).not.toContain('city');
+    expect(splitAddressBlock(['Acme Inc.', '455 Commerce Drive, Suite 300,', 'North Campus', 'Edison, NJ 08837', 'USA'])!.settled).not.toContain('city');
   });
 
   it('settles nothing without a real state code, a five-digit ZIP, or when the country is another one', () => {
