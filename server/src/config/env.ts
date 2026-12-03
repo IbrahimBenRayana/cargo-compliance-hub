@@ -83,6 +83,11 @@ const envSchema = z.object({
   DOC_AI_MODEL:             z.string().default(''),
   DOC_AI_MAX_TOKENS:        z.coerce.number().int().positive().default(12000),
   DOC_AI_DAILY_CALLS:       z.coerce.number().int().positive().default(300),
+  // OCR for scans and photos: Azure AI Document Intelligence, Read model. Both empty = no OCR, and a
+  // scan or photo is reported as not readable yet. The endpoint is the resource's own
+  // (https://<name>.cognitiveservices.azure.com).
+  DOC_OCR_ENDPOINT:         z.string().default(''),
+  DOC_OCR_KEY:              z.string().default(''),
   // When true, sets OpenAI's `store: false` flag so prompts can't enter
   // their training corpus (zero-retention policy for trade data).
   AI_DISABLE_TRAINING_DATA: z.coerce.boolean().default(true),

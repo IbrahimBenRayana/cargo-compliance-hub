@@ -69,6 +69,48 @@ describe('extractForIsf', () => {
     expect(out.fields.find((f) => f.path === 'houseBol')).toMatchObject({ state: 'filled' });
   });
 
+  it('reads a scan through OCR and then as any other document', async () => {
+    ingestDocument.mockImplementation(async (d: InputDocument) => {
+      const doc = pages(d.id);
+      return { ...doc, pages: doc.pages.map((p) => ({ ...p, textSource: 'none' as const, lines: [] })) };
+    });
+    const ocr = vi.fn(async () => LINES.map(([text, left, top]) => ({ text, box: [left, top, left + text.length * 0.007, top + 0.011] as [number, number, number, number] })));
+    const out = await extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'u1' }, { ocr });
+    expect(ocr).toHaveBeenCalledTimes(1);
+    expect(out.fields.find((f) => f.path === 'houseBol')).toMatchObject({ state: 'filled', value: 'TOC17336569' });
+    expect(out.usage).toMatchObject({ pages: 1, ocrPages: 1 });
+  });
+
+  it('says so when OCR finds no text, and does not ask the reader', async () => {
+    ingestDocument.mockImplementation(async (d: InputDocument) => {
+      const doc = pages(d.id);
+      return { ...doc, pages: doc.pages.map((p) => ({ ...p, textSource: 'none' as const, lines: [] })) };
+    });
+    const out = await extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'u1' }, { ocr: async () => [] });
+    expect(out.notices).toEqual({ a: ['OCR_NO_TEXT'] });
+    expect(readDocumentFacts).not.toHaveBeenCalled();
+  });
+
+  it('throws when the OCR service is down, so the caller can say to try again', async () => {
+    ingestDocument.mockImplementation(async (d: InputDocument) => {
+      const doc = pages(d.id);
+      return { ...doc, pages: doc.pages.map((p) => ({ ...p, textSource: 'none' as const, lines: [] })) };
+    });
+    const { OcrUnavailable } = await import('../ocr.js');
+    await expect(extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'u1' }, { ocr: async () => { throw new OcrUnavailable('down'); } }))
+      .rejects.toBeInstanceOf(OcrUnavailable);
+  });
+
+  it('leaves a scan unread, as before, when no OCR is set up', async () => {
+    ingestDocument.mockImplementation(async (d: InputDocument) => {
+      const doc = pages(d.id);
+      return { ...doc, pages: doc.pages.map((p) => ({ ...p, textSource: 'none' as const, lines: [] })) };
+    });
+    readDocumentFacts.mockRejectedValue(new ReadError('NO_TEXT', 'no text'));
+    const out = await extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'u1' }, { ocr: null });
+    expect(out.notices).toEqual({ a: ['NO_TEXT'] });
+  });
+
   it('passes the caller\'s user and model to the reader', async () => {
     await extractForIsf([file('a')], { filingType: 'ISF-10', userId: 'user-7', model: 'gpt-5.4-mini' });
     expect(readDocumentFacts.mock.calls[0][1]).toEqual({ userId: 'user-7', model: 'gpt-5.4-mini' });

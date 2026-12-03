@@ -67,7 +67,7 @@ export interface ExtractionOutput {
   fields: FieldResult[];
   /** Fixed notice codes per document id (e.g. TEXT_ADDRESSED_TO_SOFTWARE). */
   notices: Record<string, string[]>;
-  usage?: { inputTokens: number; outputTokens: number; pages: number };
+  usage?: { inputTokens: number; outputTokens: number; pages: number; /** Pages read by OCR (scans and photos). */ ocrPages?: number };
   /** What each file turned out to be. */
   documents?: Array<{ id: string; kind: string; pages: number }>;
   /** ISF elements that are not Filled, with why. */
