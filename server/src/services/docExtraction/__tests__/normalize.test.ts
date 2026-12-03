@@ -331,6 +331,39 @@ describe('splitAddressBlock: formats it used to give up on', () => {
   });
 });
 
+describe('splitAddressBlock: formats from the third held-out set', () => {
+  // Opened on 2026-12-03 after its one blind run, with other names here.
+  it('reads a postcode printed with a space in it', () => {
+    expect(splitAddressBlock(['Sklarna Podhuri s.r.o.', 'Prumyslova 1127/9', 'Jablonec nad Nisou, 466 01', 'Czech Republic'])).toMatchObject({
+      address1: 'Prumyslova 1127/9', city: 'Jablonec nad Nisou', zip: '466 01', country: 'Czech Republic', confident: true,
+    });
+    expect(splitAddressBlock(['Tidan Verkstad AB', 'Industrigatan 7, Tibro, 543 50, Sweden'])).toMatchObject({ city: 'Tibro', zip: '543 50', confident: true });
+  });
+
+  it('reads a country printed in its own language', () => {
+    expect(splitAddressBlock(['Motores do Sul Ltda.', 'Rua Joao Scalabrini, 1420, Bairro Sao Ciro, Caxias do Sul, RS', '95057-290, Brasil'])).toMatchObject({
+      address1: 'Rua Joao Scalabrini, 1420, Bairro Sao Ciro', city: 'Caxias do Sul', state: 'RS', zip: '95057-290', country: 'Brasil', confident: true, settled: [],
+    });
+    const native: Record<string, string> = {
+      Brasil: 'BR', Deutschland: 'DE', 'España': 'ES', Italia: 'IT', Polska: 'PL', Nederland: 'NL', Belgique: 'BE', 'België': 'BE', Schweiz: 'CH',
+      Suisse: 'CH', 'Österreich': 'AT', Sverige: 'SE', Danmark: 'DK', Norge: 'NO', Suomi: 'FI', 'Česko': 'CZ', 'Magyarország': 'HU', 'Türkiye': 'TR',
+    };
+    for (const [printed, code] of Object.entries(native)) expect(countryCode(printed), printed).toBe(code);
+  });
+
+  it('reads a town with a district number when the postcode stands apart from it', () => {
+    expect(splitAddressBlock(['Serendib Agencies (Pvt) Ltd', 'Level 5, No. 46 Vauxhall Lane', 'Colombo 02, 00200', 'Sri Lanka'])).toMatchObject({
+      address1: 'Level 5, No. 46 Vauxhall Lane', city: 'Colombo 02', zip: '00200', confident: true,
+    });
+    // A numbered part of the premises is not a town.
+    for (const part of ['Lot 5', 'Gate 12', 'Bay 12', 'Km 23', 'Suite 12', 'Unit 4', 'Block 2', 'No. 7']) {
+      expect(splitAddressBlock(['Acme Ltd', `12 Harbour Road, ${part}, 00200`, 'Sri Lanka'])!.confident, part).toBe(false);
+    }
+    // With no postcode apart from it, a number after the town is the postcode, as before.
+    expect(splitAddressBlock(['Acme Ltd', '12 Harbour Road', 'Colombo 02', 'Sri Lanka'])!.confident).toBe(false);
+  });
+});
+
 describe('splitAddressBlock: legal forms beyond the English ones', () => {
   it('joins a name that wraps before a Turkish, French or Slavic legal form', () => {
     const split = splitAddressBlock(['Ege Makina Sanayi ve', 'Ticaret Ltd. Sti.', 'Kemalpasa Asfalti No: 42, Pinarbasi, Bornova,', 'Izmir 35060, Turkiye'])!;

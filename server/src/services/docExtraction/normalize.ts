@@ -60,16 +60,19 @@ const SHARED_COUNTRY_NAMES = new Set<string>(['korea', 'congo']);
     AE: ['uae', 'u a e'],
     TR: ['turkey', 'turkiye', 'republic of turkey', 'republic of turkiye'],
     RU: ['russian federation'],
-    CZ: ['czech republic'],
+    CZ: ['czech republic', 'cesko', 'ceska republika'],
     TH: ['kingdom of thailand'],
     IN: ['republic of india'],
     MX: ['united mexican states', 'estados unidos mexicanos'],
-    DE: ['federal republic of germany'],
-    NL: ['holland', 'the netherlands'],
+    NL: ['holland', 'the netherlands', 'nederland'],
     MM: ['burma', 'myanmar'],
     CI: ['ivory coast'],
     PH: ['the philippines', 'republic of the philippines'],
     ID: ['republic of indonesia'],
+    // Countries as they print their own name.
+    BR: ['brasil'], DE: ['federal republic of germany', 'deutschland'], ES: ['espana'], IT: ['italia'], PL: ['polska'], BE: ['belgique', 'belgie'],
+    CH: ['schweiz', 'suisse', 'svizzera'], AT: ['osterreich'], SE: ['sverige'], DK: ['danmark'], NO: ['norge'], FI: ['suomi'],
+    HU: ['magyarorszag'],
   };
   for (const [code, list] of Object.entries(aliases)) for (const alias of list) COUNTRY_BY_NAME.set(alias, code);
   // "Korea" alone could be either country; "Congo" alone, either Congo.

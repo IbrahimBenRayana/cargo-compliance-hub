@@ -409,11 +409,22 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
   };
   for (const c of read.columns) {
     const cited = lines.get(c.line);
-    if (!cited || !isColumnLabel(c.field, c.label) || headers.has(c.field)) continue;
+    if (!cited || headers.has(c.field)) continue;
+    const stack = headerCell(cited);
+    // The reader may give one line of a wrapped header as the label ("GROSS" of "GROSS" over "WEIGHT (KG)"). The
+    // label is then the run of the printed cell that holds the cited line and is a header for this kind of column.
+    let label: string | null = isColumnLabel(c.field, c.label) ? c.label : null;
+    const at0 = stack.indexOf(cited);
+    for (let i = 0; i <= at0 && !label; i += 1) {
+      for (let j = stack.length; j > at0 && !label; j -= 1) {
+        const printed = stack.slice(i, j).map((l) => l.text).join(' ');
+        if (isColumnLabel(c.field, printed)) label = printed;
+      }
+    }
+    if (!label) continue;
     // Headers are compared without their units and brackets: "Gross Weight" is "GROSS WEIGHT (KG)".
     const key = (t: string) => foldLabel(t).replace(/\b(kg|kgs|lb|lbs|usd)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    const wanted = key(c.label);
-    const stack = headerCell(cited);
+    const wanted = key(label);
     // The label must be the header cell itself (or a run of its wrapped lines), not a word inside some longer line.
     let run: Placed[] | null = key(cited.text) === wanted ? [cited] : null;
     for (let i = 0; i < stack.length && !run; i += 1) {
@@ -435,12 +446,12 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
     }
     // Tightly set headers can come through as one line ("NO. DESCRIPTION OF GOODS"). The header is then
     // the part of that line the label occupies, so a cell under "NO." is not taken for a description.
-    const at = cited.text.toLowerCase().indexOf(c.label.toLowerCase());
+    const at = cited.text.toLowerCase().indexOf(label.toLowerCase());
     if (at >= 0 && fold(cited.text).split(' ').length <= 6 && !/\d/.test(cited.text)) {
       const width = cited.box[2] - cited.box[0];
       const left = cited.box[0] + (at / cited.text.length) * width;
-      const right = cited.box[0] + ((at + c.label.length) / cited.text.length) * width;
-      headers.set(c.field, { label: c.label, line: cited, box: [left, cited.box[1], right, cited.box[3]] });
+      const right = cited.box[0] + ((at + label.length) / cited.text.length) * width;
+      headers.set(c.field, { label, line: cited, box: [left, cited.box[1], right, cited.box[3]] });
     }
   }
 
@@ -519,7 +530,7 @@ export function verifyDocument(doc: IngestedDocument, read: DocumentRead): Verif
         const last = out[out.length - 1];
         const below = column.find((l) => !claimed.has(l.id) && !out.includes(l) && l.page === last.page &&
           l.box[1] >= last.box[3] - height(last.box) * 0.3 && l.box[1] - last.box[3] <= height(last.box) * 0.35);
-        if (!below || out.length >= 4) return out;
+        if (!below || out.length >= 8) return out;
         out.push(below);
       }
     };

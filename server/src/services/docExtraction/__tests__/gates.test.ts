@@ -781,6 +781,51 @@ describe('tables the page makes hard', () => {
     }
   });
 
+  it('finds a wrapped header when the reader names each of its lines as a column', () => {
+    // "GROSS" over "WEIGHT (KG)", reported as two gross weight columns called "GROSS" and "WEIGHT (KG)". Neither is a header by itself.
+    const lines: Line[] = [
+      ['Packing List', 0.4, 0.05], ['Quantity', 0.50, 0.30], ['Unit', 0.60, 0.30], ['NET WEIGHT', 0.70, 0.30], ['GROSS', 0.80, 0.30], ['WEIGHT (KG)', 0.80, 0.312],
+      ['120', 0.50, 0.34], ['CTNS', 0.60, 0.34], ['1300', 0.70, 0.34], ['1426', 0.80, 0.34],
+    ];
+    const r = run([{ doc: page('packing-list', lines), read: read({ documentType: 'packing_list', columns: [
+      { field: 'quantity', label: 'Quantity', line: 'p1.l2' }, { field: 'unit', label: 'Unit', line: 'p1.l3' }, { field: 'net_weight', label: 'NET WEIGHT', line: 'p1.l4' },
+      { field: 'gross_weight', label: 'GROSS', line: 'p1.l5' }, { field: 'gross_weight', label: 'WEIGHT (KG)', line: 'p1.l6' },
+    ] }) }]);
+    expect(r.field('commodities[0].weight')).toMatchObject({ state: 'filled', value: '1426' });
+    expect(r.field('commodities[0].weightUOM')).toMatchObject({ state: 'filled', value: 'K' });
+  });
+
+  it('does not make a gross weight column out of a net weight header', () => {
+    // The reader calls "WEIGHT (KG)" under "NET" a gross weight. The cell as printed says net: no weight is offered.
+    const lines: Line[] = [
+      ['Packing List', 0.4, 0.05], ['Quantity', 0.50, 0.30], ['Unit', 0.60, 0.30], ['NET', 0.80, 0.30], ['WEIGHT (KG)', 0.80, 0.312],
+      ['120', 0.50, 0.34], ['CTNS', 0.60, 0.34], ['1300', 0.80, 0.34],
+    ];
+    const r = run([{ doc: page('packing-list', lines), read: read({ documentType: 'packing_list', columns: [
+      { field: 'quantity', label: 'Quantity', line: 'p1.l2' }, { field: 'unit', label: 'Unit', line: 'p1.l3' }, { field: 'gross_weight', label: 'WEIGHT (KG)', line: 'p1.l5' },
+    ] }) }]);
+    expect(r.field('commodities[0].weight')).toBeUndefined();
+  });
+
+  it('reads a cell that wraps over five lines in a narrow column', () => {
+    const cell = ['Brilliant', 'Harvest', 'International', '(HK) Co.,', 'Limited'];
+    const lines: Line[] = [
+      ['Commercial Invoice', 0.4, 0.05],
+      ['MANUFACTURER 1: Kotare Apiaries Ltd', 0.07, 0.10], ['212 Maunga Road, Tauranga, 3173, New Zealand', 0.07, 0.112],
+      ['MANUFACTURER 2: Brilliant Harvest International (HK) Co., Limited', 0.07, 0.14], ['Flat B, 18 Hung To Road, Kowloon, Hong Kong', 0.07, 0.152],
+      ['Description', 0.07, 0.30], ['HS Code', 0.40, 0.30], ['Manufacturer', 0.58, 0.30],
+      ['Organic white quinoa', 0.07, 0.33], ['1008.50.9000', 0.40, 0.33], ...cell.map((text, i): Line => [text, 0.58, 0.33 + i * 0.012]),
+    ];
+    const r = run([invoice({
+      parties: [
+        party('MANUFACTURER 1', 2, [2, 3], { name: 'Kotare Apiaries Ltd', address1: '212 Maunga Road', city: 'Tauranga', postalCode: '3173', country: 'New Zealand' }),
+        party('MANUFACTURER 2', 4, [4, 5], { name: 'Brilliant Harvest International (HK) Co., Limited', address1: 'Flat B, 18 Hung To Road', city: 'Kowloon', country: 'Hong Kong' }),
+      ],
+      columns: [{ field: 'description', label: 'Description', line: 'p1.l6' }, { field: 'hs_code', label: 'HS Code', line: 'p1.l7' }, { field: 'manufacturer', label: 'Manufacturer', line: 'p1.l8' }],
+    }, lines)]);
+    expect(r.field('commodities[0].manufacturerIndex')).toMatchObject({ state: 'filled', value: '1' });
+  });
+
   const billWithGoods = (goods: Array<[string, number]>): Input => ({
     doc: page('house', [...HOUSE_LINES.slice(0, 31), ...goods.map(([text, top]): Line => [text, 0.42, top])]),
     read: houseRead({ columns: [{ field: 'description', label: 'Description of Goods', line: 'p1.l30' }] }),

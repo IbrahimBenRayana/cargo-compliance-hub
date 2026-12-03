@@ -43,8 +43,11 @@ export interface AddressSplit {
 }
 
 const COMPANY_SUFFIX = /(?:\bco\.?,?\s*ltd|\bltda|\blda|\bltd|\blimited|\binc|\bllc|\bl\.l\.c|\bllp|\bcorp|\bcorporation|\bcompany|\bco|\bgmbh|\bco\.?\s*kg|\bs\.?\s?l\.?(?:\s?u)?|\bs\.?\s?p\.?\s?a|\bk\.?\s?k|\bn\.?\s?v|\bs\.?\s?a\.?(?:\s+de\s+c\.?\s?v)?|\bs\.?r\.?l|\ba\.?s|\bsdn\.?\s*bhd|\bpvt\.?\s*ltd|\bjoint stock company|\bplc|\bb\.?v|\bpte\.?\s*ltd|\bltd\.?\s*[sş]ti|\bs\.?\s?a\.?\s?r\.?\s?l|\bs\.?\s?a\.?\s?s|\bp?jsc|\bs\.?\s?r\.?\s?o|\bd\.?\s?o\.?\s?o|\bsp\.?\s*z\s*o\.?\s?o|\bkft|\btbk)\.?$/i;
-/** A postcode: digits first ("518103", "4535-382"), or the British ("HD6 2RW") and Canadian ("M5X 1A9") letter-first forms. */
-const POSTCODE = String.raw`\d[\dA-Za-z-]{2,9}|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}|[A-Z]\d[A-Z]\s?\d[A-Z]\d`;
+/**
+ * A postcode: digits first ("518103", "4535-382"), three digits and two with a space between (Czech "466 01",
+ * Swedish "543 50"), or the British ("HD6 2RW") and Canadian ("M5X 1A9") letter-first forms.
+ */
+const POSTCODE = String.raw`\d{3}\s\d{2}|\d[\dA-Za-z-]{2,9}|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}|[A-Z]\d[A-Z]\s?\d[A-Z]\d`;
 const POSTAL = new RegExp(`^(?:${POSTCODE})$`);
 const STATE_AND_POSTAL = new RegExp(`^(.+?)\\s+(${POSTCODE})$`);
 const STATE_ALONE = /^[A-Z]{2,3}$/;
@@ -52,6 +55,10 @@ const US_ZIP = /^\d{5}(-\d{4})?$/;
 const STATE_ZIP = /^[A-Z]{2}\s+\d{5}(-\d{4})?$/;
 /** Words that mark a part as street, building or district, not as a town. Kept to terms that are not also town names. */
 const STREET_WORD = /\b(?:road|rd|street|avenue|ave|boulevard|blvd|lane|drive|highway|hwy|parkway|square|plaza|zone|estate|building|bldg|block|floor|tower|centre|center|mansion|industrial|district|phase|sector|suite|unit|room)\b/i;
+/** A town with the number of its district: "Colombo 02", "Dublin 2". */
+const DISTRICT_TOWN = /^[^\d,]+\s\d{1,2}$/;
+/** A numbered part of the premises, which has the same shape and is not a town. */
+const NUMBERED_PREMISES = /^(?:lot|plot|gate|dock|bay|km|no|box|shed|level|flat|apt|apartment|warehouse|godown)\b/i;
 /** Could be the name of a town or province: a few words, no number, nothing that marks it as street. */
 const placeLike = (part: string) => !/\d/.test(part) && part.split(' ').length <= 4 && !STREET_WORD.test(part);
 
@@ -106,8 +113,10 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
   } else if (!STATE_ZIP.test(parts[at])) {
     return out;
   }
+  let zipApart = false;
   if (at >= 0 && POSTAL.test(parts[at])) {
     out.zip = parts[at];
+    zipApart = true;
     at -= 1;
   }
   if (at >= 0) {
@@ -121,8 +130,10 @@ function parse(name: string, doubt: AddressSplit['doubt'], all: Part[]): Address
       at -= 1;
     }
   }
-  // The city: words, no digits. Anything else here means the grammar does not fit.
-  if (at < 0 || /\d/.test(parts[at]) || parts[at].split(' ').length > 4) return out;
+  // The city: words, no digits. Anything else here means the grammar does not fit. With the postcode standing
+  // apart, a one- or two-digit number after the words is the town's district, not a postcode.
+  const district = at >= 0 && zipApart && !out.state && DISTRICT_TOWN.test(parts[at]) && !STREET_WORD.test(parts[at]) && !NUMBERED_PREMISES.test(parts[at]);
+  if (at < 0 || (/\d/.test(parts[at]) && !district) || parts[at].split(' ').length > 4) return out;
   out.city = parts[at];
   const cityInLine = all[at].inLine;
   at -= 1;
