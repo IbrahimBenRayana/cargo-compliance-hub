@@ -1,6 +1,6 @@
 # Native in-bond: send, track and certify
 
-Status: spec for review (Dec 4 2026). Nothing built yet. Phase 1 makes us ready for CBP's in-bond
+Status: approved Dec 4 2026; Phase 1 being built on branch `feat/native-inbond`. Phase 1 makes us ready for CBP's in-bond
 certification test; Phase 2 makes it sellable. In-bond is **not certified** on our production
 profile, so nothing here may transmit to production until CBP turns it on.
 
@@ -108,7 +108,8 @@ CANCELLED --reopen--> DRAFT (same in-bond number; CBP allows re-add after delete
 `InbondEvent` adds: `transmissionId`, `rejectionReason`, `respondedAt`.
 New `InbondStatusHistory` (filing id, status, message, raw summary JSON, actor) mirrors
 `FilingStatusHistory`. `CbpTransmission` adds `inbondNumber`. `CertParamsConfig` adds
-`inbondCarrierCode`, `inbondBondedCarrierId`, `inbondNumberBase`, `inbondNumberNext` for scenarios.
+`inbondCarrierCode`, `inbondBondedCarrierId`, `inbondNumberBase`, `inbondNumberNext`, `inbondFirmsCode`
+for scenarios (arrival needs a FIRMS code at destination, INB-55).
 All columns nullable or defaulted; no backfill needed (no in-bond has ever been sent).
 
 ### API
@@ -118,7 +119,7 @@ All columns nullable or defaulted; no backfill needed (no in-bond has ever been 
 | `POST /api/v1/inbond/:id/transmit` | Send the add. 202 with outcome; 409 lifecycle or filer; 422 data; 503 not connected or switched off |
 | `POST /api/v1/inbond/:id/cancel` | Send QP D |
 | `POST /api/v1/inbond/:id/reopen` | CANCELLED or REJECTED back to DRAFT |
-| `POST /api/v1/inbond/:id/events` | Unchanged input; now records only (status `RECORDED`) |
+| `POST /api/v1/inbond/:id/events` | Unchanged input; records only (status `RECORDED`) when native sending is on for the caller. With the switch off it keeps today's local status change, so nothing changes for users until we turn it on |
 | `POST /api/v1/inbond/:id/events/:eventId/transmit` | Send that WP event |
 | `GET /api/v1/inbond/:id` | Adds history, transmissions and CBP conditions |
 
