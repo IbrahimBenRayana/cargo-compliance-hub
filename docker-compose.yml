@@ -63,6 +63,8 @@ services:
       DASHBOARD_V2: ${DASHBOARD_V2:-off}
       SHIPMENTS_V2: ${SHIPMENTS_V2:-off}
       MANIFEST_QUERY_NATIVE: ${MANIFEST_QUERY_NATIVE:-off}
+      INBOND_NATIVE: ${INBOND_NATIVE:-off}
+      INBOND_PROD_ENABLED: ${INBOND_PROD_ENABLED:-false}
       # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
       DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
       DOC_AI_MODEL: ${DOC_AI_MODEL:-}

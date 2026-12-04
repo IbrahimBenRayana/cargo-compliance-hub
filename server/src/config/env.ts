@@ -133,6 +133,12 @@ const envSchema = z.object({
   // off = nobody, staff = platform admins, all = every org filing natively.
   // Off until CBP confirms CQ on our profile (docs/specs/native-manifest-query.md).
   MANIFEST_QUERY_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  // Who may send in-bonds (QP/WP) to CBP: off = nobody, staff = platform
+  // admins, all = every org with the in-bond capability (docs/specs/native-inbond.md).
+  INBOND_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  // In-bond is not certified on our production profile (IB = N). Only "true"
+  // lets in-bond reach CBP's production environment; set it after CBP sets IB = Y.
+  INBOND_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
   // shipping documents. off = the routes answer 404 and the wizard is unchanged,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.

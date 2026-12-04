@@ -60,6 +60,16 @@ export function resolveIsfFiler(cfg: OrgCbpConfigLike | null, filingMode: string
   return ready.ok ? { ...ready, mode } : ready;
 }
 
+/**
+ * In-bond (QP/WP) filer: the client's own filer code once their rep approved
+ * our service-center queue, as for entries. Whether S7P may file in-bonds for
+ * clients is an open question to CBP (docs/specs/native-inbond.md); the answer
+ * changes only this function.
+ */
+export function resolveInbondFiler(cfg: OrgCbpConfigLike | null): FilerDecision {
+  return clientCodeReady(cfg);
+}
+
 export function checkEntryFiler(cfg: OrgCbpConfigLike | null, entryNumber: string): FilerDecision {
   const ready = clientCodeReady(cfg);
   if (!ready.ok) return ready;

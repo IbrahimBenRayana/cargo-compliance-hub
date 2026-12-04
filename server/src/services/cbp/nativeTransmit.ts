@@ -42,6 +42,7 @@ export interface NativeTransmitInput {
   filerCode: string;
   entryNumber?: string;
   isfTransactionNumber?: string;
+  inbondNumber?: string;
   reference?: string;
   /** Build the complete batch with this tag as the B-record user data. */
   buildWire: (userDataTag: string) => string[];
@@ -73,6 +74,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
       userDataTag,
       entryNumber: input.entryNumber,
       isfTransactionNumber: input.isfTransactionNumber,
+      inbondNumber: input.inbondNumber,
       reference: input.reference,
       wireText: lines.join('\n'),
       status: 'QUEUED',
