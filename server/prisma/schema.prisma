@@ -1300,6 +1300,7 @@ model CertParamsConfig {
   inbondBondedCarrierId  String   @default("") @map("inbond_bonded_carrier_id") @db.VarChar(12)
   inbondNumberBase       String   @default("00000000") @map("inbond_number_base") @db.VarChar(8)
   inbondNumberNext       Int      @default(0) @map("inbond_number_next")
+  inbondFirmsCode        String   @default("") @map("inbond_firms_code") @db.VarChar(4)
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("cert_params_config")

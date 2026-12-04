@@ -40,3 +40,4 @@ ALTER TABLE "cert_params_config" ADD COLUMN "inbond_carrier_code" VARCHAR(4) NOT
 ALTER TABLE "cert_params_config" ADD COLUMN "inbond_bonded_carrier_id" VARCHAR(12) NOT NULL DEFAULT '';
 ALTER TABLE "cert_params_config" ADD COLUMN "inbond_number_base" VARCHAR(8) NOT NULL DEFAULT '00000000';
 ALTER TABLE "cert_params_config" ADD COLUMN "inbond_number_next" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "cert_params_config" ADD COLUMN "inbond_firms_code" VARCHAR(4) NOT NULL DEFAULT '';
