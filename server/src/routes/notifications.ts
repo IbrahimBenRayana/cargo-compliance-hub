@@ -91,6 +91,8 @@ const KNOWN_KINDS = [
   'entry_submitted',
   'entry_accepted',
   'entry_rejected',
+  'inbond_accepted',
+  'inbond_rejected',
   'manifest_query_complete',
   'manifest_query_failed',
   'billing_subscription_changed',

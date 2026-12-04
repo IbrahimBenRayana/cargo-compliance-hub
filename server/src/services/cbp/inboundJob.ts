@@ -10,7 +10,7 @@ import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { pullInbound, type InboundEnvironment, type PullResult } from './inbound.js';
 import { dispatchPending, type DispatchResult, type InboundHandler } from './dispatcher.js';
 import { certInboundHandler } from './certAttach.js';
-import { taggedTransmissionHandler, businessKeyHandler } from './transmissionHandlers.js';
+import { taggedTransmissionHandler, businessKeyHandler, inbondStatusHandler } from './transmissionHandlers.js';
 import { currencyRateHandler } from './currency.js';
 import { manifestQueryHandler } from './nativeManifestQuery.js';
 
@@ -21,13 +21,14 @@ export function inboundEnvironment(): InboundEnvironment {
 
 /**
  * Handlers per environment, first claim wins: replies to our manifest
- * queries, our other tagged transmissions, then cert-console scenarios
- * (CERT only), then unsolicited messages by ISF transaction / entry number.
+ * queries, our other tagged transmissions, in-bond status notifications by
+ * in-bond number, then cert-console scenarios (CERT only), then unsolicited
+ * messages by ISF transaction / entry number.
  */
 function handlersFor(environment: InboundEnvironment): InboundHandler[] {
   return environment === 'PROD'
-    ? [manifestQueryHandler, taggedTransmissionHandler, currencyRateHandler, businessKeyHandler]
-    : [manifestQueryHandler, taggedTransmissionHandler, certInboundHandler, currencyRateHandler, businessKeyHandler];
+    ? [manifestQueryHandler, taggedTransmissionHandler, inbondStatusHandler, currencyRateHandler, businessKeyHandler]
+    : [manifestQueryHandler, taggedTransmissionHandler, inbondStatusHandler, certInboundHandler, currencyRateHandler, businessKeyHandler];
 }
 
 export interface InboundRun {
