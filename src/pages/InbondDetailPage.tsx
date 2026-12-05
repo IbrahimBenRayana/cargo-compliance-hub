@@ -1,12 +1,19 @@
 /**
  * In-Bond (7512) detail page — filing summary, wire preview and the
  * lifecycle event timeline (arrive / export / transfer / divert).
+ *
+ * When the server says nativeEnabled (INBOND_NATIVE rollout switch), the
+ * page also sends to CBP: Send on READY, Cancel at CBP on AUTHORIZED,
+ * Reopen on CANCELLED or REJECTED, a send button per recorded event, CBP's
+ * messages on rejection and the status history. With the switch off the
+ * page is unchanged.
  */
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, CalendarClock, ChevronDown,
-  ChevronRight, Loader2, MapPin, Pencil, Plus, ShieldCheck, Terminal, Trash2,
+  AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, Ban, CalendarClock, ChevronDown,
+  ChevronRight, Clock, Hourglass, Loader2, MapPin, Pencil, Plus, RotateCcw, Send,
+  ShieldCheck, Terminal, Trash2, XCircle,
 } from '@/components/icons';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
@@ -33,26 +40,61 @@ import {
 import { cn } from '@/lib/utils';
 import {
   useBuildInbond,
+  useCancelInbondAtCbp,
   useDeleteInbond,
   useInbondFiling,
   useRecordInbondEvent,
+  useReopenInbond,
+  useTransmitInbond,
+  useTransmitInbondEvent,
 } from '@/hooks/useInbond';
 import type {
   InbondEntryType,
   InbondEvent,
   InbondEventAction,
   InbondFiling,
+  InbondHistoryEntry,
   InbondIssue,
+  InbondPendingAction,
+  InbondStatus,
+  InbondTransmitResult,
 } from '@/api/client';
 import {
   INBOND_ENTRY_TYPE_MAP,
   INBOND_EVENT_ACTION_MAP,
+  INBOND_STATUS_MAP,
   eventActionsForEntryType,
 } from '@/data/inbondEnums';
 import { InbondStatusPill, InbondTypeBadge } from '@/pages/InbondListPage';
 import { WirePreview } from '@/components/inbond/WirePreview';
+import { InbondCbpMessages } from '@/components/inbond/InbondCbpMessages';
+import { inbondSendErrorMessage, inbondSendIssues } from '@/components/inbond/inbondSendErrors';
 
-const EDITABLE_STATUSES = new Set(['DRAFT', 'READY']);
+/** Statuses in which the payload may change (server: INBOND_EDITABLE_STATUSES). */
+const EDITABLE_STATUSES = new Set(['DRAFT', 'READY', 'REJECTED']);
+
+/** Event status wording when the page sends to CBP. */
+const EVENT_STATUS_LABEL: Record<string, { label: string; className: string }> = {
+  RECORDED: { label: 'Saved, not sent', className: 'text-muted-foreground bg-muted' },
+  SENT: { label: 'Waiting for CBP', className: 'text-amber-700 dark:text-amber-300 bg-amber-500/10' },
+  ACCEPTED: { label: 'Accepted by CBP', className: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10' },
+  REJECTED: { label: 'Rejected by CBP', className: 'text-destructive bg-destructive/10' },
+};
+
+const PENDING_COPY: Record<InbondPendingAction, string> = {
+  ADD: 'Waiting for CBP to answer the in-bond you sent.',
+  DELETE: 'Waiting for CBP to accept the cancellation.',
+  EVENT: 'Waiting for CBP to answer the event you sent.',
+};
+
+const CBP_STATE_LABEL: Record<string, string> = {
+  NOT_ON_FILE: 'Not on file',
+  ON_FILE: 'On file',
+  DELETED: 'Deleted at CBP',
+};
+
+const fmtTime = (iso: string | null | undefined) =>
+  iso ? format(new Date(iso), 'MMM d, yyyy HH:mm') : null;
 
 function LabeledValue({
   label,
@@ -83,7 +125,23 @@ function eventLabel(action: InbondEventAction): string {
 
 // ─── Event timeline entry ────────────────────────────────────
 
-function EventRow({ event, isLast }: { event: InbondEvent; isLast: boolean }) {
+interface EventSendProps {
+  /** Present only when the page sends to CBP. */
+  onSend: (event: InbondEvent) => void;
+  sending: boolean;
+  /** Why the send button is disabled, if it is. */
+  disabledReason: string | null;
+}
+
+function EventRow({
+  event,
+  isLast,
+  send,
+}: {
+  event: InbondEvent;
+  isLast: boolean;
+  send?: EventSendProps;
+}) {
   const [open, setOpen] = useState(false);
   const meta = INBOND_EVENT_ACTION_MAP[event.action];
   const payload = event.payload ?? {};
@@ -118,14 +176,51 @@ function EventRow({ event, isLast }: { event: InbondEvent; isLast: boolean }) {
       <div className="flex-1 min-w-0 pb-5">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-sm font-semibold">{eventLabel(event.action)}</p>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-            {event.status}
-          </span>
+          {send && EVENT_STATUS_LABEL[event.status] ? (
+            <span
+              className={cn(
+                'text-[10px] font-medium uppercase tracking-wider px-1.5 py-0.5 rounded',
+                EVENT_STATUS_LABEL[event.status].className,
+              )}
+            >
+              {EVENT_STATUS_LABEL[event.status].label}
+            </span>
+          ) : (
+            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+              {event.status}
+            </span>
+          )}
+          {send && (event.status === 'RECORDED' || event.status === 'REJECTED') && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 ml-auto"
+              onClick={() => send.onSend(event)}
+              disabled={send.sending || !!send.disabledReason}
+              title={send.disabledReason ?? undefined}
+            >
+              {send.sending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+              {event.status === 'REJECTED' ? 'Send again' : 'Send to CBP'}
+            </Button>
+          )}
         </div>
         <p className="text-xs text-muted-foreground mt-0.5">
           Occurred {format(new Date(event.occurredAt), 'MMM d, yyyy HH:mm')}
           {contextBits.length > 0 && <> · {contextBits.join(' · ')}</>}
+          {send && event.respondedAt && <> · CBP answered {fmtTime(event.respondedAt)}</>}
         </p>
+        {send && event.status === 'REJECTED' && event.rejectionReason && (
+          <div className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2">
+            <InbondCbpMessages rejectionReason={event.rejectionReason} compact />
+          </div>
+        )}
+        {send && send.disabledReason && (event.status === 'RECORDED' || event.status === 'REJECTED') && (
+          <p className="text-[11px] text-muted-foreground mt-1">{send.disabledReason}</p>
+        )}
         {event.wireText && (
           <Collapsible open={open} onOpenChange={setOpen}>
             <CollapsibleTrigger asChild>
@@ -185,10 +280,13 @@ function RecordEventDialog({
   filing,
   open,
   onOpenChange,
+  native = false,
 }: {
   filing: InbondFiling;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Recording only saves the event; sending it to CBP is a separate step. */
+  native?: boolean;
 }) {
   const [form, setForm] = useState<EventForm>(EMPTY_EVENT_FORM);
   const [issues, setIssues] = useState<InbondIssue[] | null>(null);
@@ -250,7 +348,7 @@ function RecordEventDialog({
           payload,
         },
       });
-      toast.success('Event recorded');
+      toast.success(native ? 'Event saved. Send it to CBP from the lifecycle list.' : 'Event recorded');
       handleOpenChange(false);
     } catch (err: any) {
       const engineIssues: InbondIssue[] | undefined = err?.body?.issues;
@@ -508,6 +606,35 @@ function RecordEventDialog({
   );
 }
 
+// ─── Status history ─────────────────────────────────────────
+
+function HistoryList({ history }: { history: InbondHistoryEntry[] }) {
+  if (history.length === 0) {
+    return <p className="text-sm text-muted-foreground py-2">Nothing has happened at CBP yet.</p>;
+  }
+  return (
+    <ul className="divide-y" aria-label="Status history">
+      {history.map((h) => (
+        <li key={h.id} className="py-2.5 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
+          <span className="shrink-0 sm:w-28">
+            {INBOND_STATUS_MAP[h.status as InbondStatus] ? (
+              <InbondStatusPill status={h.status as InbondStatus} />
+            ) : (
+              <span className="text-xs font-medium">{h.status}</span>
+            )}
+          </span>
+          <span className="flex-1 min-w-0 text-sm break-words">
+            {h.message ?? <span className="text-muted-foreground">No message</span>}
+          </span>
+          <time className="shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={h.createdAt}>
+            {fmtTime(h.createdAt)}
+          </time>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // ─── Page ───────────────────────────────────────────────────
 
 function DetailSkeleton() {
@@ -530,8 +657,13 @@ export default function InbondDetailPage() {
   const { data, isLoading, isError, error } = useInbondFiling(id);
   const buildMut = useBuildInbond();
   const deleteMut = useDeleteInbond();
+  const transmitMut = useTransmitInbond();
+  const cancelMut = useCancelInbondAtCbp();
+  const reopenMut = useReopenInbond();
+  const eventSendMut = useTransmitInbondEvent();
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showEventDialog, setShowEventDialog] = useState(false);
   const [wireOpen, setWireOpen] = useState(false);
   const [buildIssues, setBuildIssues] = useState<InbondIssue[] | null>(null);
@@ -562,14 +694,92 @@ export default function InbondDetailPage() {
   const payload = filing.payload ?? {};
   const events = filing.events ?? [];
   const typeMeta = INBOND_ENTRY_TYPE_MAP[filing.entryType as InbondEntryType];
-  const editable = EDITABLE_STATUSES.has(filing.status);
+  const native = data.nativeEnabled === true;
+  const pending = native ? (filing.pendingAction ?? null) : null;
+  const busy =
+    !!pending ||
+    transmitMut.isPending ||
+    cancelMut.isPending ||
+    reopenMut.isPending ||
+    eventSendMut.isPending;
+  // Local edits are blocked while CBP is answering, whatever the status.
+  const editable = EDITABLE_STATUSES.has(filing.status) && !pending;
   const isDraft = filing.status === 'DRAFT';
+  const canBuild = isDraft || (native && filing.status === 'REJECTED' && !pending);
+  const canSend = native && filing.status === 'READY';
+  const canCancelAtCbp = native && filing.status === 'AUTHORIZED';
+  const canReopen = native && (filing.status === 'CANCELLED' || filing.status === 'REJECTED');
+  const history = filing.history ?? [];
+  const eventSendBlocked: string | null = !native
+    ? null
+    : pending
+      ? 'Wait for CBP to answer before sending anything else.'
+      : filing.cbpState !== 'ON_FILE'
+        ? 'Events can be sent once CBP has this in-bond on file.'
+        : null;
+
+  const sentToast = (result: InbondTransmitResult, sent: string) => {
+    if (result.outcome === 'UNKNOWN') {
+      toast.warning('We could not confirm CBP received it. We are watching for CBP\'s answer.');
+    } else {
+      toast.success(sent);
+    }
+  };
+
+  const handleTransmit = async () => {
+    setBuildIssues(null);
+    try {
+      const result = await transmitMut.mutateAsync(filing.id);
+      sentToast(result, 'Sent to CBP. Waiting for CBP\'s answer.');
+    } catch (err) {
+      const issues = inbondSendIssues(err);
+      if (issues) setBuildIssues(issues);
+      toast.error(inbondSendErrorMessage(err, 'Could not send the in-bond to CBP'));
+    }
+  };
+
+  const handleCancelAtCbp = async () => {
+    try {
+      const result = await cancelMut.mutateAsync(filing.id);
+      setShowCancelConfirm(false);
+      sentToast(result, 'Cancellation sent to CBP. Waiting for CBP\'s answer.');
+    } catch (err) {
+      toast.error(inbondSendErrorMessage(err, 'Could not send the cancellation to CBP'));
+    }
+  };
+
+  const handleReopen = async () => {
+    try {
+      await reopenMut.mutateAsync(filing.id);
+      toast.success('Reopened as a draft under the same in-bond number.');
+    } catch (err) {
+      toast.error(inbondSendErrorMessage(err, 'Could not reopen the in-bond'));
+    }
+  };
+
+  const handleSendEvent = async (event: InbondEvent) => {
+    try {
+      const result = await eventSendMut.mutateAsync({ id: filing.id, eventId: event.id });
+      sentToast(result, 'Event sent to CBP. Waiting for CBP\'s answer.');
+    } catch (err) {
+      const issues = inbondSendIssues(err);
+      toast.error(
+        issues && issues.length > 0
+          ? `${inbondSendErrorMessage(err, 'The event is not valid')}: ${issues.map((i) => i.message).join('; ')}`
+          : inbondSendErrorMessage(err, 'Could not send the event to CBP'),
+      );
+    }
+  };
 
   const handleBuild = async () => {
     setBuildIssues(null);
     try {
       await buildMut.mutateAsync(filing.id);
-      toast.success('Filing validated — queued as Ready for transmission');
+      toast.success(
+        native
+          ? 'In-bond validated. It is ready to send to CBP.'
+          : 'Filing validated — queued as Ready for transmission',
+      );
     } catch (err: any) {
       const engineIssues: InbondIssue[] | undefined = err?.body?.issues;
       if (err?.status === 422 && Array.isArray(engineIssues)) {
@@ -636,6 +846,41 @@ export default function InbondDetailPage() {
 
         {/* Actions */}
         <div className="flex items-center gap-2 flex-wrap">
+          {pending && (
+            <span
+              role="status"
+              className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm text-muted-foreground"
+            >
+              <Hourglass className="h-4 w-4" />
+              Waiting for CBP
+            </span>
+          )}
+          {canReopen && (
+            <Button
+              variant="outline"
+              className="gap-1.5"
+              onClick={handleReopen}
+              disabled={busy}
+            >
+              {reopenMut.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RotateCcw className="h-4 w-4" />
+              )}
+              Reopen
+            </Button>
+          )}
+          {canCancelAtCbp && (
+            <Button
+              variant="outline"
+              className="gap-1.5 text-destructive hover:text-destructive"
+              onClick={() => setShowCancelConfirm(true)}
+              disabled={busy}
+            >
+              <Ban className="h-4 w-4" />
+              Cancel at CBP
+            </Button>
+          )}
           {editable && (
             <>
               <Button
@@ -656,8 +901,28 @@ export default function InbondDetailPage() {
               </Button>
             </>
           )}
-          {isDraft && (
-            <Button className="gap-1.5" onClick={handleBuild} disabled={buildMut.isPending}>
+          {canSend && (
+            <Button className="gap-1.5" onClick={handleTransmit} disabled={busy}>
+              {transmitMut.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Sending…
+                </>
+              ) : (
+                <>
+                  <Send className="h-4 w-4" />
+                  Send to CBP
+                </>
+              )}
+            </Button>
+          )}
+          {canBuild && (
+            <Button
+              className="gap-1.5"
+              variant={isDraft ? 'default' : 'outline'}
+              onClick={handleBuild}
+              disabled={buildMut.isPending}
+            >
               {buildMut.isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -703,6 +968,39 @@ export default function InbondDetailPage() {
                 Fix in the wizard
               </Button>
             )}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Waiting for CBP */}
+      {pending && (
+        <div className="rounded-lg border bg-muted/40 text-xs text-muted-foreground px-3 py-2.5 flex items-start gap-2">
+          <Loader2 className="h-3.5 w-3.5 mt-0.5 shrink-0 animate-spin" />
+          <span>
+            {PENDING_COPY[pending] ?? 'Waiting for CBP.'} This page checks again every few
+            seconds. You can leave it; we will notify you when CBP answers.
+          </span>
+        </div>
+      )}
+
+      {/* CBP rejection, in CBP's words */}
+      {native && filing.status === 'REJECTED' && (
+        <Alert variant="destructive">
+          <XCircle className="h-4 w-4" />
+          <AlertTitle>
+            CBP rejected this in-bond
+            {filing.rejectedAt ? ` on ${fmtTime(filing.rejectedAt)}` : ''}
+          </AlertTitle>
+          <AlertDescription>
+            {filing.rejectionReason ? (
+              <InbondCbpMessages rejectionReason={filing.rejectionReason} className="mt-2" />
+            ) : (
+              <p className="mt-1 text-xs">CBP did not send a reason.</p>
+            )}
+            <p className="mt-3 text-xs text-foreground/80">
+              Fix the in-bond, validate it and send it again. Or reopen it as a draft under
+              the same in-bond number.
+            </p>
           </AlertDescription>
         </Alert>
       )}
@@ -776,6 +1074,43 @@ export default function InbondDetailPage() {
         </Card>
       </div>
 
+      {/* At CBP */}
+      {native && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">At CBP</CardTitle>
+            <CardDescription className="text-xs">
+              What CBP holds for this in-bond. The status changes only when CBP answers.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <LabeledValue
+              label="CBP holds"
+              value={filing.cbpState ? (CBP_STATE_LABEL[filing.cbpState] ?? filing.cbpState) : null}
+            />
+            <LabeledValue label="Filer code" value={filing.filerCode} mono />
+            <LabeledValue label="Sent" value={fmtTime(filing.submittedAt)} />
+            {filing.rejectedAt && filing.status === 'REJECTED' ? (
+              <LabeledValue label="Rejected" value={fmtTime(filing.rejectedAt)} />
+            ) : (
+              <LabeledValue label="Accepted" value={fmtTime(filing.acceptedAt)} />
+            )}
+            {filing.arrivedAt && <LabeledValue label="Arrived" value={fmtTime(filing.arrivedAt)} />}
+            {filing.exportedAt && <LabeledValue label="Exported" value={fmtTime(filing.exportedAt)} />}
+            {filing.cancelledAt && <LabeledValue label="Cancelled" value={fmtTime(filing.cancelledAt)} />}
+            {filing.lastDispositionCode && (
+              <LabeledValue
+                label="Last CBP status"
+                value={`${filing.lastDispositionCode}${
+                  filing.lastDispositionAt ? ` · ${fmtTime(filing.lastDispositionAt)}` : ''
+                }`}
+                mono
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Wire preview */}
       {filing.wireText && (
         <Card>
@@ -823,7 +1158,12 @@ export default function InbondDetailPage() {
               Arrivals, exports, liability transfers and diversions recorded against this in-bond
             </CardDescription>
           </div>
-          <Button size="sm" className="gap-1.5 shrink-0" onClick={() => setShowEventDialog(true)}>
+          <Button
+            size="sm"
+            className="gap-1.5 shrink-0"
+            onClick={() => setShowEventDialog(true)}
+            disabled={native && !!pending}
+          >
             <Plus className="h-4 w-4" />
             Record event
           </Button>
@@ -845,24 +1185,111 @@ export default function InbondDetailPage() {
           ) : (
             <div className="pt-1">
               {events.map((event, i) => (
-                <EventRow key={event.id} event={event} isLast={i === events.length - 1} />
+                <EventRow
+                  key={event.id}
+                  event={event}
+                  isLast={i === events.length - 1}
+                  send={
+                    native
+                      ? {
+                          onSend: handleSendEvent,
+                          sending:
+                            eventSendMut.isPending && eventSendMut.variables?.eventId === event.id,
+                          disabledReason:
+                            eventSendBlocked ??
+                            (eventSendMut.isPending ? 'Sending another event.' : null),
+                        }
+                      : undefined
+                  }
+                />
               ))}
             </div>
           )}
           <Separator className="my-3" />
-          <p className="text-[11px] text-muted-foreground">
-            Events are saved with the filing. In-bond transmission to CBP needs its own
-            CBP certification and is not available yet.
-          </p>
+          {native ? (
+            <p className="text-[11px] text-muted-foreground">
+              {filing.cbpState === 'ON_FILE'
+                ? 'Record what happened to the cargo, then send the event to CBP. The in-bond status changes only when CBP accepts the event.'
+                : 'Events are saved with the filing. You can send them once CBP has this in-bond on file.'}
+            </p>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">
+              Events are saved with the filing. In-bond transmission to CBP needs its own
+              CBP certification and is not available yet.
+            </p>
+          )}
         </CardContent>
       </Card>
+
+      {/* Status history */}
+      {native && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Clock className="h-4 w-4 text-muted-foreground" />
+              History
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Every status change and CBP answer, newest first
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <HistoryList history={history} />
+          </CardContent>
+        </Card>
+      )}
 
       {/* Record event dialog */}
       <RecordEventDialog
         filing={filing}
         open={showEventDialog}
         onOpenChange={setShowEventDialog}
+        native={native}
       />
+
+      {/* Cancel at CBP confirmation */}
+      {canCancelAtCbp && (
+        <AlertDialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel this in-bond at CBP?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2">
+                  <p>
+                    This sends CBP a delete for{' '}
+                    {filing.inbondNumber ? `in-bond ${filing.inbondNumber}` : 'this in-bond'}. It
+                    shows as cancelled only once CBP accepts the delete.
+                  </p>
+                  <p>
+                    CBP has no amend for in-bonds. To correct one, you cancel it at CBP, reopen
+                    it, fix it and send it again under the same number.
+                  </p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={cancelMut.isPending}>Keep it</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleCancelAtCbp();
+                }}
+                disabled={cancelMut.isPending}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {cancelMut.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Sending…
+                  </>
+                ) : (
+                  'Cancel at CBP'
+                )}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       {/* Delete confirmation */}
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>

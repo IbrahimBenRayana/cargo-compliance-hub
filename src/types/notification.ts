@@ -22,6 +22,9 @@ export type NotificationKind =
   | 'entry_submitted'
   | 'entry_accepted'
   | 'entry_rejected'
+  // In-bond (7512)
+  | 'inbond_accepted'
+  | 'inbond_rejected'
   // Manifest queries
   | 'manifest_query_complete'
   | 'manifest_query_failed'
