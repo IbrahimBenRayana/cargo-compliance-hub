@@ -12,7 +12,7 @@ const { prisma, cbp, envMock } = vi.hoisted(() => ({
     inbondStatusHistory: { create: vi.fn() },
     $transaction: vi.fn(),
   },
-  cbp: { transmitInbondAdd: vi.fn(), transmitInbondDelete: vi.fn(), transmitInbondEvent: vi.fn() },
+  cbp: { transmitInbondAdd: vi.fn(), transmitInbondDelete: vi.fn(), transmitInbondEvent: vi.fn(), addBillsAsSent: vi.fn() },
   envMock: { INBOND_NATIVE: 'staff' },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
@@ -106,9 +106,48 @@ describe('recording an event', () => {
 });
 
 describe('building', () => {
+  const PAYLOAD = {
+    entryType: '61', inBondNumber: '123456782', carrierCode: 'ABCD', usPortOfDestination: '2704',
+    valueDollars: 25000, bondedCarrierId: '12-3456789', btaIndicator: 'N',
+    bills: [{ issuerCode: 'ABCD', billNumber: 'BILL00000001' }],
+  };
+  const READY = { ...AUTHORIZED, status: 'READY', cbpState: 'NOT_ON_FILE', payload: PAYLOAD };
+  const storedWire = () => prisma.inbondFiling.update.mock.calls[0][0].data.wireText as string;
+
+  beforeEach(() => {
+    prisma.inbondFiling.findFirst.mockResolvedValue(READY);
+    prisma.inbondFiling.update.mockImplementation(async ({ data }: { data: object }) => ({ id: 'b1', ...data }));
+  });
+
   it('refuses to rebuild an in-bond CBP already holds', async () => {
+    prisma.inbondFiling.findFirst.mockResolvedValue(AUTHORIZED);
     const r = res();
     await handler('/:id/build', 'post')({ user: staff, headers: {}, params: { id: 'b1' } }, r, vi.fn());
     expect(r.statusCode).toBe(409);
+  });
+
+  it('previews the bills as the send will put them, with our own notify party', async () => {
+    cbp.addBillsAsSent.mockResolvedValue({ ok: true, bills: [{ ...PAYLOAD.bills[0], secondaryNotifyParties: ['1303S7P'] }] });
+    const r = res();
+    await handler('/:id/build', 'post')({ user: staff, headers: {}, params: { id: 'b1' } }, r, vi.fn());
+    expect(cbp.addBillsAsSent).toHaveBeenCalledWith('o1', PAYLOAD.bills);
+    expect(storedWire().split('\n').some((l) => l.startsWith('32') && l.includes('1303S7P'))).toBe(true);
+    expect(prisma.inbondFiling.update.mock.calls[0][0].data.payload).toBeUndefined(); // the saved filing is not changed
+  });
+
+  it('builds the saved bills as before while native sending is off', async () => {
+    envMock.INBOND_NATIVE = 'off';
+    await handler('/:id/build', 'post')({ user: staff, headers: {}, params: { id: 'b1' } }, res(), vi.fn());
+    expect(cbp.addBillsAsSent).not.toHaveBeenCalled();
+    expect(storedWire().split('\n').some((l) => l.startsWith('32'))).toBe(false);
+  });
+
+  it('returns the field issue when a bill has no room for our notify party', async () => {
+    cbp.addBillsAsSent.mockResolvedValue({ ok: false, message: 'Bill ABCDBILL00000001 already names 4 second notify parties' });
+    const r = res();
+    await handler('/:id/build', 'post')({ user: staff, headers: {}, params: { id: 'b1' } }, r, vi.fn());
+    expect(r.statusCode).toBe(422);
+    expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ issues: [expect.objectContaining({ field: 'bills.secondaryNotifyParties' })] }));
+    expect(prisma.inbondFiling.update).not.toHaveBeenCalled();
   });
 });

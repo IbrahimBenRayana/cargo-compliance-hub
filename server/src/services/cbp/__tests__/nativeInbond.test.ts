@@ -22,9 +22,14 @@ vi.mock('../../../config/env.js', () => ({ env: envMock }));
 vi.mock('../nativeTransmit.js', () => transmit);
 vi.mock('../filerIdentity.js', () => filer);
 vi.mock('../transport.js', () => ({ cbpTransport: { send: vi.fn() }, cbpTrafficConfig: cfg }));
-vi.mock('../sender.js', () => ({ requireCbpSender: () => ({ siteCode: '1303', idCode: 'S7P', password: 'X' }) }));
+const SENDER = { siteCode: '1303', idCode: 'S7P', password: 'X' };
+const senderMock = vi.hoisted(() => ({ configured: true }));
+vi.mock('../sender.js', () => ({
+  requireCbpSender: () => SENDER,
+  cbpSenderFromEnv: () => (senderMock.configured ? SENDER : null),
+}));
 
-import { transmitInbondAdd, transmitInbondDelete, transmitInbondEvent, withOwnNotifyParty } from '../nativeInbond.js';
+import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent, withOwnNotifyParty } from '../nativeInbond.js';
 
 const PAYLOAD = {
   entryType: '61', inBondNumber: '123456782', carrierCode: 'ABCD', usPortOfDestination: '2704',
@@ -42,6 +47,7 @@ beforeEach(() => {
   envMock.INBOND_NATIVE = 'staff';
   envMock.INBOND_PROD_ENABLED = false;
   envMock.NODE_ENV = 'test';
+  senderMock.configured = true;
   prisma.inbondFiling.findFirst.mockResolvedValue(READY);
   prisma.inbondFiling.updateMany.mockResolvedValue({ count: 1 });
   prisma.inbondEvent.updateMany.mockResolvedValue({ count: 1 });
@@ -174,5 +180,31 @@ describe('withOwnNotifyParty', () => {
   it('refuses when the bill already names four other parties', () => {
     const full = [{ issuerCode: 'A', billNumber: 'B', secondaryNotifyParties: ['W', 'X', 'Y', 'Z'] }];
     expect(withOwnNotifyParty(full, '1303ABC').ok).toBe(false);
+  });
+});
+
+describe('addBillsAsSent (the wire preview shows what a send puts on the wire)', () => {
+  const bills = [{ issuerCode: 'ABCD', billNumber: 'BILL00000001' }];
+
+  it('adds our own filer as second notify party, exactly as the send does', async () => {
+    expect(await addBillsAsSent('o1', bills)).toEqual({
+      ok: true,
+      bills: [{ ...bills[0], secondaryNotifyParties: ['1303ABC'] }],
+    });
+  });
+
+  it('leaves the bills alone while no filer is set up (the send refuses with the reason)', async () => {
+    filer.resolveInbondFiler.mockReturnValue({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED', message: 'not approved' });
+    expect(await addBillsAsSent('o1', bills)).toEqual({ ok: true, bills });
+  });
+
+  it('leaves the bills alone while this server has no CBP sender identity', async () => {
+    senderMock.configured = false;
+    expect(await addBillsAsSent('o1', bills)).toEqual({ ok: true, bills });
+  });
+
+  it('says so when a bill has no room left for us', async () => {
+    const full = [{ ...bills[0], secondaryNotifyParties: ['1', '2', '3', '4'] }];
+    expect((await addBillsAsSent('o1', full)).ok).toBe(false);
   });
 });
