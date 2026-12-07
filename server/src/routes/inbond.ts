@@ -29,7 +29,7 @@ import {
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
-import { transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
+import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
 
 const router = Router();
@@ -214,6 +214,8 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
 // ─── POST /:id/build ──────────────────────────────────────
 // Run the payload through the engine: on success store the wire text and
 // mark READY; on engine rejection return the structured issues (422).
+// With native sending on, the bills go through addBillsAsSent first, so the
+// stored preview carries our own notify party exactly as the send will.
 router.post('/:id/build', async (req: AuthRequest, res: Response): Promise<void> => {
   const existing = await prisma.inbondFiling.findFirst({
     where: { id: String(req.params.id), orgId: req.user!.orgId },
@@ -228,6 +230,17 @@ router.post('/:id/build', async (req: AuthRequest, res: Response): Promise<void>
   }
   try {
     const input = { kind: 'add', ...(existing.payload as object) } as InbondAddInput;
+    if (nativeFor(req)) {
+      const asSent = await addBillsAsSent(req.user!.orgId, input.bills ?? []);
+      if (!asSent.ok) {
+        res.status(422).json({
+          error: 'The filing is not yet valid for transmission',
+          issues: [{ field: 'bills.secondaryNotifyParties', message: asSent.message }],
+        });
+        return;
+      }
+      input.bills = asSent.bills;
+    }
     const lines = buildInbond(input);
     const filing = await prisma.inbondFiling.update({
       where: { id: existing.id },

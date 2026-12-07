@@ -35,7 +35,7 @@ import {
 import { loadOrgCbpConfig, resolveInbondFiler } from './filerIdentity.js';
 import { transmitNative } from './nativeTransmit.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
-import { requireCbpSender } from './sender.js';
+import { cbpSenderFromEnv, requireCbpSender } from './sender.js';
 
 export interface InbondTransmitOutcome {
   httpStatus: number;
@@ -94,6 +94,21 @@ export function withOwnNotifyParty(
     out.push({ ...bill, secondaryNotifyParties: [...snps, ownCode] });
   }
   return { ok: true, bills: out };
+}
+
+/**
+ * The add's bills as a send would put them on the wire (step 4), so the wire
+ * preview shows what CBP will receive. While no filer or sender identity is
+ * set up the bills stay as saved: the send itself refuses with the reason.
+ */
+export async function addBillsAsSent(
+  orgId: string,
+  bills: InbondBill[],
+): Promise<{ ok: true; bills: InbondBill[] } | { ok: false; message: string }> {
+  const decision = resolveInbondFiler(await loadOrgCbpConfig(orgId));
+  const sender = cbpSenderFromEnv();
+  if (!decision.ok || !sender) return { ok: true, bills };
+  return withOwnNotifyParty(bills, `${sender.siteCode}${decision.filerCode}`);
 }
 
 function buildOrIssues(input: InbondInput): { lines: string[] } | InbondTransmitOutcome {
