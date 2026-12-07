@@ -4,6 +4,7 @@
  *   - entry summary (AX): ACE CATAIR Error Dictionary (refdata/aeErrorDictionary)
  *   - batch control (X1): CATAIR Batch & Block Control condition codes
  *   - ISF (SF90) message types and SA status-advisory dispositions
+ *   - in-bond QT95/WT95 messages and NS30 status dispositions (CATAIR In-Bond)
  * CBP's narrative is always kept; nothing here is invented. Batch-control
  * conditions are about our transmission or authorization, not the filer's
  * data, so they are flagged for operations.
@@ -11,8 +12,9 @@
 import { AE_ERROR_DICTIONARY, AE_ERROR_DICTIONARY_VERSION } from '../../abi-engine/refdata/aeErrorDictionary.js';
 import { CONDITION_CODES } from '../../abi-engine/envelope/conditionCodes.js';
 import { SF90_MESSAGE_TYPES, SA_DISPOSITION_CODES } from '../../abi-engine/isf/recordDefs.js';
+import { NARRATIVE_MESSAGE_TYPES } from '../../abi-engine/inbond/recordDefs.js';
 
-export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory';
+export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status';
 
 /** AX condition severities (AE output E0/E1 records). */
 export const SEVERITY_LABELS: Record<string, string> = {
@@ -129,6 +131,35 @@ export function describeCondition(input: {
         blocking: false,
         audience: 'filer',
         reference: 'CBP ISF Status Advisory (SA) dispositions',
+      };
+    }
+    case 'inbond': {
+      // QT95/WT95: severity carries the narrative message type (01 reject,
+      // 02 accept, 03 accept with warning, INB-53); EA/EB/EY/EZ are
+      // structure rejects about our transmission, not the filer's data.
+      const code = input.code.trim().toUpperCase();
+      const structure = /^E[ABYZ]$/.test(code);
+      return {
+        source: input.source,
+        code,
+        severity: input.severity,
+        narrative: given || `Message ${code}`,
+        explanation: input.severity ? NARRATIVE_MESSAGE_TYPES[input.severity] : undefined,
+        blocking: structure || input.severity === '01',
+        audience: structure ? 'operations' : 'filer',
+        reference: 'CBP CATAIR In-Bond chapter, QT95/WT95 messages',
+      };
+    }
+    case 'inbond-status': {
+      const code = input.code.trim().toUpperCase();
+      return {
+        source: input.source,
+        code,
+        narrative: `Status notification, disposition ${code}`,
+        explanation: given,
+        blocking: false,
+        audience: 'filer',
+        reference: 'CBP CATAIR In-Bond chapter, NS30 disposition (ACE Appendix D / Air Appendix A)',
       };
     }
   }

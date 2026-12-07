@@ -1216,12 +1216,28 @@ model InbondFiling {
   primaryBill       String?  @map("primary_bill") @db.VarChar(30)
   payload           Json
   wireText          String?  @map("wire_text") @db.Text
+  // Native transmission (docs/specs/native-inbond.md). Status follows CBP's
+  // verdict only; one action in flight at a time.
+  cbpState            String    @default("NOT_ON_FILE") @map("cbp_state") @db.VarChar(16) // NOT_ON_FILE | ON_FILE | DELETED
+  pendingAction       String?   @map("pending_action") @db.VarChar(8) // ADD | DELETE | EVENT
+  lastTransmissionId  String?   @map("last_transmission_id") @db.Uuid
+  filerCode           String?   @map("filer_code") @db.VarChar(3)
+  rejectionReason     String?   @map("rejection_reason") @db.Text // JSON: CBP's own words
+  submittedAt         DateTime? @map("submitted_at") @db.Timestamptz()
+  acceptedAt          DateTime? @map("accepted_at") @db.Timestamptz()
+  rejectedAt          DateTime? @map("rejected_at") @db.Timestamptz()
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz()
+  arrivedAt           DateTime? @map("arrived_at") @db.Timestamptz()
+  exportedAt          DateTime? @map("exported_at") @db.Timestamptz()
+  lastDispositionCode String?   @map("last_disposition_code") @db.VarChar(4)
+  lastDispositionAt   DateTime? @map("last_disposition_at") @db.Timestamptz()
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy    User          @relation("InbondCreator", fields: [createdById], references: [id])
   events       InbondEvent[]
+  history      InbondStatusHistory[]
 
   @@index([orgId])
   @@map("inbond_filings")
@@ -1234,14 +1250,33 @@ model InbondEvent {
   action     String   @db.VarChar(1)
   payload    Json
   wireText   String?  @map("wire_text") @db.Text
+  // RECORDED | SENT | ACCEPTED | REJECTED
   status     String   @default("RECORDED") @db.VarChar(20)
   occurredAt DateTime @map("occurred_at") @db.Timestamptz()
+  transmissionId  String?   @map("transmission_id") @db.Uuid
+  rejectionReason String?   @map("rejection_reason") @db.Text
+  respondedAt     DateTime? @map("responded_at") @db.Timestamptz()
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   filing InbondFiling @relation(fields: [filingId], references: [id], onDelete: Cascade)
 
   @@index([filingId])
   @@map("inbond_events")
+}
+
+model InbondStatusHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  filingId    String   @map("filing_id") @db.Uuid
+  status      String   @db.VarChar(20)
+  message     String?
+  cbpResponse Json?    @map("cbp_response")
+  changedById String?  @map("changed_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  filing InbondFiling @relation(fields: [filingId], references: [id], onDelete: Cascade)
+
+  @@index([filingId])
+  @@map("inbond_status_history")
 }
 
 // ── ABI certification console (workstream H) ──────────────
@@ -1260,6 +1295,12 @@ model CertParamsConfig {
   senderSiteCode         String   @default("LA") @map("sender_site_code") @db.VarChar(4)
   senderIdCode           String   @default("MCL") @map("sender_id_code") @db.VarChar(4)
   senderPassword         String   @default("PASSWD") @map("sender_password") @db.VarChar(6)
+  // In-bond scenarios (091-097): CBP names the test carrier and number range.
+  inbondCarrierCode      String   @default("ZZZZ") @map("inbond_carrier_code") @db.VarChar(4)
+  inbondBondedCarrierId  String   @default("") @map("inbond_bonded_carrier_id") @db.VarChar(12)
+  inbondNumberBase       String   @default("00000000") @map("inbond_number_base") @db.VarChar(8)
+  inbondNumberNext       Int      @default(0) @map("inbond_number_next")
+  inbondFirmsCode        String   @default("") @map("inbond_firms_code") @db.VarChar(4)
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("cert_params_config")
@@ -1335,6 +1376,7 @@ model CbpTransmission {
   userDataTag          String    @unique @map("user_data_tag") @db.VarChar(21)
   entryNumber          String?   @map("entry_number") @db.VarChar(11)
   isfTransactionNumber String?   @map("isf_transaction_number") @db.VarChar(15)
+  inbondNumber         String?   @map("inbond_number") @db.VarChar(12)
   reference            String?   @db.VarChar(35)
   wireText             String    @map("wire_text") @db.Text
   mqMessageId          String?   @map("mq_message_id") @db.VarChar(48)
@@ -1354,6 +1396,7 @@ model CbpTransmission {
   @@index([entityType, entityId])
   @@index([entryNumber])
   @@index([isfTransactionNumber])
+  @@index([inbondNumber])
   @@index([status])
   @@map("cbp_transmissions")
 }

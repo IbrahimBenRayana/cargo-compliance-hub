@@ -2691,14 +2691,35 @@ export interface InbondListItem {
   _count: { events: number };
 }
 
+/** RECORDED (saved only) -> SENT -> ACCEPTED | REJECTED, on CBP's verdict. */
+export type InbondEventStatus = 'RECORDED' | 'SENT' | 'ACCEPTED' | 'REJECTED';
+
+/** What CBP holds for this in-bond (native transport only). */
+export type InbondCbpState = 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
+
+/** The CBP transaction in flight; one at a time. */
+export type InbondPendingAction = 'ADD' | 'DELETE' | 'EVENT';
+
 export interface InbondEvent {
   id: string;
   filingId: string;
   action: InbondEventAction;
   payload: Record<string, unknown>;
   wireText: string | null;
-  status: string;
+  /** InbondEventStatus; typed loosely so a new server value does not break the page. */
+  status: InbondEventStatus | string;
   occurredAt: string;
+  createdAt: string;
+  /** JSON text {summary, errors:[{code, narrative, explanation, blocking}]}, CBP's words. */
+  rejectionReason?: string | null;
+  respondedAt?: string | null;
+}
+
+/** One row of the filing's status history (newest first). */
+export interface InbondHistoryEntry {
+  id: string;
+  status: string;
+  message: string | null;
   createdAt: string;
 }
 
@@ -2718,6 +2739,39 @@ export interface InbondFiling {
   createdAt: string;
   updatedAt: string;
   events?: InbondEvent[];
+  // Native CBP lifecycle (docs/specs/native-inbond.md). Optional so older
+  // responses and mutation results without them still type-check.
+  cbpState?: InbondCbpState;
+  pendingAction?: InbondPendingAction | null;
+  filerCode?: string | null;
+  /** JSON text {summary, errors:[{code, narrative, explanation, blocking}]}, CBP's words. */
+  rejectionReason?: string | null;
+  submittedAt?: string | null;
+  acceptedAt?: string | null;
+  rejectedAt?: string | null;
+  cancelledAt?: string | null;
+  arrivedAt?: string | null;
+  exportedAt?: string | null;
+  lastDispositionCode?: string | null;
+  lastDispositionAt?: string | null;
+  /** Newest first. */
+  history?: InbondHistoryEntry[];
+}
+
+/** GET /api/v1/inbond/:id */
+export interface InbondDetailResponse {
+  filing: InbondFiling;
+  /** Whether this user may send in-bonds to CBP (INBOND_NATIVE rollout switch). */
+  nativeEnabled?: boolean;
+}
+
+/** 202 from transmit, cancel and event transmit. */
+export interface InbondTransmitResult {
+  transmissionId: string;
+  outcome: 'SENT' | 'UNKNOWN';
+  filerCode: string;
+  status: InbondStatus;
+  pendingAction: InbondPendingAction | null;
 }
 
 export interface InbondListParams {
@@ -2750,7 +2804,7 @@ export const inbondApi = {
   },
 
   get(id: string) {
-    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`);
+    return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
   update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft }) {
@@ -2772,10 +2826,34 @@ export const inbondApi = {
     );
   },
 
+  /** Records the event locally (status RECORDED); sending it is a separate call. */
   recordEvent(id: string, body: InbondRecordEventBody) {
     return apiFetch<{ event: InbondEvent; wireLines: string[] }>(
       `/api/v1/inbond/${id}/events`,
       { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  /** Send the in-bond add to CBP. Errors: 403 INBOND_NATIVE_OFF, 409, 422 issues, 502, 503. */
+  transmit(id: string) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST' });
+  },
+
+  /** Send a CBP delete; the filing becomes CANCELLED only when CBP accepts. */
+  cancel(id: string) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/cancel`, { method: 'POST' });
+  },
+
+  /** CANCELLED or REJECTED back to DRAFT under the same in-bond number. */
+  reopen(id: string) {
+    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}/reopen`, { method: 'POST' });
+  },
+
+  /** Send one recorded (or rejected) event to CBP. */
+  transmitEvent(id: string, eventId: string) {
+    return apiFetch<InbondTransmitResult>(
+      `/api/v1/inbond/${id}/events/${eventId}/transmit`,
+      { method: 'POST' },
     );
   },
 };

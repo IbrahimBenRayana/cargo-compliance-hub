@@ -69,6 +69,15 @@ const GROUPS: Group[] = [
     ],
   },
   {
+    id: 'inbond',
+    title: 'In-bond (7512)',
+    desc: 'CBP responses to in-bonds you send.',
+    kinds: [
+      { kind: 'inbond_accepted', label: 'Accepted by CBP', desc: 'CBP accepted an in-bond or an event you sent.' },
+      { kind: 'inbond_rejected', label: 'Rejected by CBP', desc: 'CBP rejected an in-bond or an event. It needs your attention.', critical: true },
+    ],
+  },
+  {
     id: 'manifests',
     title: 'Manifest queries',
     desc: 'Personal lookups against CBP manifest data.',

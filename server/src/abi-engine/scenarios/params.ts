@@ -29,6 +29,21 @@ export interface CertParams {
   currentYear: string;
   /** Rate applicability date (YYYYMMDD) for the duty engine. */
   applicabilityDate: string;
+  /**
+   * In-bond scenarios (091-097). CBP names the test carrier, the bonded
+   * carrier id, the FIRMS code and the in-bond number range, so they live
+   * here rather than in the fixtures.
+   */
+  /** QP10 in-bond carrier SCAC (4); also the bill issuer and importing carrier. */
+  inbondCarrierCode: string;
+  /** QP10 / WP20 bonded carrier id (IRS, CBP-assigned or SSN; up to 12). */
+  inbondBondedCarrierId: string;
+  /** First 8 digits of the in-bond number range CBP assigns for the test. */
+  inbondNumberBase: string;
+  /** Bumped by the operator to draw fresh in-bond numbers (see certInbondNumber). */
+  inbondNumberNext: number;
+  /** WP10 FIRMS code for arrival events (4). */
+  inbondFirmsCode: string;
 }
 
 /**
@@ -46,6 +61,11 @@ export const DRY_RUN_PARAMS: CertParams = {
   suretyCompanyCode: '123',
   currentYear: '2026',
   applicabilityDate: '20260820',
+  inbondCarrierCode: 'ZZZZ',
+  inbondBondedCarrierId: '99-9999999',
+  inbondNumberBase: '99900000',
+  inbondNumberNext: 0,
+  inbondFirmsCode: 'Z999',
 };
 
 /** Entry number sequence for a scenario: deterministic, unique, 7 digits. */

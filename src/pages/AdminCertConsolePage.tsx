@@ -109,6 +109,29 @@ const EMPTY_PARAMS: CertParamsInput = {
   senderSiteCode: '', senderIdCode: '', senderPassword: '',
 };
 
+// In-bond scenarios (091-097). Kept beside the shared CertParamsInput type
+// so the page can edit them; the server stores them on the same row.
+interface InbondParams {
+  inbondCarrierCode: string;
+  inbondBondedCarrierId: string;
+  inbondNumberBase: string;
+  inbondNumberNext: number;
+  inbondFirmsCode: string;
+}
+type InbondParamsForm = { [K in keyof InbondParams]: string };
+
+const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder?: string }[] = [
+  { key: 'inbondCarrierCode', label: 'In-bond carrier', placeholder: 'SCAC' },
+  { key: 'inbondBondedCarrierId', label: 'Bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondFirmsCode', label: 'FIRMS code', placeholder: '4 characters' },
+  { key: 'inbondNumberBase', label: 'In-bond number base', placeholder: '8 digits' },
+  { key: 'inbondNumberNext', label: 'In-bond number counter', placeholder: '0' },
+];
+
+const EMPTY_INBOND_PARAMS: InbondParamsForm = {
+  inbondCarrierCode: '', inbondBondedCarrierId: '', inbondNumberBase: '', inbondNumberNext: '0', inbondFirmsCode: '',
+};
+
 /**
  * Certification traffic reaches CBP only on CERT. The server enforces it
  * (409 elsewhere); the page mirrors it so send/receive controls are disabled
@@ -127,6 +150,7 @@ function ParamsCard() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<CertParamsInput>(EMPTY_PARAMS);
+  const [inbondForm, setInbondForm] = useState<InbondParamsForm>(EMPTY_INBOND_PARAMS);
 
   const { data, isLoading } = useQuery({
     queryKey: ['cert', 'params'],
@@ -139,10 +163,14 @@ function ParamsCard() {
     const next = { ...EMPTY_PARAMS };
     for (const f of PARAM_FIELDS) next[f.key] = data.params[f.key] ?? '';
     setForm(next);
+    const row = data.params as typeof data.params & Partial<InbondParams>;
+    const nextInbond = { ...EMPTY_INBOND_PARAMS };
+    for (const f of INBOND_PARAM_FIELDS) nextInbond[f.key] = String(row[f.key] ?? EMPTY_INBOND_PARAMS[f.key]);
+    setInbondForm(nextInbond);
   }, [data]);
 
   const save = useMutation({
-    mutationFn: (body: CertParamsInput) => certApi.updateParams(body),
+    mutationFn: (body: CertParamsInput & Partial<InbondParams>) => certApi.updateParams(body),
     onSuccess: () => {
       toast.success('CERT parameters saved');
       queryClient.invalidateQueries({ queryKey: ['cert', 'params'] });
@@ -152,6 +180,24 @@ function ParamsCard() {
 
   const setField = (key: keyof CertParamsInput, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
+  const setInbondField = (key: keyof InbondParams, value: string) =>
+    setInbondForm((f) => ({ ...f, [key]: value }));
+
+  const saveAll = () => {
+    const counter = Number(inbondForm.inbondNumberNext);
+    if (!Number.isInteger(counter) || counter < 0) {
+      toast.error('The in-bond number counter must be a whole number, 0 or more');
+      return;
+    }
+    save.mutate({
+      ...form,
+      inbondCarrierCode: inbondForm.inbondCarrierCode.trim().toUpperCase(),
+      inbondBondedCarrierId: inbondForm.inbondBondedCarrierId.trim(),
+      inbondNumberBase: inbondForm.inbondNumberBase.trim(),
+      inbondNumberNext: counter,
+      inbondFirmsCode: inbondForm.inbondFirmsCode.trim().toUpperCase(),
+    });
+  };
 
   const filerIsPlaceholder = (data?.params?.filerCode ?? '').toUpperCase() === 'ZZZ';
 
@@ -204,8 +250,31 @@ function ParamsCard() {
                     </div>
                   ))}
                 </div>
+                <div className="space-y-3 border-t pt-4">
+                  <div>
+                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 097)</h3>
+                    <p className="text-xs text-muted-foreground">
+                      CBP names the test carrier, bonded carrier ID, FIRMS code and in-bond number range. Raise the counter to draw fresh in-bond numbers.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {INBOND_PARAM_FIELDS.map((f) => (
+                      <div key={f.key} className="space-y-2">
+                        <Label htmlFor={`cert-param-${f.key}`}>{f.label}</Label>
+                        <Input
+                          id={`cert-param-${f.key}`}
+                          placeholder={f.placeholder}
+                          value={inbondForm[f.key]}
+                          onChange={(e) => setInbondField(f.key, e.target.value)}
+                          inputMode={f.key === 'inbondNumberNext' || f.key === 'inbondNumberBase' ? 'numeric' : undefined}
+                          className="font-mono"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex justify-end">
-                  <Button onClick={() => save.mutate(form)} disabled={save.isPending}>
+                  <Button onClick={saveAll} disabled={save.isPending}>
                     {save.isPending
                       ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                       : <Save className="mr-2 h-4 w-4" />}

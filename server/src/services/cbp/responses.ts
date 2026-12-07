@@ -10,6 +10,14 @@
 import { parseAeResponseBatch } from '../../abi-engine/ae/responseParser.js';
 import { parseIsfResponseBatch, parseIsfStatusAdvisoryBatch } from '../../abi-engine/isf/responseParser.js';
 import { parseCargoReleaseResponseBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import {
+  parseInbondResponseBatch,
+  parseInbondEventResponseBatch,
+  parseInbondStatusBatch,
+  type InbondEchoedRecord,
+  type InbondMessage,
+  type InbondStructureReject,
+} from '../../abi-engine/inbond/responseParser.js';
 import type { ParsedCondition } from '../../abi-engine/envelope/batch.js';
 import { describeCondition, type CbpConditionView } from './conditions.js';
 
@@ -24,7 +32,7 @@ export interface ResponseSummary {
   application: string;
   verdict: ResponseVerdict;
   conditions: ConditionWithPointers[];
-  keys: { entryNumber?: string; isfTransactionNumber?: string };
+  keys: { entryNumber?: string; isfTransactionNumber?: string; inbondNumber?: string };
   /** CBP's disposition text, when there is one. */
   narrative?: string;
   /** Set when the message could not be parsed; it is kept for review. */
@@ -93,7 +101,77 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const entryNumber = t?.entryFilerCode && t.entryNumber ? `${t.entryFilerCode}${t.entryNumber}` : undefined;
       return { application: app, verdict, conditions: [], keys: { entryNumber }, narrative: t?.disposition?.narrative };
     }
+    case 'QT': {
+      const r = parseInbondResponseBatch(lines);
+      const rejected = inbondRejected(r.batchRejected, r.envelopeConditions, r.structureRejects);
+      if (rejected) return { application: app, ...rejected };
+      const q = r.inBonds[0];
+      const records = q ? [...q.headerRecords, ...q.bills.flatMap((b) => b.echoedRecords)] : [];
+      const disposition = q?.disposition ?? q?.bills[q.bills.length - 1]?.disposition;
+      const verdict: ResponseVerdict = !q || !disposition ? 'CONDITIONAL' : q.accepted ? 'ACCEPTED' : 'REJECTED';
+      return {
+        application: app, verdict, conditions: inbondConditions(records),
+        keys: { inbondNumber: q?.inBondNumber?.trim() || undefined }, narrative: disposition?.narrative,
+      };
+    }
+    case 'WT': {
+      const r = parseInbondEventResponseBatch(lines);
+      const rejected = inbondRejected(r.batchRejected, r.envelopeConditions, r.structureRejects);
+      if (rejected) return { application: app, ...rejected };
+      const e = r.events[0];
+      const verdict: ResponseVerdict = !e?.disposition ? 'CONDITIONAL' : e.accepted ? 'ACCEPTED' : 'REJECTED';
+      return {
+        application: app, verdict, conditions: inbondConditions(e?.echoedRecords ?? []),
+        keys: { inbondNumber: e?.inBondNumber?.trim() || undefined }, narrative: e?.disposition?.narrative,
+      };
+    }
+    case 'NS': {
+      const r = parseInbondStatusBatch(lines);
+      const n = r.notifications[0];
+      const inbondNumber = n?.header?.kind === 'inbond' ? n.header.inBondNumber.trim() : undefined;
+      const conditions = r.notifications.filter((x) => x.dispositionCode).map((x) => ({
+        ...describeCondition({ source: 'inbond-status', code: x.dispositionCode!, narrative: x.remarks.join(' ').trim() || undefined }),
+        pointers: x.billNumber ? [{ type: 'BILL', text: `${x.billIssuerCode ?? ''} ${x.billNumber}`.trim() }] : undefined,
+      }));
+      return { application: app, verdict: 'INFO', conditions, keys: { inbondNumber: inbondNumber || undefined } };
+    }
     default:
       return { application: app, verdict: 'INFO', conditions: [], keys: {} };
   }
+}
+
+/** A rejected envelope or an EA/EB/EY/EZ structure reject: CBP never read the in-bond itself. */
+function inbondRejected(
+  batchRejected: boolean,
+  envelope: ParsedCondition[],
+  structure: InbondStructureReject[],
+): Omit<ResponseSummary, 'application'> | null {
+  if (!batchRejected && structure.length === 0) return null;
+  return {
+    verdict: 'REJECTED',
+    conditions: [
+      ...envelopeConditions(envelope),
+      ...structure.map((x) => describeCondition({ source: 'inbond', code: x.recordId, narrative: x.narrative })),
+    ],
+    keys: {},
+  };
+}
+
+/** Rejections and warnings in CBP's words, pointing at the echoed record (acceptances are the disposition). */
+function inbondConditions(records: InbondEchoedRecord[]): ConditionWithPointers[] {
+  return records.flatMap((rec) =>
+    rec.messages
+      .filter((m: InbondMessage) => m.typeCode !== '02')
+      .map((m) => ({
+        ...describeCondition({ source: 'inbond', code: m.messageId, severity: m.typeCode, narrative: m.narrative }),
+        pointers: [{ type: rec.recordId, text: inbondPointer(rec) }],
+      })),
+  );
+}
+
+function inbondPointer(rec: InbondEchoedRecord): string {
+  const v = rec.values;
+  if (v.billNumber) return `${v.billIssuerCode ?? ''} ${v.billNumber}`.trim();
+  if (v.inBondNumber) return v.inBondNumber.trim();
+  return rec.raw.slice(2, 40).trim();
 }

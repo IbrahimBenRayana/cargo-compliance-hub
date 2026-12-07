@@ -18,7 +18,7 @@ import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { cbpTransport, cbpTrafficConfig } from '../services/cbp/transport.js';
 import { certTrafficGate, transportErrorStatus } from '../services/cbp/certTrafficGate.js';
 import { certTrafficAllowed } from '../services/cbp/environment.js';
-import { RESPONSE_PARSERS, attachBatch } from '../services/cbp/certAttach.js';
+import { responseParserFor, attachBatch } from '../services/cbp/certAttach.js';
 import { cbpSenderFromEnv } from '../services/cbp/sender.js';
 import { processInbound, awaitInbound } from '../services/cbp/inboundJob.js';
 import { buildAddManufacturers } from '../abi-engine/apps/addManufacturer/builder.js';
@@ -56,6 +56,11 @@ async function loadParams(): Promise<CertParams> {
     suretyCompanyCode: row.suretyCompanyCode,
     currentYear: row.currentYear,
     applicabilityDate: row.applicabilityDate,
+    inbondCarrierCode: row.inbondCarrierCode,
+    inbondBondedCarrierId: row.inbondBondedCarrierId,
+    inbondNumberBase: row.inbondNumberBase,
+    inbondNumberNext: row.inbondNumberNext,
+    inbondFirmsCode: row.inbondFirmsCode,
   };
 }
 
@@ -79,6 +84,13 @@ const paramsSchema = z.object({
   senderSiteCode: z.string().min(1).max(4),
   senderIdCode: z.string().min(1).max(4),
   senderPassword: z.string().min(1).max(6),
+  // In-bond scenarios (091-097): CBP names these. Optional so a save from an
+  // older page leaves them as they are.
+  inbondCarrierCode: z.string().regex(/^[A-Z0-9]{2,4}$/i).optional(),
+  inbondBondedCarrierId: z.string().max(12).optional(),
+  inbondNumberBase: z.string().regex(/^\d{8}$/).optional(),
+  inbondNumberNext: z.number().int().min(0).max(9_999_999).optional(),
+  inbondFirmsCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
 });
 
 // ─── PUT /params ──────────────────────────────────────────
@@ -208,10 +220,11 @@ router.patch('/transmissions/:id', async (req: AuthRequest, res: Response): Prom
   let parseError: string | undefined;
   if (parsed.data.responseText !== undefined) {
     const scenario = SCENARIO_INDEX.get(existing.scenarioId);
-    const parser = scenario ? RESPONSE_PARSERS[scenario.application] : undefined;
+    const lines = parsed.data.responseText.split(/\r?\n/).filter((l) => l.length > 0);
+    const parser = responseParserFor(scenario?.application, lines);
     if (parser) {
       try {
-        responseParsed = parser(parsed.data.responseText.split(/\r?\n/).filter((l) => l.length > 0));
+        responseParsed = parser(lines);
       } catch (err) {
         parseError = err instanceof Error ? err.message : String(err);
       }
