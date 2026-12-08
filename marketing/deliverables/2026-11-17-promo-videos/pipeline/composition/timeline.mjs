@@ -128,7 +128,15 @@ const SCENES = {
 		sfx: [['whoosh', 3.35, 0.5], ['whoosh', 6.9, 0.4], ['focus', 8.15, 0.55], ['chime', 11.75, 0.4], ['whoosh', 13.2, 0.4],
 			['whoosh', 16.15, 0.45], ['pop', 17.9, 0.22], ['pop', 18.17, 0.22], ['pop', 18.44, 0.22], ['pop', 18.71, 0.22],
 			['whoosh', 19.85, 0.45], ['whoosh', 24.1, 0.45], ['whoosh', 27.8, 0.45], ['pop', 29.1, 0.28], ['pop', 29.45, 0.28], ['pop', 30.15, 0.28], ['pop', 32.1, 0.3], ['chime', 32.45, 0.28],
-			['whoosh', 33.3, 0.45], ['pop', 36.25, 0.3], ['whoosh', 38.6, 0.4], ['chime', 39.15, 0.35], ['pop', 44.15, 0.35]] }
+			['whoosh', 33.3, 0.45], ['pop', 36.25, 0.3], ['whoosh', 38.6, 0.4], ['chime', 39.15, 0.35], ['pop', 44.15, 0.35]] },
+
+	// ── "Through the lens" ad: picture is its own composition (../../2026-12-08-lens-ad); only the sound is timed here ──
+	'lens': { kind: 'film', dur: 53.5, vo: [['l01', 0.5], ['l02', 5.2], ['l03', 9.2], ['l04', 12.6], ['l05', 17.9], ['l06', 21.2], ['l07', 27.2], ['l08', 31.6], ['l09', 41.9], ['l10', 47.7]],
+		// placed on the picture's own beats (see that composition's T table): screens arriving, brackets locking, flags, the button
+		sfx: [['focus', 3.45, 0.5], ['whoosh', 4.6, 0.45], ['chime', 5.4, 0.35], ['whoosh', 8.75, 0.4], ['focus', 10.4, 0.3], ['whoosh', 12.15, 0.4], ['pop', 14.5, 0.25],
+			['whoosh', 17.45, 0.4], ['focus', 18.95, 0.3], ['whoosh', 20.85, 0.38], ['whoosh', 23.85, 0.38], ['whoosh', 26.75, 0.4], ['focus', 28.4, 0.3],
+			['whoosh', 31.1, 0.45], ['focus', 32.1, 0.4], ['pop', 33.3, 0.25], ['pop', 36.8, 0.28], ['pop', 38.05, 0.28], ['pop', 39.05, 0.28],
+			['whoosh', 41.5, 0.4], ['whoosh', 47.1, 0.45], ['focus', 47.45, 0.4], ['chime', 48.5, 0.38], ['pop', 50.7, 0.3]] }
 };
 
 export const CUTS = {
@@ -138,7 +146,8 @@ export const CUTS = {
 	isf: { format: 'wide', scenes: ['f-hook', 'f-template', 'f-steps', 'f-check', 'f-accepted', 'f-end'] },
 	// music: 'straight' = one continuous stretch with a fade out, no spliced ending
 	ai: { format: 'wide', music: 'straight', scenes: ['a-hook', 'a-inbox', 'a-open', 'a-review', 'a-fix', 'a-send', 'a-end'] },
-	tiktok: { format: 'vertical', music: 'straight', fade: 1.3, scenes: ['tiktok'] }
+	tiktok: { format: 'vertical', music: 'straight', fade: 1.3, scenes: ['tiktok'] },
+	lens: { format: 'vertical', music: 'straight', fade: 1.6, scenes: ['lens'] }
 };
 
 // stage size, the app window's view, and how the camera behaves per format

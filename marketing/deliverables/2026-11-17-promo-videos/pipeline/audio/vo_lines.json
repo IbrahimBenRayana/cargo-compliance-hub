@@ -29,5 +29,15 @@
  { "id": "t04c", "text": "Track every deadline, most urgent first." },
  { "id": "t04d", "text": "Check every field against the filing rules. See what's missing before you send." },
  { "id": "t04e", "text": "Then let AI review the whole filing, and flag what to fix and why." },
- { "id": "t05", "text": "MyCargoLens. From ISF to entry, all in one place. Book a demo." }
+ { "id": "t05", "text": "MyCargoLens. From ISF to entry, all in one place. Book a demo." },
+ { "id": "l01", "text": "Six thousand miles of ocean. One wrong digit." },
+ { "id": "l02", "text": "My Cargo Lens. Customs, in focus." },
+ { "id": "l03", "text": "What needs you first is already on top." },
+ { "id": "l04", "text": "Start your ISF from a template. Its deadline clock is already running." },
+ { "id": "l05", "text": "One wrong digit? Flagged before you send." },
+ { "id": "l06", "text": "An AI review reads the whole filing, and HTS suggestions show their reasoning." },
+ { "id": "l07", "text": "The accepted ISF becomes the start of your entry." },
+ { "id": "l08", "text": "Cleared isn't finished. Liquidation and PSC deadlines stay in view, with UFLPA, PGA, and A-D-D C-V-D flags." },
+ { "id": "l09", "text": "Roles, an audit trail, API and webhooks, for the whole team." },
+ { "id": "l10", "text": "My Cargo Lens. Catch it before CBP does. Book a demo." }
 ]

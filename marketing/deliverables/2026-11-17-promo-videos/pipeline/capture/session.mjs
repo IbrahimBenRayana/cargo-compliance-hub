@@ -15,7 +15,12 @@ export const TIDY = `
 
 // MyCargoLens's own filer code is an internal identifier: it is taken out of the one option label that prints it
 const STRIP = `(() => {
-  const fix = (n) => { if (n.nodeValue && n.nodeValue.includes('(S7P)')) n.nodeValue = n.nodeValue.replace(/\\s*\\(S7P\\)/g, ''); };
+  const fix = (n) => {
+    if (!n.nodeValue) return;
+    if (n.nodeValue.includes('(S7P)')) n.nodeValue = n.nodeValue.replace(/\\s*\\(S7P\\)/g, '');
+    // the seed's sign-in address is on the product's own domain: the demo operator gets one at her fictional company
+    if (n.nodeValue.includes('demo@mycargolens.com')) n.nodeValue = n.nodeValue.replace(/demo@mycargolens\\.com/g, 'dana.whitfield@usimports.example');
+  };
   const walk = (root) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) fix(n); };
   const start = () => { walk(document.body); new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') fix(m.target); for (const a of m.addedNodes) a.nodeType === 3 ? fix(a) : a.nodeType === 1 && walk(a); } }).observe(document.body, { subtree: true, childList: true, characterData: true }); };
   document.body ? start() : document.addEventListener('DOMContentLoaded', start);
@@ -38,7 +43,7 @@ export async function tidy(page) {
 
 /** client-side navigation: the access token lives in memory, so never reload */
 export async function go(page, to, settle = 2500) {
-	await page.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, to);
+	await page.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); scrollTo(0, 0); }, to);   // a new page starts at its top, whatever the last shot scrolled to
 	await page.waitForTimeout(settle);
 	await tidy(page);
 }

@@ -4,6 +4,8 @@ import { go, tidy } from './session.mjs';
 import { filingId, entryId, reset, sql } from './db.mjs';
 
 const PHONE = { width: 540, height: 700 };
+// the wizard's dates stay ahead of the day the capture runs
+const inDays = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
 /** the box around several elements, in the centre form Recorder.box() returns */
 async function around(...locs) {
@@ -112,8 +114,10 @@ export const SHOTS = {
 		async run(rec, page) {
 			rec.cursor = { x: 1100, y: 700 };
 			await rec.wait(1100);
-			await rec.focus(await around(text(page, /^Filings needing attention/), text(page, 'Snooze').last(), button(page, /^Open/).first()), 'inbox', 24);
-			await rec.move(button(page, /^Open/).first(), 1100);
+			// the card's own "Open", not the header's "Open notifications" bell
+			const open = page.locator('main').locator('a, button').filter({ hasText: /^Open$/ }).filter({ visible: true }).first();
+			await rec.focus(await around(text(page, /^Filings needing attention/), text(page, 'Snooze').last(), open), 'inbox', 24);
+			await rec.move(open, 1100);
 			await rec.wait(5200);
 		}
 	},
@@ -225,9 +229,9 @@ export const SHOTS = {
 			await page.keyboard.press('Enter');
 			await rec.wait(350);
 			const dates = page.locator('input[type="date"]');
-			await dates.nth(0).fill('2026-11-28'); await rec.wait(260);
-			await dates.nth(1).fill('2026-11-27'); await rec.wait(260);
-			await dates.nth(2).fill('2026-12-16'); await rec.wait(600);
+			await dates.nth(0).fill(inDays(11)); await rec.wait(260);
+			await dates.nth(1).fill(inDays(10)); await rec.wait(260);
+			await dates.nth(2).fill(inDays(29)); await rec.wait(600);
 			await page.locator('h1, h2').first().click({ position: { x: 2, y: 2 } }).catch(() => {});   // drop the date field's focus ring
 			await rec.click(next(), { move: 600 });
 			await rec.wait(1100);
@@ -291,7 +295,6 @@ export const SHOTS = {
 			DRAFT_HTS('9401');
 			sql('delete from hts_classifications');   // a fresh suggestion, not yesterday's cached one
 			await go(page, `/shipments/${filingId('HLCU349102260', 'draft')}`);
-			await page.evaluate(MARKDOWN);
 			await settle(page);
 		},
 		async run(rec, page) {
@@ -352,6 +355,60 @@ export const SHOTS = {
 			await rec.wait(5500);
 		},
 		async after(page) { await page.keyboard.press('Escape'); DRAFT_HTS('9401'); }
+	},
+
+	// who is in the organization, and their roles
+	team: {
+		async setup(page) { await go(page, '/team'); await settle(page); },
+		async run(rec, page) {
+			rec.cursor = { x: 1010, y: 700 };
+			await rec.wait(700);
+			await rec.focus(await around(text(page, 'Member'), text(page, 'Joined'), text(page, 'Viewer')), 'members', 24);
+			await rec.move(text(page, 'Admin'), 1300);
+			await rec.wait(500);
+			await rec.move(text(page, 'Viewer'), 1200);
+			await rec.wait(900);
+		}
+	},
+
+	// Settings > Audit log: every action, who took it, when
+	audit: {
+		async setup(page) {
+			sql("delete from audit_logs where action = 'user.login'");   // the capture's own sign-ins
+			await go(page, '/settings?tab=activity'); await settle(page);
+		},
+		async run(rec, page) {
+			rec.cursor = { x: 1000, y: 430 };
+			await rec.wait(700);
+			await rec.focus(await around(text(page, /^Audit log/).last(), text(page, /^The most recent actions/), text(page, 'Template: created')), 'log', 24);
+			await rec.scroll(240, 2600);
+			await rec.wait(900);
+		}
+	},
+
+	// API & integrations: what the gateway does, and the organization's API keys
+	api: {
+		async setup(page) {
+			await go(page, '/integrations/api');
+			// the status tiles read "Unchecked" until a connection test is run, and the email card names the mail vendor: neither is part of the story
+			await page.evaluate(() => {
+				const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('').trim();
+				const find = (t) => [...document.querySelectorAll('main *')].find((e) => own(e) === t);
+				// the smallest box that holds both labels
+				const hideGroup = (a, b) => { let el = find(a); const other = find(b); if (!el || !other) throw new Error('promo: no ' + a + ' / ' + b); while (!el.contains(other)) el = el.parentElement; el.style.display = 'none'; };
+				hideGroup('Status poller', 'Environment');
+				hideGroup('Email notifications', 'Deadline warning');
+			});
+			await settle(page);
+		},
+		async run(rec, page) {
+			rec.cursor = { x: 900, y: 420 };
+			await rec.wait(700);
+			await rec.focus(await around(text(page, 'API keys'), button(page, /Create API key/), text(page, 'Reporting (read)'), text(page, 'Created')), 'keys', 24);
+			await rec.scroll(60, 900);
+			await rec.move(text(page, 'TMS integration'), 1000);
+			await rec.wait(1500);
+		}
 	},
 
 	// an accepted ISF: status, what was filed, history

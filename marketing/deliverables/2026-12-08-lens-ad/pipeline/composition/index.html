@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MyCargoLens: Through the lens</title>
+<script src="assets/vendor/gsap.min.js"></script>
+<style>
+  @font-face { font-family: 'Inter'; src: url('assets/fonts/inter.woff2') format('woff2'); font-weight: 100 900; }
+  :root { --navy:#1E2D4D; --navy-deep:#0E1730; --gold:#FBBE24; --ink:#F4F6FB; --mute:#A9B4CC; --red:#F0675C; --frame:#8C99B8; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #000; }
+  #root { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--navy-deep);
+    font-family: 'Inter', sans-serif; color: var(--ink); font-feature-settings: 'tnum' 1, 'cv11' 1; -webkit-font-smoothing: antialiased; }
+  #root.sq { height: 1080px; }
+  .fill { position: absolute; inset: 0; }
+
+  /* backdrop for the product beats: deep navy, two slow lights */
+  #bg { background: radial-gradient(120% 80% at 50% 0%, #1B2A4C 0%, var(--navy-deep) 62%); }
+  .glow { position: absolute; width: 1300px; height: 1300px; border-radius: 50%; opacity: .55; }
+  #g1 { left: -520px; top: 180px; background: radial-gradient(closest-side, rgba(64,104,190,.50), rgba(64,104,190,0)); }
+  #g2 { left: 360px; top: 900px; background: radial-gradient(closest-side, rgba(251,190,36,.16), rgba(251,190,36,0)); }
+  .sq #g2 { top: 340px; }
+
+  /* footage */
+  .foot { opacity: 0; overflow: hidden; }
+  .ff { position: absolute; left: 0; top: 50%; width: 1080px; height: 1920px; margin-top: -960px; }
+  .ff video, .ff img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  #scrim-top { background: linear-gradient(180deg, rgba(8,13,28,.78) 0%, rgba(8,13,28,.38) 26%, rgba(8,13,28,0) 46%); opacity: 0; }
+  #scrim { background: rgba(9,15,32,.62); opacity: 0; }
+
+  /* glass screens */
+  #stage { perspective: 1900px; perspective-origin: 50% 46%; }
+  .slab { position: absolute; opacity: 0; transform-style: preserve-3d; will-change: transform; }
+  .glass { position: absolute; inset: 0; border-radius: 26px; overflow: hidden; background: #fff;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.22), 0 0 0 9px rgba(255,255,255,.05), 0 70px 140px rgba(0,0,0,.55), 0 18px 40px rgba(0,0,0,.35); }
+  .glass video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+  .sheen { position: absolute; top: -20%; left: 0; width: 55%; height: 140%; transform: skewX(-18deg);
+    background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.30), rgba(255,255,255,0)); }
+  .tag { position: absolute; left: 22px; top: -23px; padding: 9px 18px 10px; border-radius: 999px; background: var(--gold); color: #1B2238;
+    font-size: 25px; font-weight: 700; letter-spacing: -.01em; box-shadow: 0 10px 24px rgba(0,0,0,.35); }
+
+  /* focus brackets */
+  #brk { opacity: 0; }
+  #brk i { position: absolute; left: 0; top: 0; width: 58px; height: 58px; border: 0 solid var(--gold); filter: drop-shadow(0 2px 10px rgba(0,0,0,.35)); }
+  #brk #b-tl { border-left-width: 7px; border-top-width: 7px; border-top-left-radius: 16px; }
+  #brk #b-tr { border-right-width: 7px; border-top-width: 7px; border-top-right-radius: 16px; }
+  #brk #b-br { border-right-width: 7px; border-bottom-width: 7px; border-bottom-right-radius: 16px; }
+  #brk #b-bl { border-left-width: 7px; border-bottom-width: 7px; border-bottom-left-radius: 16px; }
+
+  /* type */
+  .h { position: absolute; left: 80px; top: 230px; width: 920px; font-size: 80px; line-height: 1.05; font-weight: 720; letter-spacing: -.035em; opacity: 0;
+    text-shadow: 0 2px 30px rgba(6,10,24,.45); }
+  .sq .h { left: 70px; top: 58px; width: 940px; font-size: 54px; }
+  .h .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: .12em; margin-bottom: -.12em; }
+  .h .i { display: inline-block; will-change: transform; }
+  .h .gold { color: var(--gold); }
+  .h .l2 { display: block; }
+  .sub { position: absolute; left: 80px; width: 920px; font-size: 40px; line-height: 1.2; font-weight: 560; letter-spacing: -.02em; color: var(--mute); opacity: 0; }
+  .sq .sub { left: 70px; width: 940px; font-size: 30px; }
+  .pill { display: inline-block; padding: 12px 24px 13px; border-radius: 999px; background: rgba(255,255,255,.10); box-shadow: inset 0 0 0 1px rgba(255,255,255,.20);
+    color: var(--ink); font-weight: 640; }
+  .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: 0; }
+
+  /* hook: the code with one digit off */
+  #code { position: absolute; left: 80px; top: 500px; opacity: 0; font-size: 50px; font-weight: 600; padding: 16px 28px 18px; border-radius: 18px;
+    background: rgba(9,15,32,.62); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+  .sq #code { left: 70px; top: 206px; font-size: 38px; }
+  #code small { font-family: 'Inter'; font-size: .56em; font-weight: 650; letter-spacing: .08em; color: var(--mute); margin-right: 18px; vertical-align: .12em; }
+  #digit { display: inline-block; position: relative; }
+  #digit b { font-weight: 600; display: inline-block; }
+  #d-bad { position: absolute; left: 0; top: 0; color: var(--red); opacity: 0; }
+
+  /* deadline clock */
+  #clock { position: absolute; opacity: 0; display: flex; align-items: center; gap: 22px; padding: 18px 30px 18px 20px; border-radius: 26px;
+    background: rgba(14,23,48,.88); box-shadow: inset 0 0 0 1px rgba(255,255,255,.20), 0 30px 60px rgba(0,0,0,.45); }
+  #clock svg { width: 78px; height: 78px; }
+  #clock .k { font-size: 23px; font-weight: 650; letter-spacing: .09em; color: var(--mute); text-transform: uppercase; }
+  #clock .v { font-size: 50px; font-weight: 680; letter-spacing: -.01em; margin-top: 2px; }
+
+  /* after entry: deadlines and flags */
+  .card { position: absolute; opacity: 0; border-radius: 28px; background: rgba(12,20,42,.80); box-shadow: inset 0 0 0 1px rgba(255,255,255,.20), 0 40px 80px rgba(0,0,0,.45); }
+  #dl { left: 80px; top: 640px; width: 920px; padding: 34px 40px 38px; }
+  .sq #dl { left: 70px; top: 250px; width: 940px; padding: 24px 32px 28px; }
+  .row { display: flex; align-items: baseline; justify-content: space-between; font-size: 42px; font-weight: 660; letter-spacing: -.02em; }
+  .row span { font-size: 32px; font-weight: 560; color: var(--mute); }
+  .bar { height: 12px; border-radius: 6px; background: rgba(255,255,255,.14); margin: 16px 0 30px; overflow: hidden; }
+  .bar:last-child { margin-bottom: 0; }
+  .bar u { display: block; height: 100%; width: 100%; border-radius: 6px; background: var(--gold); transform-origin: 0 50%; }
+  .sq .row { font-size: 32px; } .sq .row span { font-size: 25px; } .sq .bar { margin: 12px 0 20px; }
+  .flag { position: absolute; left: 80px; opacity: 0; display: flex; align-items: center; gap: 20px; padding: 24px 34px 25px 28px; border-radius: 24px; font-size: 42px; font-weight: 660; letter-spacing: -.02em;
+    background: rgba(12,20,42,.80); box-shadow: inset 0 0 0 1px rgba(255,255,255,.20), 0 30px 60px rgba(0,0,0,.4); }
+  .flag::before { content: ''; width: 18px; height: 18px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 7px rgba(251,190,36,.22); }
+  .flag em { font-style: normal; font-weight: 540; color: var(--mute); }
+  .sq .flag { left: 70px; font-size: 31px; padding: 16px 26px 17px 22px; }
+
+  /* logo lock-ups */
+  .lock { position: absolute; left: 0; width: 1080px; text-align: center; }
+  .lock svg { width: 230px; height: 230px; opacity: 0; }
+  .lock .name { font-size: 104px; font-weight: 740; letter-spacing: -.045em; margin-top: 4px; opacity: 0; }
+  .lock .line { font-size: 52px; font-weight: 560; letter-spacing: -.025em; color: var(--mute); margin-top: 22px; opacity: 0; }
+  #lk2 .line { color: var(--ink); font-size: 62px; font-weight: 680; letter-spacing: -.03em; }
+  .sq .lock svg { width: 170px; height: 170px; } .sq .lock .name { font-size: 84px; } .sq .lock .line { font-size: 42px; margin-top: 14px; } .sq #lk2 .line { font-size: 50px; }
+  #cta { display: inline-block; margin-top: 64px; padding: 30px 62px 32px; border-radius: 999px; background: var(--gold); color: #1B2238; font-size: 52px; font-weight: 740; letter-spacing: -.02em;
+    box-shadow: 0 24px 60px rgba(251,190,36,.30), 0 10px 24px rgba(0,0,0,.35); opacity: 0; }
+  #url { font-size: 36px; font-weight: 560; color: var(--ink); margin-top: 34px; opacity: 0; letter-spacing: -.01em; }
+  .sq #cta { margin-top: 36px; padding: 22px 48px 24px; font-size: 42px; } .sq #url { font-size: 29px; margin-top: 22px; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="53.5" data-width="1080" data-height="1920">
+  <div id="bg" class="fill"><div id="g1" class="glow"></div><div id="g2" class="glow"></div></div>
+
+  <!-- real-world footage (Higgsfield): no text, no logos, no faces -->
+  <div id="w-hero" class="foot fill"><div class="ff"><video id="v-hero" class="clip" src="assets/footage/hero.mp4" muted playsinline data-start="0" data-duration="4.95" data-track-index="1"></video></div></div>
+  <div id="w-heroblur" class="foot fill"><div class="ff"><img src="assets/footage/hero-blur.jpg" alt=""></div></div>
+  <div id="w-truck" class="foot fill"><div class="ff"><video id="v-truck" class="clip" src="assets/footage/truck.mp4" muted playsinline data-start="31.0" data-duration="7.15" data-track-index="1"></video></div></div>
+  <div id="w-truckblur" class="foot fill"><div class="ff"><img src="assets/footage/truck-blur.jpg" alt=""></div></div>
+  <div id="w-harbour" class="foot fill"><div class="ff"><video id="v-harbour" class="clip" src="assets/footage/harbour.mp4" muted playsinline data-start="47.0" data-duration="6.5" data-track-index="1"></video></div></div>
+  <div id="scrim-top" class="fill"></div>
+  <div id="scrim" class="fill"></div>
+
+  <!-- the product: real screens recorded from the app, on glass -->
+  <div id="stage" class="fill">
+    <div class="slab" id="s-inbox" data-ar="1.0286"><div class="glass"><video id="v-inbox" class="clip" src="assets/clips/inbox.mp4" muted playsinline data-start="8.6" data-duration="4.3" data-track-index="2"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-isf" data-ar="1.2067"><div class="glass"><video id="v-isf" class="clip" src="assets/clips/isf.mp4" muted playsinline data-start="12.0" data-duration="6.0" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-check" data-ar="1.2642"><div class="glass"><video id="v-check" class="clip" src="assets/clips/check.mp4" muted playsinline data-start="17.3" data-duration="4.2" data-track-index="2"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-review" data-ar="1.014"><div class="glass"><video id="v-review" class="clip" src="assets/clips/review.mp4" muted playsinline data-start="20.7" data-duration="3.8" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-hts" data-ar="1.1111"><div class="glass"><video id="v-hts" class="clip" src="assets/clips/hts.mp4" muted playsinline data-start="23.7" data-duration="3.7" data-track-index="2"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-entry" data-ar="1.3077"><div class="glass"><video id="v-entry" class="clip" src="assets/clips/entry.mp4" muted playsinline data-start="26.6" data-duration="5.2" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-team" data-ar="2.0"><div class="glass"><video id="v-team" class="clip" src="assets/clips/team.mp4" muted playsinline data-start="41.3" data-duration="6.4" data-track-index="2"></video><div class="sheen"></div></div><div class="tag">Roles</div></div>
+    <div class="slab" id="s-audit" data-ar="1.875"><div class="glass"><video id="v-audit" class="clip" src="assets/clips/audit.mp4" muted playsinline data-start="41.3" data-duration="6.0" data-track-index="3"></video><div class="sheen"></div></div><div class="tag">Audit trail</div></div>
+    <div class="slab" id="s-api" data-ar="2.6563"><div class="glass"><video id="v-api" class="clip" src="assets/clips/api.mp4" muted playsinline data-start="41.3" data-duration="6.2" data-track-index="4"></video><div class="sheen"></div></div><div class="tag">API and webhooks</div></div>
+  </div>
+
+  <div id="clock">
+    <svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="33" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="7"/><circle id="ring" cx="40" cy="40" r="33" fill="none" stroke="#FBBE24" stroke-width="7" stroke-linecap="round" stroke-dasharray="207.3" stroke-dashoffset="60" transform="rotate(-90 40 40)"/></svg>
+    <div><div class="k">ISF due in</div><div class="v mono" id="clock-v">17:20:41</div></div>
+  </div>
+
+  <div id="dl" class="card">
+    <div class="row">Liquidation <span>day 96 of 314</span></div><div class="bar"><u id="bar1"></u></div>
+    <div class="row">PSC window <span>day 96 of 300</span></div><div class="bar"><u id="bar2"></u></div>
+  </div>
+  <div class="flag" id="f1">UFLPA <em>possible exposure</em></div>
+  <div class="flag" id="f2">PGA <em>may apply</em></div>
+  <div class="flag" id="f3">ADD/CVD <em>may apply</em></div>
+
+  <!-- type -->
+  <div class="h" id="h-hook"><span class="l1">6,000 miles of ocean.</span><span class="l2 gold">One wrong digit.</span></div>
+  <div id="code" class="mono"><small>HTS</small>9401.6<span id="digit"><b id="d-ok">1</b><b id="d-bad">_</b></span>.40</div>
+  <div class="h" id="h-inbox">What needs you first is already on top.</div>
+  <div class="h" id="h-isf">Start from a template.</div>
+  <div class="sub" id="u-isf">The deadline clock is already running.</div>
+  <div class="h" id="h-check">One wrong digit? <span class="gold">Flagged before you send.</span></div>
+  <div class="sub" id="u-c1"><span class="pill">Rule check</span></div>
+  <div class="sub" id="u-c2"><span class="pill">AI review</span></div>
+  <div class="sub" id="u-c3"><span class="pill">HTS suggestions, with the reasoning</span></div>
+  <div class="h" id="h-entry">The accepted ISF starts your entry.</div>
+  <div class="h" id="h-after">Cleared isn&rsquo;t finished.</div>
+  <div class="h" id="h-team">One place for the whole team.</div>
+
+  <div id="brk" class="fill"><i id="b-tl"></i><i id="b-tr"></i><i id="b-br"></i><i id="b-bl"></i></div>
+
+  <div class="lock" id="lk1">
+    <svg viewBox="16 16 68 68"><g fill="none" stroke="#8C99B8" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"><path d="M 26 40 L 26 26 L 40 26"/><path d="M 60 26 L 74 26 L 74 40"/><path d="M 74 60 L 74 74 L 60 74"/><path d="M 40 74 L 26 74 L 26 60"/></g><rect class="dot" x="42" y="42" width="16" height="16" rx="4.6" fill="#FBBE24"/></svg>
+    <div class="name">MyCargoLens</div>
+    <div class="line">Customs, in focus.</div>
+  </div>
+  <div class="lock" id="lk2">
+    <svg viewBox="16 16 68 68"><g fill="none" stroke="#C9D2E6" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"><path d="M 26 40 L 26 26 L 40 26"/><path d="M 60 26 L 74 26 L 74 40"/><path d="M 74 60 L 74 74 L 60 74"/><path d="M 40 74 L 26 74 L 26 60"/></g><rect class="dot" x="42" y="42" width="16" height="16" rx="4.6" fill="#FBBE24"/></svg>
+    <div class="name">MyCargoLens</div>
+    <div class="line">Catch it before CBP does.</div>
+    <div id="cta">Book a demo</div>
+    <div id="url">mycargolens.com/book-a-demo</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+  const root = $('#root'), W = 1080, H = +root.dataset.height, SQ = H < 1500;
+  if (SQ) root.classList.add('sq');
+  // layout per shape: where the screens sit and how big they may get
+  const L = SQ ? { cy: 660, mw: 880, mh: 620, sub: 196, logo: 300, lock1: 190, lock2: 90, vy: 420 }
+               : { cy: 1050, mw: 920, mh: 880, sub: 506, logo: 800, lock1: 640, lock2: 430, vy: 0 };
+  const S = 58; // bracket corner size
+
+  // split headlines into masked words
+  $$('.h').forEach((h) => {
+    const wrap = (el) => { el.innerHTML = el.innerHTML.replace(/(<[^>]+>)|([^\s<]+)/g, (m, tag, word) => tag ? tag : `<span class="w"><span class="i">${word}</span></span>`); };
+    wrap(h);
+  });
+  $$('.sub').forEach((u) => { u.style.top = L.sub + 'px'; });
+
+  // size and place the screens
+  const rect = {};
+  const place = (id, cx, cy, mw, mh) => {
+    const el = $('#' + id), ar = +el.dataset.ar, w = Math.round(Math.min(mw, mh * ar)), h = Math.round(w / ar);
+    Object.assign(el.style, { left: Math.round(cx - w / 2) + 'px', top: Math.round(cy - h / 2) + 'px', width: w + 'px', height: h + 'px' });
+    rect[id] = { x: cx - w / 2, y: cy - h / 2, w, h };
+  };
+  ['s-inbox', 's-isf', 's-check', 's-review', 's-hts', 's-entry'].forEach((id) => place(id, W / 2, L.cy, L.mw, L.mh));
+  if (SQ) { place('s-team', 400, 400, 620, 400); place('s-audit', 560, 640, 620, 400); place('s-api', 660, 900, 640, 400); }
+  else { place('s-team', 540, 690, 760, 500); place('s-audit', 540, 1120, 760, 500); place('s-api', 540, 1500, 760, 500); }
+  // a region of a screen, as fractions of it, in frame pixels (with a margin)
+  const part = (id, fx, fy, fw, fh, m = 14) => { const r = rect[id]; return { x: r.x + r.w * fx - m, y: r.y + r.h * fy - m, w: r.w * fw + 2 * m, h: r.h * fh + 2 * m }; };
+  const around = (id, m = 30) => part(id, 0, 0, 1, 1, m);
+
+  const tl = gsap.timeline({ paused: true, defaults: { overwrite: false } });
+  const T = { hook: 0, lens: 4.7, inbox: 8.9, isf: 12.3, check: 17.6, review: 21.0, hts: 24.0, entry: 26.9, after: 31.3, team: 41.6, end: 47.3, total: 53.5 };
+
+  // ── helpers ──
+  const headIn = (id, t, sel = '.i') => { tl.set('#' + id, { opacity: 1, y: 0 }, t); tl.fromTo(`#${id} ${sel}`, { yPercent: 118 }, { yPercent: 0, duration: .8, ease: 'expo.out', stagger: .05 }, t); };
+  const out = (sel, t, d = .4) => tl.to(sel, { opacity: 0, y: -26, duration: d, ease: 'power2.in' }, t);
+  const subIn = (id, t) => tl.fromTo('#' + id, { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: .55, ease: 'power3.out' }, t);
+  const slab = (id, tin, tout, o = {}) => {
+    const s = '#' + id, ry = o.ry ?? -8, rx = o.rx ?? 6;
+    tl.fromTo(s, { opacity: 0, y: 260, z: -520, rotationX: 24, rotationY: ry * 2, scale: .92 }, { opacity: 1, y: 0, z: 0, rotationX: rx, rotationY: ry, scale: 1, duration: 1.05, ease: 'expo.out' }, tin);
+    tl.fromTo(`${s} .sheen`, { xPercent: -140 }, { xPercent: 330, duration: 1.2, ease: 'power2.inOut' }, tin + .12);
+    tl.to(s, { rotationX: 0, rotationY: 0, z: 40, duration: Math.max(.6, tout - tin - 1.05), ease: 'sine.inOut' }, tin + 1.05);
+    tl.to(s, { opacity: 0, y: -280, z: -360, rotationX: -14, scale: .95, duration: .5, ease: 'power3.in' }, tout);
+    if ($(`${s} .tag`)) tl.fromTo(`${s} .tag`, { opacity: 0, y: 14, scale: .9 }, { opacity: 1, y: 0, scale: 1, duration: .45, ease: 'back.out(1.6)' }, tin + .55);
+  };
+  // focus brackets: four corners that travel together from box to box
+  const box = (b, t, d = .7, ease = 'expo.inOut') => {
+    tl.to('#b-tl', { x: b.x, y: b.y, duration: d, ease }, t);
+    tl.to('#b-tr', { x: b.x + b.w - S, y: b.y, duration: d, ease }, t);
+    tl.to('#b-br', { x: b.x + b.w - S, y: b.y + b.h - S, duration: d, ease }, t);
+    tl.to('#b-bl', { x: b.x, y: b.y + b.h - S, duration: d, ease }, t);
+  };
+  const grow = (b, m) => ({ x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
+  const brkIn = (b, t) => { box(grow(b, 90), t - .02, .01, 'none'); tl.to('#brk', { opacity: 1, duration: .3, ease: 'power2.out' }, t); box(b, t, .75, 'expo.out'); };
+  const brkOut = (t) => tl.to('#brk', { opacity: 0, duration: .3, ease: 'power2.in' }, t);
+  const lockAt = (cy, size) => ({ x: W / 2 - size / 2, y: cy - size / 2, w: size, h: size });
+
+  // backdrop lights drift for the whole film
+  tl.fromTo('#g1', { x: 0, y: 0 }, { x: 420, y: -160, duration: T.total, ease: 'none' }, 0);
+  tl.fromTo('#g2', { x: 0, y: 0 }, { x: -380, y: -220, duration: T.total, ease: 'none' }, 0);
+
+  // ── 1 hook: the ship, six thousand miles out ──
+  tl.set('#w-hero', { opacity: 1 }, 0);
+  tl.fromTo('#w-hero', { scale: 1.07 }, { scale: 1, duration: 5.0, ease: 'none' }, 0);
+  tl.set('#scrim-top', { opacity: 1 }, 0);
+  tl.set('#h-hook', { opacity: 1 }, 0);
+  tl.fromTo('#h-hook .l1 .i', { yPercent: 118 }, { yPercent: 0, duration: .85, ease: 'expo.out', stagger: .07 }, .4);
+  tl.fromTo('#h-hook .l2 .i', { yPercent: 118 }, { yPercent: 0, duration: .85, ease: 'expo.out', stagger: .08 }, 2.45);
+  tl.fromTo('#code', { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out' }, 2.75);
+  tl.to('#d-ok', { opacity: 0, duration: .08, ease: 'none' }, 3.3);
+  tl.to('#d-bad', { opacity: 1, duration: .08, ease: 'none' }, 3.3);
+  tl.fromTo('#digit', { y: -9 }, { y: 0, duration: .5, ease: 'elastic.out(1.1,.4)' }, 3.3);
+  const heroBox = { x: 470, y: 740 - L.vy, w: 280, h: 280 };
+  brkIn(heroBox, 3.45);
+  out('#h-hook, #code', 4.45, .35);
+  tl.to('#scrim-top', { opacity: 0, duration: .5, ease: 'power2.in' }, 4.45);
+
+  // ── 2 lens: focus pulls off the sea, the brackets become the mark ──
+  tl.fromTo('#w-heroblur', { opacity: 0, scale: 1 }, { opacity: 1, duration: .42, ease: 'power2.in' }, T.lens - .15);
+  tl.set('#w-hero', { opacity: 0 }, T.lens + .28);
+  tl.to('#w-heroblur', { scale: 1.16, duration: 1.3, ease: 'power2.out' }, T.lens - .15);
+  tl.to('#w-heroblur', { opacity: 0, duration: .8, ease: 'power2.inOut' }, T.lens + .3);
+  const logoSize = SQ ? 118 : 160;
+  box(lockAt(L.lock1 + (SQ ? 85 : 115), logoSize), T.lens - .1, .8);
+  tl.set('#lk1', { top: L.lock1 }, 0);
+  tl.fromTo('#lk1 svg', { opacity: 0, scale: 1.25 }, { opacity: 1, scale: 1, duration: .5, ease: 'expo.out' }, T.lens + .6);
+  brkOut(T.lens + .58);
+  tl.fromTo('#lk1 .dot', { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: .5, ease: 'back.out(2.2)' }, T.lens + .78);
+  tl.fromTo('#lk1 .name', { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.lens + .75);
+  tl.fromTo('#lk1 .line', { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.lens + 1.95);
+  tl.to('#lk1', { opacity: 0, y: -70, scale: .94, duration: .45, ease: 'power3.in' }, T.inbox - .45);
+
+  // ── 3 inbox ──
+  slab('s-inbox', T.inbox - .15, T.isf - .3);
+  headIn('h-inbox', T.inbox + .25);
+  brkIn(around('s-inbox'), T.inbox + .55);
+  box(part('s-inbox', .02, .262, .96, .128), T.inbox + 1.5);
+  out('#h-inbox', T.isf - .4);
+
+  // ── 4 ISF ──
+  box(around('s-isf'), T.isf - .3, .75);
+  slab('s-isf', T.isf - .15, T.check - .3, { ry: 8 });
+  headIn('h-isf', T.isf + .2);
+  subIn('u-isf', T.isf + 1.9);
+  box(part('s-isf', .555, .53, .16, .07), T.isf + 1.6);
+  const ck = SQ ? { left: 560, top: 830 } : { left: 500, top: 1400 };
+  tl.set('#clock', { left: ck.left, top: ck.top, scale: SQ ? .8 : 1, transformOrigin: '0 0' }, 0);
+  tl.fromTo('#clock', { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: .6, ease: 'back.out(1.5)' }, T.isf + 2.2);
+  out('#clock', T.check - .45);
+  out('#h-isf, #u-isf', T.check - .4);
+
+  // ── 5 checks: rule check, AI review, HTS suggestions ──
+  headIn('h-check', T.check + .2);
+  [['s-check', 'u-c1', T.check, T.review, [0, .255, 1, .27], -8], ['s-review', 'u-c2', T.review, T.hts, [0, .05, 1, .18], 8], ['s-hts', 'u-c3', T.hts, T.entry, [.02, .885, .96, .09], -8]].forEach(([id, sub, a, b, f, ry], i) => {
+    box(around(id), a - .3, .75);
+    slab(id, a - .15, b - .3, { ry });
+    subIn(sub, a + (i ? .05 : .9));
+    out('#' + sub, b - .4, .3);
+    box(part(id, ...f), a + 1.35);
+  });
+  out('#h-check', T.entry - .4);
+
+  // ── 6 entry ──
+  box(around('s-entry'), T.entry - .3, .75);
+  slab('s-entry', T.entry - .15, T.after - .3, { ry: 8 });
+  headIn('h-entry', T.entry + .2);
+  box(part('s-entry', 0, .075, 1, .17), T.entry + 1.5);
+  out('#h-entry', T.after - .4);
+  brkOut(T.after - .35);
+
+  // ── 7 after entry: the container leaves the port, the deadlines do not ──
+  tl.fromTo('#w-truck', { opacity: 0, scale: 1.09 }, { opacity: 1, duration: .6, ease: 'power2.out' }, T.after - .2);
+  tl.to('#w-truck', { scale: 1, duration: 7.0, ease: 'none' }, T.after - .2);
+  tl.to('#scrim-top', { opacity: 1, duration: .6 }, T.after - .2);
+  headIn('h-after', T.after + .3);
+  const truckBox = SQ ? { x: 240, y: 330, w: 700, h: 500 } : { x: 230, y: 760, w: 720, h: 560 };
+  brkIn(truckBox, T.after + .8);
+  brkOut(T.after + 1.95);
+  tl.fromTo('#dl', { opacity: 0, y: 60, scale: .96 }, { opacity: 1, y: 0, scale: 1, duration: .7, ease: 'expo.out' }, T.after + 2.0);
+  tl.fromTo('#bar1', { scaleX: 0 }, { scaleX: 96 / 314, duration: 1.1, ease: 'power3.out' }, T.after + 2.3);
+  tl.fromTo('#bar2', { scaleX: 0 }, { scaleX: 96 / 300, duration: 1.1, ease: 'power3.out' }, T.after + 2.55);
+  tl.fromTo('#w-truckblur', { opacity: 0, scale: 1 }, { opacity: 1, duration: .9, ease: 'power2.inOut' }, T.after + 5.1);
+  tl.to('#w-truckblur', { scale: 1.1, duration: 6, ease: 'none' }, T.after + 5.1);
+  tl.set('#w-truck', { opacity: 0 }, T.after + 6.2);
+  const fy = SQ ? [560, 660, 760] : [1010, 1140, 1270];
+  [['f1', 5.5], ['f2', 6.75], ['f3', 7.75]].forEach(([id, at], i) => {
+    tl.set('#' + id, { top: fy[i] }, 0);
+    tl.fromTo('#' + id, { opacity: 0, x: -50 }, { opacity: 1, x: 0, duration: .55, ease: 'expo.out' }, T.after + at);
+  });
+  tl.to('#dl, #f1, #f2, #f3', { opacity: 0, y: -30, duration: .4, ease: 'power2.in', stagger: .04 }, T.team - .6);
+  out('#h-after', T.team - .5);
+  tl.to('#w-truckblur', { opacity: 0, duration: .7, ease: 'power2.inOut' }, T.team - .5);
+  tl.to('#scrim-top', { opacity: 0, duration: .5 }, T.team - .5);
+
+  // ── 8 teams ──
+  slab('s-team', T.team - .1, T.end - .42, { ry: -9, rx: 5 });
+  slab('s-audit', T.team + .12, T.end - .36, { ry: 9, rx: 5 });
+  slab('s-api', T.team + .34, T.end - .3, { ry: -9, rx: 5 });
+  headIn('h-team', T.team + .3);
+  out('#h-team', T.end - .45);
+
+  // ── 9 end: the ship comes in, the brackets close on it, the mark holds ──
+  tl.fromTo('#w-harbour', { opacity: 0, scale: 1.08 }, { opacity: 1, duration: .6, ease: 'power2.out' }, T.end - .2);
+  tl.to('#w-harbour', { scale: 1, duration: 6.4, ease: 'none' }, T.end - .2);
+  const shipBox = SQ ? { x: 330, y: 260, w: 420, h: 620 } : { x: 330, y: 620, w: 420, h: 860 };
+  brkIn(shipBox, T.end + .15);
+  tl.to('#scrim', { opacity: 1, duration: .9, ease: 'power2.inOut' }, T.end + .55);
+  tl.set('#lk2', { top: L.lock2 }, 0);
+  box(lockAt(L.lock2 + (SQ ? 85 : 115), logoSize), T.end + .6, .7);
+  tl.fromTo('#lk2 svg', { opacity: 0, scale: 1.25 }, { opacity: 1, scale: 1, duration: .5, ease: 'expo.out' }, T.end + 1.18);
+  brkOut(T.end + 1.16);
+  tl.fromTo('#lk2 .dot', { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: .5, ease: 'back.out(2.2)' }, T.end + 1.34);
+  tl.fromTo('#lk2 .name', { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.end + 1.3);
+  tl.fromTo('#lk2 .line', { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.end + 2.0);
+  tl.fromTo('#cta', { opacity: 0, y: 30, scale: .92 }, { opacity: 1, y: 0, scale: 1, duration: .6, ease: 'back.out(1.7)' }, T.end + 3.4);
+  tl.fromTo('#url', { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out' }, T.end + 3.75);
+  tl.to('#cta', { scale: .95, duration: .12, ease: 'power2.in' }, T.end + 4.7);
+  tl.to('#cta', { scale: 1, duration: .5, ease: 'elastic.out(1.1,.45)' }, T.end + 4.82);
+  tl.set({}, {}, T.total);
+
+  // the clock counts down with the film, not with the wall clock
+  const clockV = $('#clock-v'), ring = $('#ring');
+  const draw = (t) => {
+    const left = 17 * 3600 + 20 * 60 + 41 - Math.max(0, Math.floor((t - T.isf) * 1)), p = (n) => String(n).padStart(2, '0');
+    clockV.textContent = `${p(Math.floor(left / 3600))}:${p(Math.floor(left / 60) % 60)}:${p(left % 60)}`;
+    ring.setAttribute('stroke-dashoffset', (60 + Math.max(0, t - T.isf) * 1.6).toFixed(2));
+  };
+  tl.eventCallback('onUpdate', () => draw(tl.time()));
+  window.addEventListener('hf-seek', (e) => draw(e.detail.time));
+  draw(0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines['main'] = tl;
+})();
+</script>
+</body>
+</html>

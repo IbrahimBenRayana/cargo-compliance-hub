@@ -38,9 +38,11 @@ Presentation changes, all in `pipeline/dataset/promo.sql` or `pipeline/capture/s
 | " (S7P)" removed from one option label; the Type 86 draft deleted | real filer code and a discontinued entry type stay off screen |
 | One draft's HTS number cut to 4 digits, its US port set to a valid code | the rule check has something true to catch |
 | Two-factor reminder snoozed; chat bubble, toasts and "AI coach off" note hidden | clutter |
-| AI pre-flight video only: the review text is laid out as headings and bullets | the app prints the model's markdown as plain text (`**1. …**`, `- …`). Same words, nothing added or removed. **Ship the app fix that renders this markdown before publishing the video**, or re-record without `MARKDOWN` in `capture/shots.mjs` |
 | AI pre-flight video only: the two-factor row hidden in the notification list | the reminder is snoozed for the film; the app re-adds its notification at sign-in |
 | The same draft given a container | the review talks about the HTS number, not an empty optional field |
+| Four fictional colleagues, one pending invitation, a 19-row audit trail, two API keys (`mcl_live_demo…`, hashes of nothing) and a webhook row, all made up (added 2026-12-08) | the `team`, `audit` and `api` shots need something to show; no real person, key or secret |
+| The seed's sign-in address is shown as `dana.whitfield@usimports.example`; the capture's own sign-ins are removed from the audit log | the address is on the product's own domain |
+| `api` shot only: the status tiles ("Unchecked" until a connection test is run) and the email card (names the mail vendor) are hidden | the shot is about the gateway's capabilities and the API keys |
 | "Took" column blanked on Submission logs; "Awaiting response" card hidden on Today; Transmission card hidden on the entry page | no response-time figures or internal ids on screen |
 
 ## Re-render
@@ -78,4 +80,7 @@ Popular stock tracks are sometimes flagged on YouTube. If that happens, dispute 
 - The app keeps its access token in memory: capture navigates with the History API, never a reload.
 - The page's JS clock runs slow during capture, so each shot's setup waits real seconds for entrance tweens.
 - Screenshots are clipped in document coordinates, so the recorder follows the scroll position.
+- Chrome keeps the 3840 px device scale only for the first recording of a browser session, so `run.mjs` starts one browser per shot.
+- The app renders the AI review's markdown itself since #256: the `MARKDOWN` shim in `capture/shots.mjs` is no longer applied.
+- Saving the draft in the `ai` shot moves its sailing date a day earlier (the cutoff chip reads differently at the end of the clip). Reseed before the next capture.
 - The preview launcher could not read this worktree, so the two local servers were started from a shell.
