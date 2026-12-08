@@ -40,6 +40,7 @@ model Organization {
   trackedShipments  TrackedShipment[]
   apiKeys           ApiKey[]
   htsClassifications HtsClassification[]
+  documentExtractions DocumentExtraction[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -135,6 +136,7 @@ model User {
   trackedShipments        TrackedShipment[]
   apiKeys                 ApiKey[]                 @relation("ApiKeyCreator")
   htsClassifications      HtsClassification[]
+  documentExtractions DocumentExtraction[]
   chatConversations       ChatConversation[]       @relation("ChatUser")
   assignedChats           ChatConversation[]       @relation("ChatAgent")
   inbondFilings           InbondFiling[]           @relation("InbondCreator")
@@ -307,6 +309,10 @@ model Filing {
   isfFilerCode       String? @map("isf_filer_code") @db.VarChar(3)
   /** The latest native transmission for this filing (cbp_transmissions). */
   lastTransmissionId String? @map("last_transmission_id") @db.Uuid
+  /** Edits sent in the REPLACE in flight; they reach the filing's columns only when CBP accepts. */
+  pendingChanges     Json?   @map("pending_changes")
+  /** Edits from the last REPLACE CBP rejected, kept to fix and resend. */
+  rejectedChanges    Json?   @map("rejected_changes")
   /** SCAC of the house-bill issuer (NVOCC); the carrier SCAC stays in scacCode (audit ENG-07). */
   houseBillScac      String? @map("house_bill_scac") @db.VarChar(4)
   /** Estimated lading at the foreign port; the ISF deadline is 24h before it (19 CFR 149.2(b)). */
@@ -379,6 +385,7 @@ model Filing {
   submissionLogs   SubmissionLog[]
   notifications    Notification[]
   documents        FilingDocument[]
+  documentExtractions DocumentExtraction[]
   manifestQueries  ManifestQuery[]
   abiDocuments     AbiDocument[]
   trackedShipments TrackedShipment[]
@@ -653,6 +660,72 @@ model OrgInvitation {
 }
 
 // ─── Filing Documents (file attachments) ───────────────────
+/// One run of document extraction (docs/specs/document-extraction.md): the files
+/// a user supplied, what was proposed from them, and what the user did with it.
+/// It never writes filing fields. Unapplied runs expire and are swept with their files.
+model DocumentExtraction {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  userId          String?   @map("user_id") @db.Uuid
+  /// Set when the run was started from, or applied to, a filing. Deleted with it.
+  filingId        String?   @map("filing_id") @db.Uuid
+  filingType      String    @map("filing_type") @db.VarChar(10)
+  /// queued | reading | ready | failed
+  status          String    @default("queued") @db.VarChar(12)
+  /// Why it failed, as a fixed code (READER_UNAVAILABLE, TIMED_OUT, TOO_MANY_PAGES, ...).
+  failure         String?   @db.VarChar(40)
+  /// Proposals with their sources, the missing list, notices. No document text beyond the proposed values.
+  result          Json?
+  /// What the user accepted, edited or rejected, per field path.
+  decisions       Json?
+  model           String?   @db.VarChar(80)
+  pipelineVersion String    @map("pipeline_version") @db.VarChar(20)
+  pages           Int       @default(0)
+  inputTokens     Int       @default(0) @map("input_tokens")
+  outputTokens    Int       @default(0) @map("output_tokens")
+  latencyMs       Int?      @map("latency_ms")
+  appliedAt       DateTime? @map("applied_at") @db.Timestamptz()
+  /// When an unapplied run and its files are deleted. Null once applied to a filing.
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  filing       Filing?              @relation(fields: [filingId], references: [id], onDelete: Cascade)
+  documents    ExtractionDocument[]
+
+  @@index([orgId, createdAt])
+  @@index([status, updatedAt])
+  @@index([expiresAt])
+  @@map("document_extractions")
+}
+
+/// A file supplied to an extraction. Stored under a random name; becomes a
+/// filing document when the extraction is applied to a filing.
+model ExtractionDocument {
+  id               String   @id @default(uuid()) @db.Uuid
+  extractionId     String   @map("extraction_id") @db.Uuid
+  orgId            String   @map("org_id") @db.Uuid
+  fileName         String   @map("file_name") @db.VarChar(255)
+  fileType         String   @map("file_type") @db.VarChar(100)
+  fileSizeBytes    Int      @map("file_size_bytes")
+  sha256           String   @db.VarChar(64)
+  storagePath      String   @map("storage_path") @db.VarChar(500)
+  /// bill_of_lading_house | bill_of_lading_master | bill_of_lading | commercial_invoice | packing_list | other | not_read
+  detectedType     String?  @map("detected_type") @db.VarChar(30)
+  pages            Int      @default(0)
+  /// Set when the file was attached to the filing as a document.
+  filingDocumentId String?  @map("filing_document_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  extraction DocumentExtraction @relation(fields: [extractionId], references: [id], onDelete: Cascade)
+
+  @@index([extractionId])
+  @@index([orgId])
+  @@map("extraction_documents")
+}
+
 model FilingDocument {
   id            String   @id @default(uuid()) @db.Uuid
   filingId      String   @map("filing_id") @db.Uuid
@@ -894,7 +967,7 @@ model AbiDocument {
 
   // Entry identifiers
   entryType       String  @map("entry_type") @db.VarChar(2) // 01 | 11
-  modeOfTransport String  @map("mode_of_transport") @db.VarChar(2) // 40 = vessel, 41 = air
+  modeOfTransport String  @map("mode_of_transport") @db.VarChar(2) // CBP MOT: 11 = vessel containerized, 40 = air, 41 = air containerized
   entryNumber     String? @unique @map("entry_number") @db.VarChar(50)
   ccDocumentId    String? @map("cc_document_id") @db.VarChar(100)
 
@@ -917,6 +990,10 @@ model AbiDocument {
   lastTransmissionId String? @map("last_transmission_id") @db.Uuid
   /** True when this entry asked CBP to certify the summary for cargo release. */
   releaseRequested   Boolean @default(false) @map("release_requested")
+  /** What CBP last accepted, { payload, releaseRequested }: payload can hold unsent edits, so a rejected replace falls back to this. */
+  acceptedVersion    Json?   @map("accepted_version")
+  /** The payload of the last rejected replace, kept to fix and resend. */
+  rejectedPayload    Json?   @map("rejected_payload")
 
   // Parties denorm
   iorNumber     String? @map("ior_number") @db.VarChar(100)
@@ -1139,12 +1216,28 @@ model InbondFiling {
   primaryBill       String?  @map("primary_bill") @db.VarChar(30)
   payload           Json
   wireText          String?  @map("wire_text") @db.Text
+  // Native transmission (docs/specs/native-inbond.md). Status follows CBP's
+  // verdict only; one action in flight at a time.
+  cbpState            String    @default("NOT_ON_FILE") @map("cbp_state") @db.VarChar(16) // NOT_ON_FILE | ON_FILE | DELETED
+  pendingAction       String?   @map("pending_action") @db.VarChar(8) // ADD | DELETE | EVENT
+  lastTransmissionId  String?   @map("last_transmission_id") @db.Uuid
+  filerCode           String?   @map("filer_code") @db.VarChar(3)
+  rejectionReason     String?   @map("rejection_reason") @db.Text // JSON: CBP's own words
+  submittedAt         DateTime? @map("submitted_at") @db.Timestamptz()
+  acceptedAt          DateTime? @map("accepted_at") @db.Timestamptz()
+  rejectedAt          DateTime? @map("rejected_at") @db.Timestamptz()
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz()
+  arrivedAt           DateTime? @map("arrived_at") @db.Timestamptz()
+  exportedAt          DateTime? @map("exported_at") @db.Timestamptz()
+  lastDispositionCode String?   @map("last_disposition_code") @db.VarChar(4)
+  lastDispositionAt   DateTime? @map("last_disposition_at") @db.Timestamptz()
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy    User          @relation("InbondCreator", fields: [createdById], references: [id])
   events       InbondEvent[]
+  history      InbondStatusHistory[]
 
   @@index([orgId])
   @@map("inbond_filings")
@@ -1157,14 +1250,33 @@ model InbondEvent {
   action     String   @db.VarChar(1)
   payload    Json
   wireText   String?  @map("wire_text") @db.Text
+  // RECORDED | SENT | ACCEPTED | REJECTED
   status     String   @default("RECORDED") @db.VarChar(20)
   occurredAt DateTime @map("occurred_at") @db.Timestamptz()
+  transmissionId  String?   @map("transmission_id") @db.Uuid
+  rejectionReason String?   @map("rejection_reason") @db.Text
+  respondedAt     DateTime? @map("responded_at") @db.Timestamptz()
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   filing InbondFiling @relation(fields: [filingId], references: [id], onDelete: Cascade)
 
   @@index([filingId])
   @@map("inbond_events")
+}
+
+model InbondStatusHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  filingId    String   @map("filing_id") @db.Uuid
+  status      String   @db.VarChar(20)
+  message     String?
+  cbpResponse Json?    @map("cbp_response")
+  changedById String?  @map("changed_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  filing InbondFiling @relation(fields: [filingId], references: [id], onDelete: Cascade)
+
+  @@index([filingId])
+  @@map("inbond_status_history")
 }
 
 // ── ABI certification console (workstream H) ──────────────
@@ -1183,6 +1295,12 @@ model CertParamsConfig {
   senderSiteCode         String   @default("LA") @map("sender_site_code") @db.VarChar(4)
   senderIdCode           String   @default("MCL") @map("sender_id_code") @db.VarChar(4)
   senderPassword         String   @default("PASSWD") @map("sender_password") @db.VarChar(6)
+  // In-bond scenarios (091-097): CBP names the test carrier and number range.
+  inbondCarrierCode      String   @default("ZZZZ") @map("inbond_carrier_code") @db.VarChar(4)
+  inbondBondedCarrierId  String   @default("") @map("inbond_bonded_carrier_id") @db.VarChar(12)
+  inbondNumberBase       String   @default("00000000") @map("inbond_number_base") @db.VarChar(8)
+  inbondNumberNext       Int      @default(0) @map("inbond_number_next")
+  inbondFirmsCode        String   @default("") @map("inbond_firms_code") @db.VarChar(4)
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("cert_params_config")
@@ -1258,6 +1376,7 @@ model CbpTransmission {
   userDataTag          String    @unique @map("user_data_tag") @db.VarChar(21)
   entryNumber          String?   @map("entry_number") @db.VarChar(11)
   isfTransactionNumber String?   @map("isf_transaction_number") @db.VarChar(15)
+  inbondNumber         String?   @map("inbond_number") @db.VarChar(12)
   reference            String?   @db.VarChar(35)
   wireText             String    @map("wire_text") @db.Text
   mqMessageId          String?   @map("mq_message_id") @db.VarChar(48)
@@ -1277,6 +1396,7 @@ model CbpTransmission {
   @@index([entityType, entityId])
   @@index([entryNumber])
   @@index([isfTransactionNumber])
+  @@index([inbondNumber])
   @@index([status])
   @@map("cbp_transmissions")
 }

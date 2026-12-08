@@ -77,6 +77,17 @@ const envSchema = z.object({
   HTS_LIMIT_ORG_MONTHLY:    z.coerce.number().int().positive().default(100),
   HTS_LIMIT_GLOBAL_DAILY:   z.coerce.number().int().positive().default(150),
   HTS_LIMIT_GLOBAL_MONTHLY: z.coerce.number().int().positive().default(900),
+  // Document extraction (docs/specs/document-extraction.md): the model that
+  // reads documents (empty = AI_MODEL), its output room per document (a long
+  // invoice needs several thousand tokens), and a per-user daily call backstop.
+  DOC_AI_MODEL:             z.string().default(''),
+  DOC_AI_MAX_TOKENS:        z.coerce.number().int().positive().default(12000),
+  DOC_AI_DAILY_CALLS:       z.coerce.number().int().positive().default(300),
+  // OCR for scans and photos: Azure AI Document Intelligence, Read model. Both empty = no OCR, and a
+  // scan or photo is reported as not readable yet. The endpoint is the resource's own
+  // (https://<name>.cognitiveservices.azure.com).
+  DOC_OCR_ENDPOINT:         z.string().default(''),
+  DOC_OCR_KEY:              z.string().default(''),
   // When true, sets OpenAI's `store: false` flag so prompts can't enter
   // their training corpus (zero-retention policy for trade data).
   AI_DISABLE_TRAINING_DATA: z.coerce.boolean().default(true),
@@ -122,6 +133,22 @@ const envSchema = z.object({
   // off = nobody, staff = platform admins, all = every org filing natively.
   // Off until CBP confirms CQ on our profile (docs/specs/native-manifest-query.md).
   MANIFEST_QUERY_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  // Who may send in-bonds (QP/WP) to CBP: off = nobody, staff = platform
+  // admins, all = every org with the in-bond capability (docs/specs/native-inbond.md).
+  INBOND_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  // In-bond is not certified on our production profile (IB = N). Only "true"
+  // lets in-bond reach CBP's production environment; set it after CBP sets IB = Y.
+  INBOND_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
+  // shipping documents. off = the routes answer 404 and the wizard is unchanged,
+  // staff = platform admins, all = everyone. Rolling back is setting this to off.
+  DOC_EXTRACTION: z.enum(['off', 'staff', 'all']).default('off'),
+  // Its allowance: one extraction is one set of documents read. About $0.04 of AI each.
+  DOC_LIMIT_USER_DAILY:     z.coerce.number().int().positive().default(20),
+  DOC_LIMIT_ORG_MONTHLY:    z.coerce.number().int().positive().default(100),
+  DOC_LIMIT_GLOBAL_MONTHLY: z.coerce.number().int().positive().default(600),
+  // Days an extraction that was never applied to a filing is kept, with its files.
+  DOC_RETENTION_DAYS:       z.coerce.number().int().positive().default(7),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,

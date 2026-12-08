@@ -109,6 +109,17 @@ services:
       SHIPMENTS_V2: ${SHIPMENTS_V2:-off}
       # Manifest queries straight to CBP (CQ) instead of the gateway: off | staff | all.
       MANIFEST_QUERY_NATIVE: ${MANIFEST_QUERY_NATIVE:-off}
+      INBOND_NATIVE: ${INBOND_NATIVE:-off}
+      INBOND_PROD_ENABLED: ${INBOND_PROD_ENABLED:-false}
+      # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
+      DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
+      DOC_AI_MODEL: ${DOC_AI_MODEL:-}
+      DOC_LIMIT_USER_DAILY: ${DOC_LIMIT_USER_DAILY:-20}
+      DOC_LIMIT_ORG_MONTHLY: ${DOC_LIMIT_ORG_MONTHLY:-100}
+      DOC_LIMIT_GLOBAL_MONTHLY: ${DOC_LIMIT_GLOBAL_MONTHLY:-600}
+      # OCR for scanned and photographed documents (Azure AI Document Intelligence, Read). Both empty = scans are not read.
+      DOC_OCR_ENDPOINT: ${DOC_OCR_ENDPOINT:-}
+      DOC_OCR_KEY: ${DOC_OCR_KEY:-}
 
       # AI — provider-agnostic. AI_PROVIDER chooses backend; AI_API_KEY is matching credential.
       AI_ASSESSMENT_ENABLED:    ${AI_ASSESSMENT_ENABLED:-false}

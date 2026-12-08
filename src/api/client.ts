@@ -6,6 +6,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
+import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -362,7 +363,7 @@ export interface CbpResponseSummary {
 }
 
 export interface FilingCbpActivity {
-  filing: { id: string; status: string; cbpState: string; pendingAction: string | null; isfFilerCode: string | null; cbpTransactionId: string | null };
+  filing: { id: string; status: string; cbpState: string; pendingAction: string | null; isfFilerCode: string | null; cbpTransactionId: string | null; rejectedChanges?: Record<string, unknown> | null };
   transmissions: Array<{
     id: string;
     environment: string;
@@ -959,6 +960,38 @@ export const documentsApi = {
   },
 };
 
+// ─── Document extraction (prefill an ISF from shipping documents) ──
+export const extractionsApi = {
+  /** Uploads the documents and starts reading them. Poll `get` for the result. */
+  start(files: File[], filingType: ExtractionFilingType, filingId?: string) {
+    const formData = new FormData();
+    formData.set('filingType', filingType);
+    if (filingId) formData.set('filingId', filingId);
+    files.forEach((f) => formData.append('files', f));
+    return apiUpload<{ id: string; status: ExtractionStatus }>('/api/v1/extractions', formData);
+  },
+  get(id: string) {
+    return apiFetch<Extraction>(`/api/v1/extractions/${id}`);
+  },
+  /** Reviews that can be opened again: a filing's, or the caller's own that were never applied. */
+  list(filingId?: string) {
+    return apiFetch<{ extractions: ExtractionSummary[] }>(`/api/v1/extractions${filingId ? `?filingId=${encodeURIComponent(filingId)}` : ''}`);
+  },
+  /** A page as an image. Fetched with the session, so it cannot be an <img src>. */
+  async pageImage(id: string, documentId: string, page: number): Promise<Blob> {
+    return (await apiDownload(`/api/v1/extractions/${id}/documents/${documentId}/pages/${page}`)).blob;
+  },
+  /** Records what the user accepted. Never sends field values: those reach the filing when the wizard is saved. */
+  decide(id: string, decisions: ExtractionDecision[], filingId?: string) {
+    return apiFetch<Extraction>(`/api/v1/extractions/${id}/decisions`, {
+      method: 'POST', body: JSON.stringify({ decisions, ...(filingId ? { filingId } : {}) }),
+    });
+  },
+  discard(id: string) {
+    return apiFetch<SuccessResponse>(`/api/v1/extractions/${id}`, { method: 'DELETE' });
+  },
+};
+
 // ─── Export API ───────────────────────────────────────────
 export const exportApi = {
   csvUrl(params?: { status?: string; filingType?: string }) {
@@ -1015,8 +1048,8 @@ export const billingApi = {
         id: string;
         name: string;
         description: string | null;
-        /** This org's price of one accepted ISF (cents). */
-        perFilingCents: number;
+        /** This org's price of one accepted ISF (cents). Owners and admins only. */
+        perFilingCents: number | null;
         /** Self-serve plan (false = set up by MyCargoLens). */
         isPublic: boolean;
         capabilities: string[];
@@ -1029,13 +1062,15 @@ export const billingApi = {
       canFile: boolean;
       status: string | null;
       delinquent: boolean;
-      /** Saved card summary, or null when none on file. */
+      /** A card is on file. Every role sees this. */
+      cardOnFile: boolean;
+      /** Saved card summary. Owners and admins only; null otherwise or when none on file. */
       card: BillingCard | null;
       /** "card" = charged per filing; "invoiced" = monthly invoice by ACH. */
       billingMode: 'card' | 'invoiced';
       /** New submissions are on hold (e.g. an overdue invoice). */
       billingHold: boolean;
-      /** Invoiced accounts only: terms, ACH account and this month so far. */
+      /** Invoiced accounts only: terms, ACH account and this month so far. Owners and admins only. */
       invoicing: {
         monthlyMinimumCents: number;
         includedIsfs: number;
@@ -1049,7 +1084,8 @@ export const billingApi = {
         periodStart: string | null;
         periodEnd: string | null;
         filingsBilled: number;
-        amountCents: number;
+        /** Owners and admins only. */
+        amountCents: number | null;
       };
     }>('/api/v1/billing/subscription');
   },
@@ -2212,6 +2248,8 @@ export interface AbiDocument {
   /** Set once the entry went through the native engine. */
   lastTransmissionId?: string | null;
   releaseRequested?: boolean;
+  /** The payload of the last replace CBP rejected, kept to fix and resend. */
+  rejectedPayload?: Record<string, unknown> | null;
 
   entryType: string;
   modeOfTransport: string;
@@ -2340,6 +2378,11 @@ export const abiDocumentsApi = {
   /** Every transmission to CBP for this entry and CBP's answers. */
   cbpActivity(id: string) {
     return apiFetch<EntryCbpActivity>(`/api/v1/abi-documents/${id}/cbp`);
+  },
+
+  /** Put the edits from a rejected replace back on the entry, to fix and resend. */
+  reopenRejected(id: string) {
+    return apiFetch<{ message: string }>(`/api/v1/abi-documents/${id}/reopen-rejected`, { method: 'POST' });
   },
 
   /** Replace or delete the entry summary CBP holds (native entries). */
@@ -2648,14 +2691,35 @@ export interface InbondListItem {
   _count: { events: number };
 }
 
+/** RECORDED (saved only) -> SENT -> ACCEPTED | REJECTED, on CBP's verdict. */
+export type InbondEventStatus = 'RECORDED' | 'SENT' | 'ACCEPTED' | 'REJECTED';
+
+/** What CBP holds for this in-bond (native transport only). */
+export type InbondCbpState = 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
+
+/** The CBP transaction in flight; one at a time. */
+export type InbondPendingAction = 'ADD' | 'DELETE' | 'EVENT';
+
 export interface InbondEvent {
   id: string;
   filingId: string;
   action: InbondEventAction;
   payload: Record<string, unknown>;
   wireText: string | null;
-  status: string;
+  /** InbondEventStatus; typed loosely so a new server value does not break the page. */
+  status: InbondEventStatus | string;
   occurredAt: string;
+  createdAt: string;
+  /** JSON text {summary, errors:[{code, narrative, explanation, blocking}]}, CBP's words. */
+  rejectionReason?: string | null;
+  respondedAt?: string | null;
+}
+
+/** One row of the filing's status history (newest first). */
+export interface InbondHistoryEntry {
+  id: string;
+  status: string;
+  message: string | null;
   createdAt: string;
 }
 
@@ -2675,6 +2739,39 @@ export interface InbondFiling {
   createdAt: string;
   updatedAt: string;
   events?: InbondEvent[];
+  // Native CBP lifecycle (docs/specs/native-inbond.md). Optional so older
+  // responses and mutation results without them still type-check.
+  cbpState?: InbondCbpState;
+  pendingAction?: InbondPendingAction | null;
+  filerCode?: string | null;
+  /** JSON text {summary, errors:[{code, narrative, explanation, blocking}]}, CBP's words. */
+  rejectionReason?: string | null;
+  submittedAt?: string | null;
+  acceptedAt?: string | null;
+  rejectedAt?: string | null;
+  cancelledAt?: string | null;
+  arrivedAt?: string | null;
+  exportedAt?: string | null;
+  lastDispositionCode?: string | null;
+  lastDispositionAt?: string | null;
+  /** Newest first. */
+  history?: InbondHistoryEntry[];
+}
+
+/** GET /api/v1/inbond/:id */
+export interface InbondDetailResponse {
+  filing: InbondFiling;
+  /** Whether this user may send in-bonds to CBP (INBOND_NATIVE rollout switch). */
+  nativeEnabled?: boolean;
+}
+
+/** 202 from transmit, cancel and event transmit. */
+export interface InbondTransmitResult {
+  transmissionId: string;
+  outcome: 'SENT' | 'UNKNOWN';
+  filerCode: string;
+  status: InbondStatus;
+  pendingAction: InbondPendingAction | null;
 }
 
 export interface InbondListParams {
@@ -2707,7 +2804,7 @@ export const inbondApi = {
   },
 
   get(id: string) {
-    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`);
+    return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
   update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft }) {
@@ -2729,10 +2826,34 @@ export const inbondApi = {
     );
   },
 
+  /** Records the event locally (status RECORDED); sending it is a separate call. */
   recordEvent(id: string, body: InbondRecordEventBody) {
     return apiFetch<{ event: InbondEvent; wireLines: string[] }>(
       `/api/v1/inbond/${id}/events`,
       { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  /** Send the in-bond add to CBP. Errors: 403 INBOND_NATIVE_OFF, 409, 422 issues, 502, 503. */
+  transmit(id: string) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST' });
+  },
+
+  /** Send a CBP delete; the filing becomes CANCELLED only when CBP accepts. */
+  cancel(id: string) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/cancel`, { method: 'POST' });
+  },
+
+  /** CANCELLED or REJECTED back to DRAFT under the same in-bond number. */
+  reopen(id: string) {
+    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}/reopen`, { method: 'POST' });
+  },
+
+  /** Send one recorded (or rejected) event to CBP. */
+  transmitEvent(id: string, eventId: string) {
+    return apiFetch<InbondTransmitResult>(
+      `/api/v1/inbond/${id}/events/${eventId}/transmit`,
+      { method: 'POST' },
     );
   },
 };

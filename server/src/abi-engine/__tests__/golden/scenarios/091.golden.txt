@@ -1,0 +1,17 @@
+ALA  MCLPASSWD           QP                                                     
+B  2704ZZZQP                                               SCENARIO 091         
+10A61999000015   ZZZZ3901     0002500099-9999999   N                            
+20ZZZZ11USMCL CERT VESSEL        091         2704082026                         
+30A 0001ZZZZMCL091900001                                                        
+322704ZZZ                                                                       
+40570690000000010CTN  0000001250KG                                              
+50SHENZHEN BATTERY CO                123 PUDONG AVE                             
+51SHANGHAI CN 200001                                                            
+55SIGMA TECHNOLOGY PARTNERS LLC      100 MARKET ST                              
+56LOS ANGELES CA 90001                                                          
+65MCLU0000912                                                                   
+70850760     000250000000001200KG                                               
+710000000010LITHIUM ION BATTERY PACKS                    CTN                    
+72MCL 091                                                                       
+Y  2704ZZZQP                                                                    
+ZLA  MCL                                                                        
