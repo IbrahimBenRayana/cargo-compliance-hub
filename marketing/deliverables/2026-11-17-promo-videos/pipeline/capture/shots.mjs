@@ -357,6 +357,47 @@ export const SHOTS = {
 		async after(page) { await page.keyboard.press('Escape'); DRAFT_HTS('9401'); }
 	},
 
+	// HTS suggestions on their own: the app's popup with the suggested code, its place in the tariff and the reason, in full
+	hts: {
+		viewport: { width: 1440, height: 1500 },
+		async setup(page) {
+			DRAFT_HTS('9401');
+			sql('delete from hts_classifications');
+			await go(page, `/shipments/${filingId('HLCU349102260', 'draft')}`);
+			await settle(page);
+			await page.getByRole('link', { name: /^Edit$/ }).first().click();
+			const next = () => button(page, 'Next');
+			for (let i = 0; i < 4; i++) {
+				await next().waitFor({ state: 'visible', timeout: 60000 });
+				await next().scrollIntoViewIfNeeded();
+				await next().click();
+				await page.waitForTimeout(5000);
+			}
+			await page.getByPlaceholder('e.g., 731815').waitFor({ state: 'visible', timeout: 60000 });
+			await page.evaluate(() => scrollTo(0, 0));
+			await tidy(page);
+		},
+		async run(rec, page) {
+			const hts = page.getByPlaceholder('e.g., 731815');
+			rec.cursor = { x: 900, y: 660 };
+			rec.mark('ask');
+			await rec.wait(600);
+			await rec.click(hts.locator('xpath=following::button[1]'), { move: 800 });
+			const use = page.getByRole('dialog').getByRole('button', { name: /^Use/ }).first();
+			await use.waitFor({ state: 'attached', timeout: 180000 });
+			await rec.wait(600);
+			const row = use.locator('xpath=ancestor::li[1]');
+			await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+			await rec.wait(1600);
+			rec.mark('answer');
+			await rec.focus(row, 'row', 0);
+			await rec.focus(page.getByRole('dialog'), 'popup', 0);
+			await rec.move(use, 900);
+			await rec.wait(4500);
+		},
+		async after(page) { await page.keyboard.press('Escape'); DRAFT_HTS('9401'); }
+	},
+
 	// who is in the organization, and their roles
 	team: {
 		async setup(page) { await go(page, '/team'); await settle(page); },

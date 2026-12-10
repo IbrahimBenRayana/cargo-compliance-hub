@@ -47,6 +47,14 @@
   #brk #b-br { border-right-width: 7px; border-bottom-width: 7px; border-bottom-right-radius: 16px; }
   #brk #b-bl { border-left-width: 7px; border-bottom-width: 7px; border-bottom-left-radius: 16px; }
 
+  /* a screen's own focus corners: they live on the glass, so they tilt and travel with it */
+  .fx { position: absolute; inset: 0; opacity: 0; transform: translateZ(2px); }
+  .fx i { position: absolute; left: 0; top: 0; width: 46px; height: 46px; border: 0 solid var(--gold); filter: drop-shadow(0 2px 8px rgba(0,0,0,.35)); }
+  .fx .f-tl { border-left-width: 6px; border-top-width: 6px; border-top-left-radius: 13px; }
+  .fx .f-tr { border-right-width: 6px; border-top-width: 6px; border-top-right-radius: 13px; }
+  .fx .f-br { border-right-width: 6px; border-bottom-width: 6px; border-bottom-right-radius: 13px; }
+  .fx .f-bl { border-left-width: 6px; border-bottom-width: 6px; border-bottom-left-radius: 13px; }
+
   /* type */
   .h { position: absolute; left: 80px; top: 230px; width: 920px; font-size: 80px; line-height: 1.05; font-weight: 720; letter-spacing: -.035em; opacity: 0;
     text-shadow: 0 2px 30px rgba(6,10,24,.45); }
@@ -55,6 +63,8 @@
   .h .i { display: inline-block; will-change: transform; }
   .h .gold { color: var(--gold); }
   .h .l2 { display: block; }
+  #h-who { top: 1010px; font-size: 60px; line-height: 1.12; text-align: center; font-weight: 660; }
+  .sq #h-who { top: 560px; font-size: 44px; }
   .sub { position: absolute; left: 80px; width: 920px; font-size: 40px; line-height: 1.2; font-weight: 560; letter-spacing: -.02em; color: var(--mute); opacity: 0; }
   .sq .sub { left: 70px; width: 940px; font-size: 30px; }
   .pill { display: inline-block; padding: 12px 24px 13px; border-radius: 999px; background: rgba(255,255,255,.10); box-shadow: inset 0 0 0 1px rgba(255,255,255,.20);
@@ -65,7 +75,7 @@
   #code { position: absolute; left: 80px; top: 500px; opacity: 0; font-size: 50px; font-weight: 600; padding: 16px 28px 18px; border-radius: 18px;
     background: rgba(9,15,32,.62); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
   .sq #code { left: 70px; top: 206px; font-size: 38px; }
-  #code small { font-family: 'Inter'; font-size: .56em; font-weight: 650; letter-spacing: .08em; color: var(--mute); margin-right: 18px; vertical-align: .12em; }
+  #code small { font-size: .56em; font-weight: 650; letter-spacing: .08em; color: var(--mute); margin-right: 18px; vertical-align: .12em; }
   #digit { display: inline-block; position: relative; }
   #digit b { font-weight: 600; display: inline-block; }
   #d-bad { position: absolute; left: 0; top: 0; color: var(--red); opacity: 0; }
@@ -98,7 +108,7 @@
   .lock svg { width: 230px; height: 230px; opacity: 0; }
   .lock .name { font-size: 104px; font-weight: 740; letter-spacing: -.045em; margin-top: 4px; opacity: 0; }
   .lock .line { font-size: 52px; font-weight: 560; letter-spacing: -.025em; color: var(--mute); margin-top: 22px; opacity: 0; }
-  #lk2 .line { color: var(--ink); font-size: 62px; font-weight: 680; letter-spacing: -.03em; }
+  #lk2 .line { color: var(--ink); font-size: 62px; line-height: 1.12; font-weight: 680; letter-spacing: -.03em; padding: 0 90px; }
   .sq .lock svg { width: 170px; height: 170px; } .sq .lock .name { font-size: 84px; } .sq .lock .line { font-size: 42px; margin-top: 14px; } .sq #lk2 .line { font-size: 50px; }
   #cta { display: inline-block; margin-top: 64px; padding: 30px 62px 32px; border-radius: 999px; background: var(--gold); color: #1B2238; font-size: 52px; font-weight: 740; letter-spacing: -.02em;
     box-shadow: 0 24px 60px rgba(251,190,36,.30), 0 10px 24px rgba(0,0,0,.35); opacity: 0; }
@@ -107,29 +117,30 @@
 </style>
 </head>
 <body>
-<div id="root" data-composition-id="main" data-start="0" data-duration="53.5" data-width="1080" data-height="1920">
+<div id="root" data-composition-id="main" data-start="0" data-duration="62.1" data-width="1080" data-height="1920">
   <div id="bg" class="fill"><div id="g1" class="glow"></div><div id="g2" class="glow"></div></div>
 
   <!-- real-world footage (Higgsfield): no text, no logos, no faces -->
   <div id="w-hero" class="foot fill"><div class="ff"><video id="v-hero" class="clip" src="assets/footage/hero.mp4" muted playsinline data-start="0" data-duration="4.95" data-track-index="1"></video></div></div>
   <div id="w-heroblur" class="foot fill"><div class="ff"><img src="assets/footage/hero-blur.jpg" alt=""></div></div>
-  <div id="w-truck" class="foot fill"><div class="ff"><video id="v-truck" class="clip" src="assets/footage/truck.mp4" muted playsinline data-start="31.0" data-duration="7.15" data-track-index="1"></video></div></div>
+  <div id="w-truck" class="foot fill"><div class="ff"><video id="v-truck" class="clip" src="assets/footage/truck.mp4" muted playsinline data-start="39.3" data-duration="7.15" data-track-index="1"></video></div></div>
   <div id="w-truckblur" class="foot fill"><div class="ff"><img src="assets/footage/truck-blur.jpg" alt=""></div></div>
-  <div id="w-harbour" class="foot fill"><div class="ff"><video id="v-harbour" class="clip" src="assets/footage/harbour.mp4" muted playsinline data-start="47.0" data-duration="6.5" data-track-index="1"></video></div></div>
+  <div id="w-harbour" class="foot fill"><div class="ff"><video id="v-harbour" class="clip" src="assets/footage/harbour.mp4" muted playsinline data-start="55.3" data-duration="6.8" data-track-index="1"></video></div></div>
   <div id="scrim-top" class="fill"></div>
   <div id="scrim" class="fill"></div>
 
   <!-- the product: real screens recorded from the app, on glass -->
   <div id="stage" class="fill">
-    <div class="slab" id="s-inbox" data-ar="1.0286"><div class="glass"><video id="v-inbox" class="clip" src="assets/clips/inbox.mp4" muted playsinline data-start="8.6" data-duration="4.3" data-track-index="2"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-isf" data-ar="1.2067"><div class="glass"><video id="v-isf" class="clip" src="assets/clips/isf.mp4" muted playsinline data-start="12.0" data-duration="6.0" data-track-index="3"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-check" data-ar="1.2642"><div class="glass"><video id="v-check" class="clip" src="assets/clips/check.mp4" muted playsinline data-start="17.3" data-duration="4.2" data-track-index="2"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-review" data-ar="1.014"><div class="glass"><video id="v-review" class="clip" src="assets/clips/review.mp4" muted playsinline data-start="20.7" data-duration="3.8" data-track-index="3"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-hts" data-ar="1.1111"><div class="glass"><video id="v-hts" class="clip" src="assets/clips/hts.mp4" muted playsinline data-start="23.7" data-duration="3.7" data-track-index="2"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-entry" data-ar="1.3077"><div class="glass"><video id="v-entry" class="clip" src="assets/clips/entry.mp4" muted playsinline data-start="26.6" data-duration="5.2" data-track-index="3"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-team" data-ar="2.0"><div class="glass"><video id="v-team" class="clip" src="assets/clips/team.mp4" muted playsinline data-start="41.3" data-duration="6.4" data-track-index="2"></video><div class="sheen"></div></div><div class="tag">Roles</div></div>
-    <div class="slab" id="s-audit" data-ar="1.875"><div class="glass"><video id="v-audit" class="clip" src="assets/clips/audit.mp4" muted playsinline data-start="41.3" data-duration="6.0" data-track-index="3"></video><div class="sheen"></div></div><div class="tag">Audit trail</div></div>
-    <div class="slab" id="s-api" data-ar="2.6563"><div class="glass"><video id="v-api" class="clip" src="assets/clips/api.mp4" muted playsinline data-start="41.3" data-duration="6.2" data-track-index="4"></video><div class="sheen"></div></div><div class="tag">API and webhooks</div></div>
+    <div class="slab" id="s-inbox" data-ar="1.0286"><div class="glass"><video id="v-inbox" class="clip" src="assets/clips/inbox.mp4" muted playsinline data-start="12.0" data-duration="8.1" data-track-index="2"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-isf" data-ar="1.2067"><div class="glass"><video id="v-isf" class="clip" src="assets/clips/isf.mp4" muted playsinline data-start="19.8" data-duration="5.6" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-check" data-ar="1.2642"><div class="glass"><video id="v-check" class="clip" src="assets/clips/check.mp4" muted playsinline data-start="25.1" data-duration="3.7" data-track-index="2"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-review" data-ar="1.014"><div class="glass"><video id="v-review" class="clip" src="assets/clips/review.mp4" muted playsinline data-start="28.5" data-duration="3.3" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-htsq" data-ar="2.9717"><div class="glass"><video id="v-htsq" class="clip" src="assets/clips/htsq.mp4" muted playsinline data-start="31.5" data-duration="3.8" data-track-index="2"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-hts" data-ar="2.9717"><div class="glass"><video id="v-hts" class="clip" src="assets/clips/hts.mp4" muted playsinline data-start="31.9" data-duration="3.4" data-track-index="4"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-entry" data-ar="1.3077"><div class="glass"><video id="v-entry" class="clip" src="assets/clips/entry.mp4" muted playsinline data-start="35.0" data-duration="4.7" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-team" data-ar="2.0"><div class="glass"><video id="v-team" class="clip" src="assets/clips/team.mp4" muted playsinline data-start="49.7" data-duration="6.0" data-track-index="2"></video><div class="sheen"></div></div><div class="tag">Roles</div></div>
+    <div class="slab" id="s-audit" data-ar="1.875"><div class="glass"><video id="v-audit" class="clip" src="assets/clips/audit.mp4" muted playsinline data-start="49.7" data-duration="6.0" data-track-index="3"></video><div class="sheen"></div></div><div class="tag">Audit trail</div></div>
+    <div class="slab" id="s-api" data-ar="2.6563"><div class="glass"><video id="v-api" class="clip" src="assets/clips/api.mp4" muted playsinline data-start="49.7" data-duration="6.0" data-track-index="4"></video><div class="sheen"></div></div><div class="tag">API and webhooks</div></div>
   </div>
 
   <div id="clock">
@@ -148,6 +159,9 @@
   <!-- type -->
   <div class="h" id="h-hook"><span class="l1">6,000 miles of ocean.</span><span class="l2 gold">One wrong digit.</span></div>
   <div id="code" class="mono"><small>HTS</small>9401.6<span id="digit"><b id="d-ok">1</b><b id="d-bad">_</b></span>.40</div>
+  <div class="h" id="h-who">Customs filing software <span class="gold">for importers, brokers and forwarders.</span></div>
+  <div class="h" id="h-what">File ISF and entries <span class="gold">with CBP.</span></div>
+  <div class="sub" id="u-what">All in one place.</div>
   <div class="h" id="h-inbox">What needs you first is already on top.</div>
   <div class="h" id="h-isf">Start from a template.</div>
   <div class="sub" id="u-isf">The deadline clock is already running.</div>
@@ -169,7 +183,7 @@
   <div class="lock" id="lk2">
     <svg viewBox="16 16 68 68"><g fill="none" stroke="#C9D2E6" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"><path d="M 26 40 L 26 26 L 40 26"/><path d="M 60 26 L 74 26 L 74 40"/><path d="M 74 60 L 74 74 L 60 74"/><path d="M 40 74 L 26 74 L 26 60"/></g><rect class="dot" x="42" y="42" width="16" height="16" rx="4.6" fill="#FBBE24"/></svg>
     <div class="name">MyCargoLens</div>
-    <div class="line">Catch it before CBP does.</div>
+    <div class="line">Customs filing that checks your work.</div>
     <div id="cta">Book a demo</div>
     <div id="url">mycargolens.com/book-a-demo</div>
   </div>
@@ -181,8 +195,8 @@
   const root = $('#root'), W = 1080, H = +root.dataset.height, SQ = H < 1500;
   if (SQ) root.classList.add('sq');
   // layout per shape: where the screens sit and how big they may get
-  const L = SQ ? { cy: 660, mw: 880, mh: 620, sub: 196, logo: 300, lock1: 190, lock2: 90, vy: 420 }
-               : { cy: 1050, mw: 920, mh: 880, sub: 506, logo: 800, lock1: 640, lock2: 430, vy: 0 };
+  const L = SQ ? { cy: 660, mw: 880, mh: 620, sub: 196, logo: 300, lock1: 150, lock2: 90, vy: 420 }
+               : { cy: 1050, mw: 920, mh: 880, sub: 506, logo: 800, lock1: 480, lock2: 430, vy: 0 };
   const S = 58; // bracket corner size
 
   // split headlines into masked words
@@ -199,161 +213,186 @@
     Object.assign(el.style, { left: Math.round(cx - w / 2) + 'px', top: Math.round(cy - h / 2) + 'px', width: w + 'px', height: h + 'px' });
     rect[id] = { x: cx - w / 2, y: cy - h / 2, w, h };
   };
-  ['s-inbox', 's-isf', 's-check', 's-review', 's-hts', 's-entry'].forEach((id) => place(id, W / 2, L.cy, L.mw, L.mh));
+  ['s-inbox', 's-isf', 's-check', 's-review', 's-entry'].forEach((id) => place(id, W / 2, L.cy, L.mw, L.mh));
+  place('s-htsq', W / 2, L.cy - (SQ ? 170 : 195), L.mw, L.mh); place('s-hts', W / 2, L.cy + (SQ ? 150 : 160), L.mw, L.mh);   // the question, and under it the answer
+  $$('.slab').forEach((el) => el.insertAdjacentHTML('beforeend', '<div class="fx"><i class="f-tl"></i><i class="f-tr"></i><i class="f-br"></i><i class="f-bl"></i></div>'));
   if (SQ) { place('s-team', 400, 400, 620, 400); place('s-audit', 560, 640, 620, 400); place('s-api', 660, 900, 640, 400); }
   else { place('s-team', 540, 690, 760, 500); place('s-audit', 540, 1120, 760, 500); place('s-api', 540, 1500, 760, 500); }
-  // a region of a screen, as fractions of it, in frame pixels (with a margin)
-  const part = (id, fx, fy, fw, fh, m = 14) => { const r = rect[id]; return { x: r.x + r.w * fx - m, y: r.y + r.h * fy - m, w: r.w * fw + 2 * m, h: r.h * fh + 2 * m }; };
-  const around = (id, m = 30) => part(id, 0, 0, 1, 1, m);
+  // a region of a screen, as fractions of it, in the screen's own pixels (with a margin)
+  const part = (id, fx, fy, fw, fh, m = 14) => { const r = rect[id]; return { x: r.w * fx - m, y: r.h * fy - m, w: r.w * fw + 2 * m, h: r.h * fh + 2 * m }; };
+  const around = (id, m = 24) => part(id, 0, 0, 1, 1, m);
 
   const tl = gsap.timeline({ paused: true, defaults: { overwrite: false } });
-  const T = { hook: 0, lens: 4.7, inbox: 8.9, isf: 12.3, check: 17.6, review: 21.0, hts: 24.0, entry: 26.9, after: 31.3, team: 41.6, end: 47.3, total: 53.5 };
+  const T = { hook: 0, lens: 4.7, what: 11.7, inbox: 16.6, isf: 20.0, check: 25.3, review: 28.7, hts: 31.7, entry: 35.2, after: 39.6, team: 49.9, end: 55.6, total: 62.1 };
 
   // ── helpers ──
-  const headIn = (id, t, sel = '.i') => { tl.set('#' + id, { opacity: 1, y: 0 }, t); tl.fromTo(`#${id} ${sel}`, { yPercent: 118 }, { yPercent: 0, duration: .8, ease: 'expo.out', stagger: .05 }, t); };
-  const out = (sel, t, d = .4) => tl.to(sel, { opacity: 0, y: -26, duration: d, ease: 'power2.in' }, t);
+  const headIn = (id, t, sel = '.i', stagger = .05) => { tl.set('#' + id, { opacity: 1, y: 0 }, t); tl.fromTo(`#${id} ${sel}`, { yPercent: 118 }, { yPercent: 0, duration: .8, ease: 'expo.out', stagger }, t); };
+  const out = (sel, t, d = .32) => tl.to(sel, { opacity: 0, y: -22, duration: d, ease: 'power2.in' }, t);
   const subIn = (id, t) => tl.fromTo('#' + id, { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: .55, ease: 'power3.out' }, t);
+  // a screen arrives from below and behind, settles while it is read, and leaves upward before the next one lands:
+  // the one going out is gone (tout + .4) before the one coming in is half way up, so two screens never cross
   const slab = (id, tin, tout, o = {}) => {
     const s = '#' + id, ry = o.ry ?? -8, rx = o.rx ?? 6;
-    tl.fromTo(s, { opacity: 0, y: 260, z: -520, rotationX: 24, rotationY: ry * 2, scale: .92 }, { opacity: 1, y: 0, z: 0, rotationX: rx, rotationY: ry, scale: 1, duration: 1.05, ease: 'expo.out' }, tin);
+    tl.fromTo(s, { opacity: 0, y: 240, z: -480, rotationX: 22, rotationY: ry * 2, scale: .93 }, { opacity: 1, y: 0, z: 0, rotationX: rx, rotationY: ry, scale: 1, duration: 1.0, ease: 'expo.out' }, tin);
     tl.fromTo(`${s} .sheen`, { xPercent: -140 }, { xPercent: 330, duration: 1.2, ease: 'power2.inOut' }, tin + .12);
-    tl.to(s, { rotationX: 0, rotationY: 0, z: 40, duration: Math.max(.6, tout - tin - 1.05), ease: 'sine.inOut' }, tin + 1.05);
-    tl.to(s, { opacity: 0, y: -280, z: -360, rotationX: -14, scale: .95, duration: .5, ease: 'power3.in' }, tout);
+    tl.to(s, { rotationX: 0, rotationY: 0, z: 40, duration: Math.max(.6, tout - tin - 1.0), ease: 'sine.inOut' }, tin + 1.0);
+    tl.to(s, { opacity: 0, y: -120, z: -300, rotationX: -12, scale: .96, duration: .4, ease: 'power2.in' }, tout);
     if ($(`${s} .tag`)) tl.fromTo(`${s} .tag`, { opacity: 0, y: 14, scale: .9 }, { opacity: 1, y: 0, scale: 1, duration: .45, ease: 'back.out(1.6)' }, tin + .55);
   };
-  // focus brackets: four corners that travel together from box to box
-  const box = (b, t, d = .7, ease = 'expo.inOut') => {
-    tl.to('#b-tl', { x: b.x, y: b.y, duration: d, ease }, t);
-    tl.to('#b-tr', { x: b.x + b.w - S, y: b.y, duration: d, ease }, t);
-    tl.to('#b-br', { x: b.x + b.w - S, y: b.y + b.h - S, duration: d, ease }, t);
-    tl.to('#b-bl', { x: b.x, y: b.y + b.h - S, duration: d, ease }, t);
+  const corners = (sel, n, b, t, d, ease, size) => {
+    tl.to(`${sel} ${n[0]}`, { x: b.x, y: b.y, duration: d, ease }, t);
+    tl.to(`${sel} ${n[1]}`, { x: b.x + b.w - size, y: b.y, duration: d, ease }, t);
+    tl.to(`${sel} ${n[2]}`, { x: b.x + b.w - size, y: b.y + b.h - size, duration: d, ease }, t);
+    tl.to(`${sel} ${n[3]}`, { x: b.x, y: b.y + b.h - size, duration: d, ease }, t);
   };
   const grow = (b, m) => ({ x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
-  const brkIn = (b, t) => { box(grow(b, 90), t - .02, .01, 'none'); tl.to('#brk', { opacity: 1, duration: .3, ease: 'power2.out' }, t); box(b, t, .75, 'expo.out'); };
+  // the film's own brackets (flat, over footage and the mark): four corners that travel together
+  const box = (b, t, d = .7, ease = 'expo.inOut') => corners('#brk', ['#b-tl', '#b-tr', '#b-br', '#b-bl'], b, t, d, ease, S);
+  const brkIn = (b, t, d = .7) => { box(grow(b, 70), t - .02, .01, 'none'); tl.to('#brk', { opacity: 1, duration: .3, ease: 'power2.out' }, t); box(b, t, d, 'expo.out'); };
   const brkOut = (t) => tl.to('#brk', { opacity: 0, duration: .3, ease: 'power2.in' }, t);
   const lockAt = (cy, size) => ({ x: W / 2 - size / 2, y: cy - size / 2, w: size, h: size });
+  // a screen's corners: close in around the whole screen, then pull to the part being talked about
+  const fbox = (id, b, t, d = .7, ease = 'expo.inOut') => corners(`#${id} .fx`, ['.f-tl', '.f-tr', '.f-br', '.f-bl'], b, t, d, ease, 46);
+  const focus = (id, tAround, tPart, f) => {
+    fbox(id, grow(around(id), 60), tAround - .02, .01, 'none');
+    tl.to(`#${id} .fx`, { opacity: 1, duration: .3, ease: 'power2.out' }, tAround);
+    fbox(id, around(id), tAround, .65, 'expo.out');
+    if (f) fbox(id, part(id, ...f), tPart, .75);
+  };
+  // footage pixels (1080x1920) to frame pixels; the square cut shows the middle 1080 rows
+  const fbx = (x1, y1, x2, y2, m = 18) => {
+    const top = Math.max(y1 - L.vy - m, SQ ? 190 : 60), bot = Math.min(y2 - L.vy + m, H - 40);
+    return { x: Math.max(40, x1 - m), y: top, w: Math.min(W - 40, x2 + m) - Math.max(40, x1 - m), h: bot - top };
+  };
 
   // backdrop lights drift for the whole film
   tl.fromTo('#g1', { x: 0, y: 0 }, { x: 420, y: -160, duration: T.total, ease: 'none' }, 0);
   tl.fromTo('#g2', { x: 0, y: 0 }, { x: -380, y: -220, duration: T.total, ease: 'none' }, 0);
 
-  // ── 1 hook: the ship, six thousand miles out ──
+  // ── 1 hook: the ship, six thousand miles out. The lens finds the whole ship and stays on it as it nears,
+  //    then leaves it for the code with the one digit that is wrong ──
+  const codeBox = (() => { const c = $('#code'), m = 18; return { x: c.offsetLeft - m, y: c.offsetTop - m, w: c.offsetWidth + 2 * m, h: c.offsetHeight + 2 * m }; })();
   tl.set('#w-hero', { opacity: 1 }, 0);
-  tl.fromTo('#w-hero', { scale: 1.07 }, { scale: 1, duration: 5.0, ease: 'none' }, 0);
   tl.set('#scrim-top', { opacity: 1 }, 0);
   tl.set('#h-hook', { opacity: 1 }, 0);
   tl.fromTo('#h-hook .l1 .i', { yPercent: 118 }, { yPercent: 0, duration: .85, ease: 'expo.out', stagger: .07 }, .4);
-  tl.fromTo('#h-hook .l2 .i', { yPercent: 118 }, { yPercent: 0, duration: .85, ease: 'expo.out', stagger: .08 }, 2.45);
-  tl.fromTo('#code', { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out' }, 2.75);
-  tl.to('#d-ok', { opacity: 0, duration: .08, ease: 'none' }, 3.3);
-  tl.to('#d-bad', { opacity: 1, duration: .08, ease: 'none' }, 3.3);
-  tl.fromTo('#digit', { y: -9 }, { y: 0, duration: .5, ease: 'elastic.out(1.1,.4)' }, 3.3);
-  const heroBox = { x: 470, y: 740 - L.vy, w: 280, h: 280 };
-  brkIn(heroBox, 3.45);
-  out('#h-hook, #code', 4.45, .35);
+  const ship = [[1.0, 301, 453, 733, 1299], [1.7, 275, 421, 765, 1320], [2.45, 232, 384, 803, 1343]];   // measured on the footage
+  brkIn(fbx(...ship[0].slice(1)), .3, .7);
+  ship.slice(1).forEach((k, i) => box(fbx(...k.slice(1)), ship[i][0], k[0] - ship[i][0], 'none'));
+  tl.fromTo('#h-hook .l2 .i', { yPercent: 118 }, { yPercent: 0, duration: .85, ease: 'expo.out', stagger: .08 }, 2.3);
+  tl.fromTo('#code', { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out' }, 2.6);
+  box(codeBox, 2.45, .75, 'power4.inOut');
+  tl.to('#d-ok', { opacity: 0, duration: .08, ease: 'none' }, 3.4);
+  tl.to('#d-bad', { opacity: 1, duration: .08, ease: 'none' }, 3.4);
+  tl.fromTo('#digit', { y: -9 }, { y: 0, duration: .5, ease: 'elastic.out(1.1,.4)', immediateRender: false }, 3.4);
+  out('#h-hook, #code', 4.42, .3);
   tl.to('#scrim-top', { opacity: 0, duration: .5, ease: 'power2.in' }, 4.45);
 
-  // ── 2 lens: focus pulls off the sea, the brackets become the mark ──
+  // ── 2 lens: focus pulls off the sea, the brackets become the mark; who we are ──
   tl.fromTo('#w-heroblur', { opacity: 0, scale: 1 }, { opacity: 1, duration: .42, ease: 'power2.in' }, T.lens - .15);
   tl.set('#w-hero', { opacity: 0 }, T.lens + .28);
   tl.to('#w-heroblur', { scale: 1.16, duration: 1.3, ease: 'power2.out' }, T.lens - .15);
   tl.to('#w-heroblur', { opacity: 0, duration: .8, ease: 'power2.inOut' }, T.lens + .3);
   const logoSize = SQ ? 118 : 160;
-  box(lockAt(L.lock1 + (SQ ? 85 : 115), logoSize), T.lens - .1, .8);
+  box(lockAt(L.lock1 + (SQ ? 85 : 115), logoSize), T.lens - .34, .8);
   tl.set('#lk1', { top: L.lock1 }, 0);
-  tl.fromTo('#lk1 svg', { opacity: 0, scale: 1.25 }, { opacity: 1, scale: 1, duration: .5, ease: 'expo.out' }, T.lens + .6);
-  brkOut(T.lens + .58);
-  tl.fromTo('#lk1 .dot', { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: .5, ease: 'back.out(2.2)' }, T.lens + .78);
-  tl.fromTo('#lk1 .name', { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.lens + .75);
-  tl.fromTo('#lk1 .line', { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.lens + 1.95);
-  tl.to('#lk1', { opacity: 0, y: -70, scale: .94, duration: .45, ease: 'power3.in' }, T.inbox - .45);
+  tl.fromTo('#lk1 svg', { opacity: 0 }, { opacity: 1, duration: .3, ease: 'power2.out' }, T.lens + .5);
+  brkOut(T.lens + .48);
+  tl.fromTo('#lk1 .dot', { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: .5, ease: 'back.out(2.2)' }, T.lens + .68);
+  tl.fromTo('#lk1 .name', { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.lens + .65);
+  tl.fromTo('#lk1 .line', { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.lens + 1.3);
+  headIn('h-who', T.lens + 2.2, '.i', .11);
+  tl.to('#lk1', { opacity: 0, y: -60, scale: .95, duration: .38, ease: 'power2.in' }, T.what - .42);
+  out('#h-who', T.what - .38);
 
-  // ── 3 inbox ──
-  slab('s-inbox', T.inbox - .15, T.isf - .3);
-  headIn('h-inbox', T.inbox + .25);
-  brkIn(around('s-inbox'), T.inbox + .55);
-  box(part('s-inbox', .02, .262, .96, .128), T.inbox + 1.5);
-  out('#h-inbox', T.isf - .4);
+  // ── 3 what we do; the product arrives under it, and stays for the inbox beat ──
+  headIn('h-what', T.what + .15);
+  subIn('u-what', T.what + 3.2);
+  slab('s-inbox', T.what + .35, T.isf - .5);
+  out('#h-what, #u-what', T.inbox - .4);
+  headIn('h-inbox', T.inbox + .1);
+  focus('s-inbox', T.inbox + .2, T.inbox + 1.15, [.02, .262, .96, .128]);
+  out('#h-inbox', T.isf - .28);
 
   // ── 4 ISF ──
-  box(around('s-isf'), T.isf - .3, .75);
-  slab('s-isf', T.isf - .15, T.check - .3, { ry: 8 });
-  headIn('h-isf', T.isf + .2);
+  slab('s-isf', T.isf - .1, T.check - .5, { ry: 8 });
+  headIn('h-isf', T.isf + .15);
+  focus('s-isf', T.isf + .55, T.isf + 1.6, [.56, .425, .15, .07]);
   subIn('u-isf', T.isf + 1.9);
-  box(part('s-isf', .555, .53, .16, .07), T.isf + 1.6);
   const ck = SQ ? { left: 560, top: 830 } : { left: 500, top: 1400 };
   tl.set('#clock', { left: ck.left, top: ck.top, scale: SQ ? .8 : 1, transformOrigin: '0 0' }, 0);
   tl.fromTo('#clock', { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: .6, ease: 'back.out(1.5)' }, T.isf + 2.2);
-  out('#clock', T.check - .45);
-  out('#h-isf, #u-isf', T.check - .4);
+  out('#clock', T.check - .5);
+  out('#h-isf, #u-isf', T.check - .28);
 
-  // ── 5 checks: rule check, AI review, HTS suggestions ──
-  headIn('h-check', T.check + .2);
-  [['s-check', 'u-c1', T.check, T.review, [0, .255, 1, .27], -8], ['s-review', 'u-c2', T.review, T.hts, [0, .05, 1, .18], 8], ['s-hts', 'u-c3', T.hts, T.entry, [.02, .885, .96, .09], -8]].forEach(([id, sub, a, b, f, ry], i) => {
-    box(around(id), a - .3, .75);
-    slab(id, a - .15, b - .3, { ry });
+  // ── 5 checks: rule check, AI review, then HTS suggestions (the question, and the answer with its reason) ──
+  headIn('h-check', T.check + .15);
+  [['s-check', 'u-c1', T.check, T.review, [0, .255, 1, .27], -8], ['s-review', 'u-c2', T.review, T.hts, [0, .05, 1, .18], 8]].forEach(([id, sub, a, b, f, ry], i) => {
+    slab(id, a - .1, b - .5, { ry });
     subIn(sub, a + (i ? .05 : .9));
-    out('#' + sub, b - .4, .3);
-    box(part(id, ...f), a + 1.35);
+    out('#' + sub, b - .64, .28);
+    focus(id, a + .5, a + (i ? 1.0 : 1.35), f);
   });
-  out('#h-check', T.entry - .4);
+  slab('s-htsq', T.hts - .1, T.entry - .5, { ry: -6, rx: 4 });
+  slab('s-hts', T.hts + .4, T.entry - .46, { ry: -6, rx: 4 });
+  subIn('u-c3', T.hts + .05);
+  focus('s-hts', T.hts + .85, T.hts + 1.5, [.02, .655, .96, .27]);
+  out('#u-c3', T.entry - .64, .28);
+  out('#h-check', T.entry - .28);
 
   // ── 6 entry ──
-  box(around('s-entry'), T.entry - .3, .75);
-  slab('s-entry', T.entry - .15, T.after - .3, { ry: 8 });
-  headIn('h-entry', T.entry + .2);
-  box(part('s-entry', 0, .075, 1, .17), T.entry + 1.5);
-  out('#h-entry', T.after - .4);
-  brkOut(T.after - .35);
+  slab('s-entry', T.entry - .1, T.after - .5, { ry: 8 });
+  headIn('h-entry', T.entry + .15);
+  focus('s-entry', T.entry + .55, T.entry + 1.5, [0, .075, 1, .17]);
+  out('#h-entry', T.after - .45);
 
   // ── 7 after entry: the container leaves the port, the deadlines do not ──
-  tl.fromTo('#w-truck', { opacity: 0, scale: 1.09 }, { opacity: 1, duration: .6, ease: 'power2.out' }, T.after - .2);
-  tl.to('#w-truck', { scale: 1, duration: 7.0, ease: 'none' }, T.after - .2);
-  tl.to('#scrim-top', { opacity: 1, duration: .6 }, T.after - .2);
-  headIn('h-after', T.after + .3);
-  const truckBox = SQ ? { x: 240, y: 330, w: 700, h: 500 } : { x: 230, y: 760, w: 720, h: 560 };
-  brkIn(truckBox, T.after + .8);
+  tl.fromTo('#w-truck', { opacity: 0, scale: 1.09 }, { opacity: 1, duration: .5, ease: 'power2.out' }, T.after - .1);
+  tl.to('#w-truck', { scale: 1, duration: 7.0, ease: 'none' }, T.after - .25);
+  tl.to('#scrim-top', { opacity: 1, duration: .6 }, T.after - .25);
+  headIn('h-after', T.after + .25);
+  const truckBox = SQ ? { x: 46, y: 150, w: 988, h: 870 } : { x: 46, y: 560, w: 988, h: 880 };   // the whole truck, not a patch of it
+  brkIn(truckBox, T.after + .7);
+  box(grow(truckBox, -10), T.after + 1.4, .9, 'none');   // the shot eases out a little: the frame follows
   brkOut(T.after + 1.95);
   tl.fromTo('#dl', { opacity: 0, y: 60, scale: .96 }, { opacity: 1, y: 0, scale: 1, duration: .7, ease: 'expo.out' }, T.after + 2.0);
   tl.fromTo('#bar1', { scaleX: 0 }, { scaleX: 96 / 314, duration: 1.1, ease: 'power3.out' }, T.after + 2.3);
   tl.fromTo('#bar2', { scaleX: 0 }, { scaleX: 96 / 300, duration: 1.1, ease: 'power3.out' }, T.after + 2.55);
-  tl.fromTo('#w-truckblur', { opacity: 0, scale: 1 }, { opacity: 1, duration: .9, ease: 'power2.inOut' }, T.after + 5.1);
-  tl.to('#w-truckblur', { scale: 1.1, duration: 6, ease: 'none' }, T.after + 5.1);
+  tl.fromTo('#w-truckblur', { opacity: 0, scale: 1.08 }, { opacity: 1, duration: .9, ease: 'power2.inOut' }, T.after + 5.1);
+  tl.to('#w-truckblur', { scale: 1, duration: 6, ease: 'none' }, T.after + 5.1);
   tl.set('#w-truck', { opacity: 0 }, T.after + 6.2);
   const fy = SQ ? [560, 660, 760] : [1010, 1140, 1270];
   [['f1', 5.5], ['f2', 6.75], ['f3', 7.75]].forEach(([id, at], i) => {
     tl.set('#' + id, { top: fy[i] }, 0);
     tl.fromTo('#' + id, { opacity: 0, x: -50 }, { opacity: 1, x: 0, duration: .55, ease: 'expo.out' }, T.after + at);
   });
-  tl.to('#dl, #f1, #f2, #f3', { opacity: 0, y: -30, duration: .4, ease: 'power2.in', stagger: .04 }, T.team - .6);
+  tl.to('#dl, #f1, #f2, #f3', { opacity: 0, y: -30, duration: .34, ease: 'power2.in', stagger: .04 }, T.team - .62);
   out('#h-after', T.team - .5);
   tl.to('#w-truckblur', { opacity: 0, duration: .7, ease: 'power2.inOut' }, T.team - .5);
   tl.to('#scrim-top', { opacity: 0, duration: .5 }, T.team - .5);
 
   // ── 8 teams ──
-  slab('s-team', T.team - .1, T.end - .42, { ry: -9, rx: 5 });
-  slab('s-audit', T.team + .12, T.end - .36, { ry: 9, rx: 5 });
-  slab('s-api', T.team + .34, T.end - .3, { ry: -9, rx: 5 });
-  headIn('h-team', T.team + .3);
-  out('#h-team', T.end - .45);
+  slab('s-team', T.team - .1, T.end - .62, { ry: -9, rx: 3 });
+  slab('s-audit', T.team + .1, T.end - .56, { ry: 9, rx: 3 });
+  slab('s-api', T.team + .3, T.end - .5, { ry: -9, rx: 3 });
+  headIn('h-team', T.team - .12);
+  out('#h-team', T.end - .55);
 
-  // ── 9 end: the ship comes in, the brackets close on it, the mark holds ──
-  tl.fromTo('#w-harbour', { opacity: 0, scale: 1.08 }, { opacity: 1, duration: .6, ease: 'power2.out' }, T.end - .2);
-  tl.to('#w-harbour', { scale: 1, duration: 6.4, ease: 'none' }, T.end - .2);
-  const shipBox = SQ ? { x: 330, y: 260, w: 420, h: 620 } : { x: 330, y: 620, w: 420, h: 860 };
-  brkIn(shipBox, T.end + .15);
-  tl.to('#scrim', { opacity: 1, duration: .9, ease: 'power2.inOut' }, T.end + .55);
+  // ── 9 end: the ship comes in, the lens takes the whole ship, then becomes the mark ──
+  tl.fromTo('#w-harbour', { opacity: 0 }, { opacity: 1, duration: .4, ease: 'power2.out' }, T.end - .12);
+  brkIn(fbx(274, 553, 758, 1400), T.end + .05, .45);
+  tl.to('#scrim', { opacity: 1, duration: .9, ease: 'power2.inOut' }, T.end + .5);
   tl.set('#lk2', { top: L.lock2 }, 0);
-  box(lockAt(L.lock2 + (SQ ? 85 : 115), logoSize), T.end + .6, .7);
-  tl.fromTo('#lk2 svg', { opacity: 0, scale: 1.25 }, { opacity: 1, scale: 1, duration: .5, ease: 'expo.out' }, T.end + 1.18);
-  brkOut(T.end + 1.16);
-  tl.fromTo('#lk2 .dot', { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: .5, ease: 'back.out(2.2)' }, T.end + 1.34);
+  box(lockAt(L.lock2 + (SQ ? 85 : 115), logoSize), T.end + .62, .75, 'power4.inOut');
+  tl.fromTo('#lk2 svg', { opacity: 0 }, { opacity: 1, duration: .3, ease: 'power2.out' }, T.end + 1.22);
+  brkOut(T.end + 1.2);
+  tl.fromTo('#lk2 .dot', { scale: 0, transformOrigin: '50% 50%' }, { scale: 1, duration: .5, ease: 'back.out(2.2)' }, T.end + 1.4);
   tl.fromTo('#lk2 .name', { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.end + 1.3);
   tl.fromTo('#lk2 .line', { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: .7, ease: 'expo.out' }, T.end + 2.0);
-  tl.fromTo('#cta', { opacity: 0, y: 30, scale: .92 }, { opacity: 1, y: 0, scale: 1, duration: .6, ease: 'back.out(1.7)' }, T.end + 3.4);
-  tl.fromTo('#url', { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out' }, T.end + 3.75);
-  tl.to('#cta', { scale: .95, duration: .12, ease: 'power2.in' }, T.end + 4.7);
-  tl.to('#cta', { scale: 1, duration: .5, ease: 'elastic.out(1.1,.45)' }, T.end + 4.82);
+  tl.fromTo('#cta', { opacity: 0, y: 30, scale: .92 }, { opacity: 1, y: 0, scale: 1, duration: .6, ease: 'back.out(1.7)' }, T.end + 4.1);
+  tl.fromTo('#url', { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out' }, T.end + 4.45);
+  tl.to('#cta', { scale: .95, duration: .12, ease: 'power2.in' }, T.end + 5.3);
+  tl.to('#cta', { scale: 1, duration: .5, ease: 'elastic.out(1.1,.45)' }, T.end + 5.42);
   tl.set({}, {}, T.total);
 
   // the clock counts down with the film, not with the wall clock
