@@ -11,8 +11,11 @@ cp "$OLD/fonts/inter.woff2" "$A/fonts/"; cp "$OLD/vendor/gsap.min.js" "$A/vendor
 
 # name  shot  start  dur  crop(w:h:x:y in source pixels)  output width
 panel() { ffmpeg -y -loglevel error -ss $3 -t $4 -i "$S/$2/clip.mp4" -vf "crop=$5,scale=$6:-2:flags=lanczos,tpad=stop_mode=clone:stop_duration=3" -r 60 -c:v libx264 -crf 14 -preset slow -pix_fmt yuv420p -an "$A/clips/$1.mp4"; }
+# one frame held as a clip
+still() { ffmpeg -y -loglevel error -ss $3 -i "$S/$2/clip.mp4" -frames:v 1 -vf "crop=$5,scale=$6:-2:flags=lanczos" -update 1 "$A/clips/$1.png" && ffmpeg -y -loglevel error -loop 1 -t $4 -i "$A/clips/$1.png" -r 60 -c:v libx264 -crf 14 -preset slow -pix_fmt yuv420p -an "$A/clips/$1.mp4" && rm "$A/clips/$1.png"; }
 panel inbox  m-dashboard 1.2  6.1 1440:1400:0:90      1400
-panel isf    isf         0.4  3.3 1810:1500:2030:170  1400
+panel isf    isf         1.3  2.2 1810:1500:2030:170  1400   # the template is picked; ends before the list reloads
+still isfb   isf         9.9  5.0 1532:1270:740:190   1400   # the draft it opens, parties already filled in
 panel check  validate    1.6  4.2 1340:1060:800:1040  1340
 panel review ai          12.5 4.0 1156:1140:2684:700  1156
 panel htsq   hts         2.1  4.0 1260:424:1448:1308  1260

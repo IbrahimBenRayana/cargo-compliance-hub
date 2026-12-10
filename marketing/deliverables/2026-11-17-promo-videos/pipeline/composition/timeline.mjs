@@ -133,7 +133,7 @@ const SCENES = {
 	// ── "Through the lens" ad: picture is its own composition (../../2026-12-08-lens-ad); only the sound is timed here ──
 	'lens': { kind: 'film', dur: 62.1, vo: [['l01', 0.5], ['l02', 5.2], ['l03', 16.9], ['l04', 20.3], ['l05', 25.6], ['l06', 28.9], ['l07', 35.5], ['l08', 39.9], ['l09', 50.2], ['l10', 56.0]],
 		// placed on the picture's own beats (see that composition's T table): screens arriving, brackets locking, flags, the button
-		sfx: [['focus', 0.35, 0.35], ['focus', 3.0, 0.5], ['whoosh', 4.5, 0.45], ['chime', 5.3, 0.35], ['whoosh', 12.05, 0.4], ['focus', 17.8, 0.3], ['whoosh', 19.9, 0.4], ['pop', 22.2, 0.25],
+		sfx: [['focus', 0.35, 0.35], ['focus', 3.0, 0.5], ['whoosh', 4.5, 0.45], ['chime', 5.3, 0.35], ['whoosh', 12.05, 0.4], ['focus', 17.8, 0.3], ['whoosh', 19.9, 0.4], ['pop', 22.05, 0.25], ['pop', 22.9, 0.22],
 			['whoosh', 25.2, 0.4], ['focus', 26.7, 0.3], ['whoosh', 28.6, 0.38], ['whoosh', 31.6, 0.38], ['focus', 33.6, 0.3], ['whoosh', 35.1, 0.4], ['focus', 36.7, 0.3],
 			['whoosh', 39.4, 0.45], ['focus', 40.3, 0.4], ['pop', 41.6, 0.25], ['pop', 45.1, 0.28], ['pop', 46.35, 0.28], ['pop', 47.35, 0.28],
 			['whoosh', 49.8, 0.4], ['whoosh', 55.3, 0.45], ['focus', 55.65, 0.4], ['chime', 56.9, 0.4], ['pop', 59.7, 0.3]] },

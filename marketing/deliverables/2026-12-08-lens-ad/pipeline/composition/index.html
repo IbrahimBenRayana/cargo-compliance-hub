@@ -34,6 +34,7 @@
   .glass { position: absolute; inset: 0; border-radius: 26px; overflow: hidden; background: #fff;
     box-shadow: 0 0 0 1px rgba(255,255,255,.22), 0 0 0 9px rgba(255,255,255,.05), 0 70px 140px rgba(0,0,0,.55), 0 18px 40px rgba(0,0,0,.35); }
   .glass video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+  .over { position: absolute; inset: 0; opacity: 0; background: #fff; }
   .sheen { position: absolute; top: -20%; left: 0; width: 55%; height: 140%; transform: skewX(-18deg);
     background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.30), rgba(255,255,255,0)); }
   .tag { position: absolute; left: 22px; top: -23px; padding: 9px 18px 10px; border-radius: 999px; background: var(--gold); color: #1B2238;
@@ -132,7 +133,7 @@
   <!-- the product: real screens recorded from the app, on glass -->
   <div id="stage" class="fill">
     <div class="slab" id="s-inbox" data-ar="1.0286"><div class="glass"><video id="v-inbox" class="clip" src="assets/clips/inbox.mp4" muted playsinline data-start="12.0" data-duration="8.1" data-track-index="2"></video><div class="sheen"></div></div></div>
-    <div class="slab" id="s-isf" data-ar="1.2067"><div class="glass"><video id="v-isf" class="clip" src="assets/clips/isf.mp4" muted playsinline data-start="19.8" data-duration="5.6" data-track-index="3"></video><div class="sheen"></div></div></div>
+    <div class="slab" id="s-isf" data-ar="1.2067"><div class="glass"><video id="v-isf" class="clip" src="assets/clips/isf.mp4" muted playsinline data-start="19.8" data-duration="5.2" data-track-index="3"></video><div class="over" id="o-isfb"><video id="v-isfb" class="clip" src="assets/clips/isfb.mp4" muted playsinline data-start="21.6" data-duration="3.8" data-track-index="4"></video></div><div class="sheen"></div></div></div>
     <div class="slab" id="s-check" data-ar="1.2642"><div class="glass"><video id="v-check" class="clip" src="assets/clips/check.mp4" muted playsinline data-start="25.1" data-duration="3.7" data-track-index="2"></video><div class="sheen"></div></div></div>
     <div class="slab" id="s-review" data-ar="1.014"><div class="glass"><video id="v-review" class="clip" src="assets/clips/review.mp4" muted playsinline data-start="28.5" data-duration="3.3" data-track-index="3"></video><div class="sheen"></div></div></div>
     <div class="slab" id="s-htsq" data-ar="2.9717"><div class="glass"><video id="v-htsq" class="clip" src="assets/clips/htsq.mp4" muted playsinline data-start="31.5" data-duration="3.8" data-track-index="2"></video><div class="sheen"></div></div></div>
@@ -317,11 +318,14 @@
   // ── 4 ISF ──
   slab('s-isf', T.isf - .1, T.check - .5, { ry: 8 });
   headIn('h-isf', T.isf + .15);
-  focus('s-isf', T.isf + .55, T.isf + 1.6, [.56, .425, .15, .07]);
-  subIn('u-isf', T.isf + 1.9);
-  const ck = SQ ? { left: 560, top: 830 } : { left: 500, top: 1400 };
+  // the template is picked from the menu (22.0), then the screen becomes the draft it opened, already filled in
+  focus('s-isf', T.isf + .55, T.isf + 1.15, [.364, .131, .375, .253]);
+  tl.to('#o-isfb', { opacity: 1, duration: .4, ease: 'power2.inOut' }, T.isf + 2.2);
+  fbox('s-isf', part('s-isf', .04, .32, .93, .275), T.isf + 2.3, .75);
+  subIn('u-isf', T.isf + 2.3);
+  const ck = SQ ? { left: 660, top: 222 } : { left: 500, top: 1470 };   // clear of the screen
   tl.set('#clock', { left: ck.left, top: ck.top, scale: SQ ? .8 : 1, transformOrigin: '0 0' }, 0);
-  tl.fromTo('#clock', { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: .6, ease: 'back.out(1.5)' }, T.isf + 2.2);
+  tl.fromTo('#clock', { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: .6, ease: 'back.out(1.5)' }, T.isf + 2.9);
   out('#clock', T.check - .5);
   out('#h-isf, #u-isf', T.check - .28);
 
