@@ -1310,6 +1310,12 @@ model CertParamsConfig {
   inbondTruckCarrierCode        String @default("") @map("inbond_truck_carrier_code") @db.VarChar(4)
   inbondTruckBondedCarrierId    String @default("") @map("inbond_truck_bonded_carrier_id") @db.VarChar(12)
   inbondTruckNumberBase         String @default("") @map("inbond_truck_number_base") @db.VarChar(8)
+  inbondFtzFirmsCode            String @default("") @map("inbond_ftz_firms_code") @db.VarChar(4)
+  inbondFtzPort                 String @default("") @map("inbond_ftz_port") @db.VarChar(4)
+  inbondFtzBondedCarrierId      String @default("") @map("inbond_ftz_bonded_carrier_id") @db.VarChar(12)
+  inbondFtzNumberBase           String @default("") @map("inbond_ftz_number_base") @db.VarChar(8)
+  inbondWarehouseFirmsCode      String @default("") @map("inbond_warehouse_firms_code") @db.VarChar(4)
+  inbondWarehousePort           String @default("") @map("inbond_warehouse_port") @db.VarChar(4)
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("cert_params_config")

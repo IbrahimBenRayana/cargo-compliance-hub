@@ -169,6 +169,28 @@ so later arrivals are valid there, and the IE is exported from Detroit. The
 truck numbers come from their own 8-digit base on the params card and share
 the counter.
 
+### FTZ withdrawal cert scenarios (106 to 111)
+
+CBP's third list: 13 bills over six in-bonds withdrawn from a foreign trade
+zone (QP10 position 51 `Y`, always QP-Long), the zone's FIRMS code as the
+QP10 carrier, QP20 importing carrier and QP20 FTZ FIRMS, MOT 30, foreign
+port of lading 99999. Bills are issued under the zone FIRMS code as `F` +
+in-bond number + the bill's place on CBP's list; each bill has its own
+container (ISO 6346 check digit) so the container events have one to name.
+
+| Scenario | In-bond | Type | Bills | Steps after the add |
+|---|---|---|---|---|
+| 106 | 1 | 61 | 1-3 | delete from bill 1 (B), arrive (1) |
+| 107 | 2 | 62 | 4-5 | delete whole (D) |
+| 108 | 3 | 62 | 6-7 | arrive (1), export (5) |
+| 109 | 4 | 62 | 8-9 | export by bill 8 (6), arrive by bill 9 (2), export by container on bill 9 (7) |
+| 110 | 5 | 62 | 10-11 | arrive by container on bill 10 (3), divert (Z), arrive at the new destination (1) |
+| 111 | 6 | 63 | 12-13 | export by container on bill 12 (7) |
+
+The 61 and 62s go to the FIRMS port used for arrivals; in-bond 5 is
+diverted to the warehouse port and arrives under the warehouse FIRMS code;
+the IE leaves from the zone port. No conveyance arrival is needed.
+
 ### UI (Phase 1, kept small)
 
 Detail page: a **Send to CBP** button on READY (and on REJECTED after rebuild), **Cancel at CBP** on

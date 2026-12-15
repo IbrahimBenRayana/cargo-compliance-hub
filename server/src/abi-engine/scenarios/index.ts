@@ -25,6 +25,7 @@ import type { CertParams } from './params.js';
 import { parseIsfResponseBatch } from '../isf/responseParser.js';
 import { INBOND_SCENARIOS } from './inbond.js';
 import { INBOND_TRUCK_SCENARIOS } from './inbondTruck.js';
+import { INBOND_FTZ_SCENARIOS } from './inbondFtz.js';
 
 // ── NT52 reciprocal adjustment (F771) + F429 foreign port of lading ──
 // Proven by live CERT ACCEPTs on 001/002: every AE entry line carries its
@@ -3041,6 +3042,7 @@ export const SCENARIOS: Scenario[] = [
   // ── In-bond certification (091-097): QP adds/deletes, WP events ──────
   ...INBOND_SCENARIOS,
   ...INBOND_TRUCK_SCENARIOS,
+  ...INBOND_FTZ_SCENARIOS,
 ];
 
 export const SCENARIO_INDEX: Map<string, Scenario> = new Map(SCENARIOS.map((s) => [s.id, s]));
