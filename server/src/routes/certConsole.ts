@@ -167,7 +167,7 @@ router.post('/scenarios/:id/generate', async (req: AuthRequest, res: Response): 
   });
   const allResponseTexts = priors.map((p) => p.responseText as string);
   try {
-    const result = await scenario.run(params, { priorResponseText: allResponseTexts[allResponseTexts.length - 1], allResponseTexts });
+    const result = await scenario.run(params, { priorResponseText: allResponseTexts[allResponseTexts.length - 1], allResponseTexts, now: new Date() });
     const isWire = Array.isArray(result) && typeof result[0] === 'string';
     const transmission = await prisma.certTransmission.create({
       data: isWire

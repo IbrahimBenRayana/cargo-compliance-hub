@@ -208,6 +208,24 @@ describe('the events, after CBP arrives the conveyance', () => {
   });
 });
 
+describe('event date and time', () => {
+  it('uses the run clock in Eastern time when the console passes one (CBP sees the real event time)', async () => {
+    const n = certInbondNumber(params, '093');
+    const now = new Date('2026-12-16T15:04:05Z'); // 10:04:05 in New York
+    const wire = (await SCENARIO_INDEX.get('093')!.run(params, { allResponseTexts: [acceptedAdd('093')], now })) as string[];
+    const lines = parseBatch(wire).blocks[0].transactionLines;
+    expect(lines[0].slice(3, 12)).toBe(n);
+    expect(lines[1].slice(2, 8)).toBe('261216');
+    expect(lines[1].slice(8, 14)).toBe('100405');
+  });
+
+  it('falls back to the applicability date, so dry runs stay byte stable', async () => {
+    const { lines } = await generate('093', [acceptedAdd('093')]);
+    expect(lines[1].slice(2, 8)).toBe(params.applicabilityDate.slice(2));
+    expect(lines[1].slice(8, 14)).toBe('100000');
+  });
+});
+
 describe('step progression', () => {
   it('retries a rejected step', async () => {
     const n = certInbondNumber(params, '093');
