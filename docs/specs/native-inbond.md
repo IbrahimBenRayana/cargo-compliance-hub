@@ -148,6 +148,27 @@ is for the full bill quantity. CBP gives FIRMS codes by port, so the T&E 62s go 
 port (params card), and in-bond 6 starts at 5301 and is diverted there. The IT goes to 3901 and the
 Schedule K foreign port (57035) is ours, since CBP left them open.
 
+### Truck cert scenarios (099 to 105)
+
+CBP's second list: seven QP-Long adds that create their own truck bills
+(issuer = the truck SCAC from the params card, bill number `T` + the in-bond
+number), under the truck bonded carrier, then a delete of in-bond 1 from
+bill 1 (QP10 `B` + QP30 `D`).
+
+| Scenario | In-bond | Type | Steps |
+|---|---|---|---|
+| 099 | 1 | 61 | add, delete from bill 1 |
+| 100 | 2 | 63 | add (several QP71 description lines) |
+| 101 to 103 | 3 to 5 | 62 | add |
+| 104 | 6 | 61 | add |
+| 105 | 7 | 62 | add |
+
+Our choices: a truck (MOT 30, Canada) laden at Toronto (Schedule K 01535)
+arriving at Detroit (3801); IT and T&E in-bonds go to the FIRMS code's port
+so later arrivals are valid there, and the IE is exported from Detroit. The
+truck numbers come from their own 8-digit base on the params card and share
+the counter.
+
 ### UI (Phase 1, kept small)
 
 Detail page: a **Send to CBP** button on READY (and on REJECTED after rebuild), **Cancel at CBP** on

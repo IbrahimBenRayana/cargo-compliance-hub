@@ -212,7 +212,7 @@ const yymmdd = (date: string) => date.slice(2, 8);
  * time, where the test bills arrived, so CBP sees events after the in-bond
  * exists; without a clock, the applicability date at 10:00 (dry runs).
  */
-function eventDateTime(params: CertParams, now?: Date): { date: string; time: string } {
+export function eventDateTime(params: CertParams, now?: Date): { date: string; time: string } {
   if (!now) return { date: yymmdd(params.applicabilityDate), time: '100000' };
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', {
