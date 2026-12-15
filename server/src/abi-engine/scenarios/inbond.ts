@@ -201,6 +201,22 @@ const TRANSFER_CITY = { cityName: 'NEWARK', stateCode: 'NJ' };
 /** YYYYMMDD applicability date as WP20 YYMMDD. */
 const yymmdd = (date: string) => date.slice(2, 8);
 
+/**
+ * WP20 event date (YYMMDD) and time (HHMMSS): the run clock in New York
+ * time, where the test bills arrived, so CBP sees events after the in-bond
+ * exists; without a clock, the applicability date at 10:00 (dry runs).
+ */
+function eventDateTime(params: CertParams, now?: Date): { date: string; time: string } {
+  if (!now) return { date: yymmdd(params.applicabilityDate), time: '100000' };
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', year: '2-digit', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(now).map((p) => [p.type, p.value]),
+  );
+  return { date: `${parts.year}${parts.month}${parts.day}`, time: `${parts.hour}${parts.minute}${parts.second}` };
+}
+
 function destinationFor(entryType: InbondEntryType, params: CertParams): string {
   if (entryType === '61') return IT_DESTINATION;
   if (entryType === '62') return TE_EXPORT_PORT;
@@ -236,9 +252,9 @@ export function certInbondAdd(params: CertParams, scenarioId: string, entryType:
   };
 }
 
-function eventLines(params: CertParams, scenarioId: string, entryType: InbondEntryType, inBondNumber: string, step: Extract<Step, { kind: 'event' }>): string[] {
+function eventLines(params: CertParams, scenarioId: string, entryType: InbondEntryType, inBondNumber: string, step: Extract<Step, { kind: 'event' }>, now?: Date): string[] {
   const { action } = step;
-  const base = { action, entryType, date: yymmdd(params.applicabilityDate), time: '100000' };
+  const base = { action, entryType, ...eventDateTime(params, now) };
   const byNumber = { ...base, inBondNumber };
   const byBill = (() => {
     const bill = billFor(params, scenarioId);
@@ -297,7 +313,7 @@ function inbondScenario(id: string, title: string, entryType: InbondEntryType, s
       const transactionLines =
         step.kind === 'add'
           ? buildInbond(certInbondAdd(params, id, entryType, inBondNumber))
-          : eventLines(params, id, entryType, inBondNumber, step);
+          : eventLines(params, id, entryType, inBondNumber, step, ctx?.now);
       return buildBatch({
         sender: params.sender,
         appId,
