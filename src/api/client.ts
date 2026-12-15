@@ -1775,7 +1775,7 @@ export interface ManifestQueryRecord {
 export const manifestQueryApi = {
   create(data: {
     bolNumber: string;
-    bolType?: 'BOLNUMBER' | 'AWBNUMBER';
+    bolType?: 'BOLNUMBER' | 'AWBNUMBER' | 'INBONDNUMBER';
     houseBOLNumber?: string | null;
     limitOutputOption?: '1' | '2' | '3';
     requestRelatedBOL?: boolean;
