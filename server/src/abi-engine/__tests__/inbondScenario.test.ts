@@ -43,6 +43,24 @@ function qt(id: string, action: 'A' | 'D', inBondNumber: string, accepted: boole
   return response('QT', id, [...lines, writeRecord(QT95, msg(accepted))]);
 }
 
+/**
+ * A QT answer shaped the way CBP really sends it: the A record carries no
+ * application id (it is on the B record), and the 95 is "02 220 BILL
+ * ACCEPTED FOR INBOND". Fake sender and bill.
+ */
+function cbpShapedAcceptedAdd(id: string): string {
+  const inBondNumber = certInbondNumber(params, id);
+  return [
+    'A2704ZZZBCFX2J121526',
+    `${'B  2704ZZZQT'.padEnd(59)}${scenarioTag(id)}`,
+    writeRecord(QP10, { actionCode: 'A', inBondEntryType: '61', inBondNumber, inBondCarrierCode: 'ZZZZ', usPortOfDestination: '3901', value: '00025000', bondedCarrierId: '99-9999999', btaFdaIndicator: 'N' }),
+    writeRecord(QP30, { actionCode: 'A', sequenceNumber: '0001', billIssuerCode: 'ZZZZ', billNumber: 'MCL091000000' }),
+    '9502220 BILL ACCEPTED FOR INBOND',
+    'Y  2704ZZZQT00003',
+    'Z2704ZZZ      121526',
+  ].map((l) => l.padEnd(80, ' ')).join('\n');
+}
+
 /** A WT answer to an event (WP10 + WT95); by-bill actions echo the bill instead of the number. */
 function wt(id: string, action: string, inBondNumber: string, accepted: boolean, bill?: string): string {
   const wp10 = bill
@@ -150,6 +168,12 @@ describe('the adds: QP-Short against the seven bills CBP put on file', () => {
 describe('the events, after CBP arrives the conveyance', () => {
   it('091 (IT 61) has no events: once the add is accepted it is done', async () => {
     await expect(generate('091', [acceptedAdd('091')])).rejects.toThrow(/every step/);
+  });
+
+  it("counts CBP's real QT answer (app id on the B record) as the accepted add", async () => {
+    const answer = cbpShapedAcceptedAdd('091');
+    expect(acceptedInbondSteps([answer], certInbondNumber(params, '091'))).toEqual(['QP:A']);
+    await expect(generate('091', [answer])).rejects.toThrow(/every step/);
   });
 
   it('092 (IE 63) exports by in-bond number', async () => {
