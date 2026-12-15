@@ -30,11 +30,12 @@ export interface CertParams {
   /** Rate applicability date (YYYYMMDD) for the duty engine. */
   applicabilityDate: string;
   /**
-   * In-bond scenarios (091-097). CBP names the test carrier, the bonded
-   * carrier id, the FIRMS code and the in-bond number range, so they live
-   * here rather than in the fixtures.
+   * In-bond scenarios (091-098), CBP's in-bond test list of Dec 15 2026.
+   * CBP names the bills on file, the carriers and their bonded ids, so they
+   * live here rather than in the fixtures; a re-issued test only needs new
+   * values on the params card.
    */
-  /** QP10 in-bond carrier SCAC (4); also the bill issuer and importing carrier. */
+  /** QP10 in-bond carrier (4) that moves the seven in-bonds. */
   inbondCarrierCode: string;
   /** QP10 / WP20 bonded carrier id (IRS, CBP-assigned or SSN; up to 12). */
   inbondBondedCarrierId: string;
@@ -44,6 +45,16 @@ export interface CertParams {
   inbondNumberNext: number;
   /** WP10 FIRMS code for arrival events (4). */
   inbondFirmsCode: string;
+  /**
+   * The seven ocean bills CBP put on file, issuer SCAC + bill number, comma
+   * separated, in CBP's order: in-bond 1 (091) to in-bond 7 (097).
+   */
+  inbondBills: string;
+  /** Schedule D port the bills were manifested to (port of unlading); the IE 63 destination. */
+  inbondArrivalPort: string;
+  /** WP20 carrier (4) and bonded id taking liability in the transfer (097). */
+  inbondTransferCarrierCode: string;
+  inbondTransferBondedCarrierId: string;
 }
 
 /**
@@ -66,6 +77,10 @@ export const DRY_RUN_PARAMS: CertParams = {
   inbondNumberBase: '99900000',
   inbondNumberNext: 0,
   inbondFirmsCode: 'Z999',
+  inbondBills: [1, 2, 3, 4, 5, 6, 7].map((n) => `ZZZCTM99000000${n}`).join(','),
+  inbondArrivalPort: '4601',
+  inbondTransferCarrierCode: 'ZZZW',
+  inbondTransferBondedCarrierId: '99-8888888',
 };
 
 /** Entry number sequence for a scenario: deterministic, unique, 7 digits. */

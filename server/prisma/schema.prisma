@@ -1301,6 +1301,11 @@ model CertParamsConfig {
   inbondNumberBase       String   @default("00000000") @map("inbond_number_base") @db.VarChar(8)
   inbondNumberNext       Int      @default(0) @map("inbond_number_next")
   inbondFirmsCode        String   @default("") @map("inbond_firms_code") @db.VarChar(4)
+  /// CBP's in-bond test list: the seven bills on file (comma separated), port of unlading, and the transfer carrier.
+  inbondBills                   String @default("") @map("inbond_bills")
+  inbondArrivalPort             String @default("") @map("inbond_arrival_port") @db.VarChar(4)
+  inbondTransferCarrierCode     String @default("") @map("inbond_transfer_carrier_code") @db.VarChar(4)
+  inbondTransferBondedCarrierId String @default("") @map("inbond_transfer_bonded_carrier_id") @db.VarChar(12)
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("cert_params_config")
