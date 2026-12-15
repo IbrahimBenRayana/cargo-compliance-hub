@@ -45,6 +45,8 @@ export interface CertParams {
   inbondNumberNext: number;
   /** WP10 FIRMS code for arrival events (4). */
   inbondFirmsCode: string;
+  /** Schedule D port of that FIRMS code: the T&E destination and the diversion target, where every arrival happens. */
+  inbondFirmsPort: string;
   /**
    * The seven ocean bills CBP put on file, issuer SCAC + bill number, comma
    * separated, in CBP's order: in-bond 1 (091) to in-bond 7 (097).
@@ -77,6 +79,7 @@ export const DRY_RUN_PARAMS: CertParams = {
   inbondNumberBase: '99900000',
   inbondNumberNext: 0,
   inbondFirmsCode: 'Z999',
+  inbondFirmsPort: '1704',
   inbondBills: [1, 2, 3, 4, 5, 6, 7].map((n) => `ZZZCTM99000000${n}`).join(','),
   inbondArrivalPort: '4601',
   inbondTransferCarrierCode: 'ZZZW',

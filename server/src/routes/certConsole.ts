@@ -63,6 +63,7 @@ async function loadParams(): Promise<CertParams> {
     inbondFirmsCode: row.inbondFirmsCode,
     inbondBills: row.inbondBills,
     inbondArrivalPort: row.inbondArrivalPort,
+    inbondFirmsPort: row.inbondFirmsPort,
     inbondTransferCarrierCode: row.inbondTransferCarrierCode,
     inbondTransferBondedCarrierId: row.inbondTransferBondedCarrierId,
   };
@@ -98,6 +99,7 @@ const paramsSchema = z.object({
   // Up to seven bills (issuer SCAC + bill number), comma separated.
   inbondBills: z.string().max(200).regex(/^[A-Z0-9,\s]*$/i).optional(),
   inbondArrivalPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondFirmsPort: z.string().regex(/^(\d{4})?$/).optional(),
   inbondTransferCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
   inbondTransferBondedCarrierId: z.string().max(12).optional(),
 });

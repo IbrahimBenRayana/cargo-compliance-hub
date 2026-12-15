@@ -122,6 +122,16 @@ describe('the adds: QP-Short against the seven bills CBP put on file', () => {
     expect(add.conveyance).toBeUndefined();
   });
 
+  it('sends every T&E 62 to the port whose FIRMS code CBP gave, so arrivals there are valid', () => {
+    for (const id of ['093', '094', '095', '097']) {
+      expect(certInbondAdd(params, id, '62', certInbondNumber(params, id)).usPortOfDestination).toBe(params.inbondFirmsPort);
+    }
+  });
+
+  it('sends in-bond 6 elsewhere first, since it is diverted to the FIRMS port', () => {
+    expect(certInbondAdd(params, '096', '62', certInbondNumber(params, '096')).usPortOfDestination).not.toBe(params.inbondFirmsPort);
+  });
+
   it('sends the IE 63 to the arrival port and the IT 61 with no foreign port', () => {
     expect(certInbondAdd(params, '092', '63', certInbondNumber(params, '092')).usPortOfDestination).toBe(params.inbondArrivalPort);
     expect(certInbondAdd(params, '091', '61', certInbondNumber(params, '091')).portOfForeignDestination).toBeUndefined();
@@ -132,6 +142,7 @@ describe('the adds: QP-Short against the seven bills CBP put on file', () => {
     await expect(generate('091', [], { ...params, inbondBills: 'ZZZCTM990000001' })).rejects.toThrow(/seven bills/);
     await expect(generate('092', [], { ...params, inbondArrivalPort: '' })).rejects.toThrow(RecordCodecError);
     await expect(generate('093', [], { ...params, inbondFirmsCode: '' })).rejects.toThrow(RecordCodecError);
+    await expect(generate('093', [], { ...params, inbondFirmsPort: '' })).rejects.toThrow(/FIRMS code's port/);
     await expect(generate('097', [], { ...params, inbondTransferBondedCarrierId: '' })).rejects.toThrow(RecordCodecError);
   });
 });
@@ -185,6 +196,7 @@ describe('the events, after CBP arrives the conveyance', () => {
     expect(wp10Action(divert.lines)).toBe('Z');
     const newPort = wp20Port(divert.lines);
     expect(newPort).not.toBe(destination);
+    expect(newPort).toBe(params.inbondFirmsPort);
     expect(divert.lines[1].slice(22, 34).trimEnd()).toBe(params.inbondBondedCarrierId);
     const arrive = await generate('096', [acceptedAdd('096'), wt('096', 'Z', n, true)]);
     expect(wp10Action(arrive.lines)).toBe('1');

@@ -101,6 +101,9 @@ function requireInbondParams(params: CertParams, steps: Step[], entryType: Inbon
   if (steps.some((s) => s.kind === 'event' && ARRIVALS.has(s.action))) {
     issueIf(!/^[A-Z0-9]{4}$/i.test(params.inbondFirmsCode), 'inbondFirmsCode', 'set the FIRMS code for arrivals on the params card');
   }
+  if (entryType === '62') {
+    issueIf(!/^[0-9]{4}$/.test(params.inbondFirmsPort), 'inbondFirmsPort', "set the FIRMS code's port (Schedule D) on the params card: T&E in-bonds go there");
+  }
   if (steps.some((s) => s.kind === 'event' && s.action === 'A')) {
     issueIf(!/^[A-Z0-9]{2,4}$/i.test(params.inbondTransferCarrierCode), 'inbondTransferCarrierCode', 'set the carrier taking liability in the transfer on the params card');
     issueIf(params.inbondTransferBondedCarrierId.trim() === '', 'inbondTransferBondedCarrierId', 'set the bonded carrier id taking liability in the transfer on the params card');
@@ -189,10 +192,13 @@ function nextStepIndex(steps: Step[], accepted: string[]): number {
 
 // ── Payloads ───────────────────────────────────────────────
 
-/** Domestic ports the in-bonds move to (Schedule D); CBP left the destinations to us. */
-const IT_DESTINATION = '3901'; // Chicago
-const TE_EXPORT_PORT = '5301'; // Houston
-const DIVERSION_PORT = '2809'; // San Francisco: differs from every destination above
+/**
+ * Destinations (Schedule D). CBP left them to us but gave FIRMS codes by
+ * port, so every in-bond that arrives (the T&E 62s) goes to the FIRMS
+ * code's port, and in-bond 6 starts elsewhere and is diverted there.
+ */
+const IT_DESTINATION = '3901'; // Chicago: the IT 61 is never arrived in the test
+const PRE_DIVERSION_DESTINATION = '5301'; // Houston: in-bond 6 before its diversion
 /** Schedule K foreign destination for the 62 and 63 exports. */
 const FOREIGN_PORT = '57035'; // Shanghai
 /** Where the transfer of liability happens: the port the bills arrived at. */
@@ -217,11 +223,14 @@ function eventDateTime(params: CertParams, now?: Date): { date: string; time: st
   return { date: `${parts.year}${parts.month}${parts.day}`, time: `${parts.hour}${parts.minute}${parts.second}` };
 }
 
-function destinationFor(entryType: InbondEntryType, params: CertParams): string {
+function destinationFor(entryType: InbondEntryType, params: CertParams, scenarioId: string): string {
   if (entryType === '61') return IT_DESTINATION;
-  if (entryType === '62') return TE_EXPORT_PORT;
+  if (entryType === '62') return scenarioId === DIVERTED_SCENARIO ? PRE_DIVERSION_DESTINATION : params.inbondFirmsPort;
   return params.inbondArrivalPort; // 63 IE: exported from where it arrived (INB-20)
 }
+
+/** In-bond 6: diverted to the FIRMS code's port. */
+const DIVERTED_SCENARIO = '096';
 
 /**
  * A QP-Short add (INB-27): the bill is on file, so only the bill and our
@@ -234,7 +243,7 @@ export function certInbondAdd(params: CertParams, scenarioId: string, entryType:
     entryType,
     inBondNumber,
     carrierCode: params.inbondCarrierCode.toUpperCase(),
-    usPortOfDestination: destinationFor(entryType, params),
+    usPortOfDestination: destinationFor(entryType, params, scenarioId),
     // Schedule K for 62/63, blank for 61 (INB-20).
     portOfForeignDestination: entryType === '61' ? undefined : FOREIGN_PORT,
     valueDollars: 25000,
@@ -261,7 +270,7 @@ function eventLines(params: CertParams, scenarioId: string, entryType: InbondEnt
     return { ...base, billIssuerCode: bill.issuerCode, billNumber: bill.billNumber };
   })();
   const firmsCode = params.inbondFirmsCode.toUpperCase();
-  const arrivalPort = step.atDiversionPort ? DIVERSION_PORT : destinationFor(entryType, params);
+  const arrivalPort = step.atDiversionPort ? params.inbondFirmsPort : destinationFor(entryType, params, scenarioId);
   switch (action) {
     case '1': // arrival by in-bond number, at the FIRMS location (INB-55)
       return buildInbondEvent({ ...byNumber, port: arrivalPort, firmsCode });
@@ -279,7 +288,7 @@ function eventLines(params: CertParams, scenarioId: string, entryType: InbondEnt
         ...TRANSFER_CITY,
       });
     case 'Z': // diversion request: the NEW destination port (INB-57)
-      return buildInbondEvent({ ...byNumber, port: DIVERSION_PORT, bondedCarrierId: params.inbondBondedCarrierId });
+      return buildInbondEvent({ ...byNumber, port: params.inbondFirmsPort, bondedCarrierId: params.inbondBondedCarrierId });
     default:
       throw new Error(`in-bond scenarios do not send action ${action}`);
   }
@@ -288,7 +297,7 @@ function eventLines(params: CertParams, scenarioId: string, entryType: InbondEnt
 const SCENARIO_NOTES =
   "From CBP's in-bond test list (Dec 15 2026). Send all seven adds first, then wait for CBP to arrive the conveyance before any event. " +
   'Each Generate reads every attached QT and WT response and sends the next step for this in-bond: a rejected step is sent again, ' +
-  'and once every step is accepted Generate stops. Bills, carriers, bonded ids, FIRMS code, arrival port and the in-bond number range ' +
+  'and once every step is accepted Generate stops. Bills, carriers, bonded ids, FIRMS code and its port, arrival port and the in-bond number range ' +
   'come from the params card; bump the in-bond number counter there to start again on fresh numbers.';
 
 function inbondScenario(id: string, title: string, entryType: InbondEntryType, steps: Step[]): Scenario {
