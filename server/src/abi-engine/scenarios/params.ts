@@ -57,6 +57,12 @@ export interface CertParams {
   /** WP20 carrier (4) and bonded id taking liability in the transfer (097). */
   inbondTransferCarrierCode: string;
   inbondTransferBondedCarrierId: string;
+  /** Truck list (099-105): the SCAC our truck bills are issued under. */
+  inbondTruckCarrierCode: string;
+  /** Truck list: the bonded carrier id CBP named. */
+  inbondTruckBondedCarrierId: string;
+  /** Truck list: 8-digit serial base for in-bonds 1 to 7 (shares the counter). */
+  inbondTruckNumberBase: string;
 }
 
 /**
@@ -84,6 +90,9 @@ export const DRY_RUN_PARAMS: CertParams = {
   inbondArrivalPort: '4601',
   inbondTransferCarrierCode: 'ZZZW',
   inbondTransferBondedCarrierId: '99-8888888',
+  inbondTruckCarrierCode: 'ZZZB',
+  inbondTruckBondedCarrierId: '99-7777777',
+  inbondTruckNumberBase: '99900100',
 };
 
 /** Entry number sequence for a scenario: deterministic, unique, 7 digits. */

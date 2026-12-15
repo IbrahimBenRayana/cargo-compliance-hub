@@ -109,7 +109,7 @@ const EMPTY_PARAMS: CertParamsInput = {
   senderSiteCode: '', senderIdCode: '', senderPassword: '',
 };
 
-// In-bond scenarios (091-098). Kept beside the shared CertParamsInput type
+// In-bond scenarios (091-105). Kept beside the shared CertParamsInput type
 // so the page can edit them; the server stores them on the same row.
 interface InbondParams {
   inbondCarrierCode: string;
@@ -122,6 +122,9 @@ interface InbondParams {
   inbondFirmsPort: string;
   inbondTransferCarrierCode: string;
   inbondTransferBondedCarrierId: string;
+  inbondTruckCarrierCode: string;
+  inbondTruckBondedCarrierId: string;
+  inbondTruckNumberBase: string;
 }
 type InbondParamsForm = { [K in keyof InbondParams]: string };
 
@@ -135,12 +138,16 @@ const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder
   { key: 'inbondArrivalPort', label: 'Port of unlading', placeholder: '4 digits' },
   { key: 'inbondTransferCarrierCode', label: 'Transfer carrier', placeholder: 'SCAC' },
   { key: 'inbondTransferBondedCarrierId', label: 'Transfer bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondTruckCarrierCode', label: 'Truck SCAC (099 to 105)', placeholder: 'SCAC' },
+  { key: 'inbondTruckBondedCarrierId', label: 'Truck bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondTruckNumberBase', label: 'Truck in-bond number base', placeholder: '8 digits' },
   { key: 'inbondBills', label: 'Bills on file (in-bond 1 to 7)', placeholder: 'Issuer SCAC + bill number, comma separated' },
 ];
 
 const EMPTY_INBOND_PARAMS: InbondParamsForm = {
   inbondCarrierCode: '', inbondBondedCarrierId: '', inbondNumberBase: '', inbondNumberNext: '0', inbondFirmsCode: '',
   inbondBills: '', inbondArrivalPort: '', inbondFirmsPort: '', inbondTransferCarrierCode: '', inbondTransferBondedCarrierId: '',
+  inbondTruckCarrierCode: '', inbondTruckBondedCarrierId: '', inbondTruckNumberBase: '',
 };
 
 /**
@@ -212,6 +219,9 @@ function ParamsCard() {
       inbondFirmsPort: inbondForm.inbondFirmsPort.trim(),
       inbondTransferCarrierCode: inbondForm.inbondTransferCarrierCode.trim().toUpperCase(),
       inbondTransferBondedCarrierId: inbondForm.inbondTransferBondedCarrierId.trim(),
+      inbondTruckCarrierCode: inbondForm.inbondTruckCarrierCode.trim().toUpperCase(),
+      inbondTruckBondedCarrierId: inbondForm.inbondTruckBondedCarrierId.trim(),
+      inbondTruckNumberBase: inbondForm.inbondTruckNumberBase.trim(),
     });
   };
 
@@ -268,9 +278,9 @@ function ParamsCard() {
                 </div>
                 <div className="space-y-3 border-t pt-4">
                   <div>
-                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 098)</h3>
+                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 105)</h3>
                     <p className="text-xs text-muted-foreground">
-                      From CBP&apos;s in-bond test list: the seven bills on file, the carrier and bonded carrier ID that move them, the carrier taking liability in the transfer, and the FIRMS code for arrivals. Raise the counter to draw fresh in-bond numbers.
+                      From CBP&apos;s in-bond test list: the seven bills on file, the carrier and bonded carrier ID that move them, the carrier taking liability in the transfer, and the FIRMS code for arrivals. The truck list (099 to 105) creates its own bills under the truck SCAC. Raise the counter to draw fresh in-bond numbers.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -282,7 +292,7 @@ function ParamsCard() {
                           placeholder={f.placeholder}
                           value={inbondForm[f.key]}
                           onChange={(e) => setInbondField(f.key, e.target.value)}
-                          inputMode={f.key === 'inbondNumberNext' || f.key === 'inbondNumberBase' ? 'numeric' : undefined}
+                          inputMode={f.key === 'inbondNumberNext' || f.key === 'inbondNumberBase' || f.key === 'inbondTruckNumberBase' ? 'numeric' : undefined}
                           className="font-mono"
                         />
                       </div>

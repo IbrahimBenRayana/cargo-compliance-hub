@@ -66,6 +66,9 @@ async function loadParams(): Promise<CertParams> {
     inbondFirmsPort: row.inbondFirmsPort,
     inbondTransferCarrierCode: row.inbondTransferCarrierCode,
     inbondTransferBondedCarrierId: row.inbondTransferBondedCarrierId,
+    inbondTruckCarrierCode: row.inbondTruckCarrierCode,
+    inbondTruckBondedCarrierId: row.inbondTruckBondedCarrierId,
+    inbondTruckNumberBase: row.inbondTruckNumberBase,
   };
 }
 
@@ -89,7 +92,7 @@ const paramsSchema = z.object({
   senderSiteCode: z.string().min(1).max(4),
   senderIdCode: z.string().min(1).max(4),
   senderPassword: z.string().min(1).max(6),
-  // In-bond scenarios (091-098): CBP names these. Optional so a save from an
+  // In-bond scenarios (091-105): CBP names these. Optional so a save from an
   // older page leaves them as they are.
   inbondCarrierCode: z.string().regex(/^[A-Z0-9]{2,4}$/i).optional(),
   inbondBondedCarrierId: z.string().max(12).optional(),
@@ -102,6 +105,9 @@ const paramsSchema = z.object({
   inbondFirmsPort: z.string().regex(/^(\d{4})?$/).optional(),
   inbondTransferCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
   inbondTransferBondedCarrierId: z.string().max(12).optional(),
+  inbondTruckCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondTruckBondedCarrierId: z.string().max(12).optional(),
+  inbondTruckNumberBase: z.string().regex(/^(\d{8})?$/).optional(),
 });
 
 // ─── PUT /params ──────────────────────────────────────────
