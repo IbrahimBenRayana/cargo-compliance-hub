@@ -1,0 +1,26 @@
+ALA  MCLPASSWD           QP                                                     
+B  2704ZZZQP                                               SCENARIO 108         
+10A62999002034   Z9991704570350005000099-6666666  YN                            
+20Z99930                         0820        2501      Z999                     
+30A 0001Z999F99900203406                                                        
+322704ZZZ                                                                       
+40999990000000100CTN  0000002000KG                                              
+50MCL CERT TEST SHIPPER              100 TEST AVENUE                            
+51TORONTO ON M5V 1A1                                                            
+55MCL CERT TEST CONSIGNEE            200 TEST STREET                            
+56ATLANTA GA 30301                                                              
+65MCLU0020312                                                                   
+709403608081 000250000000002000KG                                               
+710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+30A 0002Z999F99900203407                                                        
+322704ZZZ                                                                       
+40999990000000100CTN  0000002000KG                                              
+50MCL CERT TEST SHIPPER              100 TEST AVENUE                            
+51TORONTO ON M5V 1A1                                                            
+55MCL CERT TEST CONSIGNEE            200 TEST STREET                            
+56ATLANTA GA 30301                                                              
+65MCLU0020328                                                                   
+709403608081 000250000000002000KG                                               
+710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+Y  2704ZZZQP                                                                    
+ZLA  MCL                                                                        

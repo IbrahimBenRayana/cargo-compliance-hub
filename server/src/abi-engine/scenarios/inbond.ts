@@ -139,8 +139,9 @@ function stepKey(step: Step): string {
 export function acceptedInbondSteps(
   history: string[],
   inBondNumber: string,
-  bill?: { issuerCode: string; billNumber: string },
+  bill?: { issuerCode: string; billNumber: string } | Array<{ issuerCode: string; billNumber: string }>,
 ): string[] {
+  const bills = bill === undefined ? [] : Array.isArray(bill) ? bill : [bill];
   const accepted: string[] = [];
   let added = false;
   for (const text of history) {
@@ -166,10 +167,8 @@ export function acceptedInbondSteps(
             const byNumber = e.inBondNumber?.trim() === inBondNumber;
             const byBill =
               added &&
-              bill !== undefined &&
               BY_BILL.has(action as InbondEventAction) &&
-              e.billIssuerCode?.trim() === bill.issuerCode &&
-              e.billNumber?.trim() === bill.billNumber;
+              bills.some((b) => e.billIssuerCode?.trim() === b.issuerCode && e.billNumber?.trim() === b.billNumber);
             if (byNumber || byBill) accepted.push(`WP:${action}`);
           }
         }

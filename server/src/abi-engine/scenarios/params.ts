@@ -63,6 +63,18 @@ export interface CertParams {
   inbondTruckBondedCarrierId: string;
   /** Truck list: 8-digit serial base for in-bonds 1 to 7 (shares the counter). */
   inbondTruckNumberBase: string;
+  /** FTZ list (106-111): the zone's FIRMS code (QP10/QP20 carrier and QP20 FTZ FIRMS). */
+  inbondFtzFirmsCode: string;
+  /** FTZ list: the zone's Schedule D port. */
+  inbondFtzPort: string;
+  /** FTZ list: the bonded carrier id CBP named. */
+  inbondFtzBondedCarrierId: string;
+  /** FTZ list: 8-digit serial base for in-bonds 1 to 6 (shares the counter). */
+  inbondFtzNumberBase: string;
+  /** FTZ list: the warehouse FIRMS code in-bond 5 is diverted to and arrives under. */
+  inbondWarehouseFirmsCode: string;
+  /** FTZ list: that warehouse's Schedule D port. */
+  inbondWarehousePort: string;
 }
 
 /**
@@ -93,6 +105,12 @@ export const DRY_RUN_PARAMS: CertParams = {
   inbondTruckCarrierCode: 'ZZZB',
   inbondTruckBondedCarrierId: '99-7777777',
   inbondTruckNumberBase: '99900100',
+  inbondFtzFirmsCode: 'Z999',
+  inbondFtzPort: '2501',
+  inbondFtzBondedCarrierId: '99-6666666',
+  inbondFtzNumberBase: '99900200',
+  inbondWarehouseFirmsCode: 'Z998',
+  inbondWarehousePort: '1501',
 };
 
 /** Entry number sequence for a scenario: deterministic, unique, 7 digits. */
