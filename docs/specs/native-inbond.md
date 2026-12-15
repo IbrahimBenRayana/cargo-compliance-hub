@@ -126,21 +126,26 @@ All columns nullable or defaulted; no backfill needed (no in-bond has ever been 
 ### Cert scenarios (Phase 1)
 
 Multi-step scenarios like 090: each Generate reads the attached responses and sends the next step.
-Numbers are provisional until CBP sends its test list; the steps are what any in-bond test needs.
+They follow CBP's in-bond test list (Dec 15 2026): seven QP-Short adds against seven ocean bills CBP
+put on file, then, once CBP has arrived the conveyance, the events below.
 
-| Id | Steps |
-|---|---|
-| 091 | IT 61: add (QP-Long, non-automated carrier, so no CERT bill is needed) → arrive (WP 1) |
-| 092 | T&E 62: add → arrive (1) → export (5) |
-| 093 | IE 63: add → export (5) |
-| 094 | Add → delete whole in-bond (QP D) |
-| 095 | Add → transfer of liability (A) |
-| 096 | Add → diversion request (Z) |
-| 097 | Client-side reject: bad check digit, refused before sending (evidence only) |
+| Id | In-bond | Steps |
+|---|---|---|
+| 091 | 1, IT 61 | add |
+| 092 | 2, IE 63 | add → export (5) |
+| 093 | 3, T&E 62 | add → arrive (1) → export (5) |
+| 094 | 4, T&E 62, full bill | add → arrive by bill (2) → export by bill (6) |
+| 095 | 5, T&E 62, full bill | add → arrive by bill (2) → export by bill (6) |
+| 096 | 6, T&E 62 | add → divert (Z) → arrive at the new destination (1) → export (5) |
+| 097 | 7, T&E 62 | add → transfer liability to a second bonded carrier (A) → arrive (1) → export (5) |
+| 098 | none | Client-side reject: bad check digit, refused before sending (evidence only) |
 
-Carrier, bonded carrier id and the in-bond number range come from the cert params card, because CBP
-has to tell us which to use (email question 3). In-bond numbers are drawn from
-`inbondNumberBase/Next` with the MOD-7 check digit.
+The bills, the carrier and bonded carrier id, the transfer carrier and its bonded id, the port of
+unlading, the FIRMS code and the in-bond number range come from the cert params card (never from
+the repository). In-bond numbers are drawn from `inbondNumberBase/Next` with the MOD-7 check digit.
+By-bill answers (2, 6) are matched by bill once this in-bond number's add was accepted. Every add
+is for the full bill quantity. Destination ports (3901, 5301, diversion 2809) and the Schedule K
+foreign port (57035) are ours, since CBP left them open.
 
 ### UI (Phase 1, kept small)
 
@@ -200,7 +205,7 @@ Vitest, the same layers as ISF:
 3. Cancel sends QP D and the filing is CANCELLED only on acceptance; reopen allows a corrected resend
    under the same number.
 4. An NS for that in-bond is matched and shown on the filing.
-5. Scenarios 091 to 097 generate the right next step from attached responses.
+5. Scenarios 091 to 097 generate the right next step from attached responses, following CBP's test list.
 6. With the switch off, nothing about the current in-bond pages changes. With `CBP_ENVIRONMENT=PROD`
    and no `INBOND_PROD_ENABLED`, every in-bond send is refused.
 7. Server and frontend typechecks pass with the explicit configs; all tests pass.

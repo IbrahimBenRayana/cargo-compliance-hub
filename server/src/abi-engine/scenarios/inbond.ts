@@ -1,19 +1,30 @@
 /**
- * In-bond certification scenarios (091-097), docs/specs/native-inbond.md
- * "Cert scenarios (Phase 1)".
+ * In-bond certification scenarios (091-098), following CBP's in-bond test
+ * list (Dec 15 2026):
  *
- * CBP has not published its in-bond test list yet, so these are the steps
- * any in-bond test needs: add, then the events the entry type allows
- * (INB-56: 61 arrives, 62 arrives then exports, 63 only exports), a whole
- * delete, a transfer of liability and a diversion request. Each Generate
- * emits ONE batch (one application id per batch): a QP batch for an add or
- * delete, a WP batch for an event. Like 090, the step is derived from every
- * attached response: the next step follows the last ACCEPTED step for the
- * current in-bond number, a rejected step is retried, and after the final
- * step is accepted the cycle starts again with the add.
+ *   CBP:   seven ocean bills on file, no in-bonds (port of unlading 4601)
+ *   Trade: a QP adding one in-bond to each bill, under the bonded carrier
+ *          CBP named: IB1 type 61, IB2 type 63, IB3 to IB7 type 62
+ *          (IB4 and IB5 for the full bill quantity)
+ *   CBP:   arrive the conveyance
+ *   Trade: IB2 export (5); IB3 arrive (1), export (5); IB4 and IB5 arrive
+ *          by bill (2), export by bill (6); IB6 divert (Z), arrive at the
+ *          new destination (1), export (5); IB7 transfer liability to the
+ *          second bonded carrier (A), arrive (1), export (5)
  *
- * Carrier, bonded carrier id, FIRMS code and the in-bond number range come
- * from the cert params card, because CBP names them.
+ * 091 to 097 are in-bonds 1 to 7; 098 is the client-side bad check digit.
+ * Each Generate emits ONE batch (one application id per batch): a QP batch
+ * for the add, a WP batch for an event. The step follows the last ACCEPTED
+ * step for the current in-bond (by number, or by bill for the by-bill
+ * actions 2 and 6, whose WT echoes the bill), a rejected step is retried,
+ * and once every step is accepted Generate refuses until the in-bond
+ * number counter is bumped. The operator waits for CBP to arrive the
+ * conveyance between the adds and the events.
+ *
+ * Every add is QP-Short: the bills are on file, so no conveyance and no
+ * bill details, for the full bill quantity. The bills, carriers, bonded
+ * ids, FIRMS code, arrival port and in-bond number range come from the
+ * cert params card.
  */
 import type { Scenario } from './aeBase.js';
 import type { CertParams } from './params.js';
@@ -32,9 +43,9 @@ import { parseInbondResponseBatch, parseInbondEventResponseBatch } from '../inbo
 
 // ── In-bond numbers ────────────────────────────────────────
 
-/** 091 to 097 draw serials base+1 .. base+7; inbondNumberNext moves the block by 10. */
+/** 091 to 098 draw serials base+1 .. base+8; inbondNumberNext moves the block by 10. */
 const SCENARIO_OFFSETS: Record<string, number> = {
-  '091': 1, '092': 2, '093': 3, '094': 4, '095': 5, '096': 6, '097': 7,
+  '091': 1, '092': 2, '093': 3, '094': 4, '095': 5, '096': 6, '097': 7, '098': 8,
 };
 
 /**
@@ -61,39 +72,74 @@ function issueIf(condition: boolean, field: string, message: string): void {
   if (condition) throw new RecordCodecError([{ record: 'CertParams', field, message }]);
 }
 
-/** The params the in-bond scenarios cannot run without, checked up front. */
-function requireInbondParams(params: CertParams, needsFirms: boolean): void {
-  issueIf(!/^[A-Z0-9]{2,4}$/i.test(params.inbondCarrierCode), 'inbondCarrierCode', 'set the in-bond carrier SCAC CBP named for the test on the params card');
+// ── Params ─────────────────────────────────────────────────
+
+/** The seven bills CBP put on file, in CBP's order. */
+function certBills(params: CertParams): string[] {
+  return params.inbondBills.split(/[\s,]+/).map((b) => b.trim().toUpperCase()).filter((b) => b.length > 0);
+}
+
+/** The bill CBP put on file for a scenario: 091 is in-bond 1, 097 in-bond 7. */
+function billFor(params: CertParams, scenarioId: string): { issuerCode: string; billNumber: string } {
+  const bill = certBills(params)[Number(scenarioId) - 91];
+  return { issuerCode: bill.slice(0, 4), billNumber: bill.slice(4) };
+}
+
+/** The params a scenario cannot run without, checked up front. */
+function requireInbondParams(params: CertParams, steps: Step[], entryType: InbondEntryType): void {
+  issueIf(!/^[A-Z0-9]{2,4}$/i.test(params.inbondCarrierCode), 'inbondCarrierCode', 'set the in-bond carrier CBP named for the test on the params card');
   issueIf(params.inbondBondedCarrierId.trim() === '', 'inbondBondedCarrierId', 'set the bonded carrier id CBP named for the test on the params card');
-  if (needsFirms) {
-    issueIf(!/^[A-Z0-9]{4}$/i.test(params.inbondFirmsCode), 'inbondFirmsCode', 'set the FIRMS code CBP named for the test on the params card');
+  const bills = certBills(params);
+  issueIf(
+    bills.length !== 7 || bills.some((b) => !/^[A-Z0-9]{5,16}$/.test(b)),
+    'inbondBills',
+    `set the seven bills CBP put on file (issuer SCAC and bill number, comma separated) on the params card; got ${bills.length}`,
+  );
+  if (entryType === '63') {
+    issueIf(!/^[0-9]{4}$/.test(params.inbondArrivalPort), 'inbondArrivalPort', 'set the port the bills were manifested to (Schedule D) on the params card');
+  }
+  if (steps.some((s) => s.kind === 'event' && ARRIVALS.has(s.action))) {
+    issueIf(!/^[A-Z0-9]{4}$/i.test(params.inbondFirmsCode), 'inbondFirmsCode', 'set the FIRMS code for arrivals on the params card');
+  }
+  if (steps.some((s) => s.kind === 'event' && s.action === 'A')) {
+    issueIf(!/^[A-Z0-9]{2,4}$/i.test(params.inbondTransferCarrierCode), 'inbondTransferCarrierCode', 'set the carrier taking liability in the transfer on the params card');
+    issueIf(params.inbondTransferBondedCarrierId.trim() === '', 'inbondTransferBondedCarrierId', 'set the bonded carrier id taking liability in the transfer on the params card');
   }
 }
 
 // ── Steps ──────────────────────────────────────────────────
 
+const ARRIVALS = new Set<InbondEventAction>(['1', '2']);
+const BY_BILL = new Set<InbondEventAction>(['2', '6']);
+
 type Step =
   | { kind: 'add' }
-  | { kind: 'delete' }
-  | { kind: 'event'; action: InbondEventAction };
+  /** atDiversionPort: the arrival after an accepted diversion is at the new destination. */
+  | { kind: 'event'; action: InbondEventAction; atDiversionPort?: boolean };
 
 /** The response key a step produces when CBP accepts it. */
 function stepKey(step: Step): string {
-  if (step.kind === 'add') return 'QP:A';
-  if (step.kind === 'delete') return 'QP:D';
-  return `WP:${step.action}`;
+  return step.kind === 'add' ? 'QP:A' : `WP:${step.action}`;
 }
 
 /**
- * Accepted step keys for one in-bond number, oldest first, from the whole
+ * Accepted step keys for one in-bond, oldest first, from the whole
  * response history. A text can hold several envelopes, so each one is
  * parsed on its own. The envelope's own application id picks the parser:
  * QT and WT both open with a '10' record, so trying the QT parser on a WT
  * envelope would misread an accepted arrival as an accepted delete.
+ * By-bill events (2, 6) echo the bill rather than the in-bond number, so
+ * they count by bill, but only after this number's add was accepted: a
+ * bill keeps its old answers when the counter moves to a new number.
  * Anything else (NS notices, unparseable text) is ignored.
  */
-export function acceptedInbondSteps(history: string[], inBondNumber: string): string[] {
+export function acceptedInbondSteps(
+  history: string[],
+  inBondNumber: string,
+  bill?: { issuerCode: string; billNumber: string },
+): string[] {
   const accepted: string[] = [];
+  let added = false;
   for (const text of history) {
     const envelopes: string[][] = [];
     for (const line of text.split(/\r?\n/).filter((l) => l.length > 0)) {
@@ -105,11 +151,23 @@ export function acceptedInbondSteps(history: string[], inBondNumber: string): st
         const appId = parseBatch(envelope).appId?.trim();
         if (appId === 'QT') {
           for (const r of parseInbondResponseBatch(envelope).inBonds) {
-            if (r.accepted && r.inBondNumber?.trim() === inBondNumber) accepted.push(`QP:${r.actionCode?.trim()}`);
+            if (!r.accepted || r.inBondNumber?.trim() !== inBondNumber) continue;
+            const action = r.actionCode?.trim();
+            accepted.push(`QP:${action}`);
+            if (action === 'A') added = true;
           }
         } else if (appId === 'WT') {
           for (const e of parseInbondEventResponseBatch(envelope).events) {
-            if (e.accepted && e.inBondNumber?.trim() === inBondNumber) accepted.push(`WP:${e.actionCode?.trim()}`);
+            if (!e.accepted) continue;
+            const action = e.actionCode?.trim() ?? '';
+            const byNumber = e.inBondNumber?.trim() === inBondNumber;
+            const byBill =
+              added &&
+              bill !== undefined &&
+              BY_BILL.has(action as InbondEventAction) &&
+              e.billIssuerCode?.trim() === bill.issuerCode &&
+              e.billNumber?.trim() === bill.billNumber;
+            if (byNumber || byBill) accepted.push(`WP:${action}`);
           }
         }
       } catch {
@@ -120,155 +178,102 @@ export function acceptedInbondSteps(history: string[], inBondNumber: string): st
   return accepted;
 }
 
-/** The step after the last accepted one; nothing accepted (or a finished cycle) means the add. */
+/** The step after the last accepted one; nothing accepted means the add; past the end means done. */
 function nextStepIndex(steps: Step[], accepted: string[]): number {
   for (let i = accepted.length - 1; i >= 0; i -= 1) {
     const index = steps.findIndex((s) => stepKey(s) === accepted[i]);
-    if (index >= 0) return (index + 1) % steps.length;
+    if (index >= 0) return index + 1;
   }
   return 0;
 }
 
 // ── Payloads ───────────────────────────────────────────────
 
-/** Domestic ports the scenarios move to (Schedule D). */
+/** Domestic ports the in-bonds move to (Schedule D); CBP left the destinations to us. */
 const IT_DESTINATION = '3901'; // Chicago
 const TE_EXPORT_PORT = '5301'; // Houston
 const DIVERSION_PORT = '2809'; // San Francisco: differs from every destination above
-/** Schedule K foreign port, as in the builder's own QP-Long fixture. */
-const FOREIGN_PORT = '57069';
+/** Schedule K foreign destination for the 62 and 63 exports. */
+const FOREIGN_PORT = '57035'; // Shanghai
+/** Where the transfer of liability happens: the port the bills arrived at. */
+const TRANSFER_CITY = { cityName: 'NEWARK', stateCode: 'NJ' };
 
 /** YYYYMMDD applicability date as WP20 YYMMDD. */
 const yymmdd = (date: string) => date.slice(2, 8);
-/** YYYYMMDD applicability date as QP20 MMDDYY. */
-const mmddyy = (date: string) => `${date.slice(4, 8)}${date.slice(2, 4)}`;
-
-/** Bill number unique per scenario and per number block: MCL + id + serial tail (12). */
-function billNumberFor(scenarioId: string, inBondNumber: string): string {
-  return `MCL${scenarioId}${inBondNumber.slice(2, 8)}`;
-}
-
-/** ISO 6346 check digit, so the container number is well formed. */
-function containerNumberFor(scenarioId: string): string {
-  const body = `MCLU${scenarioId.padStart(6, '0')}`;
-  const letterValue = (c: string) => {
-    let v = 10;
-    for (let code = 65; code < c.charCodeAt(0); code += 1) {
-      v += 1;
-      if (v % 11 === 0) v += 1;
-    }
-    return v;
-  };
-  let sum = 0;
-  for (const [i, c] of [...body].entries()) {
-    const value = /[0-9]/.test(c) ? Number(c) : letterValue(c);
-    sum += value * 2 ** i;
-  }
-  return `${body}${(sum % 11) % 10}`;
-}
 
 function destinationFor(entryType: InbondEntryType, params: CertParams): string {
   if (entryType === '61') return IT_DESTINATION;
   if (entryType === '62') return TE_EXPORT_PORT;
-  return params.districtPortOfEntry; // 63 IE: arrival port (builder note, INB-20)
+  return params.inbondArrivalPort; // 63 IE: exported from where it arrived (INB-20)
 }
 
 /**
- * A QP-Long add (INB-10..12): the bill carries details, so the in-bond
- * creates its own bill for a non-automated carrier and needs no bill on
- * file in CERT. QP20 is required for QP-Long bills (INB-23).
+ * A QP-Short add (INB-27): the bill is on file, so only the bill and our
+ * own second notify party; no in-bond quantity means the full bill
+ * quantity, which CBP asked for on IB4 and IB5.
  */
 export function certInbondAdd(params: CertParams, scenarioId: string, entryType: InbondEntryType, inBondNumber: string): InbondAddInput {
-  const carrier = params.inbondCarrierCode.toUpperCase();
   return {
     kind: 'add',
     entryType,
     inBondNumber,
-    carrierCode: carrier,
+    carrierCode: params.inbondCarrierCode.toUpperCase(),
     usPortOfDestination: destinationFor(entryType, params),
     // Schedule K for 62/63, blank for 61 (INB-20).
     portOfForeignDestination: entryType === '61' ? undefined : FOREIGN_PORT,
     valueDollars: 25000,
     bondedCarrierId: params.inbondBondedCarrierId,
-    // Batteries are not FDA prior-notice goods; 63 must be 'N' (QP10 Note 3, INB-22).
+    // 63 must be 'N' (QP10 Note 3, INB-22); the test cargo is not FDA goods.
     btaIndicator: 'N',
-    conveyance: {
-      importingCarrierCode: carrier,
-      importMotCode: '11', // vessel, containerized
-      countryCode: 'US',
-      conveyanceName: 'MCL CERT VESSEL',
-      voyageFlightTripNumber: scenarioId,
-      portOfArrival: params.districtPortOfEntry,
-      estimatedDateOfArrival: mmddyy(params.applicabilityDate),
-    },
     bills: [
       {
         sequenceNumber: '0001',
-        issuerCode: carrier,
-        billNumber: billNumberFor(scenarioId, inBondNumber),
+        ...billFor(params, scenarioId),
         // Filers must list themselves to receive NS notifications (INB-29).
         secondaryNotifyParties: [`${params.districtPortOfEntry}${params.filerCode}`],
-        details: {
-          foreignPortOfLading: FOREIGN_PORT,
-          manifestQuantity: 10,
-          manifestUnits: 'CTN',
-          weight: 1250,
-          weightUnit: 'KG',
-          foreignShipper: { name: 'SHENZHEN BATTERY CO', addressLine1: '123 PUDONG AVE', addressLine2: 'SHANGHAI CN 200001' },
-          consignee: { name: params.importerName, addressLine1: '100 MARKET ST', addressLine2: 'LOS ANGELES CA 90001' },
-          containers: [
-            {
-              containerNumber: containerNumberFor(scenarioId),
-              cargo: [
-                {
-                  // QP70 is mandatory for 62/63 (INB-11 Note 2); sent for every type.
-                  commodities: [{ htsNumber: '850760', valueDollars: 25000, weight: 1200, weightUnit: 'KG' }],
-                  descriptions: [{ pieceCount: 10, description: 'LITHIUM ION BATTERY PACKS', manifestUnitCode: 'CTN' }],
-                  marksAndNumbers: [`MCL ${scenarioId}`],
-                },
-              ],
-            },
-          ],
-        },
       },
     ],
   };
 }
 
-function eventLines(params: CertParams, entryType: InbondEntryType, inBondNumber: string, action: InbondEventAction): string[] {
-  const base = {
-    action,
-    entryType,
-    inBondNumber,
-    date: yymmdd(params.applicabilityDate),
-    time: '100000',
-  };
+function eventLines(params: CertParams, scenarioId: string, entryType: InbondEntryType, inBondNumber: string, step: Extract<Step, { kind: 'event' }>): string[] {
+  const { action } = step;
+  const base = { action, entryType, date: yymmdd(params.applicabilityDate), time: '100000' };
+  const byNumber = { ...base, inBondNumber };
+  const byBill = (() => {
+    const bill = billFor(params, scenarioId);
+    return { ...base, billIssuerCode: bill.issuerCode, billNumber: bill.billNumber };
+  })();
+  const firmsCode = params.inbondFirmsCode.toUpperCase();
+  const arrivalPort = step.atDiversionPort ? DIVERSION_PORT : destinationFor(entryType, params);
   switch (action) {
-    case '1': // arrival at the destination port, at the FIRMS location (INB-55)
-      return buildInbondEvent({ ...base, port: destinationFor(entryType, params), firmsCode: params.inbondFirmsCode.toUpperCase() });
-    case '5': // export of the whole in-bond
-      return buildInbondEvent(base);
-    case 'A': // transfer of liability (INB-57): SCAC, bonded id, city and state
+    case '1': // arrival by in-bond number, at the FIRMS location (INB-55)
+      return buildInbondEvent({ ...byNumber, port: arrivalPort, firmsCode });
+    case '2': // arrival by bill
+      return buildInbondEvent({ ...byBill, port: arrivalPort, firmsCode });
+    case '5': // export by in-bond number
+      return buildInbondEvent(byNumber);
+    case '6': // export by bill
+      return buildInbondEvent(byBill);
+    case 'A': // transfer of liability to the second carrier (INB-57)
       return buildInbondEvent({
-        ...base,
-        inBondCarrierCode: params.inbondCarrierCode.toUpperCase(),
-        bondedCarrierId: params.inbondBondedCarrierId,
-        cityName: 'LOS ANGELES',
-        stateCode: 'CA',
+        ...byNumber,
+        inBondCarrierCode: params.inbondTransferCarrierCode.toUpperCase(),
+        bondedCarrierId: params.inbondTransferBondedCarrierId,
+        ...TRANSFER_CITY,
       });
     case 'Z': // diversion request: the NEW destination port (INB-57)
-      return buildInbondEvent({ ...base, port: DIVERSION_PORT, bondedCarrierId: params.inbondBondedCarrierId });
+      return buildInbondEvent({ ...byNumber, port: DIVERSION_PORT, bondedCarrierId: params.inbondBondedCarrierId });
     default:
       throw new Error(`in-bond scenarios do not send action ${action}`);
   }
 }
 
 const SCENARIO_NOTES =
-  "CBP's in-bond test list is not published yet; these are the steps any in-bond test needs. " +
-  'Each Generate reads every attached QT and WT response and sends the next step for the current in-bond number: ' +
-  'a rejected step is sent again, and after the last step is accepted the cycle starts over with the add. ' +
-  'Carrier, bonded carrier id, FIRMS code and the in-bond number range come from the params card; ' +
-  'bump the in-bond number counter there to start again on fresh numbers.';
+  "From CBP's in-bond test list (Dec 15 2026). Send all seven adds first, then wait for CBP to arrive the conveyance before any event. " +
+  'Each Generate reads every attached QT and WT response and sends the next step for this in-bond: a rejected step is sent again, ' +
+  'and once every step is accepted Generate stops. Bills, carriers, bonded ids, FIRMS code, arrival port and the in-bond number range ' +
+  'come from the params card; bump the in-bond number counter there to start again on fresh numbers.';
 
 function inbondScenario(id: string, title: string, entryType: InbondEntryType, steps: Step[]): Scenario {
   return {
@@ -278,16 +283,21 @@ function inbondScenario(id: string, title: string, entryType: InbondEntryType, s
     kind: 'transmit',
     notes: `Steps: ${steps.map(describeStep).join(', then ')}. ${SCENARIO_NOTES}`,
     run: async (params, ctx) => {
-      const needsFirms = steps.some((s) => s.kind === 'event' && s.action === '1');
-      requireInbondParams(params, needsFirms);
+      requireInbondParams(params, steps, entryType);
       const inBondNumber = certInbondNumber(params, id);
       const history = ctx?.allResponseTexts ?? (ctx?.priorResponseText ? [ctx.priorResponseText] : []);
-      const step = steps[nextStepIndex(steps, acceptedInbondSteps(history, inBondNumber))];
+      const index = nextStepIndex(steps, acceptedInbondSteps(history, inBondNumber, billFor(params, id)));
+      issueIf(
+        index >= steps.length,
+        'inbondNumberNext',
+        `every step of in-bond ${inBondNumber} is accepted; bump the in-bond number counter on the params card to run it again`,
+      );
+      const step = steps[index];
       const appId = step.kind === 'event' ? 'WP' : 'QP';
       const transactionLines =
-        step.kind === 'add' ? buildInbond(certInbondAdd(params, id, entryType, inBondNumber))
-        : step.kind === 'delete' ? buildInbond({ kind: 'delete', inBondNumber })
-        : eventLines(params, entryType, inBondNumber, step.action);
+        step.kind === 'add'
+          ? buildInbond(certInbondAdd(params, id, entryType, inBondNumber))
+          : eventLines(params, id, entryType, inBondNumber, step);
       return buildBatch({
         sender: params.sender,
         appId,
@@ -304,32 +314,38 @@ function inbondScenario(id: string, title: string, entryType: InbondEntryType, s
 
 function describeStep(step: Step): string {
   if (step.kind === 'add') return 'add (QP)';
-  if (step.kind === 'delete') return 'delete the whole in-bond (QP)';
-  const names: Record<string, string> = { '1': 'arrive', '5': 'export', A: 'transfer of liability', Z: 'diversion request' };
+  const names: Record<string, string> = {
+    '1': step.atDiversionPort ? 'arrive at the new destination' : 'arrive',
+    '2': 'arrive by bill',
+    '5': 'export',
+    '6': 'export by bill',
+    A: 'transfer of liability',
+    Z: 'diversion request',
+  };
   return `${names[step.action]} (WP ${step.action})`;
 }
 
 /**
- * 097: an in-bond add whose number carries the wrong MOD-7 check digit.
+ * 098: an in-bond add whose number carries the wrong MOD-7 check digit.
  * Our builder refuses it before anything is sent (WP10 Note 2, INB-56;
  * the QP side always requires the plain MOD-7 digit).
  */
 function badCheckDigitScenario(): Scenario {
-  const id = '097';
+  const id = '098';
   return {
     id,
     title: 'In-bond: bad check digit refused before sending',
     application: 'QP',
     kind: 'reject',
     notes:
-      "Client-side reject: an in-bond add whose number has the wrong MOD-7 check digit. Our builder refuses it, nothing is sent, and the refusal is kept as evidence. CBP's in-bond test list is not published yet; the number range comes from the params card.",
+      "Client-side reject: an in-bond add whose number has the wrong MOD-7 check digit. Our builder refuses it, nothing is sent, and the refusal is kept as evidence. Not part of CBP's test list.",
     run: async (params): Promise<ValidationIssue[]> => {
-      requireInbondParams(params, false);
+      issueIf(!/^[A-Z0-9]{2,4}$/i.test(params.inbondCarrierCode), 'inbondCarrierCode', 'set the in-bond carrier on the params card');
       const good = certInbondNumber(params, id);
       const wrongDigit = (computeInbondCheckDigit(good.slice(0, 8)) + 1) % 10;
       const bad = `${good.slice(0, 8)}${wrongDigit}`;
       try {
-        buildInbond(certInbondAdd(params, id, '61', bad));
+        buildInbond(certInbondAdd(params, '091', '61', bad));
       } catch (err) {
         if (err instanceof RecordCodecError) {
           return err.issues.map((issue) => ({
@@ -345,12 +361,16 @@ function badCheckDigitScenario(): Scenario {
   };
 }
 
+const add: Step = { kind: 'add' };
+const ev = (action: InbondEventAction, atDiversionPort?: boolean): Step => ({ kind: 'event', action, atDiversionPort });
+
 export const INBOND_SCENARIOS: Scenario[] = [
-  inbondScenario('091', 'In-bond IT 61: add, arrive', '61', [{ kind: 'add' }, { kind: 'event', action: '1' }]),
-  inbondScenario('092', 'In-bond T&E 62: add, arrive, export', '62', [{ kind: 'add' }, { kind: 'event', action: '1' }, { kind: 'event', action: '5' }]),
-  inbondScenario('093', 'In-bond IE 63: add, export', '63', [{ kind: 'add' }, { kind: 'event', action: '5' }]),
-  inbondScenario('094', 'In-bond: add, delete the whole in-bond', '61', [{ kind: 'add' }, { kind: 'delete' }]),
-  inbondScenario('095', 'In-bond: add, transfer of liability', '61', [{ kind: 'add' }, { kind: 'event', action: 'A' }]),
-  inbondScenario('096', 'In-bond: add, diversion request', '62', [{ kind: 'add' }, { kind: 'event', action: 'Z' }]),
+  inbondScenario('091', 'In-bond 1, IT 61: add', '61', [add]),
+  inbondScenario('092', 'In-bond 2, IE 63: add, export', '63', [add, ev('5')]),
+  inbondScenario('093', 'In-bond 3, T&E 62: add, arrive, export', '62', [add, ev('1'), ev('5')]),
+  inbondScenario('094', 'In-bond 4, T&E 62 (full bill): add, arrive by bill, export by bill', '62', [add, ev('2'), ev('6')]),
+  inbondScenario('095', 'In-bond 5, T&E 62 (full bill): add, arrive by bill, export by bill', '62', [add, ev('2'), ev('6')]),
+  inbondScenario('096', 'In-bond 6, T&E 62: add, divert, arrive at the new destination, export', '62', [add, ev('Z'), ev('1', true), ev('5')]),
+  inbondScenario('097', 'In-bond 7, T&E 62: add, transfer liability, arrive, export', '62', [add, ev('A'), ev('1'), ev('5')]),
   badCheckDigitScenario(),
 ];

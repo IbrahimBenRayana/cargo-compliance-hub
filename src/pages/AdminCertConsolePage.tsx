@@ -109,7 +109,7 @@ const EMPTY_PARAMS: CertParamsInput = {
   senderSiteCode: '', senderIdCode: '', senderPassword: '',
 };
 
-// In-bond scenarios (091-097). Kept beside the shared CertParamsInput type
+// In-bond scenarios (091-098). Kept beside the shared CertParamsInput type
 // so the page can edit them; the server stores them on the same row.
 interface InbondParams {
   inbondCarrierCode: string;
@@ -117,6 +117,10 @@ interface InbondParams {
   inbondNumberBase: string;
   inbondNumberNext: number;
   inbondFirmsCode: string;
+  inbondBills: string;
+  inbondArrivalPort: string;
+  inbondTransferCarrierCode: string;
+  inbondTransferBondedCarrierId: string;
 }
 type InbondParamsForm = { [K in keyof InbondParams]: string };
 
@@ -126,10 +130,15 @@ const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder
   { key: 'inbondFirmsCode', label: 'FIRMS code', placeholder: '4 characters' },
   { key: 'inbondNumberBase', label: 'In-bond number base', placeholder: '8 digits' },
   { key: 'inbondNumberNext', label: 'In-bond number counter', placeholder: '0' },
+  { key: 'inbondArrivalPort', label: 'Port of unlading', placeholder: '4 digits' },
+  { key: 'inbondTransferCarrierCode', label: 'Transfer carrier', placeholder: 'SCAC' },
+  { key: 'inbondTransferBondedCarrierId', label: 'Transfer bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondBills', label: 'Bills on file (in-bond 1 to 7)', placeholder: 'Issuer SCAC + bill number, comma separated' },
 ];
 
 const EMPTY_INBOND_PARAMS: InbondParamsForm = {
   inbondCarrierCode: '', inbondBondedCarrierId: '', inbondNumberBase: '', inbondNumberNext: '0', inbondFirmsCode: '',
+  inbondBills: '', inbondArrivalPort: '', inbondTransferCarrierCode: '', inbondTransferBondedCarrierId: '',
 };
 
 /**
@@ -196,6 +205,10 @@ function ParamsCard() {
       inbondNumberBase: inbondForm.inbondNumberBase.trim(),
       inbondNumberNext: counter,
       inbondFirmsCode: inbondForm.inbondFirmsCode.trim().toUpperCase(),
+      inbondBills: inbondForm.inbondBills.split(/[\s,]+/).filter(Boolean).join(',').toUpperCase(),
+      inbondArrivalPort: inbondForm.inbondArrivalPort.trim(),
+      inbondTransferCarrierCode: inbondForm.inbondTransferCarrierCode.trim().toUpperCase(),
+      inbondTransferBondedCarrierId: inbondForm.inbondTransferBondedCarrierId.trim(),
     });
   };
 
@@ -252,14 +265,14 @@ function ParamsCard() {
                 </div>
                 <div className="space-y-3 border-t pt-4">
                   <div>
-                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 097)</h3>
+                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 098)</h3>
                     <p className="text-xs text-muted-foreground">
-                      CBP names the test carrier, bonded carrier ID, FIRMS code and in-bond number range. Raise the counter to draw fresh in-bond numbers.
+                      From CBP&apos;s in-bond test list: the seven bills on file, the carrier and bonded carrier ID that move them, the carrier taking liability in the transfer, and the FIRMS code for arrivals. Raise the counter to draw fresh in-bond numbers.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {INBOND_PARAM_FIELDS.map((f) => (
-                      <div key={f.key} className="space-y-2">
+                      <div key={f.key} className={f.key === 'inbondBills' ? 'space-y-2 sm:col-span-2 lg:col-span-3' : 'space-y-2'}>
                         <Label htmlFor={`cert-param-${f.key}`}>{f.label}</Label>
                         <Input
                           id={`cert-param-${f.key}`}

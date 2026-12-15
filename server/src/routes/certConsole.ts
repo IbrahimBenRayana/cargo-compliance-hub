@@ -61,6 +61,10 @@ async function loadParams(): Promise<CertParams> {
     inbondNumberBase: row.inbondNumberBase,
     inbondNumberNext: row.inbondNumberNext,
     inbondFirmsCode: row.inbondFirmsCode,
+    inbondBills: row.inbondBills,
+    inbondArrivalPort: row.inbondArrivalPort,
+    inbondTransferCarrierCode: row.inbondTransferCarrierCode,
+    inbondTransferBondedCarrierId: row.inbondTransferBondedCarrierId,
   };
 }
 
@@ -84,13 +88,18 @@ const paramsSchema = z.object({
   senderSiteCode: z.string().min(1).max(4),
   senderIdCode: z.string().min(1).max(4),
   senderPassword: z.string().min(1).max(6),
-  // In-bond scenarios (091-097): CBP names these. Optional so a save from an
+  // In-bond scenarios (091-098): CBP names these. Optional so a save from an
   // older page leaves them as they are.
   inbondCarrierCode: z.string().regex(/^[A-Z0-9]{2,4}$/i).optional(),
   inbondBondedCarrierId: z.string().max(12).optional(),
   inbondNumberBase: z.string().regex(/^\d{8}$/).optional(),
   inbondNumberNext: z.number().int().min(0).max(9_999_999).optional(),
   inbondFirmsCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
+  // Up to seven bills (issuer SCAC + bill number), comma separated.
+  inbondBills: z.string().max(200).regex(/^[A-Z0-9,\s]*$/i).optional(),
+  inbondArrivalPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondTransferCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondTransferBondedCarrierId: z.string().max(12).optional(),
 });
 
 // ─── PUT /params ──────────────────────────────────────────

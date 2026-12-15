@@ -1,8 +1,11 @@
 /**
- * In-bond certification scenarios 091-097 (docs/specs/native-inbond.md,
- * "Cert scenarios (Phase 1)"). Each Generate emits one QP or WP batch; the
- * step follows the last accepted QT/WT response for the current in-bond
- * number, a rejected step is retried, and a finished cycle restarts.
+ * In-bond certification scenarios 091-097 follow CBP's in-bond test list
+ * (Dec 15 2026): seven QP-Short adds against seven ocean bills on file,
+ * then the arrivals, exports, diversion and transfer of liability CBP
+ * asked for, once CBP has arrived the conveyance. Each Generate emits one
+ * QP or WP batch; the step follows the last accepted QT/WT response for
+ * the current in-bond (by number, or by bill for actions 2 and 6), and a
+ * rejected step is retried. 098 is the client-side bad check digit.
  */
 import { describe, it, expect } from 'vitest';
 import { SCENARIO_INDEX, DRY_RUN_PARAMS, type CertParams } from '../scenarios/index.js';
@@ -40,10 +43,16 @@ function qt(id: string, action: 'A' | 'D', inBondNumber: string, accepted: boole
   return response('QT', id, [...lines, writeRecord(QT95, msg(accepted))]);
 }
 
-/** A WT answer to an event (WP10 + WT95). */
-function wt(id: string, action: string, inBondNumber: string, accepted: boolean): string {
-  return response('WT', id, [writeRecord(WP10, { actionCode: action, inBondNumber }), writeRecord(WT95, msg(accepted))]);
+/** A WT answer to an event (WP10 + WT95); by-bill actions echo the bill instead of the number. */
+function wt(id: string, action: string, inBondNumber: string, accepted: boolean, bill?: string): string {
+  const wp10 = bill
+    ? { actionCode: action, billIssuerCode: bill.slice(0, 4), billNumber: bill.slice(4) }
+    : { actionCode: action, inBondNumber };
+  return response('WT', id, [writeRecord(WP10, wp10), writeRecord(WT95, msg(accepted))]);
 }
+
+/** The bill CBP put on file for a scenario (091 is the first of the seven). */
+const billFor = (id: string) => params.inbondBills.split(',')[Number(id) - 91];
 
 /** Generate a scenario with a response history; returns the app id and transaction lines. */
 async function generate(id: string, history: string[] = [], p: CertParams = params) {
@@ -55,12 +64,17 @@ async function generate(id: string, history: string[] = [], p: CertParams = para
 
 const qp10Action = (lines: string[]) => lines[0].slice(2, 3);
 const wp10Action = (lines: string[]) => lines[0].slice(2, 3);
+/** WP20 port of arrival (positions 15-18). */
+const wp20Port = (lines: string[]) => lines[1].slice(14, 18);
+
+/** Accepted answers for every step before the one under test. */
+const acceptedAdd = (id: string) => qt(id, 'A', certInbondNumber(params, id), true);
 
 describe('certInbondNumber', () => {
   it('adds the scenario offset and ten per counter step, then the MOD-7 digit', () => {
     const p = { inbondNumberBase: '12345670', inbondNumberNext: 0 };
     expect(certInbondNumber(p, '091')).toBe(`12345671${12345671 % 7}`);
-    expect(certInbondNumber(p, '097')).toBe(`12345677${12345677 % 7}`);
+    expect(certInbondNumber(p, '098')).toBe(`12345678${12345678 % 7}`);
     expect(certInbondNumber({ ...p, inbondNumberNext: 3 }, '092')).toBe(`12345702${12345702 % 7}`);
   });
 
@@ -75,142 +89,170 @@ describe('certInbondNumber', () => {
   });
 
   it('gives every scenario its own number', () => {
-    const numbers = ['091', '092', '093', '094', '095', '096', '097'].map((id) => certInbondNumber(params, id));
-    expect(new Set(numbers).size).toBe(7);
+    const numbers = ['091', '092', '093', '094', '095', '096', '097', '098'].map((id) => certInbondNumber(params, id));
+    expect(new Set(numbers).size).toBe(8);
   });
 });
 
-describe('in-bond scenarios: first step', () => {
-  for (const id of ['091', '092', '093', '094', '095', '096']) {
-    it(`${id} starts with a QP add that the builder accepts`, async () => {
+describe('the adds: QP-Short against the seven bills CBP put on file', () => {
+  const types: Record<string, string> = { '091': '61', '092': '63', '093': '62', '094': '62', '095': '62', '096': '62', '097': '62' };
+
+  for (const [id, type] of Object.entries(types)) {
+    it(`${id} adds a type ${type} in-bond to bill ${Number(id) - 90} of the seven`, async () => {
       const { appId, lines, wire } = await generate(id);
       expect(appId).toBe('QP');
       expect(qp10Action(lines)).toBe('A');
+      expect(lines[0].slice(3, 5)).toBe(type);
       expect(lines[0].slice(5, 14)).toBe(certInbondNumber(params, id));
       expect(wire[1].slice(59, 71).trimEnd()).toBe(scenarioTag(id));
-      // QP-Long: conveyance, bill, our own second notify party, details.
-      expect(lines.map((l) => l.slice(0, 2))).toEqual(['10', '20', '30', '32', '40', '50', '51', '55', '56', '65', '70', '71', '72']);
-      expect(lines[3].slice(2, 11).trimEnd()).toBe(`${params.districtPortOfEntry}${params.filerCode}`);
+      // QP-Short: no conveyance, no bill details; the bill and our own notify party only.
+      expect(lines.map((l) => l.slice(0, 2))).toEqual(['10', '30', '32']);
+      const bill = billFor(id);
+      expect(lines[1].slice(8, 12)).toBe(bill.slice(0, 4));
+      expect(lines[1].slice(12, 24).trimEnd()).toBe(bill.slice(4));
+      expect(lines[2].slice(2, 11).trimEnd()).toBe(`${params.districtPortOfEntry}${params.filerCode}`);
     });
   }
 
-  it('the add payloads build cleanly for every entry type', () => {
-    for (const type of ['61', '62', '63'] as const) {
-      expect(() => buildInbond(certInbondAdd(params, '091', type, certInbondNumber(params, '091')))).not.toThrow();
-    }
+  it('moves every add under the bonded carrier CBP named, for the full bill quantity', () => {
+    const add = certInbondAdd(params, '094', '62', certInbondNumber(params, '094'));
+    expect(add.carrierCode).toBe(params.inbondCarrierCode);
+    expect(add.bondedCarrierId).toBe(params.inbondBondedCarrierId);
+    expect(add.bills[0].inBondQuantity).toBeUndefined();
+    expect(add.conveyance).toBeUndefined();
   });
 
-  it('refuses to build without the CBP-named carrier params', async () => {
+  it('sends the IE 63 to the arrival port and the IT 61 with no foreign port', () => {
+    expect(certInbondAdd(params, '092', '63', certInbondNumber(params, '092')).usPortOfDestination).toBe(params.inbondArrivalPort);
+    expect(certInbondAdd(params, '091', '61', certInbondNumber(params, '091')).portOfForeignDestination).toBeUndefined();
+  });
+
+  it('refuses to build without the values CBP named', async () => {
     await expect(generate('091', [], { ...params, inbondBondedCarrierId: '' })).rejects.toThrow(RecordCodecError);
-    await expect(generate('091', [], { ...params, inbondFirmsCode: '' })).rejects.toThrow(RecordCodecError);
+    await expect(generate('091', [], { ...params, inbondBills: 'ZZZCTM990000001' })).rejects.toThrow(/seven bills/);
+    await expect(generate('092', [], { ...params, inbondArrivalPort: '' })).rejects.toThrow(RecordCodecError);
+    await expect(generate('093', [], { ...params, inbondFirmsCode: '' })).rejects.toThrow(RecordCodecError);
+    await expect(generate('097', [], { ...params, inbondTransferBondedCarrierId: '' })).rejects.toThrow(RecordCodecError);
   });
 });
 
-describe('in-bond scenarios: step progression', () => {
-  it('091 arrives after an accepted add, at the destination port and FIRMS from params', async () => {
-    const n = certInbondNumber(params, '091');
-    const { appId, lines } = await generate('091', [qt('091', 'A', n, true)]);
-    expect(appId).toBe('WP');
-    expect(wp10Action(lines)).toBe('1');
-    expect(lines[0].slice(3, 12)).toBe(n);
-    expect(lines[0].slice(47, 51)).toBe(params.inbondFirmsCode);
-    expect(lines[1].slice(2, 8)).toBe(params.applicabilityDate.slice(2));
-    expect(lines[1].slice(14, 18)).toBe('3901');
+describe('the events, after CBP arrives the conveyance', () => {
+  it('091 (IT 61) has no events: once the add is accepted it is done', async () => {
+    await expect(generate('091', [acceptedAdd('091')])).rejects.toThrow(/every step/);
   });
 
-  it('091 starts over with the add once the arrival is accepted', async () => {
-    const n = certInbondNumber(params, '091');
-    const { appId, lines } = await generate('091', [qt('091', 'A', n, true), wt('091', '1', n, true)]);
-    expect(appId).toBe('QP');
-    expect(qp10Action(lines)).toBe('A');
-  });
-
-  it('092 goes add, arrive, export', async () => {
+  it('092 (IE 63) exports by in-bond number', async () => {
     const n = certInbondNumber(params, '092');
-    expect(wp10Action((await generate('092', [qt('092', 'A', n, true)])).lines)).toBe('1');
-    const third = await generate('092', [qt('092', 'A', n, true), wt('092', '1', n, true)]);
-    expect(third.appId).toBe('WP');
-    expect(wp10Action(third.lines)).toBe('5');
-  });
-
-  it('093 exports after the add', async () => {
-    const n = certInbondNumber(params, '093');
-    const { appId, lines } = await generate('093', [qt('093', 'A', n, true)]);
+    const { appId, lines } = await generate('092', [acceptedAdd('092')]);
     expect(appId).toBe('WP');
     expect(wp10Action(lines)).toBe('5');
+    expect(lines[0].slice(3, 12)).toBe(n);
+    await expect(generate('092', [acceptedAdd('092'), wt('092', '5', n, true)])).rejects.toThrow(/every step/);
   });
 
-  it('094 deletes the whole in-bond with a lone QP10 D', async () => {
-    const n = certInbondNumber(params, '094');
-    const { appId, lines } = await generate('094', [qt('094', 'A', n, true)]);
-    expect(appId).toBe('QP');
-    expect(lines).toHaveLength(1);
-    expect(qp10Action(lines)).toBe('D');
-    // An accepted delete starts the cycle again (CBP allows re-add after delete).
-    const again = await generate('094', [qt('094', 'A', n, true), qt('094', 'D', n, true)]);
-    expect(qp10Action(again.lines)).toBe('A');
+  it('093 arrives at the destination with the FIRMS code, then exports', async () => {
+    const n = certInbondNumber(params, '093');
+    const arrive = await generate('093', [acceptedAdd('093')]);
+    expect(wp10Action(arrive.lines)).toBe('1');
+    expect(arrive.lines[0].slice(3, 12)).toBe(n);
+    expect(arrive.lines[0].slice(47, 51)).toBe(params.inbondFirmsCode);
+    expect(wp20Port(arrive.lines)).toBe((await generate('093')).lines[0].slice(21, 25));
+    const exp = await generate('093', [acceptedAdd('093'), wt('093', '1', n, true)]);
+    expect(wp10Action(exp.lines)).toBe('5');
   });
 
-  it('095 transfers liability to the params carrier and bonded id', async () => {
-    const n = certInbondNumber(params, '095');
-    const { appId, lines } = await generate('095', [qt('095', 'A', n, true)]);
-    expect(appId).toBe('WP');
-    expect(wp10Action(lines)).toBe('A');
-    expect(lines[1].slice(18, 22)).toBe(params.inbondCarrierCode);
-    expect(lines[1].slice(22, 34).trimEnd()).toBe(params.inbondBondedCarrierId);
-    expect(lines[1].slice(34, 53).trimEnd()).toBe('LOS ANGELES');
-    expect(lines[1].slice(53, 55)).toBe('CA');
-  });
+  for (const id of ['094', '095']) {
+    it(`${id} arrives by bill (2), then exports by bill (6)`, async () => {
+      const n = certInbondNumber(params, id);
+      const bill = billFor(id);
+      const arrive = await generate(id, [acceptedAdd(id)]);
+      expect(wp10Action(arrive.lines)).toBe('2');
+      expect(arrive.lines[0].slice(15, 19)).toBe(bill.slice(0, 4));
+      expect(arrive.lines[0].slice(19, 31).trimEnd()).toBe(bill.slice(4));
+      expect(arrive.lines[0].slice(47, 51)).toBe(params.inbondFirmsCode);
+      // CBP's WT echoes the bill, not the in-bond number, for by-bill actions.
+      const exp = await generate(id, [acceptedAdd(id), wt(id, '2', n, true, bill)]);
+      expect(wp10Action(exp.lines)).toBe('6');
+      expect(exp.lines[0].slice(19, 31).trimEnd()).toBe(bill.slice(4));
+      await expect(generate(id, [acceptedAdd(id), wt(id, '2', n, true, bill), wt(id, '6', n, true, bill)])).rejects.toThrow(/every step/);
+    });
+  }
 
-  it('096 requests a diversion to a port other than the destination', async () => {
+  it('096 diverts to a new port, then arrives there and exports', async () => {
     const n = certInbondNumber(params, '096');
-    const add = await generate('096');
-    const destination = add.lines[0].slice(21, 25);
-    const { appId, lines } = await generate('096', [qt('096', 'A', n, true)]);
-    expect(appId).toBe('WP');
-    expect(wp10Action(lines)).toBe('Z');
-    expect(lines[1].slice(14, 18)).not.toBe(destination);
-    expect(lines[1].slice(22, 34).trimEnd()).toBe(params.inbondBondedCarrierId);
+    const destination = (await generate('096')).lines[0].slice(21, 25);
+    const divert = await generate('096', [acceptedAdd('096')]);
+    expect(wp10Action(divert.lines)).toBe('Z');
+    const newPort = wp20Port(divert.lines);
+    expect(newPort).not.toBe(destination);
+    expect(divert.lines[1].slice(22, 34).trimEnd()).toBe(params.inbondBondedCarrierId);
+    const arrive = await generate('096', [acceptedAdd('096'), wt('096', 'Z', n, true)]);
+    expect(wp10Action(arrive.lines)).toBe('1');
+    expect(wp20Port(arrive.lines)).toBe(newPort);
+    const exp = await generate('096', [acceptedAdd('096'), wt('096', 'Z', n, true), wt('096', '1', n, true)]);
+    expect(wp10Action(exp.lines)).toBe('5');
   });
 
+  it('097 transfers liability to the second carrier, then arrives and exports', async () => {
+    const n = certInbondNumber(params, '097');
+    const transfer = await generate('097', [acceptedAdd('097')]);
+    expect(wp10Action(transfer.lines)).toBe('A');
+    expect(transfer.lines[1].slice(18, 22)).toBe(params.inbondTransferCarrierCode);
+    expect(transfer.lines[1].slice(22, 34).trimEnd()).toBe(params.inbondTransferBondedCarrierId);
+    expect(transfer.lines[1].slice(34, 53).trimEnd()).toBe('NEWARK');
+    expect(transfer.lines[1].slice(53, 55)).toBe('NJ');
+    const arrive = await generate('097', [acceptedAdd('097'), wt('097', 'A', n, true)]);
+    expect(wp10Action(arrive.lines)).toBe('1');
+    const exp = await generate('097', [acceptedAdd('097'), wt('097', 'A', n, true), wt('097', '1', n, true)]);
+    expect(wp10Action(exp.lines)).toBe('5');
+  });
+});
+
+describe('step progression', () => {
   it('retries a rejected step', async () => {
-    const n = certInbondNumber(params, '092');
-    // Rejected add: add again.
-    expect(qp10Action((await generate('092', [qt('092', 'A', n, false)])).lines)).toBe('A');
-    // Accepted add, rejected arrival: arrive again.
-    const retry = await generate('092', [qt('092', 'A', n, true), wt('092', '1', n, false)]);
-    expect(retry.appId).toBe('WP');
+    const n = certInbondNumber(params, '093');
+    expect(qp10Action((await generate('093', [qt('093', 'A', n, false)])).lines)).toBe('A');
+    const retry = await generate('093', [acceptedAdd('093'), wt('093', '1', n, false)]);
     expect(wp10Action(retry.lines)).toBe('1');
   });
 
   it('ignores responses for another in-bond number, so a counter bump starts over', async () => {
-    const old = certInbondNumber(params, '091');
+    const old = certInbondNumber(params, '093');
     const bumped = { ...params, inbondNumberNext: 1 };
-    const { lines } = await generate('091', [qt('091', 'A', old, true)], bumped);
+    const { lines } = await generate('093', [qt('093', 'A', old, true)], bumped);
     expect(qp10Action(lines)).toBe('A');
-    expect(lines[0].slice(5, 14)).toBe(certInbondNumber(bumped, '091'));
+    expect(lines[0].slice(5, 14)).toBe(certInbondNumber(bumped, '093'));
+  });
+
+  it('counts a by-bill answer only once this in-bond number has been added', async () => {
+    const bill = billFor('094');
+    const old = certInbondNumber(params, '094');
+    const bumped = { ...params, inbondNumberNext: 1 };
+    const history = [qt('094', 'A', old, true), wt('094', '2', old, true, bill)];
+    // After a counter bump the old bill answers belong to the old in-bond.
+    expect(qp10Action((await generate('094', history, bumped)).lines)).toBe('A');
   });
 
   it('reads several envelopes in one response text and skips what does not parse', () => {
-    const n = certInbondNumber(params, '092');
-    const text = [qt('092', 'A', n, true), 'not a batch', wt('092', '1', n, true)].join('\n');
+    const n = certInbondNumber(params, '093');
+    const text = [qt('093', 'A', n, true), 'not a batch', wt('093', '1', n, true)].join('\n');
     expect(acceptedInbondSteps([text], n)).toEqual(['QP:A', 'WP:1']);
   });
 
   it('does not read a WT arrival as a QT delete', () => {
-    const n = certInbondNumber(params, '094');
-    expect(acceptedInbondSteps([wt('094', '1', n, true)], n)).toEqual(['WP:1']);
+    const n = certInbondNumber(params, '093');
+    expect(acceptedInbondSteps([qt('093', 'A', n, true), wt('093', '1', n, true)], n)).toEqual(['QP:A', 'WP:1']);
   });
 });
 
-describe('097: bad check digit', () => {
+describe('098: bad check digit', () => {
   it('is refused client-side by the builder, with evidence', async () => {
-    const scenario = SCENARIO_INDEX.get('097')!;
+    const scenario = SCENARIO_INDEX.get('098')!;
     expect(scenario.kind).toBe('reject');
     expect(scenario.application).toBe('QP');
     const issues = (await scenario.run(params)) as ValidationIssue[];
     expect(issues).toHaveLength(1);
-    const good = certInbondNumber(params, '097');
+    const good = certInbondNumber(params, '098');
     const expected = computeInbondCheckDigit(good.slice(0, 8));
     expect(issues[0]).toMatchObject({ severity: 'F', field: 'InBond.inBondNumber' });
     expect(issues[0].message).toContain(`expected ${expected} (MOD-7)`);
