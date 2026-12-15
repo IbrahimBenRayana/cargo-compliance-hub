@@ -21,13 +21,17 @@ import { useCapabilities } from '@/hooks/useBilling';
 import { useCreateManifestQuery, useManifestQueries, useManifestQuery, usePollManifestQuery } from '@/hooks/useManifestQuery';
 import { CAPABILITIES } from '@/lib/planMeta';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/hooks/useAuth';
 
 const PAGE_SIZE = 10;
 const PAGE = 'mx-auto flex max-w-[1360px] flex-col gap-5 -mx-2 sm:mx-auto pb-24 sm:pb-12';
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
 const TH = 'px-4 py-2.5 text-left text-[12px] font-medium text-muted-foreground';
 
-type BillType = 'BOLNUMBER' | 'AWBNUMBER';
+type BillType = 'BOLNUMBER' | 'AWBNUMBER' | 'INBONDNUMBER';
+
+const TYPE_LABEL: Record<BillType, string> = { BOLNUMBER: 'Ocean bill', AWBNUMBER: 'Air waybill', INBONDNUMBER: 'In-bond' };
+const asBillType = (t: string | null | undefined): BillType => (t === 'AWBNUMBER' || t === 'INBONDNUMBER' ? t : 'BOLNUMBER');
 
 interface Disposition { dispositionCode: string; entryNumber?: string; narrative?: string }
 interface House {
@@ -265,7 +269,7 @@ function History({ openId, onOpen }: { openId: string | null; onOpen: (id: strin
                   >
                     <span className="min-w-0">
                       <span className="block truncate font-mono text-[13px] font-medium">{q.bolNumber}</span>
-                      <span className="block text-[12px] text-muted-foreground">{q.bolType === 'AWBNUMBER' ? 'Air waybill' : 'Ocean bill'}</span>
+                      <span className="block text-[12px] text-muted-foreground">{TYPE_LABEL[asBillType(q.bolType)]}</span>
                     </span>
                     <span className="flex items-center gap-1.5 text-[13px]">
                       <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', FILL[o.tone])} />{o.word}
@@ -296,6 +300,10 @@ export default function ManifestQueryPage() {
     if (openId) window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [openId]);
 
+  // In-bond lookups go only through our own CBP connection, which is staff-only for now.
+  const isPlatformAdmin = useAuthStore((st) => !!st.user?.isPlatformAdmin);
+  const types: BillType[] = isPlatformAdmin ? ['BOLNUMBER', 'AWBNUMBER', 'INBONDNUMBER'] : ['BOLNUMBER', 'AWBNUMBER'];
+
   const ask = async (bolNumber: string, bolType: BillType) => {
     try {
       const result = await create.mutateAsync({ bolNumber, bolType });
@@ -317,7 +325,7 @@ export default function ManifestQueryPage() {
         className={cn(PANEL, 'flex flex-col gap-3 p-4 sm:flex-row sm:items-center')}
       >
         <div role="radiogroup" aria-label="Bill type" className="flex shrink-0 rounded-lg bg-muted p-0.5">
-          {([['BOLNUMBER', 'Ocean bill'], ['AWBNUMBER', 'Air waybill']] as const).map(([value, label]) => (
+          {types.map((value) => [value, TYPE_LABEL[value]] as const).map(([value, label]) => (
             <button
               key={value} type="button" role="radio" aria-checked={type === value} onClick={() => setType(value)}
               className={cn(
@@ -332,9 +340,9 @@ export default function ManifestQueryPage() {
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
-            id="manifest-bill" aria-label={type === 'AWBNUMBER' ? 'Air waybill number' : 'Master bill of lading number'}
+            id="manifest-bill" aria-label={type === 'AWBNUMBER' ? 'Air waybill number' : type === 'INBONDNUMBER' ? 'In-bond number' : 'Master bill of lading number'}
             value={bill} onChange={(e) => setBill(e.target.value.toUpperCase())}
-            placeholder={type === 'AWBNUMBER' ? 'Air waybill number' : 'Master bill number, with the carrier code, like MAEU123456789'}
+            placeholder={type === 'AWBNUMBER' ? 'Air waybill number' : type === 'INBONDNUMBER' ? '9-digit in-bond number' : 'Master bill number, with the carrier code, like MAEU123456789'}
             autoComplete="off" spellCheck={false} className="h-10 pl-9 font-mono placeholder:font-sans"
           />
         </div>
@@ -343,7 +351,7 @@ export default function ManifestQueryPage() {
         </Button>
       </form>
 
-      {openId && <Answer key={openId} id={openId} asking={create.isPending} onAskAgain={(q) => ask(q.bolNumber, q.bolType === 'AWBNUMBER' ? 'AWBNUMBER' : 'BOLNUMBER')} />}
+      {openId && <Answer key={openId} id={openId} asking={create.isPending} onAskAgain={(q) => ask(q.bolNumber, asBillType(q.bolType))} />}
 
       <History openId={openId} onOpen={open} />
     </div>

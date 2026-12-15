@@ -141,11 +141,12 @@ put on file, then, once CBP has arrived the conveyance, the events below.
 | 098 | none | Client-side reject: bad check digit, refused before sending (evidence only) |
 
 The bills, the carrier and bonded carrier id, the transfer carrier and its bonded id, the port of
-unlading, the FIRMS code and the in-bond number range come from the cert params card (never from
+unlading, the FIRMS code and its port, and the in-bond number range come from the cert params card (never from
 the repository). In-bond numbers are drawn from `inbondNumberBase/Next` with the MOD-7 check digit.
 By-bill answers (2, 6) are matched by bill once this in-bond number's add was accepted. Every add
-is for the full bill quantity. Destination ports (3901, 5301, diversion 2809) and the Schedule K
-foreign port (57035) are ours, since CBP left them open.
+is for the full bill quantity. CBP gives FIRMS codes by port, so the T&E 62s go to the FIRMS code's
+port (params card), and in-bond 6 starts at 5301 and is diverted there. The IT goes to 3901 and the
+Schedule K foreign port (57035) is ours, since CBP left them open.
 
 ### UI (Phase 1, kept small)
 

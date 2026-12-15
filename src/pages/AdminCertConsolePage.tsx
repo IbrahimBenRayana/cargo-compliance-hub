@@ -119,6 +119,7 @@ interface InbondParams {
   inbondFirmsCode: string;
   inbondBills: string;
   inbondArrivalPort: string;
+  inbondFirmsPort: string;
   inbondTransferCarrierCode: string;
   inbondTransferBondedCarrierId: string;
 }
@@ -128,6 +129,7 @@ const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder
   { key: 'inbondCarrierCode', label: 'In-bond carrier', placeholder: 'SCAC' },
   { key: 'inbondBondedCarrierId', label: 'Bonded carrier ID', placeholder: 'NN-NNNNNNN' },
   { key: 'inbondFirmsCode', label: 'FIRMS code', placeholder: '4 characters' },
+  { key: 'inbondFirmsPort', label: 'FIRMS code port', placeholder: '4 digits' },
   { key: 'inbondNumberBase', label: 'In-bond number base', placeholder: '8 digits' },
   { key: 'inbondNumberNext', label: 'In-bond number counter', placeholder: '0' },
   { key: 'inbondArrivalPort', label: 'Port of unlading', placeholder: '4 digits' },
@@ -138,7 +140,7 @@ const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder
 
 const EMPTY_INBOND_PARAMS: InbondParamsForm = {
   inbondCarrierCode: '', inbondBondedCarrierId: '', inbondNumberBase: '', inbondNumberNext: '0', inbondFirmsCode: '',
-  inbondBills: '', inbondArrivalPort: '', inbondTransferCarrierCode: '', inbondTransferBondedCarrierId: '',
+  inbondBills: '', inbondArrivalPort: '', inbondFirmsPort: '', inbondTransferCarrierCode: '', inbondTransferBondedCarrierId: '',
 };
 
 /**
@@ -207,6 +209,7 @@ function ParamsCard() {
       inbondFirmsCode: inbondForm.inbondFirmsCode.trim().toUpperCase(),
       inbondBills: inbondForm.inbondBills.split(/[\s,]+/).filter(Boolean).join(',').toUpperCase(),
       inbondArrivalPort: inbondForm.inbondArrivalPort.trim(),
+      inbondFirmsPort: inbondForm.inbondFirmsPort.trim(),
       inbondTransferCarrierCode: inbondForm.inbondTransferCarrierCode.trim().toUpperCase(),
       inbondTransferBondedCarrierId: inbondForm.inbondTransferBondedCarrierId.trim(),
     });
