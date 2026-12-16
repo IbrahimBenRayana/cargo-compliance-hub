@@ -83,6 +83,8 @@ function channelOf(requested) {
   if (picked.error) {
     const err = new Error(picked.error);
     err.httpStatus = picked.status;
+    // Refused before any MQ call: the caller may treat it as provably not sent.
+    err.code = picked.code;
     throw err;
   }
   return picked.channel;
@@ -447,7 +449,7 @@ const server = http.createServer(async (req, res) => {
     const result = await handler(body, url.searchParams);
     json(res, result.status, result.body);
   } catch (err) {
-    if (err && err.httpStatus) return json(res, err.httpStatus, { error: err.message });
+    if (err && err.httpStatus) return json(res, err.httpStatus, { error: err.message, ...(err.code ? { code: err.code } : {}) });
     console.error(`mq-bridge: ${route} failed:`, err);
     json(res, 502, { error: describeMqError(err) });
   }

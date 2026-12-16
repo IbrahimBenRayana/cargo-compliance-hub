@@ -14,6 +14,9 @@
  */
 import type { AbiTransport, BrowsedMessage, SendReceipt, TransportHealth } from './contract.js';
 
+/** Error prefix for a bridge refusal made before any MQ call (provably not sent). */
+export const BRIDGE_REFUSED = 'mq-bridge refused before sending';
+
 export interface MqiptConfig {
   /** Base URL of the mq-bridge sidecar (internal network only). */
   bridgeUrl: string;
@@ -73,6 +76,10 @@ export class MqiptTransport implements AbiTransport {
     }
     const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
+      // The bridge refused the channel before touching MQ: nothing was sent.
+      if (payload.code === 'CHANNEL_NOT_CONFIGURED' || payload.code === 'UNKNOWN_CHANNEL') {
+        throw new Error(`${BRIDGE_REFUSED}: ${typeof payload.error === 'string' ? payload.error : payload.code}`);
+      }
       throw new Error(
         typeof payload.error === 'string' ? payload.error : `mq-bridge ${path} failed with HTTP ${res.status}`
       );

@@ -232,6 +232,12 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
     }
   }
 
+  if (result.status === 'FAILED' && result.lastError?.includes('air queues are not configured')) {
+    return {
+      httpStatus: 503,
+      body: { error: 'CBP has not assigned our Air AMS queues yet; nothing was sent.', code: 'AIR_AMS_QUEUES_NOT_CONFIGURED', transmissionId: result.id },
+    };
+  }
   const httpStatus = result.status === 'FAILED' ? 502 : 202;
   return {
     httpStatus,

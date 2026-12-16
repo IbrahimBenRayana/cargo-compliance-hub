@@ -13,6 +13,7 @@ test('without air queues: abi only, air answers 503, no problems', () => {
   assert.equal(pickChannel(ch, undefined).channel.send, 'ABI.IN');
   assert.equal(pickChannel(ch, 'abi').channel.receive, 'ABI.OUT');
   assert.equal(pickChannel(ch, 'air').status, 503);
+  assert.equal(pickChannel(ch, 'air').code, 'CHANNEL_NOT_CONFIGURED');
 });
 
 test('with both air queues: a raw second pair', () => {

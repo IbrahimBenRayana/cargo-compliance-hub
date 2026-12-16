@@ -156,6 +156,16 @@ describe('send', () => {
     expect(prisma.airHouseWaybill.updateMany.mock.calls[1][0]).toEqual({ where: { id: 'w1', status: 'SENDING' }, data: { status: 'DRAFT' } });
   });
 
+  it('answers cleanly, and rolls back, while CBP has not assigned the air queues', async () => {
+    transmit.transmitNative.mockResolvedValue({
+      id: 't1', userDataTag: 'X', status: 'FAILED',
+      lastError: 'CBP transport is not healthy: mq-bridge refused before sending: air queues are not configured on this bridge',
+    });
+    const out = await transmitAirHouse(STAFF, 'FRI');
+    expect(out).toMatchObject({ httpStatus: 503, body: { code: 'AIR_AMS_QUEUES_NOT_CONFIGURED' } });
+    expect(prisma.airHouseWaybill.updateMany.mock.calls[1][0]).toEqual({ where: { id: 'w1', status: 'SENDING' }, data: { status: 'DRAFT' } });
+  });
+
   it('keeps an UNKNOWN send waiting on CBP rather than rolling it back', async () => {
     transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'X', status: 'UNKNOWN', lastError: 'timeout' });
     const out = await transmitAirHouse(STAFF, 'FRI');

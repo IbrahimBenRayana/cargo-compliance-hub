@@ -166,4 +166,10 @@ describe('MqiptTransport air channel (docs/specs/air-ams-native.md)', () => {
     expect(requests[0].body).toEqual({ lines: ['A'] });
     expect(requests[1].body).not.toHaveProperty('channel');
   });
+
+  it('reports a channel refusal as refused before sending, so it is provably not sent', async () => {
+    respond = () => ({ status: 503, body: { error: 'air queues are not configured on this bridge', code: 'CHANNEL_NOT_CONFIGURED' } });
+    const t = new MqiptTransport({ bridgeUrl: baseUrl, channel: 'air' });
+    await expect(t.send(['FRI'], { correlationId: 'MCLX' })).rejects.toThrow(/^mq-bridge refused before sending: air queues/);
+  });
 });

@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '../../config/database.js';
 import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 import { CbpEnvironmentMismatchError, CbpTransportUnavailableError } from './guardedTransport.js';
+import { BRIDGE_REFUSED } from '../../abi-engine/transport/mqiptTransport.js';
 
 /** B-record user data is 21 characters: "MCL" + 18 hex of the transmission id. */
 export function correlationTag(transmissionId: string): string {
@@ -26,7 +27,8 @@ export function correlationTag(transmissionId: string): string {
 function provablyNotSent(err: unknown): boolean {
   if (err instanceof CbpEnvironmentMismatchError || err instanceof CbpTransportUnavailableError) return true;
   // MqiptTransport: fetch rejected before any request reached the bridge.
-  return err instanceof Error && err.message.startsWith('mq-bridge unreachable');
+  // MqiptTransport: the bridge refused the channel before any MQ call.
+  return err instanceof Error && (err.message.startsWith('mq-bridge unreachable') || err.message.startsWith(BRIDGE_REFUSED));
 }
 
 export interface NativeTransmitInput {

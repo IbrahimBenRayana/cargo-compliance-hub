@@ -42,10 +42,10 @@ function pickChannel(channels, requested) {
   const name = requested === undefined || requested === null || requested === '' ? 'abi' : String(requested);
   if (name === 'abi') return { channel: channels.abi };
   if (name === 'air') {
-    if (!channels.air) return { status: 503, error: 'air queues are not configured on this bridge (MQ_AIR_SEND_QUEUE / MQ_AIR_RECEIVE_QUEUE)' };
+    if (!channels.air) return { status: 503, code: 'CHANNEL_NOT_CONFIGURED', error: 'air queues are not configured on this bridge (MQ_AIR_SEND_QUEUE / MQ_AIR_RECEIVE_QUEUE)' };
     return { channel: channels.air };
   }
-  return { status: 400, error: `unknown channel '${name}' (abi|air)` };
+  return { status: 400, code: 'UNKNOWN_CHANNEL', error: `unknown channel '${name}' (abi|air)` };
 }
 
 /** Air payloads keep every line, blank ones included, so the Type-B header survives. */
