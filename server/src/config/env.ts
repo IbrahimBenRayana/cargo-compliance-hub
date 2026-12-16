@@ -139,6 +139,12 @@ const envSchema = z.object({
   // In-bond is not certified on our production profile (IB = N). Only "true"
   // lets in-bond reach CBP's production environment; set it after CBP sets IB = Y.
   INBOND_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // ACE Air Manifest, house air waybills (docs/specs/air-ams-native.md): off =
+  // nobody and the air queue is never read, staff = platform admins, all =
+  // every org. Not certified by CBP: AIR_AMS_PROD_ENABLED keeps air away from
+  // CBP's production environment until CBP certifies us.
+  AIR_AMS_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  AIR_AMS_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
   // shipping documents. off = the routes answer 404 and the wizard is unchanged,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.

@@ -3383,3 +3383,111 @@ export const chatAdminApi = {
     );
   },
 };
+
+// ─── ACE Air Manifest: house air waybills (staff-only while AIR_AMS_NATIVE=staff) ───
+// Server contract: server/src/routes/airManifest.ts. The stored `payload` is the
+// engine's HouseWaybillInput without the AWB keys; the engine is the source of
+// validation truth, so a bill's detail carries the wire preview or its issues.
+
+export type AirHouseStatus = 'DRAFT' | 'SENDING' | 'SENT' | 'WARNINGS' | 'ON_FILE' | 'REJECTED' | 'CANCEL_SENT' | 'CANCELLED';
+export type AirHouseAction = 'FRI' | 'FRC' | 'FRX' | 'FSQ';
+
+export interface AirPartyDraft {
+  name: string;
+  street?: string;
+  city: string;
+  state?: string;
+  country: string;
+  postal?: string;
+  phone?: string;
+}
+
+export interface AirHousePayload {
+  trackingId?: string;
+  originAirport: string;
+  pieces: number;
+  weightCode: 'K' | 'L';
+  weight: string;
+  description: string;
+  shipper?: AirPartyDraft;
+  consignee?: AirPartyDraft;
+  transfer?: { destination: string; type: 'D' | 'I' | 'R'; onwardCarrier?: string; inbondNumber?: string };
+  shipmentDescription?: { originCountry?: string; value?: string; currency?: string; hts?: string[] };
+  fda?: boolean;
+}
+
+export interface AirIssue { field: string; message: string; cbpError?: string }
+
+export interface AirHouseListItem {
+  id: string;
+  mawbPrefix: string;
+  mawbSerial: string;
+  hawbNumber: string;
+  status: AirHouseStatus;
+  aceRecord: boolean;
+  lastAction: AirHouseAction | null;
+  lastDisposition: string | null;
+  sentAt: string | null;
+  updatedAt: string;
+}
+
+export interface AirWaybillEvent {
+  id: string;
+  kind: string;
+  code: string | null;
+  description: string | null;
+  pieces: number | null;
+  cbpTime: string | null;
+  entryType: string | null;
+  entryNumber: string | null;
+  remarks: string | null;
+  createdAt: string;
+}
+
+export interface AirHouseWaybill extends AirHouseListItem {
+  payload: AirHousePayload;
+  carrierDetail: { ccl?: { airport: string; carrier: string } | null; arrival?: { carrier: string; flight: string; date: string } | null } | null;
+  lastErrors: Array<{ code: string; text?: string }> | null;
+  events?: AirWaybillEvent[];
+}
+
+export interface AirHouseDetail {
+  data: AirHouseWaybill;
+  allowedActions: AirHouseAction[];
+  preview: { action: AirHouseAction; lines: string[] | null; issues: AirIssue[]; warnings: AirIssue[] };
+}
+
+export interface AirHouseKeys { mawbPrefix: string; mawbSerial: string; hawbNumber: string }
+
+export interface AirSendResult {
+  transmissionId?: string;
+  transmissionStatus?: 'SENT' | 'FAILED' | 'UNKNOWN';
+  action?: AirHouseAction;
+  warnings?: AirIssue[];
+  error?: string;
+}
+
+export const airManifestApi = {
+  list(params?: { search?: string; status?: AirHouseStatus }) {
+    const query = new URLSearchParams();
+    if (params?.search) query.set('search', params.search);
+    if (params?.status) query.set('status', params.status);
+    const qs = query.toString();
+    return apiFetch<{ data: AirHouseListItem[] }>(`/api/v1/air-manifest${qs ? `?${qs}` : ''}`);
+  },
+  get(id: string) {
+    return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`);
+  },
+  create(body: AirHouseKeys & { payload: AirHousePayload }) {
+    return apiFetch<{ data: AirHouseWaybill }>('/api/v1/air-manifest', { method: 'POST', body: JSON.stringify(body) });
+  },
+  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload }) {
+    return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+  },
+  remove(id: string) {
+    return apiFetch<{ deleted: true }>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string }) {
+    return apiFetch<AirSendResult>(`/api/v1/air-manifest/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(body) });
+  },
+};

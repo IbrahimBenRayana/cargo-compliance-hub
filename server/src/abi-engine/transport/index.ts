@@ -21,12 +21,13 @@ export interface TransportEnv {
   MQIPT_BRIDGE_TOKEN?: string;
 }
 
-export function createTransport(env: TransportEnv): AbiTransport {
+export function createTransport(env: TransportEnv, channel: 'abi' | 'air' = 'abi'): AbiTransport {
   const kind = (env.ABI_TRANSPORT ?? 'mock').toLowerCase();
   if (kind === 'mqipt') {
     return new MqiptTransport({
       bridgeUrl: env.MQIPT_BRIDGE_URL ?? '',
       token: env.MQIPT_BRIDGE_TOKEN,
+      channel,
     });
   }
   if (kind !== 'mock') {

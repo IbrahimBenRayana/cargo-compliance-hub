@@ -46,6 +46,7 @@ model Organization {
   inbondFilings     InbondFiling[]
   entryNumberBlocks EntryNumberBlock[]
   cbpTransmissions  CbpTransmission[]
+  airHouseWaybills  AirHouseWaybill[]
 
   @@map("organizations")
   cbpConfig        OrgCbpConfig?
@@ -1373,9 +1374,10 @@ model CbpTransmission {
    */
   environment          String    @db.VarChar(4)
   /**
-   * CATAIR application id: SF, AE, SE, QP, ...
+   * CATAIR application id (SF, AE, SE, QP, ...) or, for ACE Air Manifest,
+   * the CAMIR-Air message identifier (FRI, FRC, FRX, FSQ).
    */
-  application          String    @db.VarChar(2)
+  application          String    @db.VarChar(3)
   /**
    * Action code on the transaction (A add, R replace, D delete, ...).
    */
@@ -1394,6 +1396,11 @@ model CbpTransmission {
   isfTransactionNumber String?   @map("isf_transaction_number") @db.VarChar(15)
   inbondNumber         String?   @map("inbond_number") @db.VarChar(12)
   reference            String?   @db.VarChar(35)
+  /**
+   * ACE Air Manifest: PPP-SSSSSSSS-HAWB. CAMIR-Air echoes no tag, so CBP's
+   * FSN/FER/FSC are matched on this (docs/specs/air-ams-native.md).
+   */
+  awbKey               String?   @map("awb_key") @db.VarChar(30)
   wireText             String    @map("wire_text") @db.Text
   mqMessageId          String?   @map("mq_message_id") @db.VarChar(48)
   /**
@@ -1411,6 +1418,7 @@ model CbpTransmission {
 
   @@index([entityType, entityId])
   @@index([entryNumber])
+  @@index([awbKey])
   @@index([isfTransactionNumber])
   @@index([inbondNumber])
   @@index([status])
@@ -1426,9 +1434,10 @@ model CbpInboundMessage {
   mqMessageId       String    @map("mq_message_id") @db.VarChar(48)
   rawText           String    @map("raw_text") @db.Text
   /**
-   * Application id from the A record (SN, SA, AX, SX, SO, UC, ...).
+   * Application id from the A record (SN, SA, AX, SX, SO, UC, ...), or the
+   * CAMIR-Air message identifier for ACE Air Manifest (FSN, FSI, FER, FSC).
    */
-  application       String?   @db.VarChar(2)
+  application       String?   @db.VarChar(3)
   /**
    * B-record user data, when present (our tag or a cert SCENARIO tag).
    */
@@ -1467,6 +1476,8 @@ model OrgCbpConfig {
   serviceCenterApprovedAt DateTime? @map("service_center_approved_at") @db.Timestamptz()
   /** Who at CBP approved it (rep name / email), for the record. */
   serviceCenterApprovedBy String?   @map("service_center_approved_by") @db.VarChar(200)
+  /** ACE Air Manifest originator CBP assigned this client for our service center (7 characters). */
+  airAmsOriginator        String?   @map("air_ams_originator") @db.VarChar(7)
   notes                   String?   @db.Text
   updatedById             String?   @map("updated_by") @db.Uuid
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz()
@@ -1573,4 +1584,67 @@ model Lead {
   @@index([notificationStatus, createdAt])
   @@index([email])
   @@map("leads")
+}
+
+// ─── ACE Air Manifest: house air waybills (docs/specs/air-ams-native.md) ──
+// One row per house bill a broker client files through our service center.
+// The CAMIR-Air messages themselves are CbpTransmission rows (application =
+// FRI/FRC/FRX/FSQ, awbKey set); CBP's answers land here as events.
+model AirHouseWaybill {
+  id                 String    @id @default(uuid()) @db.Uuid
+  orgId              String    @map("org_id") @db.Uuid
+  createdById        String    @map("created_by") @db.Uuid
+  mawbPrefix         String    @map("mawb_prefix") @db.VarChar(3)
+  mawbSerial         String    @map("mawb_serial") @db.VarChar(8)
+  hawbNumber         String    @map("hawb_number") @db.VarChar(12)
+  /** DRAFT | SENDING | SENT | WARNINGS | ON_FILE | REJECTED | CANCEL_SENT | CANCELLED */
+  status             String    @default("DRAFT") @db.VarChar(16)
+  /** Whether ACE holds a record for this bill: decides FRI versus FRC. */
+  aceRecord          Boolean   @default(false) @map("ace_record")
+  /** FRI | FRC | FRX: the last report or cancel sent. */
+  lastAction         String?   @map("last_action") @db.VarChar(3)
+  /** The house data as keyed (HouseWaybillInput without the AWB keys). */
+  payload            Json
+  /** CCL, arrival flight and permit to proceed as the carrier reported them on FSC/10. */
+  carrierDetail      Json?     @map("carrier_detail")
+  wireText           String?   @map("wire_text") @db.Text
+  lastTransmissionId String?   @map("last_transmission_id") @db.Uuid
+  lastErrors         Json?     @map("last_errors")
+  lastDisposition    String?   @map("last_disposition") @db.VarChar(2)
+  sentAt             DateTime? @map("sent_at") @db.Timestamptz()
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  events       AirWaybillEvent[]
+
+  @@unique([orgId, mawbPrefix, mawbSerial, hawbNumber])
+  @@index([orgId, status])
+  @@map("air_house_waybills")
+}
+
+/// Every CBP message (FSN, FSI, FER, FSC) matched to a house bill, and every message we sent.
+model AirWaybillEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  waybillId        String   @map("waybill_id") @db.Uuid
+  /** FRI | FRC | FRX | FSQ (ours) or FSN | FSI | FER | FSC (CBP's). */
+  kind             String   @db.VarChar(3)
+  /** CSN action code, FSC answer code, or the first FER error code. */
+  code             String?  @db.VarChar(3)
+  description      String?  @db.Text
+  pieces           Int?
+  /** CBP's NNAAAHHMM time, as sent (no year). */
+  cbpTime          String?  @map("cbp_time") @db.VarChar(9)
+  entryType        String?  @map("entry_type") @db.VarChar(2)
+  entryNumber      String?  @map("entry_number") @db.VarChar(15)
+  remarks          String?  @db.VarChar(60)
+  detail           Json?
+  inboundMessageId String?  @map("inbound_message_id") @db.Uuid
+  transmissionId   String?  @map("transmission_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  waybill AirHouseWaybill @relation(fields: [waybillId], references: [id], onDelete: Cascade)
+
+  @@index([waybillId, createdAt])
+  @@map("air_waybill_events")
 }
