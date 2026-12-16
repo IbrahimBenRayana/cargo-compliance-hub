@@ -44,6 +44,8 @@ export interface NativeTransmitInput {
   isfTransactionNumber?: string;
   inbondNumber?: string;
   reference?: string;
+  /** ACE Air Manifest: PPP-SSSSSSSS-HAWB, the key CBP's air answers are matched on. */
+  awbKey?: string;
   /** Build the complete batch with this tag as the B-record user data. */
   buildWire: (userDataTag: string) => string[];
 }
@@ -76,6 +78,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
       isfTransactionNumber: input.isfTransactionNumber,
       inbondNumber: input.inbondNumber,
       reference: input.reference,
+      awbKey: input.awbKey,
       wireText: lines.join('\n'),
       status: 'QUEUED',
     },

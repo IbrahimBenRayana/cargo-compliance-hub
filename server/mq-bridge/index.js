@@ -20,11 +20,16 @@
  *     join 80-char records with MQ_RECORD_DELIMITER (lf|crlf|none); inbound
  *     we split on newlines. Delimiter is env-tunable so a CERT-floor surprise
  *     is a config change, not a redeploy.
+ *   - A second business queue pair carries ACE Air Manifest (CAMIR-Air) when
+ *     MQ_AIR_SEND_QUEUE and MQ_AIR_RECEIVE_QUEUE are set (channels.js). Callers
+ *     pick it with channel: "air"; air messages travel as raw text. Without
+ *     those variables every air call answers 503 and ABI is unchanged.
  */
 'use strict';
 
 const http = require('http');
 const { resolveBridgeEnvironment } = require('./envCheck.js');
+const { resolveChannels, pickChannel, rawToLines } = require('./channels.js');
 
 // ── CBP environment (refuse to start on a CERT/PROD mismatch) ──────────
 // Checked before the MQ client library loads, so a misconfigured bridge
@@ -64,6 +69,23 @@ const missing = REQUIRED.filter((k) => !CONFIG[k]);
 if (missing.length > 0) {
   console.error(`mq-bridge: missing required config: ${missing.map((k) => 'MQ_' + k.replace(/[A-Z]/g, (c) => '_' + c).toUpperCase()).join(', ')}`);
   process.exit(1);
+}
+
+const CHANNELS = resolveChannels(process.env);
+if (CHANNELS.problems.length > 0) {
+  console.error(`mq-bridge: refusing to start: ${CHANNELS.problems.join('; ')}`);
+  process.exit(1);
+}
+
+/** The queue pair a request names; throws an HTTP-shaped refusal when it cannot be served. */
+function channelOf(requested) {
+  const picked = pickChannel(CHANNELS, requested);
+  if (picked.error) {
+    const err = new Error(picked.error);
+    err.httpStatus = picked.status;
+    throw err;
+  }
+  return picked.channel;
 }
 
 const DELIMITERS = { lf: '\n', crlf: '\r\n', none: '' };
@@ -291,30 +313,40 @@ const readBody = (req) =>
   });
 
 const handlers = {
-  'GET /health': async () => {
+  'GET /health': async (_body, query) => {
+    const ch = channelOf(query.get('channel'));
     try {
       await withSession(async (s) => {
-        await s.open(CONFIG.sendQueue, false);
-        await s.open(CONFIG.receiveQueue, true);
+        await s.open(ch.send, false);
+        await s.open(ch.receive, true);
       });
       return {
         status: 200,
-        body: { ok: true, detail: `connected to ${CONFIG.qmgr}`, qmgr: CONFIG.qmgr, environment: CONFIG.environment },
+        body: { ok: true, detail: `connected to ${CONFIG.qmgr}`, qmgr: CONFIG.qmgr, environment: CONFIG.environment, channel: ch.name },
       };
     } catch (err) {
       return {
         status: 200,
-        body: { ok: false, detail: describeMqError(err), qmgr: CONFIG.qmgr, environment: CONFIG.environment },
+        body: { ok: false, detail: describeMqError(err), qmgr: CONFIG.qmgr, environment: CONFIG.environment, channel: ch.name },
       };
     }
   },
 
   'POST /send': async (body) => {
+    const ch = channelOf(body.channel);
+    if (ch.raw) {
+      // Air: the complete Type-B message, sent byte for byte.
+      if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > 1024 * 1024) {
+        return { status: 400, body: { error: 'text must be the complete air message (non-empty string)' } };
+      }
+      const messageId = await withSession((s) => s.put(ch.send, body.text, body.correlationId));
+      return { status: 200, body: { messageId } };
+    }
     if (!Array.isArray(body.lines) || body.lines.length === 0 || !body.lines.every((l) => typeof l === 'string')) {
       return { status: 400, body: { error: 'lines must be a non-empty string array' } };
     }
     const messageId = await withSession((s) =>
-      s.put(CONFIG.sendQueue, linesToMessage(body.lines), body.correlationId)
+      s.put(ch.send, linesToMessage(body.lines), body.correlationId)
     );
     return { status: 200, body: { messageId } };
   },
@@ -343,22 +375,24 @@ const handlers = {
   // queue; the server stores them, then /ack removes exactly those MsgIds.
   // A crash between the two re-delivers instead of losing CBP's response.
   'POST /browse': async (body) => {
+    const ch = channelOf(body.channel);
+    const toMessage = (m) => (ch.raw ? { msgId: m.msgId, text: m.text, lines: rawToLines(m.text) } : { msgId: m.msgId, lines: messageToLines(m.text) });
     const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 0, 0), 60000);
     const max = Math.min(Math.max(Number(body.max) || 25, 1), 100);
     const messages = await withSession(async (s) => {
       const out = [];
       const deadline = Date.now() + timeoutMs;
-      let first = await s.browseOne(CONFIG.receiveQueue, true);
+      let first = await s.browseOne(ch.receive, true);
       while (first === null && Date.now() < deadline) {
         await sleep(500);
-        first = await s.browseOne(CONFIG.receiveQueue, true);
+        first = await s.browseOne(ch.receive, true);
       }
       if (first === null) return out;
-      out.push({ msgId: first.msgId, lines: messageToLines(first.text) });
+      out.push(toMessage(first));
       while (out.length < max) {
-        const next = await s.browseOne(CONFIG.receiveQueue, false);
+        const next = await s.browseOne(ch.receive, false);
         if (next === null) break;
-        out.push({ msgId: next.msgId, lines: messageToLines(next.text) });
+        out.push(toMessage(next));
       }
       return out;
     });
@@ -366,6 +400,7 @@ const handlers = {
   },
 
   'POST /ack': async (body) => {
+    const ch = channelOf(body.channel);
     const ids = Array.isArray(body.msgIds) ? body.msgIds : [];
     if (ids.length === 0 || ids.length > 100 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f]{48}$/.test(id))) {
       return { status: 400, body: { error: 'msgIds must be 1-100 hex MQ message ids (48 chars)' } };
@@ -373,7 +408,7 @@ const handlers = {
     const result = await withSession(async (s) => {
       const acked = [];
       const missing = [];
-      for (const id of ids) ((await s.ackById(CONFIG.receiveQueue, id)) ? acked : missing).push(id);
+      for (const id of ids) ((await s.ackById(ch.receive, id)) ? acked : missing).push(id);
       return { acked, missing };
     });
     return { status: 200, body: result };
@@ -403,14 +438,16 @@ const server = http.createServer(async (req, res) => {
   if (CONFIG.token && req.headers['x-bridge-token'] !== CONFIG.token) {
     return json(res, 401, { error: 'unauthorized' });
   }
-  const route = `${req.method} ${req.url.split('?')[0]}`;
+  const url = new URL(req.url, 'http://bridge.internal');
+  const route = `${req.method} ${url.pathname}`;
   const handler = handlers[route];
   if (!handler) return json(res, 404, { error: `no route ${route}` });
   try {
     const body = req.method === 'POST' ? await readBody(req) : {};
-    const result = await handler(body);
+    const result = await handler(body, url.searchParams);
     json(res, result.status, result.body);
   } catch (err) {
+    if (err && err.httpStatus) return json(res, err.httpStatus, { error: err.message });
     console.error(`mq-bridge: ${route} failed:`, err);
     json(res, 502, { error: describeMqError(err) });
   }
@@ -418,7 +455,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(CONFIG.port, () => {
   console.log(
-    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CONFIG.sendQueue} receive=${CONFIG.receiveQueue} delimiter=${CONFIG.recordDelimiter}`
+    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CONFIG.sendQueue} receive=${CONFIG.receiveQueue} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'}`
   );
 });
 

@@ -6,13 +6,15 @@
  * the queue is never read twice at once.
  */
 import { prisma } from '../../config/database.js';
-import { cbpTransport, cbpTrafficConfig } from './transport.js';
+import { env } from '../../config/env.js';
+import { cbpTransport, cbpAirTransport, cbpTrafficConfig } from './transport.js';
 import { pullInbound, type InboundEnvironment, type PullResult } from './inbound.js';
 import { dispatchPending, type DispatchResult, type InboundHandler } from './dispatcher.js';
 import { certInboundHandler } from './certAttach.js';
 import { taggedTransmissionHandler, businessKeyHandler, inbondStatusHandler } from './transmissionHandlers.js';
 import { currencyRateHandler } from './currency.js';
 import { manifestQueryHandler } from './nativeManifestQuery.js';
+import { airAmsHandler, airEnvelopeKeys } from './airAmsVerdicts.js';
 
 export function inboundEnvironment(): InboundEnvironment {
   if (cbpTrafficConfig.transport === 'mock') return 'MOCK';
@@ -34,6 +36,25 @@ function handlersFor(environment: InboundEnvironment): InboundHandler[] {
 export interface InboundRun {
   pull: PullResult;
   dispatch: DispatchResult;
+  /** ACE Air Manifest queue, only while AIR_AMS_NATIVE is on (docs/specs/air-ams-native.md). */
+  air?: { pull?: PullResult; dispatch?: DispatchResult; error?: string };
+}
+
+/**
+ * The air queue is read after the ABI queue and can never fail the ABI run:
+ * until CBP assigns our Air AMS queues the bridge answers 503, which is
+ * reported here and nowhere else.
+ */
+async function processAir(environment: InboundEnvironment): Promise<InboundRun['air']> {
+  if (env.AIR_AMS_NATIVE === 'off') return undefined;
+  const out: NonNullable<InboundRun['air']> = {};
+  try {
+    out.pull = await pullInbound({ transport: cbpAirTransport, environment, keysOf: airEnvelopeKeys });
+  } catch (err) {
+    out.error = err instanceof Error ? err.message : String(err);
+  }
+  out.dispatch = await dispatchPending({ environment, handlers: [airAmsHandler], scope: 'air' });
+  return out;
 }
 
 let running: Promise<InboundRun> | null = null;
@@ -43,8 +64,9 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
   const environment = inboundEnvironment();
   running = (async () => {
     const pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 });
-    const dispatch = await dispatchPending({ environment, handlers: handlersFor(environment) });
-    return { pull, dispatch };
+    const dispatch = await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
+    const air = await processAir(environment);
+    return air ? { pull, dispatch, air } : { pull, dispatch };
   })().finally(() => {
     running = null;
   });
