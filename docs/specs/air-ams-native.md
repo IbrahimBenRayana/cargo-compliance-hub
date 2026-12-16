@@ -135,7 +135,7 @@ has no echo field, so air responses are correlated by `awbKey`, not by tag.
   `/browse`, `/ack` and `/health`. Queue names come only from `MQ_AIR_SEND_QUEUE` and
   `MQ_AIR_RECEIVE_QUEUE`; unset means air routes answer 503 and ABI is untouched. Air messages
   travel as raw text (the whole Type-B message, CRLF kept), not as 80-column lines.
-- Same channel and queue manager as ABI (QGC1 / QGP2), so the existing environment guard applies.
+- Same channel and queue manager as ABI, so the existing environment guard applies.
   Whether CBP puts Air AMS queues on our existing channel is an open question to CBP.
 - Server: `MqiptTransport` takes a channel; `cbpAirTransport` is the guarded air instance.
   `processInbound` pulls the air receive queue after the ABI queue when air is configured; air
@@ -159,15 +159,36 @@ in-bond pattern (`seesRollout`).
 
 ## App
 
-- Entry wizard Step 4 speaks air when MOT is 40 or 41: MAWB and HAWB, IATA carrier code, flight
-  number, with AWB format and check-digit hints. Ocean labels stay for every other mode.
-- House AWB page (`/air-manifest`, staff only while the flag is staff): list, create or edit a
-  house bill, preview the CAMIR-Air text, send FRI, amend (FRC with a reason), cancel (FRX), query
-  (FSQ), and see the FSN/FER/FSC timeline.
+- Entry wizard Step 4 speaks air when MOT is 40 or 41: Master AWB and House AWB, IATA carrier
+  code, AWB format hints, and input normalised (no spaces or hyphens). Validation asks for an
+  11-character master AWB and a 2-character IATA code. Ocean labels stay for every other mode.
+  The 7501 manifest has no flight field, so none is added here.
+- House AWB page (`/air-manifest`, under the platform-admin routes while the flag is staff;
+  linked from /admin): list and search, create or edit a house bill (a draft saves half-keyed),
+  the engine's issues with their CBP error codes, the exact CAMIR-Air text, send FRI, amend (FRC
+  with a reason), cancel (FRX), query (FSQ), and the FSN/FER/FSC history.
+- API: `/api/v1/air-manifest` (list, create, get with preview and allowed actions, patch, delete
+  drafts only, `POST /:id/send` with `{action, amendment?, fsqCode?}`). Every route answers 404
+  outside the rollout. The AWB pair is locked once ACE holds a record.
+
+## Implementation status (PR to staging, Dec 16 2026)
+
+Built and tested: codec, builders, parsers, status map (golden-tested against Appendix B); the
+bridge's air queue pair; schema and migration; inbound pull, dispatch scope and verdicts; send
+service; routes; Step 4 air labels; the house AWB page. Checked in a browser against a local
+server on the mock transport: draft with issues, edit, FRI preview and send, then a CBP-style FSN
+inserted on the inbound table moved the bill to ON_FILE with its 1C disposition, and the FRC
+preview picked up the carrier's CCL and ARR.
+
+Not built yet:
+- Admin UI to set `OrgCbpConfig.airAmsOriginator` per client (set in the database until CBP
+  assigns real originators; one field on the /admin client CBP panel).
+- Plan capability for air filing: none exists; decide before AIR_AMS_NATIVE goes to `all`.
+- The FSQ/06 house list for a master and the agent (AGT) line: out of house-filer scope for now.
 
 ## What is blocked on CBP
 
-1. CERT Air AMS queue names, and whether they go on our existing SIGMATP channel and ISA.
+1. CERT Air AMS queue names, and whether they go on our existing ABI channel and ISA.
 2. A test originator code (7 characters) and the per-client originator pattern.
 3. The certification test script or scenario list for a service center filing houses for brokers.
 4. Confirmation that the CAMIR-Air documents above are current, and whether air manifest
@@ -182,10 +203,10 @@ answers `AIR_AMS_NOT_CONFIGURED`. Everything else is built and tested against Ap
 
 ## Commands
 
-- Server tests: `cd server && pnpm dlx npm@10 test -- airAms` (or `npx vitest run airAms`)
-- Server typecheck: `cd server && npx tsc --noEmit -p tsconfig.build.json`
-- Frontend typecheck: `npx tsc --noEmit -p tsconfig.app.json`
-- Bridge tests: `cd server/mq-bridge && node --test`
+- Server tests: `cd server && node_modules/.bin/vitest run airAms nativeAirAms airAmsVerdicts airManifest`
+- Server typecheck: `cd server && node_modules/.bin/tsc --noEmit -p tsconfig.build.json`
+- Frontend typecheck: `node_modules/.bin/tsc --noEmit -p tsconfig.app.json`
+- Bridge tests: `node --test server/mq-bridge/*.test.js`
 
 ## Boundaries
 

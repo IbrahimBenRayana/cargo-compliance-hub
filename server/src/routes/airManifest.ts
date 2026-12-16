@@ -30,12 +30,13 @@ router.use((req: AuthRequest, res: Response, next: NextFunction) => {
   next();
 });
 
+// A draft may be saved half-keyed: required parties and fields are the engine's call.
 const party = z.object({
-  name: z.string().max(200),
+  name: z.string().max(200).default(''),
   street: z.string().max(200).optional(),
-  city: z.string().max(100),
+  city: z.string().max(100).default(''),
   state: z.string().max(10).optional(),
-  country: z.string().max(2),
+  country: z.string().max(2).default(''),
   postal: z.string().max(20).optional(),
   phone: z.string().max(30).optional(),
 });
@@ -242,7 +243,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
     return;
   }
   await audit(req, 'air_hawb.deleted', String(req.params.id));
-  res.status(204).end();
+  res.json({ deleted: true });
 });
 
 // ─── POST /:id/send ── FRI | FRC | FRX | FSQ ───────────────

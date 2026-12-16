@@ -85,6 +85,13 @@ describe('create and read', () => {
     });
   });
 
+  it('saves a half-keyed draft; the engine reports what is missing', async () => {
+    prisma.airHouseWaybill.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'w1', ...data }));
+    const r = res();
+    await handler('/', 'post')({ user: staff, headers: {}, body: { mawbPrefix: '999', mawbSerial: '12345675', hawbNumber: 'H1', payload: { ...PAYLOAD, consignee: { country: 'US' } } } }, r);
+    expect(r.statusCode).toBe(201);
+  });
+
   it('refuses a house number of "M" and a short serial', async () => {
     const r = res();
     await handler('/', 'post')({ user: staff, headers: {}, body: { mawbPrefix: '999', mawbSerial: '1234', hawbNumber: 'M', payload: PAYLOAD } }, r);
