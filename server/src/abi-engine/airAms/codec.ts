@@ -59,7 +59,7 @@ export function wrapTypeB(opts: { cbpAddress: string; originator: string; lines:
   if (!/^[A-Z]{7}$/.test(opts.cbpAddress)) throw new CamirCodecError(`bad CBP address '${opts.cbpAddress}'`);
   if (opts.lines.length === 0) throw new CamirCodecError('a message needs at least its SMI line');
   for (const l of opts.lines) {
-    if (/[\r\n\x01\x02\x03]/.test(l)) throw new CamirCodecError(`line contains a control character: ${JSON.stringify(l)}`);
+    if (['\r', '\n', SOH, STX, ETX].some((ch) => l.includes(ch))) throw new CamirCodecError(`line contains a control character: ${JSON.stringify(l)}`);
   }
   return `${CRLF}${SOH}${opts.cbpAddress}${CRLF}.${originator} ${CRLF}${STX}${opts.lines.join(CRLF)}${CRLF}${ETX}`;
 }
