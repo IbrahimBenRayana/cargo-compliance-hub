@@ -1,6 +1,6 @@
 ALA  MCLPASSWD           QP                                                     
 B  2704ZZZQP                                               SCENARIO 107         
-10A62999002023   Z9991704570350005000099-6666666  YN                            
+10A62999002023   ZZZD1704570350005000099-6666666  YN                            
 20Z99930                         0820        2501      Z999                     
 30A 0001Z999F99900202304                                                        
 322704ZZZ                                                                       
@@ -12,6 +12,7 @@ B  2704ZZZQP                                               SCENARIO 107
 65MCLU0020210                                                                   
 709403608081 000250000000002000KG                                               
 710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+72MCL CERT F99900202304                                                         
 30A 0002Z999F99900202305                                                        
 322704ZZZ                                                                       
 40999990000000100CTN  0000002000KG                                              
@@ -22,5 +23,6 @@ B  2704ZZZQP                                               SCENARIO 107
 65MCLU0020225                                                                   
 709403608081 000250000000002000KG                                               
 710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+72MCL CERT F99900202305                                                         
 Y  2704ZZZQP                                                                    
 ZLA  MCL                                                                        

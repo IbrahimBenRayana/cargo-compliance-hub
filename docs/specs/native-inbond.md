@@ -172,9 +172,10 @@ the counter.
 ### FTZ withdrawal cert scenarios (106 to 111)
 
 CBP's third list: 13 bills over six in-bonds withdrawn from a foreign trade
-zone (QP10 position 51 `Y`, always QP-Long), the zone's FIRMS code as the
-QP10 carrier, QP20 importing carrier and QP20 FTZ FIRMS, MOT 30, foreign
-port of lading 99999. Bills are issued under the zone FIRMS code as `F` +
+zone (QP10 position 51 `Y`, always QP-Long with QP72 marks), the bonded
+carrier's SCAC as the QP10 carrier (CATAIR lets the zone FIRMS stand in for
+it, but CBP gave a carrier), the zone's FIRMS code as the QP20 importing
+carrier and QP20 FTZ FIRMS, MOT 30, foreign port of lading 99999. Bills are issued under the zone FIRMS code as `F` +
 in-bond number + the bill's place on CBP's list; each bill has its own
 container (ISO 6346 check digit) so the container events have one to name.
 

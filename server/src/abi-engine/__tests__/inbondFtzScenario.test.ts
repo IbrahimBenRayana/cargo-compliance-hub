@@ -92,12 +92,12 @@ describe('FTZ withdrawal adds', () => {
     expect(types).toEqual(['61', '62', '62', '62', '62', '63']);
   });
 
-  it('flags a zone withdrawal: FIRMS as carrier everywhere, MOT 30, foreign port 99999, BTA N', async () => {
+  it('flags a zone withdrawal: bonded carrier SCAC on QP10, zone FIRMS on QP20, MOT 30, foreign port 99999, BTA N', async () => {
     const { appId, lines, userData } = await generate('106');
     expect(appId).toBe('QP');
     expect(userData).toBe(scenarioTag('106'));
     const qp10 = record(lines, '10')[0];
-    expect(qp10.slice(17, 21)).toBe(params.inbondFtzFirmsCode);
+    expect(qp10.slice(17, 21)).toBe(params.inbondFtzCarrierCode);
     expect(qp10.slice(50, 51)).toBe('Y');
     expect(qp10).toContain(params.inbondFtzBondedCarrierId);
     const qp20 = record(lines, '20')[0];
@@ -113,6 +113,9 @@ describe('FTZ withdrawal adds', () => {
     const bills = certFtzBills(params, '106');
     expect(record(lines, '30').map((l) => l.slice(12, 24).trim())).toEqual(bills.map((b) => b.billNumber));
     expect(record(lines, '65').map((l) => l.slice(2, 13))).toEqual(bills.map((b) => b.containerNumber));
+    // QP72 is mandatory on withdrawals (INB-48): one per container, after its QP71.
+    expect(record(lines, '72')).toHaveLength(bills.length);
+    expect(lines.map((l) => l.slice(0, 2)).filter((r) => r === '71' || r === '72')).toEqual(bills.flatMap(() => ['71', '72']));
   });
 
   it('sends the 61 and 62s to the FIRMS port, and the IE out from the zone port', async () => {
@@ -125,6 +128,7 @@ describe('FTZ withdrawal adds', () => {
     await expect(generate('106', [], { ...params, inbondFtzFirmsCode: '' })).rejects.toThrow(RecordCodecError);
     await expect(generate('106', [], { ...params, inbondFtzPort: '' })).rejects.toThrow(RecordCodecError);
     await expect(generate('106', [], { ...params, inbondFtzBondedCarrierId: '' })).rejects.toThrow(RecordCodecError);
+    await expect(generate('106', [], { ...params, inbondFtzCarrierCode: '' })).rejects.toThrow(RecordCodecError);
     await expect(generate('106', [], { ...params, inbondFtzNumberBase: '' })).rejects.toThrow(RecordCodecError);
     await expect(generate('110', [], { ...params, inbondWarehouseFirmsCode: '' })).rejects.toThrow(RecordCodecError);
   });

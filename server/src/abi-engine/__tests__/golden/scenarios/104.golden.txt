@@ -12,5 +12,6 @@ B  2704ZZZQP                                               SCENARIO 104
 65NC                                                                            
 709403608081 000250000000002000KG                                               
 710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+72MCL CERT T999001065                                                           
 Y  2704ZZZQP                                                                    
 ZLA  MCL                                                                        
