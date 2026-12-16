@@ -111,6 +111,10 @@ services:
       MANIFEST_QUERY_NATIVE: ${MANIFEST_QUERY_NATIVE:-off}
       INBOND_NATIVE: ${INBOND_NATIVE:-off}
       INBOND_PROD_ENABLED: ${INBOND_PROD_ENABLED:-false}
+      # ACE Air Manifest house AWBs (docs/specs/air-ams-native.md): off | staff | all;
+      # production stays off until CBP certifies us for Air AMS.
+      AIR_AMS_NATIVE: ${AIR_AMS_NATIVE:-off}
+      AIR_AMS_PROD_ENABLED: ${AIR_AMS_PROD_ENABLED:-false}
       # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
       DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
       DOC_AI_MODEL: ${DOC_AI_MODEL:-}
