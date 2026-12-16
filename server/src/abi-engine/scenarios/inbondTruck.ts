@@ -119,6 +119,7 @@ export function certTruckInbondAdd(params: CertParams, scenarioId: string, entry
                 {
                   commodities: [{ htsNumber: '9403608081', valueDollars: 25000, weight: 2000, weightUnit: 'KG' }],
                   descriptions: descriptionsFor(scenarioId),
+                  marksAndNumbers: [`MCL CERT T${certTruckInbondNumber(params, scenarioId)}`], // QP72 is mandatory on QP-Long (INB-48)
                 },
               ],
             },

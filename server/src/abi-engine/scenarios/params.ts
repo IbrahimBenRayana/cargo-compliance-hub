@@ -67,6 +67,8 @@ export interface CertParams {
   inbondFtzFirmsCode: string;
   /** FTZ list: the zone's Schedule D port. */
   inbondFtzPort: string;
+  /** FTZ list: the bonded carrier's SCAC (QP10 in-bond carrier). */
+  inbondFtzCarrierCode: string;
   /** FTZ list: the bonded carrier id CBP named. */
   inbondFtzBondedCarrierId: string;
   /** FTZ list: 8-digit serial base for in-bonds 1 to 6 (shares the counter). */
@@ -107,6 +109,7 @@ export const DRY_RUN_PARAMS: CertParams = {
   inbondTruckNumberBase: '99900100',
   inbondFtzFirmsCode: 'Z999',
   inbondFtzPort: '2501',
+  inbondFtzCarrierCode: 'ZZZD',
   inbondFtzBondedCarrierId: '99-6666666',
   inbondFtzNumberBase: '99900200',
   inbondWarehouseFirmsCode: 'Z998',

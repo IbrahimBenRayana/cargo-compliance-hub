@@ -12,9 +12,9 @@
  *          arrive IB5 by container on bill 10 (3), divert it (Z), arrive
  *          it at the new destination (1); export IB6 by container (7)
  *
- * 106 to 111 are in-bonds 1 to 6. A withdrawal is always QP-Long: the
- * zone's FIRMS code is the QP10 carrier, the QP20 importing carrier and
- * the QP20 FTZ FIRMS code, MOT 30, foreign port of lading 99999. The
+ * 106 to 111 are in-bonds 1 to 6. A withdrawal is always QP-Long with QP72
+ * marks: the bonded carrier's SCAC is the QP10 carrier, the zone's FIRMS
+ * code the QP20 importing carrier and QP20 FTZ FIRMS code, MOT 30, foreign port of lading 99999. The
  * in-bonds move to the FIRMS port CBP gave for arrivals; in-bond 5 is
  * diverted to the warehouse port and arrives there under its FIRMS code;
  * the IE leaves from the zone's port. Every bill has its own container so
@@ -167,7 +167,8 @@ export function certFtzInbondAdd(params: CertParams, scenarioId: string, entryTy
     kind: 'add',
     entryType,
     inBondNumber: certFtzInbondNumber(params, scenarioId),
-    carrierCode: firms,
+    // The bonded carrier's SCAC; the zone FIRMS may stand in for it (INB-18) but CBP gave a carrier.
+    carrierCode: params.inbondFtzCarrierCode.trim().toUpperCase(),
     usPortOfDestination: destinationFor(entryType, params),
     portOfForeignDestination: entryType === '61' ? undefined : FOREIGN_DESTINATION,
     valueDollars: 25000 * layoutOf(scenarioId).bills,
@@ -202,6 +203,7 @@ export function certFtzInbondAdd(params: CertParams, scenarioId: string, entryTy
               {
                 commodities: [{ htsNumber: '9403608081', valueDollars: 25000, weight: 2000, weightUnit: 'KG' }],
                 descriptions: [{ pieceCount: PIECES, description: 'WOODEN FURNITURE, KNOCKED DOWN', manifestUnitCode: 'CTN' }],
+                marksAndNumbers: [`MCL CERT ${bill.billNumber}`], // mandatory on withdrawals (INB-48)
               },
             ],
           },
@@ -244,6 +246,7 @@ function requireFtzParams(params: CertParams, entryType: InbondEntryType, steps:
   issueIf(!/^[A-Z0-9]{4}$/i.test(params.inbondFtzFirmsCode.trim()), 'inbondFtzFirmsCode', "set the zone's FIRMS code CBP named on the params card");
   issueIf(!/^[0-9]{4}$/.test(params.inbondFtzPort), 'inbondFtzPort', "set the zone's port (Schedule D) on the params card");
   issueIf(params.inbondFtzBondedCarrierId.trim() === '', 'inbondFtzBondedCarrierId', 'set the FTZ bonded carrier id CBP named on the params card');
+  issueIf(!/^[A-Z0-9]{4}$/i.test(params.inbondFtzCarrierCode.trim()), 'inbondFtzCarrierCode', "set the FTZ bonded carrier's SCAC CBP named on the params card");
   if (entryType !== '63') {
     issueIf(!/^[0-9]{4}$/.test(params.inbondFirmsPort), 'inbondFirmsPort', "set the FIRMS code's port (Schedule D) on the params card: the FTZ in-bonds go there");
   }

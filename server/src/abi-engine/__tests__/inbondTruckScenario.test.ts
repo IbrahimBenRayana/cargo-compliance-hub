@@ -106,7 +106,7 @@ describe('truck in-bond adds (QP-Long)', () => {
     expect(qp30.slice(12, 24).trim()).toBe(bill.billNumber);
     expect(record(lines, '32')[0].slice(2, 11).trim()).toBe(`${params.districtPortOfEntry}${params.filerCode}`);
     expect(record(lines, '40')[0].slice(2, 7)).toBe('01535');
-    for (const id of ['50', '55', '65', '70', '71']) expect(record(lines, id).length).toBeGreaterThan(0);
+    for (const id of ['50', '55', '65', '70', '71', '72']) expect(record(lines, id).length).toBeGreaterThan(0);
   });
 
   it('sends the T&E and IT in-bonds to the FIRMS code port, and the IE back out from Detroit', async () => {

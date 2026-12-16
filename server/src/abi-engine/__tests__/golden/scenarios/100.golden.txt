@@ -14,5 +14,6 @@ B  2704ZZZQP                                               SCENARIO 100
 710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
 71          DINING CHAIRS AND TABLES                                            
 71          PACKED IN CARTONS, NOT HAZARDOUS                                    
+72MCL CERT T999001021                                                           
 Y  2704ZZZQP                                                                    
 ZLA  MCL                                                                        

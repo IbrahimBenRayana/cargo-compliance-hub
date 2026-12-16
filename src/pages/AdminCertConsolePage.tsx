@@ -127,6 +127,7 @@ interface InbondParams {
   inbondTruckNumberBase: string;
   inbondFtzFirmsCode: string;
   inbondFtzPort: string;
+  inbondFtzCarrierCode: string;
   inbondFtzBondedCarrierId: string;
   inbondFtzNumberBase: string;
   inbondWarehouseFirmsCode: string;
@@ -149,6 +150,7 @@ const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder
   { key: 'inbondTruckNumberBase', label: 'Truck in-bond number base', placeholder: '8 digits' },
   { key: 'inbondFtzFirmsCode', label: 'FTZ FIRMS code (106 to 111)', placeholder: '4 characters' },
   { key: 'inbondFtzPort', label: 'FTZ port', placeholder: '4 digits' },
+  { key: 'inbondFtzCarrierCode', label: 'FTZ bonded carrier SCAC', placeholder: '4 characters' },
   { key: 'inbondFtzBondedCarrierId', label: 'FTZ bonded carrier ID', placeholder: 'NN-NNNNNNN' },
   { key: 'inbondFtzNumberBase', label: 'FTZ in-bond number base', placeholder: '8 digits' },
   { key: 'inbondWarehouseFirmsCode', label: 'Warehouse FIRMS code (diversion)', placeholder: '4 characters' },
@@ -160,7 +162,7 @@ const EMPTY_INBOND_PARAMS: InbondParamsForm = {
   inbondCarrierCode: '', inbondBondedCarrierId: '', inbondNumberBase: '', inbondNumberNext: '0', inbondFirmsCode: '',
   inbondBills: '', inbondArrivalPort: '', inbondFirmsPort: '', inbondTransferCarrierCode: '', inbondTransferBondedCarrierId: '',
   inbondTruckCarrierCode: '', inbondTruckBondedCarrierId: '', inbondTruckNumberBase: '',
-  inbondFtzFirmsCode: '', inbondFtzPort: '', inbondFtzBondedCarrierId: '', inbondFtzNumberBase: '',
+  inbondFtzFirmsCode: '', inbondFtzPort: '', inbondFtzCarrierCode: '', inbondFtzBondedCarrierId: '', inbondFtzNumberBase: '',
   inbondWarehouseFirmsCode: '', inbondWarehousePort: '',
 };
 
@@ -238,6 +240,7 @@ function ParamsCard() {
       inbondTruckNumberBase: inbondForm.inbondTruckNumberBase.trim(),
       inbondFtzFirmsCode: inbondForm.inbondFtzFirmsCode.trim().toUpperCase(),
       inbondFtzPort: inbondForm.inbondFtzPort.trim(),
+      inbondFtzCarrierCode: inbondForm.inbondFtzCarrierCode.trim().toUpperCase(),
       inbondFtzBondedCarrierId: inbondForm.inbondFtzBondedCarrierId.trim(),
       inbondFtzNumberBase: inbondForm.inbondFtzNumberBase.trim(),
       inbondWarehouseFirmsCode: inbondForm.inbondWarehouseFirmsCode.trim().toUpperCase(),
