@@ -188,6 +188,8 @@ export function certFtzInbondAdd(params: CertParams, scenarioId: string, entryTy
       billNumber: bill.billNumber,
       // Filers must list themselves to receive NS notifications (INB-29).
       secondaryNotifyParties: [`${params.districtPortOfEntry}${params.filerCode}`],
+      // The withdrawal's shipment reference (QP33 CR, INB-30), as CBP expects on warehouse and zone moves.
+      references: [{ qualifier: 'CR', value: `WD${bill.billNumber}` }],
       details: {
         foreignPortOfLading: '99999', // FTZ/warehouse withdrawals only (INB-34)
         manifestQuantity: PIECES,
@@ -202,7 +204,14 @@ export function certFtzInbondAdd(params: CertParams, scenarioId: string, entryTy
             cargo: [
               {
                 commodities: [{ htsNumber: '9403608081', valueDollars: 25000, weight: 2000, weightUnit: 'KG' }],
-                descriptions: [{ pieceCount: PIECES, description: 'WOODEN FURNITURE, KNOCKED DOWN', manifestUnitCode: 'CTN' }],
+                // The paper 7512 description, line for line. The first QP71
+                // carries the container total and the later lines embed their
+                // own counts (QP71 Note 1, INB-47..48).
+                descriptions: [
+                  { pieceCount: PIECES, description: `${PIECES} CTNS WOODEN FURNITURE, KNOCKED DOWN`, manifestUnitCode: 'CTN' },
+                  { description: '60 CTNS DINING CHAIRS, SOLID OAK' },
+                  { description: '40 CTNS DINING TABLES, SOLID OAK' },
+                ],
                 marksAndNumbers: [`MCL CERT ${bill.billNumber}`], // mandatory on withdrawals (INB-48)
               },
             ],

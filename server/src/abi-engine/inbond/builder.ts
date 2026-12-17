@@ -588,6 +588,9 @@ function emitBill(input: InbondAddInput, bill: InbondBill, index: number, lines:
     if (!QP33_REFERENCE_QUALIFIERS[ref.qualifier]) {
       fail(`${label}.references[${i}]`, `unknown reference identifier qualifier '${ref.qualifier}' (QP33 Note 1, INB-30..31)`);
     }
+    if (ref.qualifier === 'FEN' && !/^[0-9]{15}$/.test(ref.value)) {
+      fail(`${label}.references[${i}]`, 'a Mexican Pedimento (FEN) is 15 digits, yyppbbbbddddddd, with no hyphens or spaces (QP33 Note 2, INB-31)');
+    }
     lines.push(writeRecord(QP33, { qualifier: ref.qualifier, referenceIdentifier: ref.value }));
   }
 

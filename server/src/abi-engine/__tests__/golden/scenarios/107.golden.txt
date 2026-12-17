@@ -4,6 +4,7 @@ B  2704ZZZQP                                               SCENARIO 107
 20Z99930                         0820        2501      Z999                     
 30A 0001Z999F99900202304                                                        
 322704ZZZ                                                                       
+33CR WDF99900202304                                                             
 40999990000000100CTN  0000002000KG                                              
 50MCL CERT TEST SHIPPER              100 TEST AVENUE                            
 51TORONTO ON M5V 1A1                                                            
@@ -11,10 +12,13 @@ B  2704ZZZQP                                               SCENARIO 107
 56ATLANTA GA 30301                                                              
 65MCLU0020210                                                                   
 709403608081 000250000000002000KG                                               
-710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+710000000100100 CTNS WOODEN FURNITURE, KNOCKED DOWN      CTN                    
+71          60 CTNS DINING CHAIRS, SOLID OAK                                    
+71          40 CTNS DINING TABLES, SOLID OAK                                    
 72MCL CERT F99900202304                                                         
 30A 0002Z999F99900202305                                                        
 322704ZZZ                                                                       
+33CR WDF99900202305                                                             
 40999990000000100CTN  0000002000KG                                              
 50MCL CERT TEST SHIPPER              100 TEST AVENUE                            
 51TORONTO ON M5V 1A1                                                            
@@ -22,7 +26,9 @@ B  2704ZZZQP                                               SCENARIO 107
 56ATLANTA GA 30301                                                              
 65MCLU0020225                                                                   
 709403608081 000250000000002000KG                                               
-710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+710000000100100 CTNS WOODEN FURNITURE, KNOCKED DOWN      CTN                    
+71          60 CTNS DINING CHAIRS, SOLID OAK                                    
+71          40 CTNS DINING TABLES, SOLID OAK                                    
 72MCL CERT F99900202305                                                         
 Y  2704ZZZQP                                                                    
 ZLA  MCL                                                                        

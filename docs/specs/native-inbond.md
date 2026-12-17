@@ -192,6 +192,40 @@ The 61 and 62s go to the FIRMS port used for arrivals; in-bond 5 is
 diverted to the warehouse port and arrives under the warehouse FIRMS code;
 the IE leaves from the zone port. No conveyance arrival is needed.
 
+Each container's description goes over several QP71 lines, as on the
+paper 7512: the first line carries the container total, and later lines
+embed their own counts (QP71 Note 1). Each bill also carries a QP33 `CR`
+shipment reference.
+
+### Rail sub-leg cert scenarios (112 to 118)
+
+CBP's fourth list: seven rail bills already arrived at their in-bond
+destination on a paperless `V` in-bond. Each add is a QP-Short subsequent
+in-bond: QP10, QP30 carrying the prior in-bond number (positions 57-68), and
+QP32. There is no QP20, because a QP-Short sends it for Air only. The rail
+bills with their prior in-bonds, carriers, bonded ids, the four notify
+parties for sub-leg 3 and bill 5's container all come from the params card.
+
+| Scenario | Sub-leg | Type | Steps after the add |
+|---|---|---|---|
+| 112 | 1 | 61 | delete from the bill (QP B) |
+| 113 | 2 | 63 | export (5) |
+| 114 | 3 | 62 | four QP32 notify parties; arrive (1), export (5) |
+| 115 | 4 | 62 | full bill; arrive by bill (2), export by bill (6) |
+| 116 | 5 | 62 | full bill; arrive by bill (2), export by container (7) |
+| 117 | 6 | 62 | divert (Z), arrive at the new destination (1), export (5) |
+| 118 | 7 | 62 | transfer liability (A), arrive (1), export (5) |
+
+### Client QP33 references and multi-line descriptions
+
+The wizard lets clients type the full paper-7512 description as several
+QP71 lines, add QP72 marks (mandatory on QP-Long bills) and add QP33
+reference identifiers on any bill. For example, a warehouse or zone
+withdrawal can carry its shipment reference, and a move to the southern
+border for export can carry the Mexican Pedimento (`FEN`). The builder
+refuses a FEN that is not exactly 15 digits (QP33 Note 2). The previous
+in-bond number field accepts the `V` paperless format.
+
 ### UI (Phase 1, kept small)
 
 Detail page: a **Send to CBP** button on READY (and on REJECTED after rebuild), **Cancel at CBP** on

@@ -2621,15 +2621,26 @@ export interface InbondBillDetailsDraft {
   containers?: InbondContainerDraft[];
 }
 
+/** One QP33 reference identifier (INB-30..31). */
+export interface InbondReferenceDraft {
+  /** QP33 Note 1 qualifier code, e.g. 'CR' or 'FEN'. */
+  qualifier?: string;
+  /** Up to 30 characters; a FEN pedimento is 15 digits, no hyphens. */
+  value?: string;
+}
+
 export interface InbondBillDraft {
   /** SCAC or 3-char AWB prefix. */
   issuerCode?: string;
   billNumber?: string;
   /** Air only. */
   houseBillNumber?: string;
+  /** Conventional 9-digit number or a 'V' paperless number (up to 12 chars). */
   previousInBondNumber?: string;
   /** Partial quantity — only valid against a bill already on file (short form). */
   inBondQuantity?: number;
+  /** 0-999 QP33 references; allowed on both short and long form. */
+  references?: InbondReferenceDraft[];
   /** Present = full bill details (QP-Long); absent = bill already on file (QP-Short). */
   details?: InbondBillDetailsDraft;
 }

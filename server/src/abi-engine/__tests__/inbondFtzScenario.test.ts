@@ -115,7 +115,29 @@ describe('FTZ withdrawal adds', () => {
     expect(record(lines, '65').map((l) => l.slice(2, 13))).toEqual(bills.map((b) => b.containerNumber));
     // QP72 is mandatory on withdrawals (INB-48): one per container, after its QP71.
     expect(record(lines, '72')).toHaveLength(bills.length);
-    expect(lines.map((l) => l.slice(0, 2)).filter((r) => r === '71' || r === '72')).toEqual(bills.flatMap(() => ['71', '72']));
+    expect(lines.map((l) => l.slice(0, 2)).filter((r) => r === '71' || r === '72')).toEqual(bills.flatMap(() => ['71', '71', '71', '72']));
+  });
+
+  it('describes each container over several QP71 lines, as on the paper 7512, the first carrying the total', async () => {
+    const { lines } = await generate('106');
+    const qp71 = record(lines, '71').slice(0, 3);
+    expect(qp71[0].slice(2, 12)).toBe('0000000100');
+    expect(qp71[0].slice(12, 57).trim()).toBe('100 CTNS WOODEN FURNITURE, KNOCKED DOWN');
+    // Later lines embed their counts in the text (Note 1, INB-47/48): the
+    // piece counts still total the QP40 quantity.
+    expect(qp71[1].slice(2, 12).trim()).toBe('');
+    expect(qp71[1].slice(12, 57).trim()).toBe('60 CTNS DINING CHAIRS, SOLID OAK');
+    expect(qp71[2].slice(12, 57).trim()).toBe('40 CTNS DINING TABLES, SOLID OAK');
+  });
+
+  it('carries a QP33 shipment reference on every withdrawn bill, after its QP32', async () => {
+    const { lines } = await generate('106');
+    const bills = certFtzBills(params, '106');
+    const qp33 = record(lines, '33');
+    expect(qp33.map((l) => l.slice(2, 5).trim())).toEqual(bills.map(() => 'CR'));
+    expect(qp33.map((l) => l.slice(5, 35).trim())).toEqual(bills.map((b) => `WD${b.billNumber}`));
+    const order = lines.map((l) => l.slice(0, 2));
+    expect(order.indexOf('33')).toBe(order.indexOf('32') + 1);
   });
 
   it('sends the 61 and 62s to the FIRMS port, and the IE out from the zone port', async () => {

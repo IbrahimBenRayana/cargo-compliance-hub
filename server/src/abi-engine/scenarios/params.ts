@@ -77,6 +77,27 @@ export interface CertParams {
   inbondWarehouseFirmsCode: string;
   /** FTZ list: that warehouse's Schedule D port. */
   inbondWarehousePort: string;
+  /**
+   * Rail sub-leg list (112-118): CBP's seven rail bills, each as issuer SCAC +
+   * bill number, a slash, and the paperless 'V' in-bond it arrived on, comma
+   * separated, in CBP's order.
+   */
+  inbondRailBills: string;
+  /** Rail list: the in-bond carrier (QP10) CBP named. */
+  inbondRailCarrierCode: string;
+  /** Rail list: the bonded carrier id CBP named. */
+  inbondRailBondedCarrierId: string;
+  /** Rail list: Schedule D port the prior in-bonds arrived at; the IE 63 leaves from there. */
+  inbondRailArrivalPort: string;
+  /** Rail list: 8-digit serial base for sub-legs 1 to 7 (shares the counter). */
+  inbondRailNumberBase: string;
+  /** Rail list: the four QP32 second notify parties CBP named for sub-leg 3, comma separated, in order. */
+  inbondRailSnpCodes: string;
+  /** Rail list: the container on bill 5, for its export by container (7). */
+  inbondRailContainerNumber: string;
+  /** Rail list: carrier (4) and bonded id taking liability in the transfer (118). */
+  inbondRailTransferCarrierCode: string;
+  inbondRailTransferBondedCarrierId: string;
 }
 
 /**
@@ -114,6 +135,15 @@ export const DRY_RUN_PARAMS: CertParams = {
   inbondFtzNumberBase: '99900200',
   inbondWarehouseFirmsCode: 'Z998',
   inbondWarehousePort: '1501',
+  inbondRailBills: [1, 2, 3, 4, 5, 6, 7].map((n) => `ZZZRJM999999R00${n}/VZZ9999900${n}`).join(','),
+  inbondRailCarrierCode: 'ZZZR',
+  inbondRailBondedCarrierId: '99-5555555',
+  inbondRailArrivalPort: '3802',
+  inbondRailNumberBase: '99900300',
+  inbondRailSnpCodes: 'ZZZR,ZZZS,2704ZZZ,ZZZY',
+  inbondRailContainerNumber: 'ZZZU9999990',
+  inbondRailTransferCarrierCode: 'ZZZX',
+  inbondRailTransferBondedCarrierId: '99-4444444',
 };
 
 /** Entry number sequence for a scenario: deterministic, unique, 7 digits. */

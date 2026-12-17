@@ -132,6 +132,15 @@ interface InbondParams {
   inbondFtzNumberBase: string;
   inbondWarehouseFirmsCode: string;
   inbondWarehousePort: string;
+  inbondRailBills: string;
+  inbondRailCarrierCode: string;
+  inbondRailBondedCarrierId: string;
+  inbondRailArrivalPort: string;
+  inbondRailNumberBase: string;
+  inbondRailSnpCodes: string;
+  inbondRailContainerNumber: string;
+  inbondRailTransferCarrierCode: string;
+  inbondRailTransferBondedCarrierId: string;
 }
 type InbondParamsForm = { [K in keyof InbondParams]: string };
 
@@ -156,6 +165,15 @@ const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder
   { key: 'inbondWarehouseFirmsCode', label: 'Warehouse FIRMS code (diversion)', placeholder: '4 characters' },
   { key: 'inbondWarehousePort', label: 'Warehouse port', placeholder: '4 digits' },
   { key: 'inbondBills', label: 'Bills on file (in-bond 1 to 7)', placeholder: 'Issuer SCAC + bill number, comma separated' },
+  { key: 'inbondRailCarrierCode', label: 'Rail in-bond carrier (112 to 118)', placeholder: 'SCAC' },
+  { key: 'inbondRailBondedCarrierId', label: 'Rail bonded carrier ID', placeholder: 'NN-NNNNNNNNN' },
+  { key: 'inbondRailArrivalPort', label: 'Rail arrival port', placeholder: '4 digits' },
+  { key: 'inbondRailNumberBase', label: 'Rail in-bond number base', placeholder: '8 digits' },
+  { key: 'inbondRailSnpCodes', label: 'Rail sub-leg 3 notify parties', placeholder: 'Up to 4, comma separated' },
+  { key: 'inbondRailContainerNumber', label: 'Rail bill 5 container', placeholder: 'For the export by container' },
+  { key: 'inbondRailTransferCarrierCode', label: 'Rail transfer carrier', placeholder: 'SCAC' },
+  { key: 'inbondRailTransferBondedCarrierId', label: 'Rail transfer bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondRailBills', label: 'Rail bills and prior in-bonds (sub-leg 1 to 7)', placeholder: 'SCAC + bill / prior in-bond, comma separated' },
 ];
 
 const EMPTY_INBOND_PARAMS: InbondParamsForm = {
@@ -164,6 +182,7 @@ const EMPTY_INBOND_PARAMS: InbondParamsForm = {
   inbondTruckCarrierCode: '', inbondTruckBondedCarrierId: '', inbondTruckNumberBase: '',
   inbondFtzFirmsCode: '', inbondFtzPort: '', inbondFtzCarrierCode: '', inbondFtzBondedCarrierId: '', inbondFtzNumberBase: '',
   inbondWarehouseFirmsCode: '', inbondWarehousePort: '',
+  inbondRailBills: '', inbondRailCarrierCode: '', inbondRailBondedCarrierId: '', inbondRailArrivalPort: '', inbondRailNumberBase: '', inbondRailSnpCodes: '', inbondRailContainerNumber: '', inbondRailTransferCarrierCode: '', inbondRailTransferBondedCarrierId: '',
 };
 
 /**
@@ -245,6 +264,15 @@ function ParamsCard() {
       inbondFtzNumberBase: inbondForm.inbondFtzNumberBase.trim(),
       inbondWarehouseFirmsCode: inbondForm.inbondWarehouseFirmsCode.trim().toUpperCase(),
       inbondWarehousePort: inbondForm.inbondWarehousePort.trim(),
+      inbondRailBills: inbondForm.inbondRailBills.split(',').map((b) => b.replace(/\s+/g, '')).filter(Boolean).join(',').toUpperCase(),
+      inbondRailCarrierCode: inbondForm.inbondRailCarrierCode.trim().toUpperCase(),
+      inbondRailBondedCarrierId: inbondForm.inbondRailBondedCarrierId.trim(),
+      inbondRailArrivalPort: inbondForm.inbondRailArrivalPort.trim(),
+      inbondRailNumberBase: inbondForm.inbondRailNumberBase.trim(),
+      inbondRailSnpCodes: inbondForm.inbondRailSnpCodes.split(',').map((c) => c.trim()).filter(Boolean).join(',').toUpperCase(),
+      inbondRailContainerNumber: inbondForm.inbondRailContainerNumber.replace(/\s+/g, '').toUpperCase(),
+      inbondRailTransferCarrierCode: inbondForm.inbondRailTransferCarrierCode.trim().toUpperCase(),
+      inbondRailTransferBondedCarrierId: inbondForm.inbondRailTransferBondedCarrierId.trim(),
     });
   };
 
@@ -301,21 +329,21 @@ function ParamsCard() {
                 </div>
                 <div className="space-y-3 border-t pt-4">
                   <div>
-                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 111)</h3>
+                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 118)</h3>
                     <p className="text-xs text-muted-foreground">
-                      From CBP&apos;s in-bond test list: the seven bills on file, the carrier and bonded carrier ID that move them, the carrier taking liability in the transfer, and the FIRMS code for arrivals. The truck list (099 to 105) creates its own bills under the truck SCAC; the FTZ list (106 to 111) withdraws from the zone's FIRMS code. Raise the counter to draw fresh in-bond numbers.
+                      From CBP&apos;s in-bond test list: the seven bills on file, the carrier and bonded carrier ID that move them, the carrier taking liability in the transfer, and the FIRMS code for arrivals. The truck list (099 to 105) creates its own bills under the truck SCAC; the FTZ list (106 to 111) withdraws from the zone's FIRMS code; the rail list (112 to 118) adds sub-leg in-bonds to rail bills already arrived on a prior in-bond. Raise the counter to draw fresh in-bond numbers.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {INBOND_PARAM_FIELDS.map((f) => (
-                      <div key={f.key} className={f.key === 'inbondBills' ? 'space-y-2 sm:col-span-2 lg:col-span-3' : 'space-y-2'}>
+                      <div key={f.key} className={f.key === 'inbondBills' || f.key === 'inbondRailBills' ? 'space-y-2 sm:col-span-2 lg:col-span-3' : 'space-y-2'}>
                         <Label htmlFor={`cert-param-${f.key}`}>{f.label}</Label>
                         <Input
                           id={`cert-param-${f.key}`}
                           placeholder={f.placeholder}
                           value={inbondForm[f.key]}
                           onChange={(e) => setInbondField(f.key, e.target.value)}
-                          inputMode={f.key === 'inbondNumberNext' || f.key === 'inbondNumberBase' || f.key === 'inbondTruckNumberBase' || f.key === 'inbondFtzNumberBase' ? 'numeric' : undefined}
+                          inputMode={f.key === 'inbondNumberNext' || f.key === 'inbondNumberBase' || f.key === 'inbondTruckNumberBase' || f.key === 'inbondFtzNumberBase' || f.key === 'inbondRailNumberBase' ? 'numeric' : undefined}
                           className="font-mono"
                         />
                       </div>
