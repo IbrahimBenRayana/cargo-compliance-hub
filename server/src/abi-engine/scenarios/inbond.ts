@@ -134,12 +134,14 @@ function stepKey(step: Step): string {
  * By-bill events (2, 6) echo the bill rather than the in-bond number, so
  * they count by bill, but only after this number's add was accepted: a
  * bill keeps its old answers when the counter moves to a new number.
+ * With keyByBill, a by-bill step's key also names the bill (WP:2:ISSUERBILL).
  * Anything else (NS notices, unparseable text) is ignored.
  */
 export function acceptedInbondSteps(
   history: string[],
   inBondNumber: string,
   bill?: { issuerCode: string; billNumber: string } | Array<{ issuerCode: string; billNumber: string }>,
+  options: { keyByBill?: boolean } = {},
 ): string[] {
   const bills = bill === undefined ? [] : Array.isArray(bill) ? bill : [bill];
   const accepted: string[] = [];
@@ -169,7 +171,10 @@ export function acceptedInbondSteps(
               added &&
               BY_BILL.has(action as InbondEventAction) &&
               bills.some((b) => e.billIssuerCode?.trim() === b.issuerCode && e.billNumber?.trim() === b.billNumber);
-            if (byNumber || byBill) accepted.push(`WP:${action}`);
+            if (!byNumber && !byBill) continue;
+            // keyByBill tells two by-bill steps with the same action apart (FTZ 109 arrives bill 8, then bill 9).
+            const billKey = options.keyByBill && BY_BILL.has(action as InbondEventAction) ? `:${e.billIssuerCode?.trim() ?? ''}${e.billNumber?.trim() ?? ''}` : '';
+            accepted.push(`WP:${action}${billKey}`);
           }
         }
       } catch {

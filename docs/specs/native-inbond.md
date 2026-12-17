@@ -184,7 +184,7 @@ container (ISO 6346 check digit) so the container events have one to name.
 | 106 | 1 | 61 | 1-3 | delete from bill 1 (B), arrive (1) |
 | 107 | 2 | 62 | 4-5 | delete whole (D) |
 | 108 | 3 | 62 | 6-7 | arrive (1), export (5) |
-| 109 | 4 | 62 | 8-9 | export by bill 8 (6), arrive by bill 9 (2), export by container on bill 9 (7) |
+| 109 | 4 | 62 | 8-9 | arrive by bill 8 (2), export by bill 8 (6), arrive by bill 9 (2), export by container on bill 9 (7). CBP rejects an export dated before its arrival (166), so bill 8 arrives first |
 | 110 | 5 | 62 | 10-11 | arrive by container on bill 10 (3), divert (Z), arrive at the new destination (1) |
 | 111 | 6 | 63 | 12-13 | export by container on bill 12 (7) |
 

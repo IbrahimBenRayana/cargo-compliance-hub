@@ -190,20 +190,27 @@ describe('FTZ steps', () => {
     expect(record((await generate('108', [addAnswer('108'), eventAnswer('108', '1')])).lines, '10')[0].slice(2, 3)).toBe('5');
   });
 
-  it('109: export by bill 8 (6), arrive by bill 9 (2), export by container on bill 9 (7)', async () => {
+  it('109: arrive by bill 8 (2) before exporting it (6), then arrive by bill 9 (2), export by container on bill 9 (7)', async () => {
+    // CBP CERT, Dec 17 2026: an export before the arrival is rejected (166 EXPORT DATE BEFORE ARRIVAL DATE).
     const [bill8, bill9] = certFtzBills(params, '109');
     const h1 = [addAnswer('109')];
-    const six = record((await generate('109', h1)).lines, '10')[0];
+    const arrive8 = record((await generate('109', h1)).lines, '10')[0];
+    expect(arrive8.slice(2, 3)).toBe('2');
+    expect(arrive8.slice(19, 31).trim()).toBe(bill8.billNumber);
+    expect(arrive8.slice(47, 51)).toBe(params.inbondFirmsCode);
+
+    const h2 = [...h1, eventAnswer('109', '2', 0)];
+    const six = record((await generate('109', h2)).lines, '10')[0];
     expect(six.slice(2, 3)).toBe('6');
     expect(six.slice(19, 31).trim()).toBe(bill8.billNumber);
 
-    const h2 = [...h1, eventAnswer('109', '6', 0)];
-    const two = record((await generate('109', h2)).lines, '10')[0];
+    const h3a = [...h2, eventAnswer('109', '6', 0)];
+    const two = record((await generate('109', h3a)).lines, '10')[0];
     expect(two.slice(2, 3)).toBe('2');
     expect(two.slice(19, 31).trim()).toBe(bill9.billNumber);
     expect(two.slice(47, 51)).toBe(params.inbondFirmsCode);
 
-    const h3 = [...h2, eventAnswer('109', '2', 1)];
+    const h3 = [...h3a, eventAnswer('109', '2', 1)];
     const seven = record((await generate('109', h3)).lines, '10')[0];
     expect(seven.slice(2, 3)).toBe('7');
     expect(seven.slice(3, 12)).toBe(certFtzInbondNumber(params, '109'));
