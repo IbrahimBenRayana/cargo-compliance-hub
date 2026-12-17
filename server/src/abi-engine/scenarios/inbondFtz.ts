@@ -135,16 +135,21 @@ type Step =
   /** bill: index into the in-bond's bills, for by-bill and container events. */
   | { kind: 'event'; action: InbondEventAction; bill?: number; atWarehouse?: boolean };
 
-function stepKey(step: Step): string {
+/** By-bill events (2, 6) key on their bill too, so arrive by bill 8 and arrive by bill 9 are two steps. */
+function stepKey(step: Step, bills: FtzBill[]): string {
   if (step.kind === 'add') return 'QP:A';
   if (step.kind === 'deleteFromFirstBill') return 'QP:B';
   if (step.kind === 'deleteWhole') return 'QP:D';
+  if (step.action === '2' || step.action === '6') {
+    const bill = bills[step.bill ?? 0];
+    return `WP:${step.action}:${bill.issuerCode}${bill.billNumber}`;
+  }
   return `WP:${step.action}`;
 }
 
-function nextStepIndex(steps: Step[], accepted: string[]): number {
+function nextStepIndex(steps: Step[], bills: FtzBill[], accepted: string[]): number {
   for (let i = accepted.length - 1; i >= 0; i -= 1) {
-    const index = steps.findIndex((s) => stepKey(s) === accepted[i]);
+    const index = steps.findIndex((s) => stepKey(s, bills) === accepted[i]);
     if (index >= 0) return index + 1;
   }
   return 0;
@@ -300,7 +305,7 @@ function ftzScenario(id: string, title: string, entryType: InbondEntryType, step
       const inBondNumber = certFtzInbondNumber(params, id);
       const bills = certFtzBills(params, id);
       const history = ctx?.allResponseTexts ?? (ctx?.priorResponseText ? [ctx.priorResponseText] : []);
-      const index = nextStepIndex(steps, acceptedInbondSteps(history, inBondNumber, bills));
+      const index = nextStepIndex(steps, bills, acceptedInbondSteps(history, inBondNumber, bills, { keyByBill: true }));
       issueIf(
         index >= steps.length,
         'inbondNumberNext',
@@ -336,7 +341,8 @@ export const INBOND_FTZ_SCENARIOS: Scenario[] = [
   ftzScenario('106', 'FTZ in-bond 1, IT 61 (bills 1-3): add, delete from bill 1, arrive', '61', [add, { kind: 'deleteFromFirstBill' }, ev('1')]),
   ftzScenario('107', 'FTZ in-bond 2, T&E 62 (bills 4-5): add, delete', '62', [add, { kind: 'deleteWhole' }]),
   ftzScenario('108', 'FTZ in-bond 3, T&E 62 (bills 6-7): add, arrive, export', '62', [add, ev('1'), ev('5')]),
-  ftzScenario('109', 'FTZ in-bond 4, T&E 62 (bills 8-9): add, export by bill 8, arrive by bill 9, export by container on bill 9', '62', [add, ev('6', 0), ev('2', 1), ev('7', 1)]),
+  // Bill 8 arrives before it is exported: CBP CERT rejects an export dated before the arrival (166).
+  ftzScenario('109', 'FTZ in-bond 4, T&E 62 (bills 8-9): add, arrive by bill 8, export by bill 8, arrive by bill 9, export by container on bill 9', '62', [add, ev('2', 0), ev('6', 0), ev('2', 1), ev('7', 1)]),
   ftzScenario('110', 'FTZ in-bond 5, T&E 62 (bills 10-11): add, arrive by container on bill 10, divert, arrive at the new destination', '62', [add, ev('3', 0), ev('Z'), ev('1', 0, true)]),
   ftzScenario('111', 'FTZ in-bond 6, IE 63 (bills 12-13): add, export by container on bill 12', '63', [add, ev('7', 0)]),
 ];
