@@ -34,11 +34,13 @@ import { toast } from 'sonner';
 
 import type {
   InbondBillDraft,
+  InbondCargoLineDraft,
   InbondContainerDraft,
   InbondEntryType,
   InbondFiling,
   InbondIssue,
   InbondPayloadDraft,
+  InbondReferenceDraft,
   InbondWeightUnit,
 } from '@/api/client';
 import { useBuildInbond, useCreateInbond, useInbondFiling, useUpdateInbond } from '@/hooks/useInbond';
@@ -84,8 +86,87 @@ function newBill(): InbondBillDraft {
 function newContainer(): InbondContainerDraft {
   return {
     containerNumber: '',
-    cargo: [{ commodities: [], descriptions: [{ description: '' }] }],
+    cargo: [{ commodities: [], descriptions: [{ description: '' }], marksAndNumbers: [''] }],
   };
+}
+
+// CATAIR field widths (server/src/abi-engine/inbond/recordDefs.ts).
+/** QP71 description, positions 13-57. */
+const QP71_DESCRIPTION_MAX = 45;
+/** QP71 manifest unit code, positions 58-60. */
+const QP71_UNIT_MAX = 3;
+/** QP72 marks and numbers, positions 3-47. */
+const QP72_MARKS_MAX = 45;
+/** QP33 reference identifier, positions 6-35. */
+const QP33_VALUE_MAX = 30;
+/** QP30 previous in-bond number, positions 57-68. */
+const PREVIOUS_INBOND_MAX = 12;
+
+/**
+ * QP33 reference identifier qualifiers (QP33 Note 1, INB-30..31). Copy of
+ * QP33_REFERENCE_QUALIFIERS in server/src/abi-engine/inbond/recordDefs.ts;
+ * the server's buildInbond rejects any code not on its list.
+ */
+const QP33_QUALIFIERS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '2K', label: 'Food and Drug Administration (FDA) Product Type' },
+  { value: 'BL', label: 'Government Bill of Lading' },
+  { value: 'BM', label: 'Bill of Lading Number' },
+  { value: 'BN', label: 'Booking Number' },
+  { value: 'CG', label: "Consignee's Order Number" },
+  { value: 'CN', label: "Carrier's Reference Number (PRO/Invoice)" },
+  { value: 'CO', label: 'Customer Order Number' },
+  { value: 'CR', label: 'Customer Reference Number' },
+  { value: 'CSK', label: 'Schedule K' },
+  { value: 'CUB', label: 'USCBP Bill of Lading Number' },
+  { value: 'CX', label: 'Consignment Classification ID' },
+  { value: 'ED', label: 'Export Declaration' },
+  { value: 'FEN', label: 'Foreign Entry Number (Pedimento)' },
+  { value: 'FN', label: "Forwarder's/Agent's Reference Number" },
+  { value: 'FP', label: 'Forestry Permit Number' },
+  { value: 'GB', label: 'Grain Block Number' },
+  { value: 'GR', label: 'Grain Order Reference Number' },
+  { value: 'HS', label: 'Harmonized Code System' },
+  { value: 'IN', label: "Consignee's Invoice Number" },
+  { value: 'LT', label: 'Lot Number' },
+  { value: 'MA', label: 'Ship Notice/Manifest Number (Automotive ASN Number)' },
+  { value: 'MB', label: 'Master Bill of Lading' },
+  { value: 'OM', label: 'Ocean Manifest' },
+  { value: 'OW', label: 'Service Order Number' },
+  { value: 'PK', label: 'Packing List Number' },
+  { value: 'PN', label: 'Permit Number' },
+  { value: 'PO', label: 'Purchase Order Number' },
+  { value: 'RC', label: 'Rail Routing Code (Automotive Manufacturers and Brokers)' },
+  { value: 'S7', label: 'Stack Train Identification' },
+  { value: 'SI', label: "Shipper's Identifying Number for Shipment (SID)" },
+  { value: 'SO', label: "Shipper's Order (Invoice Number)" },
+  { value: 'ST', label: 'Store Number' },
+  { value: 'SW', label: "Seller's Sale Number" },
+  { value: 'UT', label: 'Unit Train' },
+  { value: 'VA', label: 'Vessel Agent Number' },
+  { value: 'WU', label: 'Vessel' },
+  { value: 'WY', label: 'Waybill Number' },
+  { value: 'XC', label: 'Cargo Control Number' },
+  { value: 'XP', label: 'Previous Cargo Control Number' },
+  { value: 'ZE', label: 'Coal Authority Number' },
+  { value: 'ZZ', label: 'Mutually Defined' },
+];
+
+/**
+ * Previous in-bond number: the conventional 9 digits or the 'V' paperless
+ * number automated ocean and rail carriers use (e.g. VZZ12345678).
+ * Uppercase, letters and digits only, at most 12 characters.
+ */
+function normalizePreviousInBond(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, PREVIOUS_INBOND_MAX);
+}
+
+/** Inline check for a FEN (Mexican pedimento) reference: 15 digits, yyppbbbbddddddd. */
+function referenceError(ref: InbondReferenceDraft): string | undefined {
+  const value = ref.value ?? '';
+  if (ref.qualifier === 'FEN' && value !== '' && !/^[0-9]{15}$/.test(value)) {
+    return `A pedimento is exactly 15 digits (yyppbbbbddddddd), no hyphens. This one has ${value.replace(/[^0-9]/g, '').length}.`;
+  }
+  return undefined;
 }
 
 function newBillDetails() {
@@ -156,6 +237,26 @@ function sanitizeForSave(draft: InbondPayloadDraft): InbondPayloadDraft {
   // strip leftovers from toggling just in case.
   for (const bill of next.bills ?? []) {
     if (bill.details) delete bill.inBondQuantity;
+    // A reference row without a value carries nothing to send; a value
+    // without a qualifier stays so the engine names the missing code.
+    if (bill.references) {
+      bill.references = bill.references
+        .map((r) => ({ ...r, value: r.value?.trim() }))
+        .filter((r) => r.value);
+    }
+    for (const container of bill.details?.containers ?? []) {
+      for (const group of container.cargo ?? []) {
+        // Blank description lines fall away in deepClean (empty objects);
+        // trim so a line of spaces counts as blank too.
+        for (const line of group.descriptions ?? []) {
+          if (line.description !== undefined) line.description = line.description.trim();
+          if (line.manifestUnitCode !== undefined) line.manifestUnitCode = line.manifestUnitCode.trim();
+        }
+        if (group.marksAndNumbers) {
+          group.marksAndNumbers = group.marksAndNumbers.map((m) => m.trim()).filter((m) => m !== '');
+        }
+      }
+    }
   }
   return (deepClean(next) ?? {}) as InbondPayloadDraft;
 }
@@ -1045,17 +1146,16 @@ function BillCard({
             helper={
               isFtz
                 ? 'Must be blank for FTZ / warehouse withdrawals.'
-                : 'For subsequent moves: the in-bond number the cargo is currently traveling under.'
+                : "For subsequent moves: the in-bond number the cargo is currently traveling under. The 9-digit number, or the 'V' paperless number used by automated ocean and rail carriers."
             }
           >
             <Input
-              className="font-mono"
-              placeholder="Optional"
-              maxLength={9}
+              className="font-mono uppercase"
+              placeholder="e.g. 123456785 or VZZ12345678"
               disabled={isFtz}
               value={bill.previousInBondNumber ?? ''}
               onChange={(e) =>
-                patchBill((b) => { b.previousInBondNumber = e.target.value.replace(/[^0-9]/g, ''); })
+                patchBill((b) => { b.previousInBondNumber = normalizePreviousInBond(e.target.value); })
               }
             />
           </Field>
@@ -1077,6 +1177,8 @@ function BillCard({
             </Field>
           )}
         </div>
+
+        <ReferencesSection references={bill.references ?? []} patchBill={patchBill} />
 
         {/* Short vs long form */}
         {!isFtz && (
@@ -1110,6 +1212,114 @@ function BillCard({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function ReferencesSection({
+  references,
+  patchBill,
+}: {
+  references: InbondReferenceDraft[];
+  patchBill: (fn: (b: InbondBillDraft) => void) => void;
+}) {
+  const patchRef = (k: number, fn: (r: InbondReferenceDraft) => void) =>
+    patchBill((b) => {
+      const target = b.references?.[k];
+      if (target) fn(target);
+    });
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          Reference identifiers (QP33)
+        </p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 text-xs"
+          onClick={() =>
+            patchBill((b) => { b.references = [...(b.references ?? []), { qualifier: '', value: '' }]; })
+          }
+        >
+          <Plus className="h-3 w-3" />
+          Add reference
+        </Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground leading-snug">
+        Optional. A warehouse or zone withdrawal usually carries the shipment reference number
+        (e.g. CR, Customer Reference Number). A move to the southern border for export needs the
+        Mexican pedimento (FEN): 15 digits, yyppbbbbddddddd, no hyphens.
+      </p>
+      {references.map((ref, k) => {
+        const error = referenceError(ref);
+        const errorId = `bill-ref-error-${k}`;
+        const isFen = ref.qualifier === 'FEN';
+        return (
+          <div key={k} className="space-y-1">
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_36px] gap-2 items-end">
+              <Field label="Qualifier">
+                <Select
+                  value={ref.qualifier ?? ''}
+                  onValueChange={(v) =>
+                    patchRef(k, (r) => {
+                      r.qualifier = v;
+                      if (v === 'FEN' && r.value) r.value = r.value.replace(/[^0-9]/g, '');
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select a code…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {QP33_QUALIFIERS.map((q) => (
+                      <SelectItem key={q.value} value={q.value}>
+                        {q.value} · {q.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Reference">
+                <Input
+                  className={cn('font-mono uppercase', error && 'border-destructive')}
+                  placeholder={isFen ? 'e.g. 263916401234567' : 'Up to 30 characters'}
+                  maxLength={isFen ? 15 : QP33_VALUE_MAX}
+                  inputMode={isFen ? 'numeric' : undefined}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? errorId : undefined}
+                  value={ref.value ?? ''}
+                  onChange={(e) =>
+                    patchRef(k, (r) => {
+                      const raw = e.target.value.toUpperCase();
+                      r.value = r.qualifier === 'FEN' ? raw.replace(/[^0-9]/g, '') : raw;
+                    })
+                  }
+                />
+              </Field>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 text-destructive hover:text-destructive"
+                aria-label={`Remove reference ${k + 1}`}
+                onClick={() =>
+                  patchBill((b) => { b.references = (b.references ?? []).filter((_, j) => j !== k); })
+                }
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+            {error && (
+              <p id={errorId} className="text-[11px] text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -1304,7 +1514,9 @@ function ContainerCard({
 }) {
   const group = container.cargo?.[0] ?? {};
   const commodities = group.commodities ?? [];
-  const description = group.descriptions?.[0] ?? {};
+  // Older drafts may lack either list; show one blank line to type into.
+  const descriptions = group.descriptions?.length ? group.descriptions : [{}];
+  const marks = group.marksAndNumbers?.length ? group.marksAndNumbers : [''];
 
   const patchContainer = (fn: (c: InbondContainerDraft) => void) =>
     patch((d) => {
@@ -1314,8 +1526,23 @@ function ContainerCard({
 
   const patchGroup = (fn: (g: NonNullable<InbondContainerDraft['cargo']>[number]) => void) =>
     patchContainer((c) => {
-      if (!c.cargo?.length) c.cargo = [{ commodities: [], descriptions: [{}] }];
+      if (!c.cargo?.length) c.cargo = [{ commodities: [], descriptions: [{}], marksAndNumbers: [''] }];
       fn(c.cargo[0]);
+    });
+
+  /** Edit description line k, materializing the blank first line if needed. */
+  const patchLine = (k: number, fn: (l: InbondCargoLineDraft) => void) =>
+    patchGroup((g) => {
+      if (!g.descriptions?.length) g.descriptions = [{}];
+      const target = g.descriptions[k];
+      if (target) fn(target);
+    });
+
+  /** Edit marks line k, materializing the blank first line if needed. */
+  const setMarks = (k: number, value: string) =>
+    patchGroup((g) => {
+      if (!g.marksAndNumbers?.length) g.marksAndNumbers = [''];
+      g.marksAndNumbers[k] = value;
     });
 
   return (
@@ -1372,32 +1599,145 @@ function ContainerCard({
         )}
       </div>
 
-      {/* Cargo description */}
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-3">
-        <Field label="Cargo description" required helper="Plain-language description of the goods in this container.">
-          <Input
-            placeholder="e.g. Cotton T-shirts"
-            value={description.description ?? ''}
-            onChange={(e) =>
+      {/* Cargo description (QP71) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Cargo description
+            <span className="text-destructive ml-0.5">*</span>
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 gap-1 text-xs"
+            onClick={() =>
               patchGroup((g) => {
-                if (!g.descriptions?.length) g.descriptions = [{}];
-                g.descriptions[0].description = e.target.value;
+                const lines = g.descriptions?.length ? g.descriptions : [{}];
+                g.descriptions = [...lines, { description: '' }];
               })
             }
-          />
-        </Field>
-        <Field label="Piece count" required helper="Pieces in this container.">
-          <NumberInput
-            value={description.pieceCount}
-            onChange={(v) =>
+          >
+            <Plus className="h-3 w-3" />
+            Add line
+          </Button>
+        </div>
+        <p className="text-[11px] text-muted-foreground leading-snug">
+          Type the description as it appears on the paper 7512; add a line for each line of text.
+          Piece counts across lines must add up to the bill's manifest quantity, or put the total on
+          the first line.
+        </p>
+        {descriptions.map((line, k) => (
+          <div key={k} className="grid grid-cols-2 sm:grid-cols-[1fr_120px_90px_36px] gap-2 items-end">
+            <Field
+              label={`Description line ${k + 1}`}
+              required={k === 0}
+              className="col-span-2 sm:col-span-1"
+            >
+              <Input
+                placeholder={k === 0 ? 'e.g. Cotton T-shirts' : 'Next line of the description'}
+                maxLength={QP71_DESCRIPTION_MAX}
+                value={line.description ?? ''}
+                onChange={(e) => patchLine(k, (l) => { l.description = e.target.value; })}
+              />
+            </Field>
+            <Field label="Piece count" required={k === 0}>
+              <NumberInput
+                value={line.pieceCount}
+                onChange={(v) => patchLine(k, (l) => { l.pieceCount = v; })}
+                placeholder={k === 0 ? 'e.g. 500' : 'Optional'}
+              />
+            </Field>
+            <Field label="Unit">
+              <Input
+                className="font-mono uppercase"
+                placeholder="e.g. CTN"
+                maxLength={QP71_UNIT_MAX}
+                value={line.manifestUnitCode ?? ''}
+                onChange={(e) =>
+                  patchLine(k, (l) => { l.manifestUnitCode = e.target.value.toUpperCase(); })
+                }
+              />
+            </Field>
+            {descriptions.length > 1 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 text-destructive hover:text-destructive"
+                aria-label={`Remove description line ${k + 1}`}
+                onClick={() =>
+                  patchGroup((g) => {
+                    g.descriptions = (g.descriptions ?? []).filter((_, j) => j !== k);
+                  })
+                }
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            ) : (
+              <span aria-hidden="true" />
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Marks and numbers (QP72) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Marks and numbers
+            <span className="text-destructive ml-0.5">*</span>
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 gap-1 text-xs"
+            onClick={() =>
               patchGroup((g) => {
-                if (!g.descriptions?.length) g.descriptions = [{}];
-                g.descriptions[0].pieceCount = v;
+                const lines = g.marksAndNumbers?.length ? g.marksAndNumbers : [''];
+                g.marksAndNumbers = [...lines, ''];
               })
             }
-            placeholder="e.g. 500"
-          />
-        </Field>
+          >
+            <Plus className="h-3 w-3" />
+            Add line
+          </Button>
+        </div>
+        <p className="text-[11px] text-muted-foreground leading-snug">
+          Required on every container for QP-Long bills (QP72).
+        </p>
+        {marks.map((mark, k) => (
+          <div key={k} className="grid grid-cols-[1fr_36px] gap-2 items-end">
+            <Field label={`Marks line ${k + 1}`} required={k === 0}>
+              <Input
+                className="font-mono uppercase"
+                placeholder={k === 0 ? 'e.g. N/M' : 'Next line of marks'}
+                maxLength={QP72_MARKS_MAX}
+                value={mark}
+                onChange={(e) => setMarks(k, e.target.value.toUpperCase())}
+              />
+            </Field>
+            {marks.length > 1 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 text-destructive hover:text-destructive"
+                aria-label={`Remove marks line ${k + 1}`}
+                onClick={() =>
+                  patchGroup((g) => {
+                    g.marksAndNumbers = (g.marksAndNumbers ?? []).filter((_, j) => j !== k);
+                  })
+                }
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            ) : (
+              <span aria-hidden="true" />
+            )}
+          </div>
+        ))}
       </div>
 
       {/* Commodities */}
@@ -1566,6 +1906,12 @@ function ReviewStep({
         </p>
         {bills.map((bill, i) => {
           const containerCount = bill.details?.containers?.length ?? 0;
+          const lineCount = (bill.details?.containers ?? []).reduce(
+            (sum, c) => sum + (c.cargo ?? []).reduce((n, g) => n + (g.descriptions?.length ?? 0), 0),
+            0,
+          );
+          const refCount = (bill.references ?? []).filter((r) => r.value?.trim()).length;
+          const refText = refCount > 0 ? ` · ${refCount} reference${refCount === 1 ? '' : 's'}` : '';
           return (
             <div
               key={i}
@@ -1577,8 +1923,9 @@ function ReviewStep({
               </span>
               <span className="text-xs text-muted-foreground shrink-0">
                 {bill.details
-                  ? `Full details · ${containerCount} container${containerCount === 1 ? '' : 's'}`
+                  ? `Full details · ${containerCount} container${containerCount === 1 ? '' : 's'} · ${lineCount} description line${lineCount === 1 ? '' : 's'}`
                   : 'On file with CBP'}
+                {refText}
               </span>
             </div>
           );

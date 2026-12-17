@@ -76,6 +76,15 @@ async function loadParams(): Promise<CertParams> {
     inbondFtzNumberBase: row.inbondFtzNumberBase,
     inbondWarehouseFirmsCode: row.inbondWarehouseFirmsCode,
     inbondWarehousePort: row.inbondWarehousePort,
+    inbondRailBills: row.inbondRailBills,
+    inbondRailCarrierCode: row.inbondRailCarrierCode,
+    inbondRailBondedCarrierId: row.inbondRailBondedCarrierId,
+    inbondRailArrivalPort: row.inbondRailArrivalPort,
+    inbondRailNumberBase: row.inbondRailNumberBase,
+    inbondRailSnpCodes: row.inbondRailSnpCodes,
+    inbondRailContainerNumber: row.inbondRailContainerNumber,
+    inbondRailTransferCarrierCode: row.inbondRailTransferCarrierCode,
+    inbondRailTransferBondedCarrierId: row.inbondRailTransferBondedCarrierId,
   };
 }
 
@@ -99,7 +108,7 @@ const paramsSchema = z.object({
   senderSiteCode: z.string().min(1).max(4),
   senderIdCode: z.string().min(1).max(4),
   senderPassword: z.string().min(1).max(6),
-  // In-bond scenarios (091-111): CBP names these. Optional so a save from an
+  // In-bond scenarios (091-118): CBP names these. Optional so a save from an
   // older page leaves them as they are.
   inbondCarrierCode: z.string().regex(/^[A-Z0-9]{2,4}$/i).optional(),
   inbondBondedCarrierId: z.string().max(12).optional(),
@@ -122,6 +131,16 @@ const paramsSchema = z.object({
   inbondFtzNumberBase: z.string().regex(/^(\d{8})?$/).optional(),
   inbondWarehouseFirmsCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
   inbondWarehousePort: z.string().regex(/^(\d{4})?$/).optional(),
+  // Rail list: up to seven "SCACBILL/PRIOR" entries, comma separated.
+  inbondRailBills: z.string().max(400).regex(/^[A-Z0-9,/\s]*$/i).optional(),
+  inbondRailCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondRailBondedCarrierId: z.string().max(12).optional(),
+  inbondRailArrivalPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondRailNumberBase: z.string().regex(/^(\d{8})?$/).optional(),
+  inbondRailSnpCodes: z.string().max(40).regex(/^[A-Z0-9,\s]*$/i).optional(),
+  inbondRailContainerNumber: z.string().max(14).regex(/^[A-Z0-9]*$/i).optional(),
+  inbondRailTransferCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondRailTransferBondedCarrierId: z.string().max(12).optional(),
 });
 
 // ─── PUT /params ──────────────────────────────────────────

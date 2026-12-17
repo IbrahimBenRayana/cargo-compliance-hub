@@ -637,6 +637,17 @@ describe('buildInbond — chapter rules', () => {
     ).toThrow(/at most 4 secondary notify parties/);
   });
 
+  it('requires a Mexican Pedimento (FEN) to be 15 digits, yyppbbbbddddddd (QP33 Note 2, INB-31)', () => {
+    const withRef = (value: string) =>
+      buildInbond(withLong({ bills: [{ ...QP_LONG.bills[0], references: [{ qualifier: 'FEN', value }] }] }));
+    expect(() => withRef('26-07-3456-1234567')).toThrow(/Pedimento/);
+    expect(() => withRef('2607345612345')).toThrow(/Pedimento/);
+    const lines = withRef('260734561234567');
+    const qp33 = lines.find((l) => l.startsWith('33'))!;
+    expect(qp33.slice(2, 5)).toBe('FEN');
+    expect(qp33.slice(5, 20)).toBe('260734561234567');
+  });
+
   it('requires the telephone record to follow an address record (INB-37)', () => {
     const details = QP_LONG.bills[0].details!;
     expect(() =>

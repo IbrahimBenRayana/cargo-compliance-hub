@@ -1318,6 +1318,16 @@ model CertParamsConfig {
   inbondFtzNumberBase           String @default("") @map("inbond_ftz_number_base") @db.VarChar(8)
   inbondWarehouseFirmsCode      String @default("") @map("inbond_warehouse_firms_code") @db.VarChar(4)
   inbondWarehousePort           String @default("") @map("inbond_warehouse_port") @db.VarChar(4)
+  /// Rail sub-leg list (112-118): CBP's rail bills with their prior in-bonds, carriers, notify parties and bill 5's container.
+  inbondRailBills               String @default("") @map("inbond_rail_bills")
+  inbondRailCarrierCode         String @default("") @map("inbond_rail_carrier_code") @db.VarChar(4)
+  inbondRailBondedCarrierId     String @default("") @map("inbond_rail_bonded_carrier_id") @db.VarChar(12)
+  inbondRailArrivalPort         String @default("") @map("inbond_rail_arrival_port") @db.VarChar(4)
+  inbondRailNumberBase          String @default("") @map("inbond_rail_number_base") @db.VarChar(8)
+  inbondRailSnpCodes            String @default("") @map("inbond_rail_snp_codes") @db.VarChar(40)
+  inbondRailContainerNumber     String @default("") @map("inbond_rail_container_number") @db.VarChar(14)
+  inbondRailTransferCarrierCode String @default("") @map("inbond_rail_transfer_carrier_code") @db.VarChar(4)
+  inbondRailTransferBondedCarrierId String @default("") @map("inbond_rail_transfer_bonded_carrier_id") @db.VarChar(12)
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("cert_params_config")
