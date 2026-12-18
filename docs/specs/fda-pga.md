@@ -1,6 +1,6 @@
 # Spec: FDA PGA module (FDA data on the entries we already file)
 
-Status: DRAFT 2026-12-18, awaiting Ibrahim's approval and answers to the open questions.
+Status: APPROVED 2026-12-18 (Ibrahim), with the recommended default for every open question. See Decisions.
 Origin: founder decision 2026-12-18: spec the FDA Partner Government Agency (PGA) module now, build it
 after the Jan 5 2027 foreign importer of record work ships (the only legal deadline in flight).
 Scope of version 1: a shared PGA engine (agency-neutral data, flags, checks, status, screening and
@@ -33,8 +33,8 @@ page, post or sales message says the product "supports FDA".
 - **Version 1:** food (with PN), food contact, cosmetics, radiation-emitting products, devices and
   disclaimers; 14 small PRs behind `FDA_PGA` (off); about 9 to 13 weeks; start the week of Jan 11
   2027; first production FDA line realistically late March to April 2027.
-- **Open:** 12 questions for Ibrahim, 4 for our CBP client rep (production enablement first), 2
-  for FDA ACE Support. Each has a recommended default.
+- **Decided:** all 12 questions for Ibrahim at their recommended defaults (see Decisions). Still
+  open: 4 for our CBP client rep (production authorization first), 2 for FDA ACE Support.
 
 ## Objective
 
@@ -962,9 +962,32 @@ to April 2027**.
 | Shared engine turns out FDA-shaped | rework when the second agency comes | the 085 NHTSA rebuild test in task 3 |
 | Users with goods FDA refuses blame the app | support load, reputation | clear wording: FDA decides; the app files and reports |
 
-## Open questions
+## Decisions (2026-12-18, Ibrahim: "Approve defaults")
 
-### For Ibrahim (each with the default I recommend)
+Every question for Ibrahim below is settled at its recommended default:
+
+1. Version 1 programs: food (all processing codes, PN in the entry or already filed), food contact
+   (CCW), cosmetics, radiation-emitting products, devices, and disclaimers. Drugs, VME, biologics and
+   tobacco wait for a customer.
+2. Build starts the week of Jan 11 2027 with the parts that do not touch the wizard; wizard and party
+   work only after PR #242 merges.
+3. AI suggestions are in version 1, staff-only until the held-out gate passes.
+4. Import Alert screening is in version 1 as a warning only (task 13).
+5. FDA parties live in a separate `PgaParty` table, same UI pattern as saved importers.
+6. No cargo-release-only (SE first) path in version 1.
+7. Prior Notice timing warns, never blocks.
+8. This spec is published as a docs-only PR to `staging` (done: PR #295).
+9. Ibrahim requests the FEI Portal API and Data Dashboard API keys in January; until then FEI format
+   checks only and refusal data from the CSV download.
+10. We code the blind golden-set descriptions in FDA's Product Code Builder and record each path;
+    Ibrahim (or a broker he trusts) spot-checks 50 before the release run.
+11. The client-rep questions C1-C4 go now, as one short email that Ibrahim sends. Questions F1-F2
+    go to FDA ACE Support the same way. Nothing is sent by the build sessions.
+12. The second adapter is chosen from customer demand after FDA is live.
+
+## Open questions (as asked)
+
+### For Ibrahim (each with the default I recommend; all decided above)
 
 | # | Question | Recommended default |
 |---|---|---|
