@@ -1487,7 +1487,8 @@ model OrgCbpConfig {
   /** Who at CBP approved it (rep name / email), for the record. */
   serviceCenterApprovedBy String?   @map("service_center_approved_by") @db.VarChar(200)
   /** ACE Air Manifest originator CBP assigned this client for our service center (7 characters). */
-  airAmsOriginator        String?   @map("air_ams_originator") @db.VarChar(7)
+  /** CBP-assigned Air AMS originator (7 letters/digits): one client's Type-B address, never shared. */
+  airAmsOriginator        String?   @unique @map("air_ams_originator") @db.VarChar(7)
   notes                   String?   @db.Text
   updatedById             String?   @map("updated_by") @db.Uuid
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz()

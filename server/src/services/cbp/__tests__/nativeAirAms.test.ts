@@ -97,10 +97,24 @@ describe('preconditions', () => {
     expect((await transmitAirHouse(STAFF, 'FRI')).body).toMatchObject({ code: 'SERVICE_CENTER_NOT_APPROVED' });
   });
 
-  it('refuses until CBP has assigned the client an originator code', async () => {
+  it('refuses without the org\'s originator before anything is claimed, built or sent to the bridge', async () => {
     filer.loadOrgCbpConfig.mockResolvedValue({ filerCode: 'ABC', serviceCenterApprovedAt: new Date(), airAmsOriginator: null });
-    expect((await transmitAirHouse(STAFF, 'FRI')).body).toMatchObject({ code: 'AIR_AMS_NOT_CONFIGURED' });
+    for (const [action, bill] of [['FRI', DRAFT], ['FSQ', { ...DRAFT, status: 'SENT', lastAction: 'FRI' }]] as const) {
+      prisma.airHouseWaybill.findFirst.mockResolvedValue(bill);
+      const out = await transmitAirHouse(STAFF, action);
+      expect(out.httpStatus).toBe(409);
+      expect(out.body).toMatchObject({ code: 'AIR_AMS_NOT_CONFIGURED', error: expect.stringMatching(/originator/i) });
+    }
+    expect(prisma.airHouseWaybill.updateMany).not.toHaveBeenCalled();
     expect(transmit.transmitNative).not.toHaveBeenCalled();
+    expect(airTransport.send).not.toHaveBeenCalled();
+    expect(prisma.airWaybillEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('puts the org\'s own originator on the Type-B envelope', async () => {
+    filer.loadOrgCbpConfig.mockResolvedValue({ filerCode: 'ABC', serviceCenterApprovedAt: new Date(), airAmsOriginator: 'ZYX9876' });
+    await transmitAirHouse(STAFF, 'FRI');
+    expect(transmit.transmitNative.mock.calls[0][0].buildWire('X')[2]).toBe('.ZYX9876 ');
   });
 
   it('answers 422 with the field and CBP error code when the house data is incomplete', async () => {

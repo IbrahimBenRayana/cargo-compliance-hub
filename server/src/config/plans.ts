@@ -32,6 +32,9 @@ export const CAPABILITIES = {
   HTS_CLASSIFICATION: 'HTS_CLASSIFICATION',
   // Native in-bond (7512) movements — admin-assigned plans only.
   IN_BOND: 'IN_BOND',
+  // Native ACE Air Manifest house air waybills: admin-assigned plans only.
+  // AIR_AMS_NATIVE stays the outer switch (routes 404 outside the rollout).
+  AIR_MANIFEST: 'AIR_MANIFEST',
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -60,6 +63,7 @@ const ALL_CAPABILITIES: Capability[] = [
   CAPABILITIES.CONTAINER_TRACKING,
   CAPABILITIES.HTS_CLASSIFICATION,
   CAPABILITIES.IN_BOND,
+  CAPABILITIES.AIR_MANIFEST,
 ];
 
 export const TIERS: TierDef[] = [

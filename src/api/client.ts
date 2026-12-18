@@ -1198,6 +1198,8 @@ export interface OrgCbpSetup {
   gateway: 'NATIVE' | 'CC';
   filerCode: string | null;
   isfFilerModeDefault: 'SIGMA' | 'CLIENT';
+  /** CBP-assigned ACE Air Manifest originator (7 letters/digits); null until CBP assigns it. */
+  airAmsOriginator: string | null;
   serviceCenterApprovedAt: string | null;
   serviceCenterApprovedBy: string | null;
   notes: string | null;
