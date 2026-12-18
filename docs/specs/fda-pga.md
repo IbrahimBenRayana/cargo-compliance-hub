@@ -692,7 +692,7 @@ gates G1-G7 of `docs/specs/document-extraction.md`:
 | Program, processing, industry ranges, entity roles, PG01-PG60 rules per program | SG v2.6 tables | transcribed into typed constants with table references, like `recordDefs.ts` | on each SG release (FDA lists the change log; a CI-free monthly check by a staff job that compares the published version string) |
 | Intended use codes | CBP Appendix R + SG Appendix E and per-program IUC tables | transcribed | with SG and Appendix R releases |
 | AoC codes, syntax, scope | FDA AoC page + SG per-program AoC tables | transcribed; per-program required logic in code | with SG releases |
-| FDA product codes (7 chars) | **FDA publishes no code file or API.** The Product Code Builder (accessdata.fda.gov/scripts/ora/pcb, updated July 22 2025) is interactive only; the one downloadable code file, `foiclass.zip`, holds 3-character device classification codes, not import codes. Known codes with descriptions come from FDA's import refusal data (Data Dashboard CSV and API, weekly; Import Refusal Report, monthly; fields include product code and description) and Import Alert product lines | loader script into `FdaReferenceProductCode` with source and first-seen date; plus codes from our users' accepted filings (code only, no customer text) | weekly; ask FDA ACE Support for a code list (F1) |
+| FDA product codes (7 chars) | **FDA publishes no code file or API.** The Product Code Builder (accessdata.fda.gov/scripts/ora/pcb, updated July 22 2025) is interactive only; the one downloadable code file, `foiclass.zip`, holds 3-character device classification codes, not import codes. Known codes with descriptions come from FDA's import refusal data (Data Dashboard CSV and API, weekly; Import Refusal Report, monthly; fields include product code and description) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages (nothing is fetched from FDA) into `FdaReferenceProductCode` with sources and first and last seen dates; plus codes from our users' accepted filings (`--filings`, code only, no customer text) | weekly; ask FDA ACE Support for a code list (F1) |
 | PGA flags per HTS-10 | CBP, via ABI HTS query (WL) and the HTS file update (VL) | see Flags | see Flags |
 | Import Alerts | FDA (see Import Alert screening) | scheduled fetch | daily |
 | FEI existence and firm name | FDA FEI Portal API (key requested from FDA by email; no published terms) | lookup on save of a party, cached; format check only until we hold a key (Q9) | per lookup, cache 30 days |
@@ -880,7 +880,7 @@ Same stack as the rest of the app. New code:
 server/src/services/pga/            agency-neutral: adapter registry, flags, status events
 server/src/services/pga/fda/        rules (check.ts), mapper (toSets.ts), suggestions, screening
 server/src/data/fda/                transcribed SG tables (typed, with table references)
-server/scripts/loadFdaReference.ts  known product codes, Import Alerts
+server/src/services/pga/fda/reference/  known product codes: loader (npm run fda:load-reference), search
 server/scripts/fdaSuggestEval.ts    evaluation harness
 src/components/abi-wizard/fda/      per-line FDA panel, pickers, party book
 ```
