@@ -61,7 +61,7 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1]?.endsWith('loadCli.ts')) {
+if (process.argv[1]?.match(/loadCli\.(ts|js)$/)) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : err);
     process.exit(1);

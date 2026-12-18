@@ -791,7 +791,7 @@ confirmation lists how many FDA fields came from a suggestion.
   Stored as a fixture with each row's source and date. Split 25% development, 75% held out and
   unopened until the release run. The known-code list may contain the truth codes (it is a list
   of codes, not answers), but never a held-out row's description.
-- **Script:** `server/scripts/fdaSuggestEval.ts`, same report shape as `htsEval.ts`.
+- **Script:** `server/src/services/pga/fda/suggest/evalCli.ts` (development split by default; the held-out split only with `--release`), same report shape as the HTS classifier's `evalCli.ts`. The set is built by `goldenCli.ts` from saved Import Alert pages and kept in `suggest/__fixtures__/goldenSet.json`.
 - **Scoring:** a suggestion is **wrong** if its first chip differs from truth at industry plus
   class (positions 1-3), and **misleading** if any shown chip is in the wrong industry. Coverage is
   the share of lines that get any suggestion.
@@ -806,6 +806,25 @@ confirmation lists how many FDA fields came from a suggestion.
   - coverage is reported, with no target: precision is bought with coverage, never the reverse.
 - **Results go in this spec** under "Evaluation results", with the run date, model, set version and
   cost, the way extraction records them. Never quote a number from a development set as accuracy.
+
+### Evaluation status (Dec 18 2026, before any release run)
+
+- **Set golden-1:** the Import Alert half only. 400 rows from all 154 Import Alert pages (one
+  row per code, so 400 different codes): food 225, cosmetics 50, devices 50, RAD 50, drugs 25,
+  plus the 60 vague descriptions written by a separate agent that never saw the prompts. The
+  held-out split has not been run. The blind, invoice-style half coded in FDA's Product Code
+  Builder (Q10) is still to come.
+- **Import Alert labels are noisy.** An Import Alert's code is the one declared on the refused
+  entry, and FDA's own wording sometimes favours another code: "chili powder" is labelled
+  28C--08 (natural extract or flavor) where 28B--08 reads "Ground, Cracked". Scored against these
+  labels alone, the 95% gate measures the declarants as much as the suggester. **Proposed:** a
+  broker reviews every miss in the release run before the result is final, and marks other
+  codes they judge also right in the row's `alsoAccept` (with `reviewedBy`). The evaluation
+  counts those, and reports how many rows were adjudicated.
+- **Class names are the gap.** FDA's industry names (88, from the Product Code Builder's list)
+  are now in `server/src/data/fda/industries.ts`. The builder holds class and subclass names
+  too, but only behind its interactive forms, which we do not scrape. Asking FDA for a file is
+  the alternative (an F-question).
 
 ## Import Alert screening
 
@@ -881,7 +900,7 @@ server/src/services/pga/            agency-neutral: adapter registry, flags, sta
 server/src/services/pga/fda/        rules (check.ts), mapper (toSets.ts), suggestions, screening
 server/src/data/fda/                transcribed SG tables (typed, with table references)
 server/src/services/pga/fda/reference/  known product codes: loader (npm run fda:load-reference), search
-server/scripts/fdaSuggestEval.ts    evaluation harness
+server/src/services/pga/fda/suggest/  suggestions, golden set builder, evaluation harness
 src/components/abi-wizard/fda/      per-line FDA panel, pickers, party book
 ```
 

@@ -41,3 +41,4 @@ export * from './types.js';
 export { FDA_COMMODITIES, allowedIndustryCodes } from './commodities.js';
 export { FDA_PRODUCT_CODE_PATTERN, parseFdaProductCode, isPriorNoticeProduct } from './productCode.js';
 export { FDA_AOC_CODES, isKnownAocCode } from './aocCodes.js';
+export { FDA_INDUSTRY_NAMES } from './industries.js';
