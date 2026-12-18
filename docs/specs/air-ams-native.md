@@ -180,10 +180,16 @@ server on the mock transport: draft with issues, edit, FRI preview and send, the
 inserted on the inbound table moved the bill to ON_FILE with its 1C disposition, and the FRC
 preview picked up the carrier's CCL and ARR.
 
+Added after the first PR:
+- Per-client originator: platform admins set `OrgCbpConfig.airAmsOriginator` in the /admin CBP
+  setup dialog (7 letters/digits, unique across orgs: migration `zm_air_ams_originator_unique`).
+  The send uses the org's own originator on the Type-B envelope and refuses with
+  `AIR_AMS_NOT_CONFIGURED` before it claims, builds or sends anything when it is missing.
+- Plan capability `AIR_MANIFEST` on the admin-assigned plans (ISF + Entry, Enterprise), like
+  `IN_BOND`. Order of gates: AIR_AMS_NATIVE (404 outside the rollout), then the capability
+  (402 no plan, 403 not in plan). The app route sits behind `CapabilityGate` as well.
+
 Not built yet:
-- Admin UI to set `OrgCbpConfig.airAmsOriginator` per client (set in the database until CBP
-  assigns real originators; one field on the /admin client CBP panel).
-- Plan capability for air filing: none exists; decide before AIR_AMS_NATIVE goes to `all`.
 - The FSQ/06 house list for a master and the agent (AGT) line: out of house-filer scope for now.
 
 ## What is blocked on CBP

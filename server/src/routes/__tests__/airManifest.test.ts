@@ -13,6 +13,8 @@ const { prisma, cbp, envMock } = vi.hoisted(() => ({
   cbp: { transmitAirHouse: vi.fn() },
   envMock: { AIR_AMS_NATIVE: 'staff' },
 }));
+const { entitlements } = vi.hoisted(() => ({ entitlements: { getOrgEntitlements: vi.fn() } }));
+vi.mock('../../services/entitlements.js', () => entitlements);
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/env.js', () => ({ env: envMock }));
 vi.mock('../../services/cbp/transport.js', () => ({ cbpAirTransport: {}, cbpTrafficConfig: {} }));
@@ -31,7 +33,9 @@ interface Layer { route?: { path: string; methods: Record<string, boolean>; stac
 const stack = (router as unknown as { stack: Layer[] }).stack;
 const handler = (path: string, method: string) =>
   stack.find((l) => l.route?.path === path && l.route.methods[method])!.route!.stack.at(-1)!.handle;
-const gate = stack.filter((l) => !l.route)[1].handle;
+const middleware = stack.filter((l) => !l.route).map((l) => l.handle);
+const gate = middleware[1];
+const capabilityGate = middleware[2];
 
 const staff = { id: 'u1', orgId: 'o1', role: 'admin', isPlatformAdmin: true };
 const res = () => ({
@@ -70,6 +74,39 @@ describe('rollout gate', () => {
   it('lets staff through while the rollout is staff only', () => {
     const next = vi.fn();
     gate({ user: staff }, res(), next);
+    expect(next).toHaveBeenCalled();
+  });
+});
+
+describe('plan capability (inside the rollout)', () => {
+  const run = async (ent: object) => {
+    entitlements.getOrgEntitlements.mockResolvedValue(ent);
+    const r = res();
+    const next = vi.fn();
+    await capabilityGate({ user: staff }, r, next);
+    return { r, next };
+  };
+
+  it('runs after the rollout switch, so a user outside it still sees 404 first', () => {
+    expect(middleware).toHaveLength(3);
+    expect(gate).not.toBe(capabilityGate);
+  });
+
+  it('refuses an org whose plan lacks AIR_MANIFEST with 403 feature_not_in_plan', async () => {
+    const { r, next } = await run({ hasActiveTier: true, planId: 'isf', capabilities: ['ISF_FILING', 'HTS_CLASSIFICATION'] });
+    expect(r.statusCode).toBe(403);
+    expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'feature_not_in_plan', requiredCapability: 'AIR_MANIFEST' }));
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('refuses an org with no plan with 402', async () => {
+    const { r, next } = await run({ hasActiveTier: false, planId: null, capabilities: [] });
+    expect(r.statusCode).toBe(402);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('lets an org whose plan carries AIR_MANIFEST through', async () => {
+    const { next } = await run({ hasActiveTier: true, planId: 'entry', capabilities: ['ISF_FILING', 'AIR_MANIFEST'] });
     expect(next).toHaveBeenCalled();
   });
 });

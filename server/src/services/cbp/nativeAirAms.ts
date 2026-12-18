@@ -166,7 +166,10 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
   if (!cfg?.airAmsOriginator) {
     return {
       httpStatus: 409,
-      body: { error: 'CBP has not assigned an Air AMS originator code for your account yet.', code: 'AIR_AMS_NOT_CONFIGURED' },
+      body: {
+        error: 'Your Air AMS originator code is not set up yet. MyCargoLens adds it to your CBP setup once CBP assigns it; nothing was sent.',
+        code: 'AIR_AMS_NOT_CONFIGURED',
+      },
     };
   }
 

@@ -1,10 +1,13 @@
 /**
  * ACE Air Manifest house air waybills (docs/specs/air-ams-native.md).
  *
- * Staff-only while AIR_AMS_NATIVE is 'staff': every route answers 404 to
- * anyone the rollout does not include, so the surface does not exist for
- * them. The stored `payload` is the engine's HouseWaybillInput without the
- * AWB keys; the engine's builders are the single source of validation truth,
+ * Two gates, in order. AIR_AMS_NATIVE is the outer switch: every route
+ * answers 404 to anyone the rollout does not include, so the surface does
+ * not exist for them. Inside it, the org's plan must carry AIR_MANIFEST
+ * (402/403 from requireCapability, like the other filing types).
+ *
+ * The stored `payload` is the engine's HouseWaybillInput without the AWB
+ * keys; the engine's builders are the single source of validation truth,
  * so GET /:id returns the wire preview or the issues that block it.
  *
  * Sending goes through services/cbp/nativeAirAms on our own engine and air
@@ -15,6 +18,8 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
+import { requireCapability } from '../middleware/requireCapability.js';
+import { CAPABILITIES } from '../config/plans.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { AWB_PREFIX, AWB_SERIAL, normaliseHawb } from '../abi-engine/airAms/awb.js';
 import { allowedHouseActions, type HouseAction, type HouseState, type HouseStatus } from '../abi-engine/airAms/status.js';
@@ -29,6 +34,8 @@ router.use((req: AuthRequest, res: Response, next: NextFunction) => {
   }
   next();
 });
+// Inside the rollout, the org's plan must include air filing (admin-assigned plans).
+router.use(requireCapability(CAPABILITIES.AIR_MANIFEST));
 
 // A draft may be saved half-keyed: required parties and fields are the engine's call.
 const party = z.object({

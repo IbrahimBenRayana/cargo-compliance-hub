@@ -129,7 +129,7 @@ const App = () => (
                   <Route path="/admin/cert" element={<ErrorBoundary><AdminCertConsolePage /></ErrorBoundary>} />
                   <Route path="/admin/cbp" element={<ErrorBoundary><AdminCbpTrafficPage /></ErrorBoundary>} />
                   {/* ACE Air Manifest house AWBs: staff-only while AIR_AMS_NATIVE=staff (server 404s otherwise) */}
-                  <Route path="/air-manifest" element={<ErrorBoundary><AirManifestPage /></ErrorBoundary>} />
+                  <Route path="/air-manifest" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.AIR_MANIFEST}><AirManifestPage /></CapabilityGate></ErrorBoundary>} />
                 </Route>
               </Route>
             </Route>
