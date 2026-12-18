@@ -388,6 +388,7 @@ export interface EntryCbpActivity {
   entry: {
     id: string; status: string; cbpState: string; pendingAction: string | null; entryNumber: string | null;
     entrySummaryStatus: string | null; cargoReleaseStatus: string | null; releaseRequested: boolean;
+    pgaSummary?: PgaSummary | null;
   };
   transmissions: CbpTransmissionView[];
 }
@@ -2252,6 +2253,8 @@ export interface AbiDocument {
   releaseRequested?: boolean;
   /** The payload of the last replace CBP rejected, kept to fix and resend. */
   rejectedPayload?: Record<string, unknown> | null;
+  /** FDA (or another agency) status CBP passed on, rolled up; null until one arrives. */
+  pgaSummary?: PgaSummary | null;
 
   entryType: string;
   modeOfTransport: string;
@@ -2371,7 +2374,56 @@ export interface EntryPreflight {
   conversions?: Array<{ currency: string; amount: number; usd: number; rate: number; rateDate: string }>;
 }
 
+/** Agency (PGA) status roll-up: any line needing the filer, else any in review, else all may proceed. */
+export interface PgaSummary {
+  state: 'ACTION' | 'REVIEW' | 'PROCEED';
+  agencies: string[];
+}
+
+/** One status an agency set on an entry line, labelled from CBP's code table. */
+export interface PgaEventView {
+  id: string;
+  source: string;
+  actionAt: string;
+  receivedAt: string;
+  label: string;
+  category: 'action' | 'review' | 'proceed';
+  note?: string;
+  /** False for a code outside CBP's table: the label is CBP's code and words, verbatim. */
+  known: boolean;
+  lineStatusCode: string | null;
+  reasonCode: string | null;
+  entryStatusCode: string | null;
+  entryStatusText: string | null;
+  comments: string[];
+  answerAt?: { label: string; url: string };
+}
+
+export interface PgaLineTimeline {
+  key: string;
+  agencyCode: string;
+  agencyName: string;
+  programCode: string | null;
+  cbpLineStart: number | null;
+  cbpLineEnd: number | null;
+  pgaLineStart: number | null;
+  pgaLineEnd: number | null;
+  pnConfirmation: string | null;
+  current: PgaEventView;
+  history: PgaEventView[];
+}
+
+export interface EntryPgaStatus {
+  summary: PgaSummary | null;
+  lines: PgaLineTimeline[];
+}
+
 export const abiDocumentsApi = {
+  /** FDA (and other agency) statuses CBP passed on for this entry, per line. */
+  pgaStatus(id: string) {
+    return apiFetch<EntryPgaStatus>(`/api/v1/abi-documents/${id}/pga-status`);
+  },
+
   /** Full native build + CBP-rule validation, without sending anything. */
   preflight(id: string) {
     return apiFetch<EntryPreflight>(`/api/v1/abi-documents/${id}/preflight`, { method: 'POST' });

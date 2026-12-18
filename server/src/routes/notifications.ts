@@ -91,6 +91,7 @@ const KNOWN_KINDS = [
   'entry_submitted',
   'entry_accepted',
   'entry_rejected',
+  'pga_status',
   'inbond_accepted',
   'inbond_rejected',
   'manifest_query_complete',

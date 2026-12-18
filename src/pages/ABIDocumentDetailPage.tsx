@@ -38,6 +38,7 @@ import {
 } from '@/data/abiEnums';
 import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
+import { EntryAgencyStatus } from '@/components/entries/AgencyStatus';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
@@ -582,6 +583,8 @@ export default function ABIDocumentDetailPage() {
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
           {isNative && <EntryCbpTimeline entryId={doc.id} />}
+          {/* What FDA (or another agency) decided, as CBP passed it on. */}
+          {isNative && <EntryAgencyStatus entryId={doc.id} />}
 
           {/* Entries sent before the native connection keep their stored answers. */}
           {!isDraft && !isNative && (

@@ -66,6 +66,7 @@ const GROUPS: Group[] = [
       { kind: 'entry_submitted', label: 'Sent',              desc: 'An entry you sent to CBP is awaiting acceptance.' },
       { kind: 'entry_accepted',  label: 'Accepted by CBP',   desc: 'CBP accepted the entry.' },
       { kind: 'entry_rejected',  label: 'Rejected by CBP',   desc: 'CBP rejected the entry. It needs your attention.', critical: true },
+      { kind: 'pga_status',      label: 'FDA status changes', desc: 'FDA or another agency needs something: documents, an exam, a hold or a refusal.', critical: true },
     ],
   },
   {

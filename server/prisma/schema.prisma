@@ -965,6 +965,9 @@ model AbiDocument {
   // CC-assigned sub-statuses returned from /api/abi/documents
   entrySummaryStatus String? @map("entry_summary_status") @db.VarChar(20)
   cargoReleaseStatus String? @map("cargo_release_status") @db.VarChar(20)
+  /// Partner government agency status, rolled up from pga_status_events for
+  /// the list chip: { state: ACTION | REVIEW | PROCEED, agencies: string[] }.
+  pgaSummary         Json?   @map("pga_summary")
 
   // Entry identifiers
   entryType       String  @map("entry_type") @db.VarChar(2) // 01 | 11
@@ -1028,8 +1031,9 @@ model AbiDocument {
   user           User            @relation(fields: [userId], references: [id])
   filing         Filing?         @relation(fields: [filingId], references: [id], onDelete: SetNull)
   manifestQuery  ManifestQuery?  @relation(fields: [manifestQueryId], references: [id], onDelete: SetNull)
-  notifications  Notification[]
-  shipmentCharge ShipmentCharge?
+  notifications   Notification[]
+  shipmentCharge  ShipmentCharge?
+  pgaStatusEvents PgaStatusEvent[]
 
   @@index([orgId, status])
   @@index([mbolNumber])
@@ -1658,4 +1662,49 @@ model AirWaybillEvent {
 
   @@index([waybillId, createdAt])
   @@map("air_waybill_events")
+}
+
+/// One partner government agency status grouping (SO70 with its SO71 and
+/// SO72 records) from a cargo release (SO) or entry summary (UC) status
+/// notification (docs/specs/fda-pga.md, "FDA status in the inbox"). Kept as
+/// CBP sent it; the entry's current status per line is the latest by action
+/// time (SO Note 8).
+model PgaStatusEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  orgId            String   @map("org_id") @db.Uuid
+  abiDocumentId    String   @map("abi_document_id") @db.Uuid
+  inboundMessageId String?  @map("inbound_message_id") @db.Uuid
+  /// SO or UC.
+  source           String   @db.VarChar(2)
+  agencyCode       String   @map("agency_code") @db.VarChar(3)
+  programCode      String?  @map("program_code") @db.VarChar(3)
+  /// CBP line range, and PGA line range ('000' when the agency reviewed without a message set).
+  cbpLineStart     Int?     @map("cbp_line_start")
+  cbpLineEnd       Int?     @map("cbp_line_end")
+  pgaLineStart     Int?     @map("pga_line_start")
+  pgaLineEnd       Int?     @map("pga_line_end")
+  lineStatusCode   String?  @map("line_status_code") @db.VarChar(2)
+  reasonCode       String?  @map("reason_code") @db.VarChar(2)
+  entryStatusCode  String?  @map("entry_status_code") @db.VarChar(2)
+  entryStatusText  String?  @map("entry_status_text") @db.VarChar(40)
+  documentTypeCode String?  @map("document_type_code") @db.VarChar(5)
+  /// 1 = hold set by CBP for the agency, 2 = set by the agency (SO70 Note 6).
+  holdType         String?  @map("hold_type") @db.VarChar(1)
+  /// CBP's status action date and time. CBP sends no time zone: stored as if UTC and shown as sent.
+  actionAt         DateTime @map("action_at") @db.Timestamptz()
+  /// SO71 records: reference qualifier and number, receipt time, sub-reason codes.
+  details          Json     @default("[]")
+  /// SO72 comments to trade, verbatim.
+  comments         Json     @default("[]")
+  /// SO71 qualifier 01: the Prior Notice confirmation number.
+  pnConfirmation   String?  @map("pn_confirmation") @db.VarChar(25)
+  /// Same entry, agency, lines, codes and action time: a repeated delivery.
+  dedupeKey        String   @unique @map("dedupe_key") @db.VarChar(200)
+  receivedAt       DateTime @default(now()) @map("received_at") @db.Timestamptz()
+
+  abiDocument AbiDocument @relation(fields: [abiDocumentId], references: [id], onDelete: Cascade)
+
+  @@index([abiDocumentId, actionAt])
+  @@index([orgId])
+  @@map("pga_status_events")
 }
