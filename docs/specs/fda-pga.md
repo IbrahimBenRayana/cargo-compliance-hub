@@ -514,9 +514,13 @@ wizard line ──▶ payload items[].pga[] ──▶ FDA adapter ──▶ PgaS
   `PgaDeclaration = { agency: 'FDA'; program; processing?; disclaimer?: 'A'; data?: FdaLineData }`.
   The envelope is agency-neutral; `data` is typed per agency. Another agency later adds its own
   `data` type and adapter; nothing in the envelope changes.
-- **Adapter interface (server, `services/pga/`):**
-  `interface PgaAdapter { agency; requiredBy(flags): Requirement; check(decl, entry): Issue[];
-  toSets(decl, entry): PgaSet[] }`, registered in a map keyed by agency code. Version 1 registers
+- **Adapter interface (server, `services/pga/types.ts`):**
+  `interface PgaAdapter { agency; flags: { FD1: 'may', FD2: 'required', ... }; disclaimer: { codes,
+  onMayFlag, programCode?, processingCode? }; check(decl, entry, path): PgaIssue[];
+  toSets(decl, entry): PgaDataSet[] }`. `createPgaEngine(adapters)` (`services/pga/engine.ts`) keys
+  them by agency code and owns what is shared: the envelope checks (PCF, empty, disclaimer code), the
+  R-7 decision table derived from each adapter's flag levels (P00, PL1, PR9, PU9), and the mapping to
+  `PgaLineInput` with each agency's sets kept together. Version 1 registers
   `FDA` only (plus the test-only NHTSA stub). Flag handling, the per-line panel, status storage and
   the inbox are agency-neutral; the FDA rules live in the adapter.
 - **`FdaLineData`** (one PGA line; a CBP line may carry several when goods split across product
