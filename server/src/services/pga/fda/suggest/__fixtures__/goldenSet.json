@@ -1,0 +1,4029 @@
+{
+ "version": "golden-1",
+ "built": "2026-12-18",
+ "note": "Import Alert half only. The blind invoice-style half coded in FDA's Product Code Builder (spec Q10) is still to come.",
+ "rows": [
+  {
+   "id": "3658757861d6",
+   "split": "heldout",
+   "description": "Mustard Green",
+   "code": "24T--40",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "1e4b8f484060",
+   "split": "heldout",
+   "description": "Jasmine Green Tea Flavor Milk Tea Drink",
+   "code": "31K--20",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "902ae9a3c176",
+   "split": "heldout",
+   "description": "DRIED PORCINI MUSHROOMS",
+   "code": "25Q--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "e4afd8b77cb7",
+   "split": "dev",
+   "description": "Tamarind Soft Drink",
+   "code": "21V--14",
+   "program": "FOO",
+   "source": "FDA Import Alert 21-07",
+   "sourceDate": "2026-10-27"
+  },
+  {
+   "id": "ae964d3ffaaf",
+   "split": "heldout",
+   "description": "Gajar Halwa/ Halwa Gajar",
+   "code": "37B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "7d57831e1d97",
+   "split": "dev",
+   "description": "Pulse Kaccha Aam with Tangy Twist Candy",
+   "code": "33E--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "e1a51c1100a8",
+   "split": "heldout",
+   "description": "Fanta; Watermelon Flavored Soda Water",
+   "code": "29B--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "b3c9e21d58c6",
+   "split": "heldout",
+   "description": "DITOXIFY Whole Body Detox System",
+   "code": "54Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5bdd495f8889",
+   "split": "heldout",
+   "description": "Pickle Garlic",
+   "code": "25J--21",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-37",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "6594f7c9e1cc",
+   "split": "dev",
+   "description": "Kali Jeeri (black cumin)",
+   "code": "28C--67",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "8d882366cc1b",
+   "split": "heldout",
+   "description": "Dr. Q Grape Konjac Fruit Jelly",
+   "code": "21N--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 33-15",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "7feaab8e5345",
+   "split": "dev",
+   "description": "Marshmallow white pink",
+   "code": "33L--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "91754200363c",
+   "split": "dev",
+   "description": "Organic Moringa Powder",
+   "code": "54K--10",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-43",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "8ad93a4a9926",
+   "split": "dev",
+   "description": "Kwao Krua Kao (Pueraria Mirifica)",
+   "code": "54A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "00f214e39493",
+   "split": "dev",
+   "description": "Sugar/Candy Covered Almonds Mixed Colors",
+   "code": "33S--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d75dbf0d8b97",
+   "split": "heldout",
+   "description": "Flavored Hard Candy (Variety)",
+   "code": "34F--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "c5106238f176",
+   "split": "heldout",
+   "description": "Turron Tipo Exportacion - Nougats",
+   "code": "03M--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "e54a592065a3",
+   "split": "dev",
+   "description": "Seabass",
+   "code": "16A--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-120",
+   "sourceDate": "2026-12-16"
+  },
+  {
+   "id": "4d9a43e46ca5",
+   "split": "heldout",
+   "description": "chili pickles",
+   "code": "25E--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "1570509f1eac",
+   "split": "heldout",
+   "description": "Smoked trout",
+   "code": "16X--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-39",
+   "sourceDate": "2026-10-22"
+  },
+  {
+   "id": "7caaab44abfb",
+   "split": "heldout",
+   "description": "Carbonated Soft Drink Cream Soda Flavored Fanta Brand",
+   "code": "29A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "c1287c0a7bb0",
+   "split": "dev",
+   "description": "Prickle Pear Cactus/Nopal",
+   "code": "20N--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "8593a3f3d277",
+   "split": "dev",
+   "description": "Nong Paneer Makhawala Spice Mix",
+   "code": "28F--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "80a28cdb8340",
+   "split": "heldout",
+   "description": "Passion Fruit Juice Concentrate",
+   "code": "21V--12",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9f0cca9f55fe",
+   "split": "heldout",
+   "description": "Short Sugar Pea Tips",
+   "code": "24T--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "4f3462f6c770",
+   "split": "heldout",
+   "description": "BANANA LEAVES",
+   "code": "24T--56",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2c668273ca77",
+   "split": "heldout",
+   "description": "GRASS JELLY; SOLID PACK",
+   "code": "35AEE04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-37",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "3cadbf1daeb3",
+   "split": "heldout",
+   "description": "Strawberry Milkshake Dietary Supplement",
+   "code": "41B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "c51322e79591",
+   "split": "heldout",
+   "description": "Spice Mix (Product label declares Thyme)",
+   "code": "28A--48",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-42",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "fd12241149c4",
+   "split": "dev",
+   "description": "HongSsangRi CheongMaeSilWon (undiluted solution of plum)",
+   "code": "30B--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "9820fbd35164",
+   "split": "heldout",
+   "description": "Gaburicya Pinapple (Meiji Gum)",
+   "code": "33L--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "7acc99f3ae35",
+   "split": "heldout",
+   "description": "powdered candy",
+   "code": "33Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "829a9ee20683",
+   "split": "heldout",
+   "description": "Soursop Creeper (La Giang)",
+   "code": "22G--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "0314b2b7f7ca",
+   "split": "heldout",
+   "description": "All Arachidonic Acid (ARA) Oil Products (Including ARA oil powder)",
+   "code": "28Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-51",
+   "sourceDate": "2026-06-09"
+  },
+  {
+   "id": "9bb45adb515c",
+   "split": "heldout",
+   "description": "Frozen Salted Squid/Octopus",
+   "code": "16N--03",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-120",
+   "sourceDate": "2026-12-16"
+  },
+  {
+   "id": "483c6f4605a2",
+   "split": "heldout",
+   "description": "Baltic Herring",
+   "code": "16A--21",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-74",
+   "sourceDate": "2026-11-18"
+  },
+  {
+   "id": "4f6c42658c4c",
+   "split": "dev",
+   "description": "Sol Andino Naturally Healthy; Plantain Grain (Llanten)",
+   "code": "31N--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "31c6b54e1fa4",
+   "split": "heldout",
+   "description": "Dabur Chyawanprash Awaleha",
+   "code": "27Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "40161cb7099f",
+   "split": "heldout",
+   "description": "SWEET Plum",
+   "code": "21G--15",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-42",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "be49b32aec97",
+   "split": "heldout",
+   "description": "jamaica soft drink",
+   "code": "29B--60",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "ed43d285951e",
+   "split": "heldout",
+   "description": "Polvilho de Mandioca Especial para Pao de Queijo/Cassava Starch Special Cheese Bread",
+   "code": "02H--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "ea45b5b1fb79",
+   "split": "heldout",
+   "description": "BUBS Fruity Pear Ovals/MINI",
+   "code": "33J--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "fce6447d2384",
+   "split": "heldout",
+   "description": "PUERROS EN SALMUERA",
+   "code": "24TEI03",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "2171f7f3d6a6",
+   "split": "dev",
+   "description": "Ground Peanut Candy",
+   "code": "33G--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-22",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "a99127669176",
+   "split": "heldout",
+   "description": "Mango soft drink",
+   "code": "29B--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "28efa6fcc663",
+   "split": "dev",
+   "description": "Chipotle peppers; dried",
+   "code": "24F--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "692a7db36495",
+   "split": "heldout",
+   "description": "Chinese Yama Kurage",
+   "code": "25Q--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "92e62899789d",
+   "split": "dev",
+   "description": "Sunderkhani Raisins; Green raisins",
+   "code": "20B--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "f0a4f32a20ff",
+   "split": "heldout",
+   "description": "Sour Watermelon Pieces (Sura Vattenmelonsbitar)",
+   "code": "33L--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "015bf9972704",
+   "split": "dev",
+   "description": "Natures Choice Raw Hide Sticks",
+   "code": "70M--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 71-04",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "a1d27d044c5c",
+   "split": "heldout",
+   "description": "strawberry filled muffin",
+   "code": "03R--20",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d33ea50dd41e",
+   "split": "dev",
+   "description": "Kava",
+   "code": "54F--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "83e92f56ca18",
+   "split": "heldout",
+   "description": "All Bull Steer; Sticks; & Pizzles (Dog Chews/Treats)",
+   "code": "72F--20",
+   "program": "FOO",
+   "source": "FDA Import Alert 71-04",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "8467a5b7a5e1",
+   "split": "heldout",
+   "description": "Limon Jel Powder (Lemon Gelatin Mix)",
+   "code": "35A--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9bfb829a390b",
+   "split": "dev",
+   "description": "Chandan RAJWADI MUKHWAS (Premium Mouth Freshener)",
+   "code": "28K--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "7ec2429d640a",
+   "split": "heldout",
+   "description": "CHICK PEAS IN BRINE (1% SALT)",
+   "code": "24AEE17",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-36",
+   "sourceDate": "2025-05-07"
+  },
+  {
+   "id": "b6edc4911050",
+   "split": "heldout",
+   "description": "Wolfberries; dried",
+   "code": "20B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "184df63854b6",
+   "split": "dev",
+   "description": "Ice Bar (Pineapple)",
+   "code": "13E--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "c4680cc43960",
+   "split": "heldout",
+   "description": "Sweet Potato Leaves",
+   "code": "25T--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "df4192b3a69b",
+   "split": "dev",
+   "description": "Fresh Green Onions",
+   "code": "25J--25",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "29b19c22c21f",
+   "split": "heldout",
+   "description": "Pineapple Ginger Flavored Syrup",
+   "code": "30K--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d8bfc9475503",
+   "split": "heldout",
+   "description": "jelly dessert mixes",
+   "code": "35A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "cac28e249283",
+   "split": "heldout",
+   "description": "All Sardine Products",
+   "code": "16A--33",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-120",
+   "sourceDate": "2026-12-16"
+  },
+  {
+   "id": "7acabf75faf5",
+   "split": "dev",
+   "description": "Alfajor Candy",
+   "code": "21U--48",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "a934de80c2cc",
+   "split": "heldout",
+   "description": "Black Prune",
+   "code": "21H--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "841a5e0fbc72",
+   "split": "heldout",
+   "description": "Forrest mix in brine",
+   "code": "25P--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-36",
+   "sourceDate": "2025-05-07"
+  },
+  {
+   "id": "a39f89ccc5ae",
+   "split": "heldout",
+   "description": "CHING'S CHOWMEIN NOODLES",
+   "code": "04C--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-46",
+   "sourceDate": "2026-07-31"
+  },
+  {
+   "id": "9b4dc0f28978",
+   "split": "heldout",
+   "description": "Bird eye chili",
+   "code": "24F--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "0f57cf123d21",
+   "split": "heldout",
+   "description": "FROMAGE A PATE MOLLE AFFINE A CROUTE FLEURIE (VACHE)",
+   "code": "12A--52",
+   "program": "FOO",
+   "source": "FDA Import Alert 12-03",
+   "sourceDate": "2025-12-23"
+  },
+  {
+   "id": "68f046540edd",
+   "split": "heldout",
+   "description": "Mani Moto Peanuts Covered with Wheat Flour (original and lemon flavors)",
+   "code": "07A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "99f47e39e3ec",
+   "split": "heldout",
+   "description": "Scallion (Mexican Green Onions/Cambray Onions)",
+   "code": "25J--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5d335a17adb6",
+   "split": "heldout",
+   "description": "Sweet Rice Balls Purple Yams (Bilo-Bilo Ube)",
+   "code": "02C--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9b0cddc104d0",
+   "split": "heldout",
+   "description": "Milk Thistle Extract Capsules",
+   "code": "41Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "a99b7031866c",
+   "split": "heldout",
+   "description": "porcelain cups A Cup of Christmas Tea design",
+   "code": "52A-T26",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "a0fe46b5370b",
+   "split": "heldout",
+   "description": "LENTILS; IN BRINE",
+   "code": "24AEE70",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "5c64b1bbfbe9",
+   "split": "dev",
+   "description": "PISTACHIO CHOCOLATE",
+   "code": "34C--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "4dc293538ee9",
+   "split": "heldout",
+   "description": "BREADSTICK \"FOR LITTLE BROTHER\" WITH POPPY SEEDS",
+   "code": "03A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "bb26bbf66912",
+   "split": "heldout",
+   "description": "Ceral Storage Bowl; Lead Free Mud",
+   "code": "52A--31",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "dce5bae39f32",
+   "split": "dev",
+   "description": "Chinese Skullcap Powder",
+   "code": "54F--61",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "320370d6ddde",
+   "split": "dev",
+   "description": "ARTICHOKES (HEARTS; WHOLE; HALVES AND QUARTERS) IN BRINE",
+   "code": "24TEI01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "814413b4b72a",
+   "split": "heldout",
+   "description": "YOYO Gummy Assorted",
+   "code": "33J--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b3a7beb290e8",
+   "split": "heldout",
+   "description": "BARESANA OLIVES (WHOLE) IN BRINE",
+   "code": "21G--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "5ece04302b38",
+   "split": "heldout",
+   "description": "Farofa Pronta Tradicional/Traditional Seasoned Flour Cassava",
+   "code": "02H--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "7b2f0335e79c",
+   "split": "heldout",
+   "description": "Sichuan Styled Fried Dough",
+   "code": "07B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "e11bc78a0d96",
+   "split": "dev",
+   "description": "Nadel x Karameller SOUR MIX GUMMY CANDY",
+   "code": "33M--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "c3f5885c6ee4",
+   "split": "heldout",
+   "description": "strawberry flavored soft drink",
+   "code": "29B--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "e370da15fa16",
+   "split": "heldout",
+   "description": "Pudding Chocolate Mix",
+   "code": "35C--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b907fed4ce65",
+   "split": "dev",
+   "description": "YELLOW PEA (SPLIT) CURRY IN OIL",
+   "code": "24A-E51",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "a20d68c14b16",
+   "split": "heldout",
+   "description": "Sprouted Mat (Moth) Beans",
+   "code": "24E--34",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2f6d6e332840",
+   "split": "heldout",
+   "description": "Pate D'Amandes soft sugar cookies",
+   "code": "33G--12",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "66699aa285aa",
+   "split": "heldout",
+   "description": "Oregano; Dried",
+   "code": "28B--90",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "72579ed750ee",
+   "split": "dev",
+   "description": "Madras Curry Powder; Madras Curry Masala",
+   "code": "28F--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "80e01c17d307",
+   "split": "heldout",
+   "description": "Holle Organic Infant Follow-On Formula 2",
+   "code": "40P--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 40-05",
+   "sourceDate": "2026-11-06"
+  },
+  {
+   "id": "d2efb6b5f2ef",
+   "split": "heldout",
+   "description": "Mango Dehydrated",
+   "code": "21S-H05",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9690bedd78b5",
+   "split": "heldout",
+   "description": "Soya Bean Powder",
+   "code": "02G--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "cec352c9915d",
+   "split": "heldout",
+   "description": "Pipes Tamarind flavored candy",
+   "code": "33D--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "e290240affa3",
+   "split": "dev",
+   "description": "valor bean",
+   "code": "24A-C99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b7675b3458c2",
+   "split": "heldout",
+   "description": "dried chili",
+   "code": "24H--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "8c4c690798a1",
+   "split": "heldout",
+   "description": "STRAW MUSHROOMS (WHOLE UNPEELED); IN BRINE",
+   "code": "25PEE03",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-37",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "0745e75c3fc6",
+   "split": "heldout",
+   "description": "WHOLE MOONG SMALL (green mung beans)",
+   "code": "24A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "80d0aa62ba61",
+   "split": "heldout",
+   "description": "Frozen Apple Snail Meat Thit Oc Bu (Scientific name; Pila polita)",
+   "code": "16M--15",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-124",
+   "sourceDate": "2026-12-15"
+  },
+  {
+   "id": "7e3c969ee937",
+   "split": "dev",
+   "description": "Organic Gokhru (Gokshura) Powder",
+   "code": "31K--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d030e2d7ad90",
+   "split": "heldout",
+   "description": "IQF Kale",
+   "code": "24T--18",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "a2797ee3718c",
+   "split": "heldout",
+   "description": "Deggi Mirch; Chilli Powder (Deggi)",
+   "code": "28B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "cb16ca55acb0",
+   "split": "heldout",
+   "description": "Roomy Cheese (hard Buffalo & Cow's Milk Cheese)",
+   "code": "12Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "bb9d838ec25a",
+   "split": "heldout",
+   "description": "Dried forest mushrooms (Forest Champignon Seche; Shitake)",
+   "code": "25R--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "99cb5cfca4cd",
+   "split": "dev",
+   "description": "Shuixian Oolong Tea Original Flavor Tea Beverage",
+   "code": "31K--03",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "4266fd89bb22",
+   "split": "dev",
+   "description": "Fanta Banana Chocolate Soda",
+   "code": "29B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b3eafcb6ed04",
+   "split": "heldout",
+   "description": "Dried Beef Lung Treats",
+   "code": "72B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 71-04",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "f468ad1634fb",
+   "split": "heldout",
+   "description": "Raspberry Gelatin Crystals",
+   "code": "30J--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "248c0c1fe9c4",
+   "split": "heldout",
+   "description": "Cheetos Spicy Cheese Flavor",
+   "code": "07Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "00ac324d0711",
+   "split": "heldout",
+   "description": "Snake Head Fish",
+   "code": "16A--62",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-81",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "df25ed13c1c5",
+   "split": "heldout",
+   "description": "Chicken Jerky Pet Treats",
+   "code": "72G--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 72-07",
+   "sourceDate": "2026-03-05"
+  },
+  {
+   "id": "656e133cdad4",
+   "split": "heldout",
+   "description": "Raisins; Dried",
+   "code": "20A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "b81bb23daa4a",
+   "split": "heldout",
+   "description": "Mango bar (Tablette de Mangue)",
+   "code": "21S--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-21",
+   "sourceDate": "2026-12-07"
+  },
+  {
+   "id": "042f87833359",
+   "split": "heldout",
+   "description": "Patchouli Powder (revealed to be Kratom)",
+   "code": "54K--12",
+   "program": "FOO",
+   "source": "FDA Import Alert 54-15",
+   "sourceDate": "2026-12-07"
+  },
+  {
+   "id": "3720af85728d",
+   "split": "heldout",
+   "description": "LUPINI BEANS IN BRINE",
+   "code": "24AEI26",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "1a56ae451061",
+   "split": "heldout",
+   "description": "Milk Candy",
+   "code": "33E--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-41",
+   "sourceDate": "2026-12-11"
+  },
+  {
+   "id": "036ceef66561",
+   "split": "heldout",
+   "description": "Halva (Halwa)",
+   "code": "23R--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-43",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "6088f6e8671d",
+   "split": "heldout",
+   "description": "Organic Moong Dal (Split Moong Bean)",
+   "code": "24B--70",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "fec0e8356b46",
+   "split": "heldout",
+   "description": "CERAMIC MUGS 10 OZ Floral",
+   "code": "52A-E34",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "4b5ae833ce12",
+   "split": "dev",
+   "description": "Kuii Power Drink Cactus Hibiscus (Flower of Jamaica) Passion Fruit Flavor",
+   "code": "21D--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "32dcd6a79b97",
+   "split": "dev",
+   "description": "chili powder",
+   "code": "28C--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2a15a1ed5273",
+   "split": "heldout",
+   "description": "Dessicated Coconut Coconut Milk",
+   "code": "30Y--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 23-12",
+   "sourceDate": "2025-07-17"
+  },
+  {
+   "id": "26e787283faa",
+   "split": "heldout",
+   "description": "ceramicware floral bowls",
+   "code": "52A-E31",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "4d6537052f29",
+   "split": "heldout",
+   "description": "Cactus Leaf; chopped",
+   "code": "20Q--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "83259979c258",
+   "split": "dev",
+   "description": "MUSSELS IN SAUCES",
+   "code": "16EEE04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-36",
+   "sourceDate": "2025-05-07"
+  },
+  {
+   "id": "00b168465753",
+   "split": "heldout",
+   "description": "CRACKERS SPICY CRAYFISH FLAVOR",
+   "code": "03H--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "e13f7562bfc5",
+   "split": "heldout",
+   "description": "Frozen Cherries",
+   "code": "21G--03",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "b0ff640b379c",
+   "split": "heldout",
+   "description": "Snow Peas; Fresh",
+   "code": "24A--82",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-05",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2add6c483eac",
+   "split": "heldout",
+   "description": "Mushrooms Canned",
+   "code": "25P--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "ae543a8856a6",
+   "split": "dev",
+   "description": "Karachi Fruit Biscuits",
+   "code": "03J--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "111f65f7aa4a",
+   "split": "heldout",
+   "description": "Glazed fruit (pear)",
+   "code": "22H--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-21",
+   "sourceDate": "2026-12-07"
+  },
+  {
+   "id": "a3ae925f1a81",
+   "split": "dev",
+   "description": "Moong (Mung) Beans",
+   "code": "24B--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "894b5e00c7f1",
+   "split": "heldout",
+   "description": "Cavi-art? Seaweed Caviar Ginger",
+   "code": "24T--29",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "23378ea5b7fd",
+   "split": "dev",
+   "description": "Jinfeng Oolong Tea Original Flavor Tea Beverage",
+   "code": "21K--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "fe55ef2726c6",
+   "split": "heldout",
+   "description": "Candy (Yara Candy Toys)",
+   "code": "33L--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "258b63253b59",
+   "split": "dev",
+   "description": "Frozen Yellow Stripe Trevally",
+   "code": "16A--92",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-81",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "60ff571347d7",
+   "split": "heldout",
+   "description": "Sweet Wintermelon",
+   "code": "22A--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "ee4a7faffbf1",
+   "split": "dev",
+   "description": "PICKLED LOTUS ROOTLETS BRINE SWEET & SOUR",
+   "code": "25J--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "3849f3395ffe",
+   "split": "dev",
+   "description": "All Halva/Halawa marketed as confectionary/candy",
+   "code": "33A--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-43",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "187f874a0ccd",
+   "split": "heldout",
+   "description": "Rawhide moccasin dog treats/chews",
+   "code": "72B--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 71-04",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "d58a6e91b152",
+   "split": "heldout",
+   "description": "CHURRUMAIS Flamin' Hot \"Limoncito\" Corn Chips",
+   "code": "07A--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "98d1383b4aff",
+   "split": "heldout",
+   "description": "Achiras Huilenses Celio Cheese Biscuit",
+   "code": "07B--03",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "6f0c1e408f5f",
+   "split": "heldout",
+   "description": "S Nutrition Milk Protein Nutritional Shake Powder Lactose free Vanilla (Adult)",
+   "code": "09C--11",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "52b9a0d045cc",
+   "split": "heldout",
+   "description": "Chandan RAJWADI MUKHWAS (Premium Mouth Freshener)",
+   "code": "33E--11",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "94a0be26b669",
+   "split": "heldout",
+   "description": "Green Tea Powder Material for Herbal (Kratom)",
+   "code": "54J--12",
+   "program": "FOO",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "583b56030443",
+   "split": "heldout",
+   "description": "Frozen Lotus Root",
+   "code": "25J--18",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-21",
+   "sourceDate": "2026-12-07"
+  },
+  {
+   "id": "e8bf81c00976",
+   "split": "heldout",
+   "description": "KASHMIRI MUKHWAS (Premium Mouth Freshener)",
+   "code": "28E--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "1a9c5c7e8943",
+   "split": "heldout",
+   "description": "Milk Coffee",
+   "code": "31A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "6b83433280f2",
+   "split": "dev",
+   "description": "sweet coconut in syrup",
+   "code": "23F--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-21",
+   "sourceDate": "2026-12-07"
+  },
+  {
+   "id": "606e007f5fc4",
+   "split": "heldout",
+   "description": "Dried Noodles",
+   "code": "04C--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "a20773d2f5c3",
+   "split": "heldout",
+   "description": "Saborex Margarine",
+   "code": "26E--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "52978174bcf5",
+   "split": "heldout",
+   "description": "chavalin cookies",
+   "code": "03H--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5010ccab097b",
+   "split": "heldout",
+   "description": "Kilka sprats in tomato sauce",
+   "code": "16AE-99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "28a493ba63a5",
+   "split": "heldout",
+   "description": "Kilka sprats in tomato sauce",
+   "code": "16AE-33",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-45",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "e9a00b6e1637",
+   "split": "heldout",
+   "description": "Pop Fortgurt (Yogurt Strawberry Flavored Lollipops)",
+   "code": "33S--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "0845a3577a8d",
+   "split": "dev",
+   "description": "EGG PLANTS (GRILLED) IN OIL",
+   "code": "24F--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "39a56927384a",
+   "split": "heldout",
+   "description": "LUCOZADE ENERGY DRINK",
+   "code": "29H--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "edb6f4a5ae15",
+   "split": "heldout",
+   "description": "Roasted Suji Coarse Grain Semolina Wheat Flour",
+   "code": "02F--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-22",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "f1753e509778",
+   "split": "heldout",
+   "description": "Falooda Drink with Almond (Banana Flavor)",
+   "code": "29A--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "0cd9fc2b2dd5",
+   "split": "heldout",
+   "description": "Barramundi Fillets",
+   "code": "16X--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-124",
+   "sourceDate": "2026-12-15"
+  },
+  {
+   "id": "808dfc3e1941",
+   "split": "dev",
+   "description": "RTE LACF Pacific Saury (Mackerel Pike)",
+   "code": "16A--22",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-120",
+   "sourceDate": "2026-12-16"
+  },
+  {
+   "id": "55bb2b80ea1d",
+   "split": "heldout",
+   "description": "SARDINE IN OIL",
+   "code": "16AEE33",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-36",
+   "sourceDate": "2025-05-07"
+  },
+  {
+   "id": "b024135c9cd8",
+   "split": "heldout",
+   "description": "Black Truffle Sauce (Salsa Nera Tartufata)",
+   "code": "37J--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "d9cca22fdfd0",
+   "split": "dev",
+   "description": "Mixed Fruit Jam",
+   "code": "21Q--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "0f7953a5f313",
+   "split": "heldout",
+   "description": "Green Raisins",
+   "code": "20A--10",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "ad09acd61e57",
+   "split": "heldout",
+   "description": "ICE CREAM(TROPICAL MANGOSTEEN)",
+   "code": "13Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "69d45b631e01",
+   "split": "dev",
+   "description": "Mazoe Peach Flavoured Syrup",
+   "code": "30A--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9366bcef1e6c",
+   "split": "heldout",
+   "description": "RAINBOW CANDY SOUR FLAVOR",
+   "code": "33C--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "f97d78229c42",
+   "split": "heldout",
+   "description": "Uneviscerated Charal Fish",
+   "code": "16A--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-74",
+   "sourceDate": "2026-11-18"
+  },
+  {
+   "id": "d440a5df604e",
+   "split": "heldout",
+   "description": "Khus syrup 3/31/03",
+   "code": "36B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5d6a3a9e8d08",
+   "split": "heldout",
+   "description": "WHOLE AND CUT CARROTS",
+   "code": "25JEE01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "48839581469d",
+   "split": "heldout",
+   "description": "Korean Red Ginseng Extract",
+   "code": "54FBL12",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "45ef86da04ee",
+   "split": "heldout",
+   "description": "chocolate covered cherry flavored marshmallows",
+   "code": "34F--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2acc5dc9a515",
+   "split": "heldout",
+   "description": "Click-Twist Brush - Metallic Dark Silver",
+   "code": "33S--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "f6b8df232190",
+   "split": "heldout",
+   "description": "Orange Marmolade",
+   "code": "20J--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "15fcccb3e00a",
+   "split": "heldout",
+   "description": "Sea Bass Farmed Lates calcarifer",
+   "code": "16A--43",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-04",
+   "sourceDate": "2026-09-15"
+  },
+  {
+   "id": "65a916cf68fa",
+   "split": "heldout",
+   "description": "cherry creams biscuits",
+   "code": "03A--03",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d54ce0de08cf",
+   "split": "dev",
+   "description": "ANTIBIOTIC DROP SUPPLEMENT",
+   "code": "70E--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 68-19",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "deb1573121f7",
+   "split": "heldout",
+   "description": "Dehydrated Broccoli Beads",
+   "code": "24U--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "5d0adbe64539",
+   "split": "dev",
+   "description": "orange treat cream biscuit",
+   "code": "03J--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "62023cbd2247",
+   "split": "heldout",
+   "description": "Gingerbread Northern",
+   "code": "03Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "a56b40e3df0b",
+   "split": "dev",
+   "description": "Halawa Plain",
+   "code": "37K--21",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "f5298b0f878d",
+   "split": "dev",
+   "description": "red sauce (Salsa)",
+   "code": "27Y--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "791969cbc064",
+   "split": "heldout",
+   "description": "Oven Dried Fish; King Mackerel; Scomberomorus cavalla",
+   "code": "16A--49",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-74",
+   "sourceDate": "2026-11-18"
+  },
+  {
+   "id": "0e9bf4a390b6",
+   "split": "dev",
+   "description": "FARM RAISED IQF FROZEN FROG LEGS (RANA CATESBEIANA)",
+   "code": "16M--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-127",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "c3c985dae0e1",
+   "split": "dev",
+   "description": "Enoki Mushroom",
+   "code": "25P--10",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-35",
+   "sourceDate": "2026-11-12"
+  },
+  {
+   "id": "df830c2904f8",
+   "split": "dev",
+   "description": "PLANT BASED CHICKEN CUBE (Vegan Chicken Cube)",
+   "code": "18Y--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-22",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "1e1def2861a2",
+   "split": "dev",
+   "description": "Fresh frozen Raw Aquacultured shrimp",
+   "code": "16X-T21",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-35",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "f2f3310c0193",
+   "split": "heldout",
+   "description": "Fish Cake Pollack",
+   "code": "16C--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "bd8aef99a482",
+   "split": "dev",
+   "description": "Badam Lachha Snack",
+   "code": "03F--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "415806ee897d",
+   "split": "dev",
+   "description": "JAMUN - Indian Black Plum",
+   "code": "21H--14",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "3a36f299593a",
+   "split": "heldout",
+   "description": "VEGAN CHICKEN CUBE",
+   "code": "18B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "7e05d8efb0ba",
+   "split": "heldout",
+   "description": "Corn Chips Tortrix-Lemon",
+   "code": "07B--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "be62d7912ae3",
+   "split": "heldout",
+   "description": "Coconut Mango Jelly",
+   "code": "33M--03",
+   "program": "FOO",
+   "source": "FDA Import Alert 33-15",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "657398f4495d",
+   "split": "heldout",
+   "description": "Melon Cream Soda",
+   "code": "29A--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "374a38f3828e",
+   "split": "heldout",
+   "description": "Pickled Radish (Nerimanokaori Nerimatakuan)/White Radish (Root & Tuber Vegetable)",
+   "code": "25J--27",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-06",
+   "sourceDate": "2026-10-23"
+  },
+  {
+   "id": "f0495831e3bd",
+   "split": "heldout",
+   "description": "Popping Candy Rasberry Flavor",
+   "code": "33C--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "6897237cb744",
+   "split": "heldout",
+   "description": "ROCK HARD Male Enhancement Tea",
+   "code": "54E--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "120441382723",
+   "split": "heldout",
+   "description": "Nadel x Karameller SWEET MIX GUMMY CANDY",
+   "code": "33L--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "6ac5571f8f6d",
+   "split": "heldout",
+   "description": "Vital Wheat Gluten",
+   "code": "18E--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "7c5eccec4e44",
+   "split": "heldout",
+   "description": "ginger chicken paste",
+   "code": "37K--23",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b602f24380aa",
+   "split": "dev",
+   "description": "Sri Lankan Black Tea Flavor Milk Tea Drink",
+   "code": "31K--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-38",
+   "sourceDate": "2026-11-04"
+  },
+  {
+   "id": "65aa7f5a1ab3",
+   "split": "dev",
+   "description": "Akide Sekeri ( Hard Candy)",
+   "code": "33E--06",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "36f52f275a0a",
+   "split": "heldout",
+   "description": "Jello Powder Mix; Kiwi",
+   "code": "22J--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "f8d0dd4d4169",
+   "split": "heldout",
+   "description": "Dried Black Fungus",
+   "code": "25S--09",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-08",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "80d73f06d585",
+   "split": "dev",
+   "description": "Mukhwas Green Mixed edible seeds Breath Freshener",
+   "code": "52B--99",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "36062908bf47",
+   "split": "heldout",
+   "description": "Chana Dal Chana Dall",
+   "code": "24E--20",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2e631bbf5a75",
+   "split": "dev",
+   "description": "Frozen Black Tiger Headless Shell On Shrimp 8/12",
+   "code": "16J--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-81",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "bb4f85e474f3",
+   "split": "heldout",
+   "description": "Strawberry custard mix",
+   "code": "13G--02",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "0e6af229d134",
+   "split": "dev",
+   "description": "Freez Peach (Sparkling water mixed with fruit juice)",
+   "code": "29B--07",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "655c7d50d460",
+   "split": "dev",
+   "description": "Dried; Sliced Ginger",
+   "code": "25L--24",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-21",
+   "sourceDate": "2026-12-07"
+  },
+  {
+   "id": "f57b7bfb8ae4",
+   "split": "heldout",
+   "description": "tomato clam cocktail",
+   "code": "24J--50",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5d85dde6b230",
+   "split": "heldout",
+   "description": "Tan Hung Pia Cake",
+   "code": "03Y--12",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "477ca37b7369",
+   "split": "dev",
+   "description": "MUSHROOM; (PIECES AND STEMS) IN BRINE",
+   "code": "25QEE01",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-37",
+   "sourceDate": "2026-12-14"
+  },
+  {
+   "id": "548aea985561",
+   "split": "heldout",
+   "description": "Licorice Flavored Melon Seeds",
+   "code": "23K--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "d6f4daa9f07f",
+   "split": "heldout",
+   "description": "Kashmiri Chilli Powder",
+   "code": "28B--08",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-19",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "7db85397fd1b",
+   "split": "dev",
+   "description": "Refrigerated Ready-to-Eat (RTE) Fish Meat (Pollack) Sausage Products",
+   "code": "16R--01",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-120",
+   "sourceDate": "2026-12-16"
+  },
+  {
+   "id": "05e904482a60",
+   "split": "heldout",
+   "description": "Fried Fish; Atlantic Pomfret",
+   "code": "16A--15",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-74",
+   "sourceDate": "2026-11-18"
+  },
+  {
+   "id": "66cc836fd6e3",
+   "split": "dev",
+   "description": "Frozen Spiny Fish",
+   "code": "16A--83",
+   "program": "FOO",
+   "source": "FDA Import Alert 16-125",
+   "sourceDate": "2026-11-12"
+  },
+  {
+   "id": "f3782cb60313",
+   "split": "dev",
+   "description": "Deltas Pancha Tulasi Drops Basils - 5",
+   "code": "28C--04",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "eca97c02341e",
+   "split": "heldout",
+   "description": "Fanta Banana Chocolate Soda",
+   "code": "29B--50",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "28edba10dc33",
+   "split": "heldout",
+   "description": "Pacoquita Peanut Candy Bar for Sugar Ingestion Controlled Diet",
+   "code": "33B--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 99-39",
+   "sourceDate": "2026-12-09"
+  },
+  {
+   "id": "8461acf5c6c7",
+   "split": "heldout",
+   "description": "Candy Cane with jelly",
+   "code": "33E--05",
+   "program": "FOO",
+   "source": "FDA Import Alert 45-02",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5d2807299362",
+   "split": "heldout",
+   "description": "Aloe Vera Sabila Ointment",
+   "code": "53L--01",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "7757cbfe94d8",
+   "split": "heldout",
+   "description": "Ghost Face 15 Shades Makeup Palette",
+   "code": "53Y--02",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "68b29f3d5731",
+   "split": "heldout",
+   "description": "Curaderm Anti-Ageing (AA) Cleansing Gel",
+   "code": "53L--99",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "74fdbe54d9a6",
+   "split": "heldout",
+   "description": "mamey seed oil",
+   "code": "53E--01",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "894778e518be",
+   "split": "heldout",
+   "description": "Paw Paw Clarifying Lotion",
+   "code": "53L--03",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "222b81693a17",
+   "split": "heldout",
+   "description": "Eye Shadow Vengeance Brand Danger",
+   "code": "53C--03",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9a6628be1d24",
+   "split": "dev",
+   "description": "Nitya Tooth Paste",
+   "code": "53I--99",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "83cf3f8cc590",
+   "split": "dev",
+   "description": "WHITE SECRET Specialized Cream",
+   "code": "53J--01",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2fc41dc7ab4b",
+   "split": "dev",
+   "description": "Hand&Nature Sanitizer Gel - Rose",
+   "code": "53J--99",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9dc6ccce4938",
+   "split": "heldout",
+   "description": "Tibet Pumpkin Hair Oil",
+   "code": "53E--07",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "c9a15009d03d",
+   "split": "heldout",
+   "description": "100 Natural Mehandi Cone",
+   "code": "53Y--99",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "8709a82a991f",
+   "split": "heldout",
+   "description": "Triple Acting Facial Cleansing Scrub",
+   "code": "53L--06",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "766dda870097",
+   "split": "dev",
+   "description": "Maxi Light Lightening",
+   "code": "53K--03",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d83be82532c7",
+   "split": "heldout",
+   "description": "Strawberry LIP BALM (LIP COLLECTION; 6 Hydrating Lip Balms & 3 Exfoliating Lip Scrubs)",
+   "code": "53G--05",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "63dabef28236",
+   "split": "heldout",
+   "description": "Purifying Facial Cream",
+   "code": "53L--10",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "266f8ce5ea32",
+   "split": "heldout",
+   "description": "Edge Trust-Perfume",
+   "code": "53D--02",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "1286127b65b5",
+   "split": "heldout",
+   "description": "Nature Secrete Gold Super Lightening Serum",
+   "code": "53LC-01",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "97f24e520b6f",
+   "split": "heldout",
+   "description": "Skin Tightening Serum",
+   "code": "53L--09",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "1ffeed8087ad",
+   "split": "heldout",
+   "description": "Similasan Children%u2019s Allergy Eye Relief",
+   "code": "53JY-99",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "a1ecacb73109",
+   "split": "heldout",
+   "description": "Suikan Hada Facial Mask",
+   "code": "53L--08",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "cda253c24275",
+   "split": "heldout",
+   "description": "Colgate Max Fresh Toothpaste Spicy Fresh",
+   "code": "53I--01",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "61394e4b81a5",
+   "split": "heldout",
+   "description": "Cryptolepsis Sanguiolenta roots; dried & powdered- bulk ingredient for cosmetic products",
+   "code": "53P--99",
+   "program": "COS",
+   "source": "FDA Import Alert 53-17",
+   "sourceDate": "2026-09-30"
+  },
+  {
+   "id": "128c91276d78",
+   "split": "heldout",
+   "description": "Anna Donna Every Hair Color Conditioner Red",
+   "code": "53F--06",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d31d6e0389b0",
+   "split": "heldout",
+   "description": "ES 1068 - Dark Blue Face Paint",
+   "code": "53G--11",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "246139630f11",
+   "split": "heldout",
+   "description": "Hayseed Bath Oil",
+   "code": "53B--01",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "0e83dd3f73f4",
+   "split": "heldout",
+   "description": "Suva Beauty brand HydraLiner - Scrunchie",
+   "code": "53G--09",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d308451ab016",
+   "split": "heldout",
+   "description": "EYE & FACE ALLURE MEGA COMPACT (COSMETIC SET 24208)",
+   "code": "53C--08",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "3fbae0102b63",
+   "split": "heldout",
+   "description": "Hair Plus",
+   "code": "53E--99",
+   "program": "COS",
+   "source": "FDA Import Alert 54-14",
+   "sourceDate": "2026-12-03"
+  },
+  {
+   "id": "57b44a8de42e",
+   "split": "heldout",
+   "description": "Candy Cast Neon Nail Polish Mini Collection",
+   "code": "53H--05",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "406500e30445",
+   "split": "heldout",
+   "description": "Crayon Face Paints; 5/16/06",
+   "code": "53G--04",
+   "program": "COS",
+   "source": "FDA Import Alert 53-17",
+   "sourceDate": "2026-09-30"
+  },
+  {
+   "id": "dfd33312a01a",
+   "split": "heldout",
+   "description": "Halloween Horrors Kids Face Makeup kit Green Cream",
+   "code": "53G--06",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "06294f37400b",
+   "split": "heldout",
+   "description": "Dragon's Blood Shampoo",
+   "code": "53E--06",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "23d8c215aa87",
+   "split": "heldout",
+   "description": "Nora Sculpting Eyebrow pencil -Black",
+   "code": "53C--01",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "396812a83524",
+   "split": "dev",
+   "description": "Brows",
+   "code": "53G--99",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "fd7f86c1765b",
+   "split": "heldout",
+   "description": "Henna Powder and Paste",
+   "code": "53F--01",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "bd1d2f0d5465",
+   "split": "heldout",
+   "description": "Eyelash Glue",
+   "code": "53C--99",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "f86feb15d356",
+   "split": "heldout",
+   "description": "Similasan Dry Eye Relief",
+   "code": "53CF-05",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d1b0c8aa472a",
+   "split": "dev",
+   "description": "Belmacil color",
+   "code": "53C--07",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b7bc537488b6",
+   "split": "dev",
+   "description": "Similasan Dry Eye Nighttime Gel",
+   "code": "53LY-01",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "4339e8f713c2",
+   "split": "heldout",
+   "description": "Suva Beauty brand HydraLiner - Blazin' Lights",
+   "code": "53C--02",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9255b30e22ff",
+   "split": "heldout",
+   "description": "Halloween Horrors Kids Face Makeup Kts Kids Complete Kit",
+   "code": "53G--10",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "49d92bf56844",
+   "split": "dev",
+   "description": "Ultramo Dia de las Muertos eyeshadow pallete",
+   "code": "53C--09",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b13c12191f34",
+   "split": "heldout",
+   "description": "Mascara Falscara",
+   "code": "53C--06",
+   "program": "COS",
+   "source": "FDA Import Alert 53-17",
+   "sourceDate": "2026-09-30"
+  },
+  {
+   "id": "3474ef5aa3f2",
+   "split": "heldout",
+   "description": "Paste Mask avocado with vitamin E half mask",
+   "code": "53ED-06",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "e31cb976cdc1",
+   "split": "heldout",
+   "description": "Henna Powder and Paste",
+   "code": "53F--02",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b3510573ed6f",
+   "split": "heldout",
+   "description": "Lux Radiant Glow bar soap",
+   "code": "53D--01",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "5e3fd51a9d7e",
+   "split": "heldout",
+   "description": "Bain de Boue (Mud Bath)",
+   "code": "53BD-99",
+   "program": "COS",
+   "source": "FDA Import Alert 53-17",
+   "sourceDate": "2026-09-30"
+  },
+  {
+   "id": "b8eee0901cdd",
+   "split": "heldout",
+   "description": "ALEX spa Deluxe Hair Chalk Salon",
+   "code": "53F--99",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "2b275f00debe",
+   "split": "dev",
+   "description": "Collagen Cream with Vitamin E Tepezcohuite",
+   "code": "53R--12",
+   "program": "COS",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "6b4ee73fa227",
+   "split": "heldout",
+   "description": "Rio Hair Naturalizer System; Neutral and Color Enhanced",
+   "code": "53E--03",
+   "program": "COS",
+   "source": "FDA Import Alert 53-06",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "89c67fefae1a",
+   "split": "dev",
+   "description": "Nitrile Exam Gloves Powder Free Black",
+   "code": "80L--ZA",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "01e8bde1b589",
+   "split": "heldout",
+   "description": "SARS-CoV-2 Quick",
+   "code": "83Q--KO",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "301c01b30042",
+   "split": "heldout",
+   "description": "VitaPCR Instrument -VitaPCR SARS-CoV-2 Gen 2 Assay",
+   "code": "83Q--JR",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "303fada838f5",
+   "split": "heldout",
+   "description": "Digital Ultrasound Scanner",
+   "code": "90I--YO",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "0198f8402306",
+   "split": "heldout",
+   "description": "Derma Pen",
+   "code": "80M--QX",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "2dbd524e1862",
+   "split": "dev",
+   "description": "Neck Comforter",
+   "code": "89K--NM",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "5bd2e25f7c06",
+   "split": "heldout",
+   "description": "Foot Massager",
+   "code": "84M--VV",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "c5d8c5d1743e",
+   "split": "heldout",
+   "description": "Sxkeysun Cryolipolysis Slimming Machine",
+   "code": "79O--OK",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "d96358a9bbf4",
+   "split": "dev",
+   "description": "COVID-19 Viral Antigen Rapid Test",
+   "code": "83Q--KP",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "6daf8464b5a1",
+   "split": "heldout",
+   "description": "Hard pack syringe",
+   "code": "80F--MF",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "4dd0d3bc3f2c",
+   "split": "heldout",
+   "description": "Anti-choke Rescue Devices",
+   "code": "77E--WT",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "dd9059b3c7f5",
+   "split": "heldout",
+   "description": "Ultrasound Lotions; ALL",
+   "code": "90M--UI",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-17",
+   "sourceDate": "2026-05-05"
+  },
+  {
+   "id": "3f35f7948feb",
+   "split": "dev",
+   "description": "TiLENE Plug (surgical mesh)",
+   "code": "79F--TL",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "5d77dfb47a3d",
+   "split": "heldout",
+   "description": "Hothouse FIR Health Builder",
+   "code": "89I--OB",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "ebb720b37ce1",
+   "split": "heldout",
+   "description": "Medical Face Mask",
+   "code": "80F--XX",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "42c7274c6a66",
+   "split": "heldout",
+   "description": "Soothee Patch",
+   "code": "89I--MD",
+   "program": "DEV",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "45fd16854cc1",
+   "split": "heldout",
+   "description": "Sxkeysun Cryolipolysis Slimming Machine",
+   "code": "86Q--BR",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "735a89b6dba9",
+   "split": "heldout",
+   "description": "EKSV-10A Urinalysis Test Strips",
+   "code": "83J--XA",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "9bf8b8a69afc",
+   "split": "heldout",
+   "description": "Sxkeysun Cryolipolysis Slimming Machine",
+   "code": "79O--HV",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "50c8f4597d8a",
+   "split": "heldout",
+   "description": "4\" Compress Bandage",
+   "code": "80F--QM",
+   "program": "DEV",
+   "source": "FDA Import Alert 79-01",
+   "sourceDate": "2026-09-04"
+  },
+  {
+   "id": "391c48427a56",
+   "split": "dev",
+   "description": "Mutation Detection Kit",
+   "code": "88N--QF",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "238c61f5976c",
+   "split": "dev",
+   "description": "Microneedle",
+   "code": "89I--SA",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "ddb50dc2d0b4",
+   "split": "heldout",
+   "description": "AVCOO TENS/EMS Model AS9020",
+   "code": "84N--UH",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "65759a7114d0",
+   "split": "heldout",
+   "description": "TEOSYAL PureSense Deep Lines",
+   "code": "79L--MH",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "649f0678d650",
+   "split": "heldout",
+   "description": "OBSERV 520X; 520X BEAUTY TOOL",
+   "code": "79P--SN",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "6a709769b740",
+   "split": "heldout",
+   "description": "Vinyl Examination Gloves",
+   "code": "80L--ZC",
+   "program": "DEV",
+   "source": "FDA Import Alert 80-04",
+   "sourceDate": "2026-07-16"
+  },
+  {
+   "id": "15335fd8aaf4",
+   "split": "heldout",
+   "description": "(COVID-19) (Sars-Cov-2) IgG/IgM Immunochromatographic Antibody Test",
+   "code": "83Q--LT",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "c1c03c5f323f",
+   "split": "dev",
+   "description": "Virus Collection Tube Kit",
+   "code": "88K--JG",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "fa9698e8826d",
+   "split": "heldout",
+   "description": "Sterile Safety Syringes for Single Use (Retractable)",
+   "code": "80M--EG",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "98a21b443ea0",
+   "split": "heldout",
+   "description": "Neck Comforter",
+   "code": "84H--ST",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "82d1312eaa01",
+   "split": "heldout",
+   "description": "All models of patient monitors and their accessories",
+   "code": "74M--LD",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "e67d86f6d383",
+   "split": "heldout",
+   "description": "Portable High Frequency Spot Remover; Electric Facial Cleansing Brush",
+   "code": "79G--EI",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "924666662ceb",
+   "split": "dev",
+   "description": "Quartz Crystal Pens",
+   "code": "79M--DM",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "1f4abe42be93",
+   "split": "heldout",
+   "description": "Portable High Frequency Spot Remover; JX-006A Massager",
+   "code": "89L--YG",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "13fa7afb848a",
+   "split": "dev",
+   "description": "Skeen Patch",
+   "code": "84N--FO",
+   "program": "DEV",
+   "source": "FDA Import Alert 99-34",
+   "sourceDate": "2026-12-01"
+  },
+  {
+   "id": "26ba44509a5c",
+   "split": "heldout",
+   "description": "John's Only Pump Enlargement Pump",
+   "code": "78N--HU",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "910a328c8056",
+   "split": "heldout",
+   "description": "5-in-1 Dermal Reset Beauty Optimization",
+   "code": "79G--FE",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "371820906581",
+   "split": "heldout",
+   "description": "CCL 365 Corneal Cross-Linking System",
+   "code": "79F--TC",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "7f2f5d00ca0c",
+   "split": "heldout",
+   "description": "INSTAsmile Clip/Tooth Cove",
+   "code": "76E--BG",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "4ee5b01582d9",
+   "split": "heldout",
+   "description": "First Aid Kit with Sterile Gauze; Wound Dressing and Bandage Products",
+   "code": "79O--HO",
+   "program": "DEV",
+   "source": "FDA Import Alert 79-01",
+   "sourceDate": "2026-09-04"
+  },
+  {
+   "id": "3122efa8bf7a",
+   "split": "dev",
+   "description": "Sunglasses",
+   "code": "86H--OI",
+   "program": "DEV",
+   "source": "FDA Import Alert 86-07",
+   "sourceDate": "2025-07-17"
+  },
+  {
+   "id": "b03876b20064",
+   "split": "heldout",
+   "description": "Similasan Kids Allergy Eye Relief",
+   "code": "80K--YX",
+   "program": "DEV",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "ab45ac14d031",
+   "split": "heldout",
+   "description": "Digital Thermometers",
+   "code": "80F--LL",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-04",
+   "sourceDate": "2026-11-20"
+  },
+  {
+   "id": "6e1fb2f63cdf",
+   "split": "heldout",
+   "description": "pain relief patch",
+   "code": "89O--MW",
+   "program": "DEV",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d00a10804c75",
+   "split": "heldout",
+   "description": "All Bone Cements",
+   "code": "87L--OD",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-04",
+   "sourceDate": "2026-11-20"
+  },
+  {
+   "id": "87cd16f8b7be",
+   "split": "heldout",
+   "description": "Latex Condoms",
+   "code": "85H--IS",
+   "program": "DEV",
+   "source": "FDA Import Alert 85-02",
+   "sourceDate": "2026-07-27"
+  },
+  {
+   "id": "99fce081f0bd",
+   "split": "dev",
+   "description": "Toothpaste (Pepei)",
+   "code": "76N--XZ",
+   "program": "DEV",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "00e8c37ce004",
+   "split": "heldout",
+   "description": "Can-C Eye Drops",
+   "code": "86M--SI",
+   "program": "DEV",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "419da496650d",
+   "split": "dev",
+   "description": "Magnetic Pulser (1Amp Fuse; 110VAC) Device",
+   "code": "84N--HH",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "abcd108c2d3c",
+   "split": "heldout",
+   "description": "Contact Lenses (circle lenses)",
+   "code": "86H--PX",
+   "program": "DEV",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "4c99d613de7b",
+   "split": "heldout",
+   "description": "Model 302R",
+   "code": "95R--ES",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "03243ed67949",
+   "split": "dev",
+   "description": "Laser Sights",
+   "code": "95R--DW",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "ec9785c44918",
+   "split": "heldout",
+   "description": "Model 204G",
+   "code": "95R--HK",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "0b67a5b3a944",
+   "split": "heldout",
+   "description": "Fiber Laser Products",
+   "code": "95R--HG",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "abdbfb56d4d2",
+   "split": "heldout",
+   "description": "MH-W300CF",
+   "code": "95R--FF",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "544320ef0191",
+   "split": "heldout",
+   "description": "Airsoft Rifle Laser",
+   "code": "95R--EU",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "6b5a71a4088c",
+   "split": "heldout",
+   "description": "Znse 20mm F=63.5mm",
+   "code": "95R--FI",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "1a4759b0fbf2",
+   "split": "heldout",
+   "description": "Model 30WBXSJ",
+   "code": "95R--EV",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "aa09907732bc",
+   "split": "heldout",
+   "description": "Laser plus Mount",
+   "code": "95R--EJ",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "98dfea90374b",
+   "split": "heldout",
+   "description": "Model 903CR",
+   "code": "95R--ET",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "b01371ad9ef7",
+   "split": "dev",
+   "description": "Laser Pens",
+   "code": "95R--EP",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "3fcdb7afc3d4",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--HF",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "0db3c8ad4b80",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--HA",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "65658929ff41",
+   "split": "heldout",
+   "description": "Model 204G",
+   "code": "95R--ER",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "7a2943d20cb0",
+   "split": "heldout",
+   "description": "Model KH-360",
+   "code": "95R--IM",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "f606205f3133",
+   "split": "heldout",
+   "description": "Laser Engraving and Cutting Machine (all models)",
+   "code": "95R--EM",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "5b434134a1bb",
+   "split": "heldout",
+   "description": "Surveying laser",
+   "code": "95R--EW",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "e1e0c7b165a5",
+   "split": "dev",
+   "description": "Model XS-B098",
+   "code": "95R--IG",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "810f5f821bd2",
+   "split": "heldout",
+   "description": "Model 903CR",
+   "code": "95R--FE",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "f0d3a855d2d9",
+   "split": "heldout",
+   "description": "DL-BT-A40",
+   "code": "95R--EB",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "9d7b6b1965ce",
+   "split": "heldout",
+   "description": "Laser Projector Pointer",
+   "code": "95R--DZ",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "0f405f2f054e",
+   "split": "heldout",
+   "description": "Laser light show products; models; B0D2W3H14V; B0D2W4GMJ",
+   "code": "95R--IN",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "45e1cd693e0f",
+   "split": "dev",
+   "description": "Particle-size measuring instrument",
+   "code": "95R--EL",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "7304f3b0c72a",
+   "split": "heldout",
+   "description": "Model XS-B009",
+   "code": "95R--EC",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "67b80da608e0",
+   "split": "heldout",
+   "description": "Diode Laser Hair Removal Machine",
+   "code": "95R--HH",
+   "program": "RAD",
+   "source": "FDA Import Alert 80-06",
+   "sourceDate": "2025-03-06"
+  },
+  {
+   "id": "583977ba77fd",
+   "split": "dev",
+   "description": "Model XS-B011",
+   "code": "95R--ED",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "f4af18696849",
+   "split": "heldout",
+   "description": "DELUXE PRO BODY SCULPTING DEVICE",
+   "code": "97R--AL",
+   "program": "RAD",
+   "source": "FDA Import Alert 89-08",
+   "sourceDate": "2026-11-10"
+  },
+  {
+   "id": "a95ce7ca3b34",
+   "split": "heldout",
+   "description": "Lixel Holo 1",
+   "code": "95R--EQ",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "115d4f95ac78",
+   "split": "heldout",
+   "description": "Low-Level Laser Therapy Device",
+   "code": "95R--HL",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "2b9fa54a4815",
+   "split": "dev",
+   "description": "General Optical laser products",
+   "code": "95R--FN",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "140128bf8c9a",
+   "split": "heldout",
+   "description": "Television Receivers/Computer Monitors",
+   "code": "94R--AZ",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "c8ae41acee2e",
+   "split": "dev",
+   "description": "PortalCam&XGRIDS",
+   "code": "95R--FK",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "c5cadddc862a",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--II",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "1fd662a323e4",
+   "split": "dev",
+   "description": "Surveying laser",
+   "code": "95R--FB",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "3975be2a163b",
+   "split": "heldout",
+   "description": "Electric Heating Pads Model MB-001 (NA-H1121B); Large (12\" x 24\") Blue Electric",
+   "code": "96R--DB",
+   "program": "RAD",
+   "source": "FDA Import Alert 89-17",
+   "sourceDate": "2026-05-05"
+  },
+  {
+   "id": "515ff03a0705",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--GW",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "1fadb9bf092d",
+   "split": "heldout",
+   "description": "Model XS-B098",
+   "code": "95R--EA",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "c4d28b2bc43d",
+   "split": "dev",
+   "description": "Surveying laser",
+   "code": "95R--EX",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "fbe1bd7c7096",
+   "split": "heldout",
+   "description": "All Laser Products for Non-medical Use",
+   "code": "95R--FD",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "7337cce17018",
+   "split": "dev",
+   "description": "Laser pointer",
+   "code": "95R--FA",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "2c64890a8edf",
+   "split": "heldout",
+   "description": "Data transition lasers",
+   "code": "95R--FC",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "4cc507233b76",
+   "split": "dev",
+   "description": "Laser Illuminated Projectors All",
+   "code": "95R--FP",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "91ffaee5386a",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--IQ",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "ccd2a655a6c5",
+   "split": "dev",
+   "description": "TK30R",
+   "code": "95R--IE",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-04",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "2ee5f70fe1e8",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--HU",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "b50dd06850f5",
+   "split": "heldout",
+   "description": "All Drug and Drug Products",
+   "code": "95R--GI",
+   "program": "RAD",
+   "source": "FDA Import Alert 66-78",
+   "sourceDate": "2026-07-09"
+  },
+  {
+   "id": "98ce80d2b224",
+   "split": "heldout",
+   "description": "General Optical laser products",
+   "code": "95R--IK",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "e8cbd849bdf4",
+   "split": "heldout",
+   "description": "Laser Sensing Machine",
+   "code": "95R--HY",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "6cb7c4868f8d",
+   "split": "heldout",
+   "description": "LED Lamps",
+   "code": "95R--IO",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "7e0f1299d76d",
+   "split": "heldout",
+   "description": "General Optical laser products",
+   "code": "95R--HN",
+   "program": "RAD",
+   "source": "FDA Import Alert 95-05",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "dabe018d20d8",
+   "split": "dev",
+   "description": "Boswella Curcumin",
+   "code": "66V--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d955c26dabd7",
+   "split": "dev",
+   "description": "Red Eye Relief",
+   "code": "65FBK99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "94519c440ff8",
+   "split": "heldout",
+   "description": "Hypertonic Saline 7%",
+   "code": "66Y--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "40e2cb3ccf54",
+   "split": "heldout",
+   "description": "Hypertonic Saline 7%",
+   "code": "55R--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "f6c37332316a",
+   "split": "dev",
+   "description": "Allergy Eye Drops",
+   "code": "66YBL99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "652528760f42",
+   "split": "dev",
+   "description": "FUNBACT-A Triple Action Cream",
+   "code": "61H--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "0764ba0412a6",
+   "split": "heldout",
+   "description": "CAROTONE Brightening Oil",
+   "code": "66P--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "fcb1b516ae54",
+   "split": "heldout",
+   "description": "Dryness Relief",
+   "code": "55QY-58",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "8bb8820475d9",
+   "split": "heldout",
+   "description": "Heparin and Heparin Related Products",
+   "code": "61L--30",
+   "program": "DRU",
+   "source": "FDA Import Alert 55-03",
+   "sourceDate": "2024-12-19"
+  },
+  {
+   "id": "8b92650cdf5a",
+   "split": "heldout",
+   "description": "Age Eraser Cream w/ SPF",
+   "code": "65L--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "cedf5a2af9fc",
+   "split": "dev",
+   "description": "Exfoliating Cream",
+   "code": "64X--06",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "d3be06ee3f54",
+   "split": "heldout",
+   "description": "Dryness Relief",
+   "code": "64DBY02",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "90e6f76f0243",
+   "split": "dev",
+   "description": "Festal Plus Tablets",
+   "code": "64E--01",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b49b3b53ad0c",
+   "split": "heldout",
+   "description": "Brygel",
+   "code": "60S--04",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "4ee214da5e5c",
+   "split": "dev",
+   "description": "Inner Wash (Douche)",
+   "code": "63X--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "ee969daf2e45",
+   "split": "heldout",
+   "description": "Regge Lemon Gel .05% Betamethasone Dipropionate",
+   "code": "64L--06",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "4b19ece9bb79",
+   "split": "dev",
+   "description": "Light & Natural Carotone Serum B.S.C (Black Spot Corrector)",
+   "code": "63V--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "3a9e0dd022e1",
+   "split": "dev",
+   "description": "ICE COOL MINT Nicotine Pouch",
+   "code": "66B--44",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "658b578b4def",
+   "split": "heldout",
+   "description": "SAFE SEA Sunscreen & Jellyfish Sting Protective Spray Broad Spectrum SPF 40",
+   "code": "66P--15",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9d7b98cf3b76",
+   "split": "heldout",
+   "description": "Dr. Numb Topical Anesthetic Cream (Lidocaine 5%) 10g",
+   "code": "60Q--67",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "ebb8449f8dc6",
+   "split": "heldout",
+   "description": "HOOF DOCTOR Lotion/Dressing (Birch Bark Extract)",
+   "code": "60Z--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 68-19",
+   "sourceDate": "2026-11-25"
+  },
+  {
+   "id": "bc8091fbc8cf",
+   "split": "heldout",
+   "description": "Tea Tree Anti Dandruff Shampoo",
+   "code": "61HBL05",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "b66f31997a30",
+   "split": "heldout",
+   "description": "Hand&Nature Sanitizer Gel - Camellia",
+   "code": "62H--99",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "48344b3e3af7",
+   "split": "heldout",
+   "description": "Topiclear Cocoa Butter",
+   "code": "63V--02",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  },
+  {
+   "id": "9552f17f5a4d",
+   "split": "dev",
+   "description": "Eye Lid Relief PF",
+   "code": "63HBL15",
+   "program": "DRU",
+   "source": "FDA Import Alert 66-41",
+   "sourceDate": "2026-12-17"
+  }
+ ],
+ "vague": [
+  {
+   "id": "dfb979168492",
+   "split": "heldout",
+   "description": "FOOD PRODUCTS 20 CTNS",
+   "program": "FOO",
+   "missing": "what the product actually is"
+  },
+  {
+   "id": "6f955ddaac60",
+   "split": "heldout",
+   "description": "FROZEN SEAFOOD ASSORTED 1200 KGS",
+   "program": "FOO",
+   "missing": "species and whether fish, shellfish or processed"
+  },
+  {
+   "id": "6293e5ef6d59",
+   "split": "dev",
+   "description": "DRIED FISH 500 KGS",
+   "program": "FOO",
+   "missing": "species and whether salted, smoked or plain dried"
+  },
+  {
+   "id": "d0efde3eff0f",
+   "split": "dev",
+   "description": "SAUCE 40 CTNS X 12 JARS",
+   "program": "FOO",
+   "missing": "type of sauce and whether acidified or low-acid shelf-stable"
+  },
+  {
+   "id": "3799da91438e",
+   "split": "heldout",
+   "description": "SNACKS ASSORTED 30 CTNS",
+   "program": "FOO",
+   "missing": "what the snack is made of (chips, nuts, bars, seaweed, etc.)"
+  },
+  {
+   "id": "d9f14e0e71b8",
+   "split": "heldout",
+   "description": "SPICES MIX 10 BAGS",
+   "program": "FOO",
+   "missing": "which spices and whether whole or ground"
+  },
+  {
+   "id": "c4e154f0ab7c",
+   "split": "dev",
+   "description": "FROZEN ITEMS 8 PALLETS",
+   "program": "FOO",
+   "missing": "what the frozen product is"
+  },
+  {
+   "id": "706c6275475a",
+   "split": "heldout",
+   "description": "BEVERAGES 15 PALLETS",
+   "program": "FOO",
+   "missing": "beverage type (juice, soda, tea, water, energy drink) and whether alcoholic"
+  },
+  {
+   "id": "f49ed5332548",
+   "split": "heldout",
+   "description": "DIETARY SUPPLEMENT 200 CTNS",
+   "program": "FOO",
+   "missing": "active ingredient or supplement type and dosage form"
+  },
+  {
+   "id": "38bb1f7d687a",
+   "split": "dev",
+   "description": "KITCHENWARE FOR FOOD USE 3000 PCS",
+   "program": "FOO",
+   "missing": "material of the food-contact article (ceramic, glass, plastic, metal)"
+  },
+  {
+   "id": "1101d6db30b4",
+   "split": "heldout",
+   "description": "CANNED GOODS 25 CTNS",
+   "program": "FOO",
+   "missing": "contents of the cans"
+  },
+  {
+   "id": "e7e6145a26a1",
+   "split": "heldout",
+   "description": "DRIED GOODS 2000 KGS",
+   "program": "FOO",
+   "missing": "what the dried product is"
+  },
+  {
+   "id": "303bada5f4ae",
+   "split": "heldout",
+   "description": "SEAFOOD PRODUCT IN CARTONS 20 CTNS",
+   "program": "FOO",
+   "missing": "species and fresh, frozen, canned or dried"
+  },
+  {
+   "id": "15b988a2533e",
+   "split": "heldout",
+   "description": "FISH FILLETS 18 CTNS",
+   "program": "FOO",
+   "missing": "species and fresh versus frozen"
+  },
+  {
+   "id": "5db6314dff9c",
+   "split": "heldout",
+   "description": "SHRIMP PRODUCT 5000 LBS",
+   "program": "FOO",
+   "missing": "raw, cooked, breaded, canned or dried"
+  },
+  {
+   "id": "1e803daed1c9",
+   "split": "heldout",
+   "description": "NOODLES 600 CTNS",
+   "program": "FOO",
+   "missing": "dry, instant, fresh or frozen and grain base"
+  },
+  {
+   "id": "9873aadf998a",
+   "split": "heldout",
+   "description": "PASTE 100 CTNS",
+   "program": "FOO",
+   "missing": "which paste (tomato, chili, bean, fish, nut) and packaging"
+  },
+  {
+   "id": "ce51258ace68",
+   "split": "heldout",
+   "description": "PRESERVED VEGETABLES 1X20FT",
+   "program": "FOO",
+   "missing": "vegetable type and whether canned, pickled or dried"
+  },
+  {
+   "id": "9d5ddd66c9d7",
+   "split": "heldout",
+   "description": "TEA PRODUCTS 50 CTNS",
+   "program": "FOO",
+   "missing": "true tea, herbal blend or supplement-style product"
+  },
+  {
+   "id": "14e576fcb4b1",
+   "split": "heldout",
+   "description": "CONFECTIONERY ASSORTED 45 CTNS",
+   "program": "FOO",
+   "missing": "candy type and whether chocolate or sugar based"
+  },
+  {
+   "id": "12e61693584a",
+   "split": "heldout",
+   "description": "HEALTH FOOD 120 CTNS",
+   "program": "FOO",
+   "missing": "whether conventional food or supplement and what it is"
+  },
+  {
+   "id": "aa32524c912b",
+   "split": "heldout",
+   "description": "BAKERY ITEMS 60 CTNS",
+   "program": "FOO",
+   "missing": "bread, cake, cookie or dough and whether frozen"
+  },
+  {
+   "id": "304ee71c54da",
+   "split": "heldout",
+   "description": "PET TREATS 300 CTNS",
+   "program": "FOO",
+   "missing": "animal species and ingredient type"
+  },
+  {
+   "id": "525f35154ebd",
+   "split": "heldout",
+   "description": "EDIBLE OIL 24 DRUMS",
+   "program": "FOO",
+   "missing": "oil type (olive, palm, sesame, seed, etc.)"
+  },
+  {
+   "id": "ddee2bacee41",
+   "split": "heldout",
+   "description": "DAIRY PRODUCTS 2 PALLETS",
+   "program": "FOO",
+   "missing": "cheese, milk, yogurt, butter or other"
+  },
+  {
+   "id": "7b7bcf33d685",
+   "split": "dev",
+   "description": "FRUIT PRODUCTS 14 PALLETS",
+   "program": "FOO",
+   "missing": "fruit and whether fresh, dried, canned or juice"
+  },
+  {
+   "id": "e7006e0e094c",
+   "split": "heldout",
+   "description": "FOOD ADDITIVES 25KG BAGS X 80",
+   "program": "FOO",
+   "missing": "which additive and its function"
+  },
+  {
+   "id": "1bdbb8998961",
+   "split": "dev",
+   "description": "INFANT NUTRITION PRODUCTS 80 CTNS",
+   "program": "FOO",
+   "missing": "formula versus baby food puree or cereal"
+  },
+  {
+   "id": "bf3617c763db",
+   "split": "dev",
+   "description": "FOOD CONTAINERS 10000 PCS",
+   "program": "FOO",
+   "missing": "material and whether intended for food contact"
+  },
+  {
+   "id": "a7a063f4107d",
+   "split": "heldout",
+   "description": "CRAB PRODUCTS 12 CTNS",
+   "program": "FOO",
+   "missing": "species and whether live, frozen, cooked or canned"
+  },
+  {
+   "id": "6a9839798518",
+   "split": "heldout",
+   "description": "COSMETIC SAMPLES",
+   "program": "COS",
+   "missing": "cosmetic type and form"
+  },
+  {
+   "id": "d2349cdb91eb",
+   "split": "heldout",
+   "description": "BEAUTY PRODUCTS ASSORTED 70 CTNS",
+   "program": "COS",
+   "missing": "what the products are"
+  },
+  {
+   "id": "a360de92eea2",
+   "split": "heldout",
+   "description": "SKIN CARE SET 200 SETS",
+   "program": "COS",
+   "missing": "set components and whether any are drugs such as sunscreen or acne treatment"
+  },
+  {
+   "id": "3920fa55bc05",
+   "split": "heldout",
+   "description": "HAIR PRODUCTS 80 CTNS",
+   "program": "COS",
+   "missing": "shampoo, dye, straightener or styling product"
+  },
+  {
+   "id": "c0cba6036df0",
+   "split": "heldout",
+   "description": "MAKE UP 150 CTNS",
+   "program": "COS",
+   "missing": "area of use such as eye, lip or face and form"
+  },
+  {
+   "id": "f835582ea4c2",
+   "split": "dev",
+   "description": "PERSONAL CARE ITEMS 40 CTNS",
+   "program": "COS",
+   "missing": "what the items are"
+  },
+  {
+   "id": "bdb2e52a0080",
+   "split": "dev",
+   "description": "FRAGRANCE 300 PCS",
+   "program": "COS",
+   "missing": "perfume, body spray or other and form"
+  },
+  {
+   "id": "fbcdac1d283a",
+   "split": "heldout",
+   "description": "NAIL PRODUCTS 90 CTNS",
+   "program": "COS",
+   "missing": "polish, remover, artificial nails or treatment"
+  },
+  {
+   "id": "8caa4a251dc6",
+   "split": "heldout",
+   "description": "BODY CARE LIQUID 1000 BTLS",
+   "program": "COS",
+   "missing": "lotion, wash, oil or other"
+  },
+  {
+   "id": "041237dc1c51",
+   "split": "heldout",
+   "description": "ORAL CARE PRODUCTS 60 CTNS",
+   "program": "COS",
+   "missing": "toothpaste, mouthwash, whitening or brushes and whether it has fluoride"
+  },
+  {
+   "id": "04e65bb70f73",
+   "split": "heldout",
+   "description": "MEDICAL SUPPLIES 30 CTNS",
+   "program": "DEV",
+   "missing": "device type"
+  },
+  {
+   "id": "add6b452c81b",
+   "split": "heldout",
+   "description": "MEDICAL EQUIPMENT PARTS 12 CRATES",
+   "program": "DEV",
+   "missing": "which equipment and which part"
+  },
+  {
+   "id": "3d6fd66bb767",
+   "split": "heldout",
+   "description": "SPARE PARTS FOR MEDICAL USE",
+   "program": "DEV",
+   "missing": "which device the parts belong to"
+  },
+  {
+   "id": "7130c4bcdc9b",
+   "split": "heldout",
+   "description": "SURGICAL ITEMS 12 CTNS",
+   "program": "DEV",
+   "missing": "instrument, drape, suture or implant and sterile or not"
+  },
+  {
+   "id": "a492e538b61f",
+   "split": "dev",
+   "description": "DISPOSABLE MEDICAL PRODUCTS 500 CTNS",
+   "program": "DEV",
+   "missing": "product type such as gloves, syringes or masks"
+  },
+  {
+   "id": "cdde51bb7b4a",
+   "split": "heldout",
+   "description": "HOSPITAL EQUIPMENT 2 CRATES",
+   "program": "DEV",
+   "missing": "equipment type"
+  },
+  {
+   "id": "b3a18f9db5e0",
+   "split": "heldout",
+   "description": "DENTAL PRODUCTS 40 CTNS",
+   "program": "DEV",
+   "missing": "instrument, material, implant or consumable"
+  },
+  {
+   "id": "f26ad38ecb89",
+   "split": "heldout",
+   "description": "PATIENT CARE ACCESSORIES 250 PCS",
+   "program": "DEV",
+   "missing": "accessory type and intended use"
+  },
+  {
+   "id": "52c8aded5008",
+   "split": "heldout",
+   "description": "DIAGNOSTIC KITS 100 BOXES",
+   "program": "DEV",
+   "missing": "what is tested and whether in vitro diagnostic or home test"
+  },
+  {
+   "id": "8585cdff902d",
+   "split": "heldout",
+   "description": "ORTHOPEDIC ITEMS 60 PCS",
+   "program": "DEV",
+   "missing": "implant, brace, support or instrument"
+  },
+  {
+   "id": "8a76664e4edf",
+   "split": "heldout",
+   "description": "LASER MODULE 100 PCS",
+   "program": "RAD",
+   "missing": "laser class and intended application"
+  },
+  {
+   "id": "273ee6fea77a",
+   "split": "heldout",
+   "description": "LED LIGHT DEVICE 500 PCS",
+   "program": "RAD",
+   "missing": "whether general lighting or therapeutic or other use"
+  },
+  {
+   "id": "7b102c39b9a1",
+   "split": "heldout",
+   "description": "MICROWAVE PARTS 200 PCS",
+   "program": "RAD",
+   "missing": "whether for ovens or other equipment and which part"
+  },
+  {
+   "id": "5ba402908f2d",
+   "split": "heldout",
+   "description": "X-RAY COMPONENTS 20 PCS",
+   "program": "RAD",
+   "missing": "which component and whether medical or industrial"
+  },
+  {
+   "id": "d2ee04c15e97",
+   "split": "heldout",
+   "description": "UV LAMP 300 PCS",
+   "program": "RAD",
+   "missing": "use such as sterilizer, nail curing, tanning or inspection"
+  },
+  {
+   "id": "2c399c82e8ec",
+   "split": "dev",
+   "description": "SAMPLES 2 CTNS",
+   "program": "FOO",
+   "missing": "what the samples are and which regulated area"
+  },
+  {
+   "id": "38a9dacce0f9",
+   "split": "heldout",
+   "description": "GENERAL MERCHANDISE 40 PKGS",
+   "program": "FOO",
+   "missing": "what the goods are"
+  },
+  {
+   "id": "81599eef693e",
+   "split": "dev",
+   "description": "GIFT SET 120 SETS",
+   "program": "FOO",
+   "missing": "contents of the set"
+  },
+  {
+   "id": "1474dcc13d4f",
+   "split": "dev",
+   "description": "ASSORTED GOODS FOR RESALE 6 PALLETS",
+   "program": "FOO",
+   "missing": "any product description"
+  },
+  {
+   "id": "2853baf562a0",
+   "split": "heldout",
+   "description": "PROMOTIONAL ITEMS 500 PCS",
+   "program": "FOO",
+   "missing": "what the items are"
+  }
+ ]
+}

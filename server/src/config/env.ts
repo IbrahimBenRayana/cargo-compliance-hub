@@ -149,6 +149,14 @@ const envSchema = z.object({
   // shipping documents. off = the routes answer 404 and the wizard is unchanged,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.
   DOC_EXTRACTION: z.enum(['off', 'staff', 'all']).default('off'),
+  // FDA product code suggestions (docs/specs/fda-pga.md, "AI suggestions"):
+  // staff = platform admins only, and it stays there until the held-out gate
+  // passes and is recorded in the spec. Own model, second-pass model and
+  // daily call budget per user (one suggestion is three calls).
+  FDA_SUGGEST: z.enum(['off', 'staff', 'all']).default('off'),
+  FDA_AI_MODEL:             z.string().default(''),
+  FDA_AI_VERIFY_MODEL:      z.string().default(''),
+  FDA_AI_DAILY_CALLS:       z.coerce.number().int().positive().default(300),
   // Its allowance: one extraction is one set of documents read. About $0.04 of AI each.
   DOC_LIMIT_USER_DAILY:     z.coerce.number().int().positive().default(20),
   DOC_LIMIT_ORG_MONTHLY:    z.coerce.number().int().positive().default(100),
