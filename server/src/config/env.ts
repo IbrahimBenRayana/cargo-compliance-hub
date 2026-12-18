@@ -145,6 +145,12 @@ const envSchema = z.object({
   // CBP's production environment until CBP certifies us.
   AIR_AMS_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
   AIR_AMS_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // FDA data on entries (docs/specs/fda-pga.md): off = no PGA data is saved or
+  // sent, staff = platform admins, all = every org. FDA_PGA_PROD_ENABLED keeps
+  // it away from CBP's production environment until our client rep confirms
+  // FDA authorization and Ibrahim says go.
+  FDA_PGA: z.enum(['off', 'staff', 'all']).default('off'),
+  FDA_PGA_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
   // shipping documents. off = the routes answer 404 and the wizard is unchanged,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.

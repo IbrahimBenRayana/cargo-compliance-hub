@@ -44,7 +44,9 @@ export function canonicaliseEntryNumber(s: string): string {
 export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
   return body.manifest.some((m) =>
     m.invoices.some((inv) =>
-      inv.items.some((it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0)
+      inv.items.some(
+        (it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || (it.pga?.length ?? 0) > 0
+      )
     )
   );
 }
@@ -54,7 +56,7 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program, AD/CVD claims or agency (PGA) data.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
