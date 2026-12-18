@@ -3,9 +3,10 @@
 Status: DRAFT 2026-12-18, awaiting Ibrahim's approval and answers to the open questions.
 Origin: founder decision 2026-12-18: spec the FDA Partner Government Agency (PGA) module now, build it
 after the Jan 5 2027 foreign importer of record work ships (the only legal deadline in flight).
-Scope of version 1: FDA only, on the entries the app already files (types 01, 03 and 11, sent as an
-entry summary certified for cargo release), with Prior Notice carried inside the entry. The data
-model leaves room for other agencies and builds none of them.
+Scope of version 1: a shared PGA engine (agency-neutral data, flags, checks, status, screening and
+wizard panel) with **FDA as its first and only agency adapter**, on the entries the app already files
+(types 01, 03 and 11, sent as an entry summary certified for cargo release), with Prior Notice carried
+inside the entry. Other agencies plug in later as adapters; none is built in version 1.
 
 Nothing in this spec is marketing copy. Until version 1 has filed real FDA lines in production, no
 page, post or sales message says the product "supports FDA".
@@ -26,10 +27,13 @@ page, post or sales message says the product "supports FDA".
 - **FDA publishes no product code file and Import Alerts only as web pages.** Product code search
   and AI suggestions use codes FDA itself publishes in refusal and Import Alert data; Import Alert
   screening only ever says "possible match".
+- **Architecture:** a shared PGA engine (flags, party book, checks, status, screening, wizard
+  panel) built once and agency-neutral, with FDA as its first adapter. A test rebuilds CBP-accepted
+  scenario 085 (NHTSA) on the same engine to prove it is not FDA-shaped. No second agency is built.
 - **Version 1:** food (with PN), food contact, cosmetics, radiation-emitting products, devices and
   disclaimers; 14 small PRs behind `FDA_PGA` (off); about 9 to 13 weeks; start the week of Jan 11
   2027; first production FDA line realistically late March to April 2027.
-- **Open:** 11 questions for Ibrahim, 4 for our CBP client rep (production enablement first), 2
+- **Open:** 12 questions for Ibrahim, 4 for our CBP client rep (production enablement first), 2
   for FDA ACE Support. Each has a recommended default.
 
 ## Objective
@@ -467,7 +471,30 @@ pre-filing checks below reuse them.
 
 ## Version 1 design
 
-### Shape: one agency envelope, one FDA adapter
+### Shape: a shared PGA engine, FDA as its first adapter
+
+The module is a PGA compliance engine, not an FDA feature with room left over: everything that is the
+same for every agency is built once, agency-neutral, and FDA is the first adapter plugged into it.
+Version 1 builds only the FDA adapter, because each agency's rules are a separate body of primary
+sources (its own CBP-published supplemental guide), a separate CERT question, and a separate golden
+set; building a second adapter without a customer for it would be untested rules.
+
+| Shared engine (built once, in `services/pga/`) | Per agency (an adapter, in `services/pga/<agency>/`) |
+|---|---|
+| Payload envelope per line: agency, program, processing, disclaimer, typed `data` | The `data` type and its wizard sub-form |
+| Flag lookup and cache for every agency's flags (CBP's WL record returns all of them), and the decision table shape (data, disclaimer, neither) | Which flags are the agency's, which disclaimer codes it accepts |
+| Party book (`PgaParty`) with an open set of identifier types | Which roles and identifiers the agency requires |
+| Product memory (`PgaProductProfile`) | Which product identifiers it uses (FDA product code, EPA chemical, NHTSA model) |
+| Pre-filing check runner, issue shape, severity, CERT error mapping | The rule tables (from its supplemental guide) |
+| Mapper to engine `PgaSet[]`, PGA line numbering, OI, disclaimer-only sets (already in `buildPgaLine`) | `toSets` for its records |
+| Status storage and inbox display from SO70-72 / UC (keyed by agency code) | Its status labels where it uses agency-specific reason codes |
+| Reference-data job runner, screening framework and AI suggestion harness | Its lists (Import Alerts for FDA), its golden set |
+| Feature flag pattern: one `PGA_<AGENCY>` flag per adapter | |
+
+**Generality test (in version 1, no UI):** CBP accepted a second agency's set in our certification,
+scenario 085 (DOT/NHTSA HS-7). Task 3 rebuilds 085 through a test-only NHTSA adapter stub on the
+shared engine and must produce the lines CBP accepted. If the shared layer cannot carry it without
+FDA-specific changes, the design is wrong and is fixed before the wizard is built.
 
 ```
 wizard line ──▶ payload items[].pga[] ──▶ FDA adapter ──▶ PgaSet[] ──▶ buildPgaLine ──▶ AE (after 50-record)
@@ -483,8 +510,8 @@ wizard line ──▶ payload items[].pga[] ──▶ FDA adapter ──▶ PgaS
 - **Adapter interface (server, `services/pga/`):**
   `interface PgaAdapter { agency; requiredBy(flags): Requirement; check(decl, entry): Issue[];
   toSets(decl, entry): PgaSet[] }`, registered in a map keyed by agency code. Version 1 registers
-  `FDA` only. Flag handling, the per-line panel, status storage and the inbox are agency-neutral;
-  the FDA rules live in the adapter.
+  `FDA` only (plus the test-only NHTSA stub). Flag handling, the per-line panel, status storage and
+  the inbox are agency-neutral; the FDA rules live in the adapter.
 - **`FdaLineData`** (one PGA line; a CBP line may carry several when goods split across product
   codes, SG section 3 and MS p.13): product code; intended use code; trade name; common name;
   country of production or growth, country of shipment, refusing countries; entity references by
@@ -829,7 +856,8 @@ alerting users when a firm they use is newly listed (a good follow-up once the d
 
 ## Flag
 
-`FDA_PGA` = `off | staff | all` (default off), read with `seesRollout` like `INBOND_NATIVE` and
+`FDA_PGA` = `off | staff | all` (default off; the pattern is one `PGA_<AGENCY>`-style flag per
+adapter), read with `seesRollout` like `INBOND_NATIVE` and
 `AIR_AMS_NATIVE` (`server/src/config/env.ts`). `FDA_PGA_PROD_ENABLED` = false until the client rep
 answers C1 and Ibrahim says go; while false no FDA data reaches CBP's production environment (the
 wizard can still save it). While `FDA_PGA` is off: no FDA
@@ -898,7 +926,7 @@ Order is by dependency. Each PR is at most about five files of logic plus tests.
 |---|---|---|---|
 | 1 | Engine: PG14, PG24, PG25 emit, PG28, PG60 continuation; PG04 definition | none | 2-3 days |
 | 2 | FDA rules data: transcribe SG Tables 4-1, entity roles, IUC, AoC, PN test, per program, with table refs | none | 3-4 days |
-| 3 | `services/pga` adapter registry + FDA mapper (payload to `PgaSet[]`); golden tests rebuilding 009, 083, 086 | 1, 2 | 3 days |
+| 3 | `services/pga` shared engine (envelope, adapter registry, check runner) + FDA mapper; golden tests rebuilding 009, 083, 086, and 085 through a test-only NHTSA stub | 1, 2 | 4 days |
 | 4 | FDA pre-filing checks (`check.ts`) wired into the entry validator and transmit path | 2, 3 | 3-4 days |
 | 5 | Tables `PgaParty`, `PgaProductProfile`; routes; FEI and DUNS format checks | after PR #242 lands | 2-3 days |
 | 6 | Flags: `PgaFlagCache`, HTS query fetch over ABI, fallback to hint, staff refresh | C2 answer | 3 days |
@@ -930,7 +958,8 @@ to April 2027**.
 | AI product codes look right and are wrong | wrong FDA data, holds, refusal | never pre-ticked, held-out gate, industry restricted by flag, abstain |
 | Import Alert matching implies certainty | user reliance, liability | "possible match" wording, sources shown, never blocks |
 | Conflicts with PR #242 in the wizard and parties | rework | start the wizard tasks after #242 merges |
-| Scope creep to other agencies | delay | envelope only; no second adapter in version 1 |
+| Scope creep to other agencies | delay | shared engine built once; no second real adapter in version 1 |
+| Shared engine turns out FDA-shaped | rework when the second agency comes | the 085 NHTSA rebuild test in task 3 |
 | Users with goods FDA refuses blame the app | support load, reputation | clear wording: FDA decides; the app files and reports |
 
 ## Open questions
@@ -950,12 +979,13 @@ to April 2027**.
 | Q9 | Request FDA keys for the FEI Portal API and the Data Dashboard API (account and key requests are yours to make)? | **Yes, both, in January.** Until then: FEI format checks only; refusal data from the dashboard's CSV download. |
 | Q10 | Who codes the blind golden-set descriptions with FDA's Product Code Builder? | **We code all of them in the builder and record each path; you (or a broker you trust) spot-check 50 before the release run.** |
 | Q11 | Send the client-rep questions C1-C4 now, or with the next in-bond or air message? | **Now, as one short email,** so C1's answer is back before the CERT task. |
+| Q12 | Which agency is the second adapter, and when? | **Decide from customer demand after FDA is live.** Candidates by what our users ship: EPA (chemicals, engines), APHIS (plants, Lacey Act), NHTSA (vehicle parts; our engine already passed 085). |
 
 ### For our CBP client representative (one email, no source settles these)
 
 | # | Question | Why it matters | Default until answered |
 |---|---|---|---|
-| C1 | Our certification included FDA scenarios for food with PN in the entry, a food contact article and a disclaimer. Is our production profile enabled for the FDA PGA message set on AE certified for cargo release for every FDA program, or does CBP want further CERT testing (per program, per port, or for SE and AE separately) first? CBP's error dictionary has P40 "Invalid PGA Profile". | Decides whether task 12 is a formality or weeks of CERT. | Treat it as needing CERT per program; `FDA_PGA_PROD_ENABLED` stays false. |
+| C1 | What testing and production authorization does CBP require before we transmit PGA data in production? Our certification included FDA scenarios (food with PN in the entry, a food contact article, a disclaimer) and a DOT/NHTSA HS-7 set. (a) Is our production profile enabled for the FDA PGA message set on AE certified for cargo release for every FDA program, or does CBP want further CERT testing (per program, per port, or for SE and AE separately) first? (b) Does each additional agency (EPA, APHIS, NHTSA and others) need its own testing or enablement? CBP's error dictionary has P40 "Invalid PGA Profile". | Decides whether task 12 is a formality or weeks of CERT, and what each later agency costs. | Treat it as needing CERT per program and per agency; `FDA_PGA_PROD_ENABLED` stays false. |
 | C2 | Do the HTS query (WL) and HTS file update (VL) records carry the FD1-FD4 flags for every HTS-10 today, or are they still "for future use"? Are we eligible to receive the full HTS extract with PGA indicators, and how is it refreshed? | Authoritative flags vs hints. | Use the WL query if CERT returns FD codes; otherwise hints with warnings only. |
 | C3 | For FDA flags, when is a missing-data result P00 (reject) and when PU2 (informational), by entry type and transaction? | Whether our check is an error or a warning on types 01, 03, 11. | Error, since the Flag Enforcement Table lists those types as enforced. |
 | C4 | Is the March 2023 draft HTS chapter still the governing spec for the HTS query and update records? | Record layouts we build to. | Build to it; recheck on any CBP update. |
