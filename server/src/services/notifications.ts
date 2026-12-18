@@ -56,6 +56,8 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   entry_submitted:  'info',
   entry_accepted:   'info',
   entry_rejected:   'critical',
+  // FDA or another agency needs the filer (docs/specs/fda-pga.md)
+  pga_status:       'critical',
   // Manifest queries
   manifest_query_complete: 'info',
   manifest_query_failed:   'warning',

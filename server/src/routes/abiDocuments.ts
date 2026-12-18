@@ -1,5 +1,6 @@
 import { Router, type Response } from 'express';
 import { isOverdue } from '../services/cbp/unanswered.js';
+import { pgaTimeline } from '../services/cbp/pgaStatus.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
 import { ch99Semantics } from '../abi-engine/duty/rateExpression.js';
 import { ch99SearchWhere, rankCh99Results } from '../abi-engine/payload/ch99.js';
@@ -578,7 +579,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     where: { id: String(req.params.id), orgId: req.user!.orgId },
     select: {
       id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true,
-      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true,
+      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, pgaSummary: true,
     },
   });
   if (!entry) {
@@ -595,6 +596,17 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     },
   });
   res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: isOverdue(t) })) });
+});
+
+// ── GET /:id/pga-status — FDA (and other agency) statuses CBP passed on ──
+router.get('/:id/pga-status', async (req: AuthRequest, res: Response): Promise<void> => {
+  const entry = await prisma.abiDocument.findFirst({ where: { id: String(req.params.id), orgId: req.user!.orgId }, select: { id: true } });
+  if (!entry) {
+    res.status(404).json({ error: 'Entry not found' });
+    return;
+  }
+  const events = await prisma.pgaStatusEvent.findMany({ where: { abiDocumentId: entry.id, orgId: req.user!.orgId }, orderBy: { actionAt: 'asc' } });
+  res.json(pgaTimeline(events));
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────
