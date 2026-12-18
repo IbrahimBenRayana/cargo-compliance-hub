@@ -127,6 +127,19 @@ const abiAdCvdCaseSchema = z
     message: 'A specific (per-unit) rate needs the quantity',
   });
 
+/**
+ * One agency (PGA) declaration on a line (docs/specs/fda-pga.md). The
+ * envelope is checked here; `data` is checked by the agency's adapter at
+ * preflight and transmit. Saved only while FDA_PGA is on for the user.
+ */
+const abiPgaDeclarationSchema = z.object({
+  agency: z.string().regex(/^[A-Z]{3}$/, 'Agency code is 3 letters, e.g. FDA'),
+  program: z.string().regex(/^[A-Z0-9]{1,4}$/).optional(),
+  processing: z.string().regex(/^[A-Z0-9]{1,4}$/).optional(),
+  disclaimer: z.enum(['A', 'B', 'C', 'D', 'E', 'F', 'G']).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+
 const abiItemSchema = z.object({
   sku: z.string().min(1).max(100),
   htsNumber: z.string().regex(/^\d{10}$/, 'HTS must be 10 digits'),
@@ -173,6 +186,7 @@ const abiItemSchema = z.object({
   // the field is omitted entirely unless the user explicitly picks a value.
   semiConductorExemption: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]).nullable().optional(),
   parties: z.array(abiPartySchema).min(1),
+  pga: z.array(abiPgaDeclarationSchema).max(9).optional(),
 });
 
 const abiInvoiceSchema = z.object({

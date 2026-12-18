@@ -9,16 +9,19 @@ import { nhtsaStubAdapter } from './nhtsaStub.js';
 const engine = createPgaEngine([fdaAdapter, nhtsaStubAdapter]);
 const ctx: PgaEntryContext = { entryType: '01', modeOfTransport: '11', arrival: { dateMMDDCCYY: '08202026' } };
 
-const maker = { name: 'MAKER', country: 'CN' };
-const importer = { name: 'IMPORTER', country: 'US' };
+const maker = { name: 'MAKER', city: 'SHENZHEN', country: 'CN' };
+const importer = { name: 'IMPORTER', city: 'LOS ANGELES', stateProvince: 'CA', zip: '90001', country: 'US' };
+/** A cosmetic line that passes every FDA check. */
 function fdaData(over: Partial<FdaLineData> = {}): FdaLineData {
   return {
     productCode: '53A--01',
+    intendedUseCode: '980.000',
+    commonName: 'LIPSTICK',
     countryOfProduction: 'CN',
     parties: [
       { role: 'MF', party: maker },
       { role: 'DEQ', party: maker },
-      { role: 'FD1', party: importer },
+      { role: 'FD1', party: importer, contact: { name: 'A PERSON', phone: '2135550100', email: 'A@EXAMPLE.COM' } },
       { role: 'DP', party: importer },
     ],
     ...over,
@@ -124,13 +127,13 @@ describe('FDA adapter: checks the mapping relies on', () => {
   it('checks the processing code against the chapter', () => {
     expect(codes(engine.check({ declarations: [{ ...cosmetic, processing: 'PRO' }] }, ctx))).toEqual(['FDA_PROCESSING_CODE']);
     expect(codes(engine.check({ declarations: [{ ...cosmetic, program: 'FOO' }] }, ctx))).toEqual(['FDA_PROCESSING_CODE']);
-    expect(engine.check({ declarations: [{ ...cosmetic, program: 'FOO', processing: 'CCW' }] }, ctx)).toEqual([]);
+    expect(codes(engine.check({ declarations: [{ ...cosmetic, program: 'FOO', processing: 'CCW' }] }, ctx))).not.toContain('FDA_PROCESSING_CODE');
     expect(codes(engine.check({ declarations: [{ ...cosmetic, program: 'DEV', processing: 'XXX' }] }, ctx))).toEqual(['FDA_PROCESSING_CODE']);
   });
 
   it('rejects an affirmation tied to a role the line does not have', () => {
     const decl = { ...cosmetic, data: fdaData({ affirmations: [{ code: 'PFR', value: '1', role: 'PNS' }] }) };
-    expect(codes(engine.check({ declarations: [decl] }, ctx))).toEqual(['FDA_AFFIRMATION_ROLE']);
+    expect(codes(engine.check({ declarations: [decl] }, ctx))).toContain('FDA_AFFIRMATION_ROLE');
   });
 });
 

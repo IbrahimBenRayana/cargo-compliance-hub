@@ -21,6 +21,7 @@ import { createFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { createABIDocumentSchema } from '../schemas/abiDocument.js';
 import { createAbiDocumentForOrg, sendAbiDocumentToCBP } from '../services/abiWrite.js';
+import { pgaSaveRefusal } from '../services/pga/index.js';
 
 const router = Router();
 // XML content-negotiation (Plan B Phase 1): parse XML request bodies and emit
@@ -118,6 +119,12 @@ router.post('/entries', requireScope('entries:write'), async (req: ApiRequest, r
   const parsed = createABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    return;
+  }
+  // API keys have no staff identity: PGA data only once FDA_PGA is 'all'.
+  const pgaRefusal = pgaSaveRefusal(parsed.data.payload, false);
+  if (pgaRefusal) {
+    res.status(pgaRefusal.httpStatus).json(pgaRefusal.body);
     return;
   }
   const outcome = await createAbiDocumentForOrg({

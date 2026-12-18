@@ -43,6 +43,8 @@ export type FdaPriorNotice =
       carrierName?: string;
       railCars?: string[];
       containers?: string[];
+      /** Anticipated arrival time, HHMM (21 CFR 1.281(a)); the entry holds the date. */
+      arrivalTime?: string;
     };
 
 export interface FdaLineData {

@@ -3,38 +3,19 @@
  * (spec R-7), the version 1 scope check, and the mapping of `FdaLineData`
  * to engine sets per the FDA Supplemental Guide v2.6.
  *
- * The full pre-filing checks (roles, intended use, AoCs, Prior Notice
- * facts) are task 4; here `check` covers only what the mapping relies on.
+ * The pre-filing checks are in check.ts.
  */
 import type { PgaAffirmation, PgaDataSet, PgaEntity, PgaSourceCountry } from '../../../abi-engine/pga/builder.js';
-import { scenarioFor } from '../../../data/fda/index.js';
-import type { PgaAdapter, PgaDeclaration, PgaEntryContext, PgaIdentifierType, PgaIssue } from '../types.js';
-import type { FdaLineData, FdaPartyRef } from './types.js';
-
-/** Appendix PGA entity identification codes FDA uses in PG19 (SG Tables 9-15, 10-13). */
-const IDENTIFICATION_CODES: Partial<Record<PgaIdentifierType, string>> = { DUNS: '16', FEI: '47' };
-
-/** CBP modes of transportation: vessel, containerized vessel; rail, containerized rail. */
-const OCEAN = new Set(['10', '11']);
-const RAIL = new Set(['20', '21']);
-
-function isFdaLineData(data: unknown): data is FdaLineData {
-  if (typeof data !== 'object' || data === null) return false;
-  const d = data as Partial<FdaLineData>;
-  return typeof d.productCode === 'string' && typeof d.countryOfProduction === 'string' && Array.isArray(d.parties);
-}
-
-function priorNoticeInEntry(data: FdaLineData): boolean {
-  return data.priorNotice?.kind === 'inEntry';
-}
+import type { PgaAdapter, PgaDeclaration, PgaEntryContext } from '../types.js';
+import type { FdaPartyRef } from './types.js';
+import { checkFda, FDA_IDENTIFICATION_CODES, isFdaLineData, MOT, sentIdentifier } from './check.js';
 
 function entityFor(ref: FdaPartyRef): PgaEntity {
   const { party } = ref;
-  const sendable = (party.identifiers ?? []).filter((id) => IDENTIFICATION_CODES[id.type]);
-  const id = ref.identifier ? sendable.find((i) => i.type === ref.identifier) : sendable[0];
+  const id = sentIdentifier(ref);
   return {
     roleCode: ref.role,
-    identificationCode: id ? IDENTIFICATION_CODES[id.type] : undefined,
+    identificationCode: id ? FDA_IDENTIFICATION_CODES[id.type] : undefined,
     number: id?.value,
     name: party.name,
     address1: party.address1,
@@ -48,54 +29,6 @@ function entityFor(ref: FdaPartyRef): PgaEntity {
       ? [{ qualifier: ref.role, name: ref.contact.name, telephone: ref.contact.phone, emailOrFax: ref.contact.email }]
       : undefined,
   };
-}
-
-function check(decl: PgaDeclaration, ctx: PgaEntryContext, path: string): PgaIssue[] {
-  const issue = (code: string, at: string, message: string, cbpCode?: string): PgaIssue => ({
-    severity: 'error',
-    code,
-    agency: 'FDA',
-    path: at,
-    message,
-    cbpCode,
-  });
-
-  if (decl.disclaimer !== undefined) {
-    // SG Table 5-3: F is for US goods admitted to an FTZ, entry type 21 only.
-    if (decl.disclaimer === 'F' && ctx.entryType !== undefined && ctx.entryType !== '21') {
-      return [issue('FDA_DISCLAIMER_F_ENTRY_TYPE', `${path}.disclaimer`, 'FDA disclaimer F is for US goods to a foreign-trade zone, entry type 21 only.')];
-    }
-    return [];
-  }
-
-  if (!isFdaLineData(decl.data)) {
-    return [issue('FDA_DATA_INVALID', `${path}.data`, 'FDA data needs a product code, a country of production and its parties.')];
-  }
-  const data = decl.data;
-  const scenario = decl.program ? scenarioFor(decl.program, { priorNoticeInEntry: priorNoticeInEntry(data) }) : undefined;
-  if (!scenario) {
-    return [issue('FDA_PROGRAM_UNSUPPORTED', `${path}.program`, `FDA program ${decl.program ?? '(none)'} is not supported yet: food, cosmetics, devices and radiation-emitting products are.`)];
-  }
-  const issues: PgaIssue[] = [];
-  const processing = scenario.processingCodes.map((p) => p.code);
-  if (processing.length === 0 ? decl.processing !== undefined : !processing.includes(decl.processing ?? '')) {
-    issues.push(
-      issue(
-        'FDA_PROCESSING_CODE',
-        `${path}.processing`,
-        processing.length === 0
-          ? `FDA program ${scenario.program} takes no processing code.`
-          : `FDA program ${scenario.program} takes processing code ${processing.join(', ')} (SG ch. ${scenario.sgChapter}).`
-      )
-    );
-  }
-  const roles = new Set(data.parties.map((p) => p.role));
-  (data.affirmations ?? []).forEach((a, i) => {
-    if (a.role !== undefined && !roles.has(a.role)) {
-      issues.push(issue('FDA_AFFIRMATION_ROLE', `${path}.data.affirmations[${i}].role`, `Affirmation ${a.code} belongs to role ${a.role}, which is not on this line.`));
-    }
-  });
-  return issues;
 }
 
 function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
@@ -122,9 +55,9 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
     const vessel = inEntry.vesselName ?? ctx.vesselName;
     const voyage = inEntry.voyageNumber ?? ctx.voyageNumber;
     const carrierName = inEntry.carrierName ?? ctx.carrierName;
-    if (OCEAN.has(mot) && vessel) lineAffirmations.push({ code: 'VES', qualifier: vessel });
+    if (MOT.water.has(mot) && vessel) lineAffirmations.push({ code: 'VES', qualifier: vessel });
     if (voyage) lineAffirmations.push({ code: 'VFT', qualifier: voyage });
-    if (RAIL.has(mot)) for (const car of inEntry.railCars ?? ctx.railCars ?? []) lineAffirmations.push({ code: 'RNO', qualifier: car });
+    if (MOT.rail.has(mot)) for (const car of inEntry.railCars ?? ctx.railCars ?? []) lineAffirmations.push({ code: 'RNO', qualifier: car });
     if (carrierName && !ctx.carrierCode) lineAffirmations.push({ code: 'CAN', qualifier: carrierName });
   }
   for (const a of data.affirmations ?? []) {
@@ -166,7 +99,7 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
         ? {
             status: 'A',
             dateMMDDCCYY: ctx.arrival.dateMMDDCCYY,
-            timeHHMM: ctx.arrival.timeHHMM,
+            timeHHMM: inEntry?.arrivalTime ?? ctx.arrival.timeHHMM,
             locationCode: inEntry && ctx.portOfUnlading ? '2' : undefined,
             location: inEntry ? ctx.portOfUnlading : undefined,
           }
@@ -186,6 +119,6 @@ export const fdaAdapter: PgaAdapter = {
     programCode: 'FDA',
     processingCode: 'FDA',
   },
-  check,
+  check: checkFda,
   toSets,
 };
