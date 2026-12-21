@@ -692,7 +692,7 @@ gates G1-G7 of `docs/specs/document-extraction.md`:
 | Program, processing, industry ranges, entity roles, PG01-PG60 rules per program | SG v2.6 tables | transcribed into typed constants with table references, like `recordDefs.ts` | on each SG release (FDA lists the change log; a CI-free monthly check by a staff job that compares the published version string) |
 | Intended use codes | CBP Appendix R + SG Appendix E and per-program IUC tables | transcribed | with SG and Appendix R releases |
 | AoC codes, syntax, scope | FDA AoC page + SG per-program AoC tables | transcribed; per-program required logic in code | with SG releases |
-| FDA product codes (7 chars) | **FDA publishes no code file or API.** The Product Code Builder (accessdata.fda.gov/scripts/ora/pcb, updated July 22 2025) is interactive only; the one downloadable code file, `foiclass.zip`, holds 3-character device classification codes, not import codes. Known codes with descriptions come from FDA's import refusal data (Data Dashboard CSV and API, weekly; Import Refusal Report, monthly; fields include product code and description) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages (nothing is fetched from FDA) into `FdaReferenceProductCode` with sources and first and last seen dates; plus codes from our users' accepted filings (`--filings`, code only, no customer text) | weekly; ask FDA ACE Support for a code list (F1) |
+| FDA product codes (7 chars) | **FDA publishes no code file or API.** The Product Code Builder (accessdata.fda.gov/scripts/ora/pcb, updated July 22 2025) is interactive only; the one downloadable code file, `foiclass.zip`, holds 3-character device classification codes, not import codes. Known codes with descriptions come from FDA's import refusal data (Data Dashboard CSV and API, weekly; Import Refusal Report, monthly; fields include product code and description) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages (nothing is fetched from FDA) into `FdaReferenceProductCode` with sources and first and last seen dates; plus codes from our users' accepted filings (`--filings`, code only, no customer text) | weekly; ask FDA ACE Support (ACE_Support@fda.hhs.gov) for the code file with level names (F1) |
 | PGA flags per HTS-10 | CBP, via ABI HTS query (WL) and the HTS file update (VL) | see Flags | see Flags |
 | Import Alerts | FDA (see Import Alert screening) | scheduled fetch | daily |
 | FEI existence and firm name | FDA FEI Portal API (key requested from FDA by email; no published terms) | lookup on save of a party, cached; format check only until we hold a key (Q9) | per lookup, cache 30 days |
@@ -823,8 +823,8 @@ confirmation lists how many FDA fields came from a suggestion.
   counts those, and reports how many rows were adjudicated.
 - **Class names are the gap.** FDA's industry names (88, from the Product Code Builder's list)
   are now in `server/src/data/fda/industries.ts`. The builder holds class and subclass names
-  too, but only behind its interactive forms, which we do not scrape. Asking FDA for a file is
-  the alternative (an F-question).
+  too, but only behind its interactive forms, which we do not scrape. F1 asks FDA for that file
+  (decided Dec 21 2026); the release run waits for the answer.
 
 ## Import Alert screening
 
@@ -1043,6 +1043,6 @@ Every question for Ibrahim below is settled at its recommended default:
 
 | # | Question | Default until answered |
 |---|---|---|
-| F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use? | Known-code list built from refusal and Import Alert data, plus structure checks. |
+| F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use, with the name of each level: industry, class, subclass, process indicator and product? If not, may a vendor read the builder's pages automatically, and at what rate? | Known-code list built from refusal and Import Alert data, plus structure checks; industry names from the builder's industry list; the builder's forms are not read automatically. AI suggestions cannot reach the gate without class names (Evaluation status). |
 | F2 | For the FEI Portal API: may a software vendor use it to check FEIs its users enter, and with what limits? | Format check only until a key is granted (Q9). |
 | F3 | The IOM (2026, 6.1.6.1) says a non-food FDA product on an FD3 line can be disclaimed from Prior Notice with AoC `PND`, but PND is not on FDA's AoC list of Oct 14 2026 and the SG deleted it from the food chapters. Is PND still accepted? | Never send PND; file the product's own program data. |
