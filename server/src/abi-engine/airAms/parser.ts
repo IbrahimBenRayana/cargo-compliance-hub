@@ -76,6 +76,16 @@ export interface CamirStatusNotification {
   remarks?: string;
 }
 
+export interface CamirDeparture {
+  carrier: string;
+  flight: string;
+  scheduledArrival: string;
+  liftoffDate: string;
+  liftoffTime: string;
+  actualCarrier?: string;
+  actualFlight?: string;
+}
+
 export interface CamirError {
   code: string;
   text: string;
@@ -91,6 +101,8 @@ export interface CamirMessage {
   arrivals: CamirArrival[];
   agent?: string;
   ced?: string;
+  /** FDM DEP line (MLI-23). */
+  departure?: CamirDeparture;
   shipper?: CamirParty;
   consignee?: CamirParty;
   transfers: CamirTransfer[];
@@ -230,6 +242,21 @@ function parseStatusNotification(line: string): CamirStatusNotification {
   return out;
 }
 
+function parseDeparture(line: string): CamirDeparture {
+  const [, flightPart = '', scheduledArrival = '', liftoff = '', actual = ''] = line.split('/');
+  const cf = parseCarrierFlight(flightPart);
+  const ac = actual ? parseCarrierFlight(actual) : null;
+  return {
+    carrier: cf?.carrier ?? '',
+    flight: cf?.flight ?? flightPart,
+    scheduledArrival,
+    liftoffDate: liftoff.slice(0, 5),
+    liftoffTime: liftoff.slice(5),
+    actualCarrier: ac?.carrier,
+    actualFlight: ac?.flight ?? emptyToUndefined(actual),
+  };
+}
+
 function parseErf(line: string): CamirMessage['erf'] {
   const [flightPart, date] = line.split('/');
   const cf = flightPart ? parseCarrierFlight(flightPart) : null;
@@ -289,6 +316,9 @@ export function parseCamirMessage(lines: string[]): CamirMessage {
         break;
       case 'CED':
         msg.ced = seg.line.slice(4);
+        break;
+      case 'DEP':
+        msg.departure = parseDeparture(seg.line);
         break;
       case 'SHP':
         msg.shipper = parseParty(seg);

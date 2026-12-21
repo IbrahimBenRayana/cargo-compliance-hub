@@ -163,7 +163,9 @@ describe('parser: every Appendix B example parses with nothing left over', () =>
     it(name, () => {
       const m = parseCamirMessage(lines);
       expect(m.smi).toBe(lines[0]);
-      expect(m.awb).toBeDefined();
+      // An FDM names a flight, not an air waybill (MST-11).
+      if (lines[0] === 'FDM') expect(m.departure).toBeDefined();
+      else expect(m.awb).toBeDefined();
       expect(m.unknown).toEqual([]);
     });
   }

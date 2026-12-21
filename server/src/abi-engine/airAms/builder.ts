@@ -1,5 +1,6 @@
 /**
- * House air waybill messages to ACE Air Manifest: FRI, FRC, FRX and FSQ.
+ * Air waybill messages to ACE Air Manifest: house, simple and master FRI,
+ * FRC and FRX; express FXI, FXC and FXX; FSQ; FDM; FSN from trade.
  *
  * Line order: Message Types, Amendment 2.0 (Nov 2016). Field rules: Line
  * Identifiers (Feb 23 2026). Codes: Appendix A (Aug 12 2025). Required house
@@ -40,6 +41,14 @@ export interface AirArrival {
   date: string;
   /** Part arrival reference of a split shipment, as the carrier assigned it. */
   partRef?: string;
+  /** Pieces and weight boarded on this flight (split shipment, carrier only; MLI-11). */
+  boarded?: AirBoarded;
+}
+
+export interface AirBoarded {
+  pieces: number;
+  weightCode: 'K' | 'L';
+  weight: string | number;
 }
 
 export type AirTransfer =
@@ -96,8 +105,13 @@ export interface AirIssue {
   cbpError?: string;
 }
 
+/** Report (FRI/FRC) and express (FXI/FXC) messages; FRX/FXX cancel; FSQ query; FDM departure; FSN from trade. */
+export type ReportSmi = 'FRI' | 'FRC' | 'FXI' | 'FXC';
+export type CancelSmi = 'FRX' | 'FXX';
+export type AirSmi = ReportSmi | CancelSmi | 'FSQ' | 'FDM' | 'FSN';
+
 export interface BuiltAirMessage {
-  smi: 'FRI' | 'FRC' | 'FRX' | 'FSQ';
+  smi: AirSmi;
   lines: string[];
   /** PPP-SSSSSSSS-HAWB: the key CBP's answers are matched on. */
   awbKey: string;
@@ -227,7 +241,13 @@ function partyLines(c: Collector, id: 'SHP' | 'CNE', field: string, p: AirParty)
   return [`${id}/${name}`, `/${street}`, state ? `/${city}/${state}` : `/${city}`, countryLine];
 }
 
-function transferLine(c: Collector, t: AirTransfer, arrivalAirport: string | undefined, ptpAirport: string | undefined): string {
+function transferLine(
+  c: Collector,
+  t: AirTransfer,
+  arrivalAirport: string | undefined,
+  ptpAirport: string | undefined,
+  opts: { awbDefaultsInbond?: boolean } = {},
+): string {
   if (t.cancel) return 'TRN/000';
   const dest = checkUsAirport(c, 'transfer.destination', t.destination, '171');
   if (!['D', 'I', 'R'].includes(t.type)) c.fail('transfer.type', 'Use D (domestic), I (international) or R (remaining on board).', '172');
@@ -260,8 +280,9 @@ function transferLine(c: Collector, t: AirTransfer, arrivalAirport: string | und
   }
   // A house in-bond needs the 9-digit in-bond number (TRN Note 6). A transfer
   // to the arrival or permit-to-proceed airport is local, not in-bond (Note 2).
+  // A simple or master bill with an IATA prefix defaults to its own AWB number.
   const isInbond = !!arrivalAirport && dest !== arrivalAirport && dest !== ptpAirport;
-  if (!t.inbondNumber && (isInbond || t.type === 'I')) {
+  if (!t.inbondNumber && !opts.awbDefaultsInbond && (isInbond || t.type === 'I')) {
     c.fail('transfer.inbondNumber', 'A house in-bond transfer needs the 9-digit in-bond control number.', '174');
   }
   let line = `TRN/${dest}-${t.type}`;
@@ -270,7 +291,13 @@ function transferLine(c: Collector, t: AirTransfer, arrivalAirport: string | und
   return line;
 }
 
-function shipmentDescriptionLines(c: Collector, d: AirShipmentDescription): string[] {
+interface DescriptionContext {
+  level: WaybillLevel;
+  express: boolean;
+  entryType?: string;
+}
+
+function shipmentDescriptionLines(c: Collector, d: AirShipmentDescription, ctx: DescriptionContext = { level: 'house', express: false }): string[] {
   const origin = (d.originCountry ?? '').toUpperCase().trim();
   if (origin && !/^[A-Z]{2}$/.test(origin)) c.fail('shipmentDescription.originCountry', 'Use the 2-letter ISO country code.', '181');
   const value = d.value === undefined || d.value === '' ? '' : String(d.value).replace(/[,\s]/g, '');
@@ -282,11 +309,29 @@ function shipmentDescriptionLines(c: Collector, d: AirShipmentDescription): stri
   const currency = (d.currency ?? '').toUpperCase().trim();
   if (currency && !/^[A-Z]{3}$/.test(currency)) c.fail('shipmentDescription.currency', 'Use the 3-letter ISO currency code.', '186');
   if (value && !currency) c.fail('shipmentDescription.currency', 'Give the currency of the declared value.', '186');
+  // CSD Note 3: the value in U.S. dollars is required for express. CBP's own B-9 example uses JPY, so warn.
+  if (ctx.express && currency && currency !== 'USD') {
+    c.warn('shipmentDescription.currency', 'CBP asks for the declared value in USD on an express consignment (CSD Note 3).', '186');
+  }
   const hts = (d.hts ?? []).map((h) => h.replace(/\D/g, '')).filter(Boolean);
-  // CSD Note 1: the HTS is required whenever a CSD is sent for a non-express bill.
-  if (hts.length === 0) c.fail('shipmentDescription.hts', 'An HTS number (6 to 10 digits) is required when a CBP shipment description is sent.', '104');
+  if (hts.length === 0) {
+    if (ctx.express) {
+      // CSD Note 1: required on an express house when the CED entry type is 11 or 92.
+      if (ctx.entryType && ['11', '92'].includes(ctx.entryType.padStart(2, '0'))) {
+        c.fail('shipmentDescription.hts', `Entry type ${ctx.entryType} needs an 8- or 10-digit HTS number on the shipment description.`, '104');
+      }
+    } else if (ctx.level === 'house') {
+      // CSD Note 1: the HTS is required whenever a CSD is sent for a non-express bill.
+      c.fail('shipmentDescription.hts', 'An HTS number (6 to 10 digits) is required when a CBP shipment description is sent.', '104');
+    } else {
+      // Same rule, but CBP's own simple and master examples (B-8) send a CSD with no HTS.
+      c.warn('shipmentDescription.hts', 'CBP asks for an HTS number when a shipment description is sent for a non-express bill (CSD Note 1).', '104');
+    }
+  }
   hts.forEach((h, i) => {
-    if (!/^\d{6,10}$/.test(h)) c.fail(`shipmentDescription.hts.${i}`, 'An HTS number must be 6 to 10 digits.', '183');
+    if (ctx.express) {
+      if (!/^(\d{8}|\d{10})$/.test(h)) c.fail(`shipmentDescription.hts.${i}`, 'An express bill needs a full 8- or 10-digit HTS number (CSD Note 2).', '183');
+    } else if (!/^\d{6,10}$/.test(h)) c.fail(`shipmentDescription.hts.${i}`, 'An HTS number must be 6 to 10 digits.', '183');
   });
   if (hts.length > 10) c.fail('shipmentDescription.hts', 'At most 10 HTS numbers.', '104');
   const head = `CSD/${origin}/${value}-${currency}${hts[0] ? `/${hts[0]}` : ''}`;
@@ -304,9 +349,18 @@ function amendmentLine(c: Collector, a: Amendment | undefined): string {
   return explanation ? `RFA/${code}/${explanation}` : `RFA/${code}`;
 }
 
-function cclAndArrival(c: Collector, input: { ccl?: { airport: string; carrier: string }; arrival?: AirArrival }) {
+interface ArrivalOptions {
+  /** Simple and master bills come from the incoming carrier: CCL and ARR are mandatory. */
+  required?: boolean;
+  /** The short ARR form of FRX/FXX/FSN (MLI-13): no boarded quantity. */
+  short?: boolean;
+}
+
+function cclAndArrival(c: Collector, input: { ccl?: { airport: string; carrier: string }; arrival?: AirArrival }, opts: ArrivalOptions = {}) {
   const lines: { ccl?: string; arr?: string; arrivalAirport?: string } = {};
-  if (!!input.ccl !== !!input.arrival) {
+  if (opts.required && !input.ccl && !input.arrival) {
+    c.fail('ccl', 'The incoming carrier sends the cargo control location and the arrival flight on a simple or master air waybill.', '008');
+  } else if (!!input.ccl !== !!input.arrival) {
     c.fail(input.ccl ? 'arrival' : 'ccl', 'Send the cargo control location and the arrival flight together, or neither (house filers may omit both until the carrier reports them).', '008');
   }
   if (input.ccl) {
@@ -326,6 +380,17 @@ function cclAndArrival(c: Collector, input: { ccl?: { airport: string; carrier: 
       if (!/^[A-Z]$/.test(part)) c.fail('arrival.partRef', 'The part arrival reference is one letter.', '129');
       arr += `-${part}`;
     }
+    const b = input.arrival.boarded;
+    if (b) {
+      if (opts.short) c.fail('arrival.boarded', 'A cancellation or status notification carries no boarded quantity (MLI-13).', '121');
+      else if (!input.arrival.partRef) c.fail('arrival.boarded', 'The boarded quantity goes with a part arrival reference (split shipment).', '129');
+      const pieces = Number(b.pieces);
+      if (!Number.isInteger(pieces) || pieces < 1 || pieces > 99999) c.fail('arrival.boarded.pieces', 'Boarded pieces must be a whole number from 1 to 99999.', '121');
+      if (b.weightCode !== 'K' && b.weightCode !== 'L') c.fail('arrival.boarded.weightCode', 'Use K (kilos) or L (pounds).', '122');
+      const weight = String(b.weight ?? '').trim();
+      if (!/^\d+(\.\d{1,3})?$/.test(weight) || weight.length > 7) c.fail('arrival.boarded.weight', 'Boarded weight is a number, at most 7 characters.', '123');
+      if (!opts.short) arr += `/B${pieces}/${b.weightCode}${weight}`;
+    }
     lines.arr = arr;
   }
   return lines;
@@ -333,11 +398,99 @@ function cclAndArrival(c: Collector, input: { ccl?: { airport: string; carrier: 
 
 // ── messages ──────────────────────────────────────────────────────────────
 
-function buildReport(smi: 'FRI' | 'FRC', input: HouseWaybillInput, amendment?: Amendment): BuiltAirMessage {
+/** House (under a master), simple (no house, carrier) or master (consolidation "-M", carrier). */
+export type WaybillLevel = 'house' | 'simple' | 'master';
+
+/** CBP entry detail of an express consignment house (MLI-14, FXI/FXC only). */
+export type CbpEntryDetail = { cancel: true } | { cancel?: false; entryType: string; entryNumber?: string };
+
+/** Express entry types (MLI-14) and those that need the entry number. */
+export const EXPRESS_ENTRY_TYPES: Readonly<Record<string, string>> = {
+  '11': 'Informal',
+  '86': 'Section 321',
+  '87': 'Headnotes, HTSUS (intangibles)',
+  '91': 'Gifts',
+  '92': 'Informal entry of U.S. goods returned',
+  '93': 'Gifts, U.S. possessions',
+  '94': 'Personal shipment',
+};
+const ENTRY_NUMBER_REQUIRED = ['11', '86', '92'];
+
+/** Any air waybill a report or express message can carry. */
+export interface AirWaybillInput extends Omit<HouseWaybillInput, 'hawb'> {
+  level: WaybillLevel;
+  /** House number; house level only. */
+  hawb?: string;
+  /** AGT: party nominated by the incoming carrier (simple and master only, MLI-15). */
+  agent?: string;
+  /** CED: express house only (FXI/FXC). */
+  ced?: CbpEntryDetail;
+}
+
+const isExpress = (smi: AirSmi) => smi.startsWith('FX');
+
+function checkWaybillAwb(c: Collector, level: WaybillLevel, mawb: { prefix: string; serial: string }, rawHawb: string | undefined) {
+  if (level === 'house') {
+    const hawb = normaliseHawb(rawHawb ?? '');
+    return { ...checkAwb(c, mawb, hawb), hawb };
+  }
+  if (rawHawb && normaliseHawb(rawHawb)) {
+    c.fail('hawb', `A ${level} air waybill has no house number; file the house separately under the master.`, '025');
+  }
+  return { ...checkAwb(c, mawb, undefined), hawb: undefined };
+}
+
+function awbLineFor(level: WaybillLevel, prefix: string, serial: string, hawb: string | undefined, trackingId?: string) {
+  return formatAwbLine({ prefix, serial, hawb: level === 'house' ? hawb : undefined, consolidation: level === 'master', trackingId }, 'standard');
+}
+
+function keyFor(prefix: string, serial: string, hawb: string | undefined) {
+  return hawb ? `${prefix}-${serial}-${hawb}` : `${prefix}-${serial}`;
+}
+
+function agentLine(c: Collector, level: WaybillLevel, agent: string | undefined): string | undefined {
+  if (!agent) return undefined;
+  const v = agent.toUpperCase().trim();
+  if (level === 'house') {
+    c.fail('agent', 'Only the incoming carrier nominates an agent, on the simple or master air waybill (MLI-15).', '102');
+    return undefined;
+  }
+  // Air carrier code (2-3), FIRMS code (4) or an entry filer's 7-character ACE Air id.
+  if (!/^[A-Z0-9]{2,4}$|^[A-Z0-9]{7}$/.test(v)) {
+    c.fail('agent', 'The agent is an air carrier code (2-3), a FIRMS code (4) or a 7-character ACE Air participant id.', '141');
+  }
+  return `AGT/${v}`;
+}
+
+function cedLine(c: Collector, smi: AirSmi, level: WaybillLevel, ced: CbpEntryDetail | undefined): string | undefined {
+  if (!ced) return undefined;
+  if (!isExpress(smi) || level !== 'house') {
+    c.fail('ced', 'CBP entry detail is sent only on an express house air waybill (FXI/FXC, MLI-14).', '094');
+    return undefined;
+  }
+  if (ced.cancel) {
+    if (smi !== 'FXC') c.fail('ced', 'CED/000 cancels entry detail already on file, so it is sent on an FXC.', '093');
+    return 'CED/000';
+  }
+  const type = (ced.entryType ?? '').padStart(2, '0');
+  if (!EXPRESS_ENTRY_TYPES[type]) c.fail('ced.entryType', 'Use an express entry type: 11, 86, 87, 91, 92, 93 or 94.', '094');
+  const number = (ced.entryNumber ?? '').toUpperCase().replace(/[\s-]/g, '');
+  if (ENTRY_NUMBER_REQUIRED.includes(type) && !number) c.fail('ced.entryNumber', `Entry type ${type} needs the entry number.`, '090');
+  if (number && !/^[A-Z0-9]{11}$/.test(number)) c.fail('ced.entryNumber', 'The entry number is 11 letters or digits.', '090');
+  return number ? `CED/${type}/${number}` : `CED/${type}`;
+}
+
+function buildReport(smi: ReportSmi, input: AirWaybillInput, amendment?: Amendment): BuiltAirMessage {
   const c = new Collector();
-  const hawb = normaliseHawb(input.hawb ?? '');
-  const { prefix, serial } = checkAwb(c, input.mawb, hawb);
-  const { ccl, arr, arrivalAirport } = cclAndArrival(c, input);
+  const level = input.level;
+  const house = level === 'house';
+  const express = isExpress(smi);
+  const initial = smi === 'FRI' || smi === 'FXI';
+  const { prefix, serial, hawb } = checkWaybillAwb(c, level, input.mawb, input.hawb);
+  const { ccl, arr, arrivalAirport } = cclAndArrival(c, input, { required: !house });
+  if (!house && input.arrival?.partRef && !input.arrival.boarded) {
+    c.fail('arrival.boarded', 'A part arrival needs the pieces and weight boarded on this flight (MLI-11).', '121');
+  }
 
   // WBL (MLI-9)
   const origin = (input.originAirport ?? '').toUpperCase();
@@ -354,6 +507,10 @@ function buildReport(smi: 'FRI' | 'FRC', input: HouseWaybillInput, amendment?: A
   if (!Number.isInteger(pieces) || pieces < 1 || pieces > 99999) {
     c.fail('pieces', 'Pieces must be a whole number from 1 to 99999 (smallest external packing unit).', '131');
   }
+  const boarded = input.arrival?.boarded;
+  if (boarded && Number.isInteger(pieces) && Number(boarded.pieces) >= pieces) {
+    c.fail('arrival.boarded.pieces', 'Boarded pieces must be fewer than the air waybill total; otherwise it is not a split.', '117');
+  }
   if (input.weightCode !== 'K' && input.weightCode !== 'L') c.fail('weightCode', 'Use K (kilos) or L (pounds).', '132');
   const weight = String(input.weight ?? '').trim();
   if (!/^\d+(\.\d{1,3})?$/.test(weight) || weight.length > 7 || Number(weight) <= 0) {
@@ -368,24 +525,34 @@ function buildReport(smi: 'FRI' | 'FRC', input: HouseWaybillInput, amendment?: A
   const wbl = [`WBL/${origin}${ptp}/T${pieces}/${input.weightCode}${weight}/${descLines[0] ?? ''}${ptpDate ? `/${ptpDate}` : ''}`,
     ...descLines.slice(1).map((d) => `/${d}`)];
 
+  const agt = agentLine(c, level, input.agent);
+  const ced = cedLine(c, smi, level, input.ced);
+
   // SHP, CNE: optional in CAMIR, but 19 CFR 122.48a(d)(2)(vi)-(vii) makes them mandatory for a house.
   const parties: string[] = [];
   if (input.shipper) {
     parties.push(...partyLines(c, 'SHP', 'shipper', input.shipper));
-    if ((input.shipper.country ?? '').toUpperCase().trim() === 'US') {
+    if (house && (input.shipper.country ?? '').toUpperCase().trim() === 'US') {
       c.fail('shipper.country', 'The shipper must be the foreign vendor, supplier or manufacturer, at a foreign address (19 CFR 122.48a(d)(2)(vi)).', '549');
     }
-  } else if (smi === 'FRI') {
+  } else if (house && initial) {
     c.fail('shipper', 'Shipper name and address are required for a house air waybill (19 CFR 122.48a(d)(2)(vi)).', '549');
   }
   if (input.consignee) parties.push(...partyLines(c, 'CNE', 'consignee', input.consignee));
-  else if (smi === 'FRI') c.fail('consignee', 'Consignee name and address are required for a house air waybill (19 CFR 122.48a(d)(2)(vii)).', '550');
+  else if (house && initial) c.fail('consignee', 'Consignee name and address are required for a house air waybill (19 CFR 122.48a(d)(2)(vii)).', '550');
 
   const tail: string[] = [];
-  if (input.transfer) tail.push(transferLine(c, input.transfer, arrivalAirport, ptp || undefined));
-  if (input.shipmentDescription) tail.push(...shipmentDescriptionLines(c, input.shipmentDescription));
+  if (input.transfer) {
+    const iataBill = !house && isIataPrefix(prefix);
+    tail.push(transferLine(c, input.transfer, arrivalAirport, ptp || undefined, { awbDefaultsInbond: iataBill }));
+  }
+  if (input.shipmentDescription) {
+    tail.push(...shipmentDescriptionLines(c, input.shipmentDescription, { level, express, entryType: input.ced && !input.ced.cancel ? input.ced.entryType : undefined }));
+  } else if (express && house && initial) {
+    c.warn('shipmentDescription', 'CBP answers an express house without a shipment description with FER 188, express record incomplete (Appendix B, B-10).', '188');
+  }
   if (input.fda) tail.push('FDA');
-  if (smi === 'FRC') tail.push(amendmentLine(c, amendment));
+  if (smi === 'FRC' || smi === 'FXC') tail.push(amendmentLine(c, amendment));
 
   const trackingId = input.trackingId ? sanitizeText(input.trackingId).replace(/\s/g, '') : undefined;
   if (trackingId && trackingId.length > 35) c.fail('trackingId', 'At most 35 characters.');
@@ -394,23 +561,34 @@ function buildReport(smi: 'FRI' | 'FRC', input: HouseWaybillInput, amendment?: A
   const lines = [
     smi,
     ...(ccl ? [ccl] : []),
-    formatAwbLine({ prefix, serial, hawb, trackingId }, 'standard'),
+    awbLineFor(level, prefix, serial, hawb, trackingId),
     ...wbl,
     ...(arr ? [arr] : []),
+    ...(agt ? [agt] : []),
+    ...(ced ? [ced] : []),
     ...parties,
     ...tail,
   ];
-  return { smi, lines, awbKey: `${prefix}-${serial}-${hawb}`, warnings: c.warnings };
+  return { smi, lines, awbKey: keyFor(prefix, serial, hawb), warnings: c.warnings };
 }
 
 /** FRI: report a house air waybill that has no active record in ACE. */
 export function buildFri(input: HouseWaybillInput): BuiltAirMessage {
-  return buildReport('FRI', input);
+  return buildReport('FRI', { ...input, level: 'house' });
 }
 
 /** FRC: amend the house record (or establish it with a reason, FRC Note 1). */
 export function buildFrc(input: HouseWaybillInput, amendment: Amendment): BuiltAirMessage {
-  return buildReport('FRC', input, amendment);
+  return buildReport('FRC', { ...input, level: 'house' }, amendment);
+}
+
+/**
+ * FRI / FRC / FXI / FXC for any level: a simple or master air waybill from the
+ * incoming carrier (CCL and ARR mandatory, AGT allowed), or a house. Express
+ * (FX*) adds CED on a house (MST-3, MST-6).
+ */
+export function buildWaybillReport(smi: ReportSmi, input: AirWaybillInput, amendment?: Amendment): BuiltAirMessage {
+  return buildReport(smi, input, amendment);
 }
 
 export interface CancelInput {
@@ -421,16 +599,29 @@ export interface CancelInput {
   amendment: Amendment;
 }
 
-/** FRX: cancel the house record. CCL and ARR only once the carrier reported them (FRX Note 2). */
-export function buildFrx(input: CancelInput): BuiltAirMessage {
+export interface WaybillCancelInput extends Omit<CancelInput, 'hawb'> {
+  level: WaybillLevel;
+  hawb?: string;
+}
+
+function buildCancel(smi: CancelSmi, input: WaybillCancelInput): BuiltAirMessage {
   const c = new Collector();
-  const hawb = normaliseHawb(input.hawb ?? '');
-  const { prefix, serial } = checkAwb(c, input.mawb, hawb);
-  const { ccl, arr } = cclAndArrival(c, input);
+  const { prefix, serial, hawb } = checkWaybillAwb(c, input.level, input.mawb, input.hawb);
+  const { ccl, arr } = cclAndArrival(c, input, { required: input.level !== 'house', short: true });
   const rfa = amendmentLine(c, input.amendment);
   c.throwIfAny();
-  const lines = ['FRX', ...(ccl ? [ccl] : []), formatAwbLine({ prefix, serial, hawb }, 'standard'), ...(arr ? [arr] : []), rfa];
-  return { smi: 'FRX', lines, awbKey: `${prefix}-${serial}-${hawb}`, warnings: c.warnings };
+  const lines = [smi, ...(ccl ? [ccl] : []), awbLineFor(input.level, prefix, serial, hawb), ...(arr ? [arr] : []), rfa];
+  return { smi, lines, awbKey: keyFor(prefix, serial, hawb), warnings: c.warnings };
+}
+
+/** FRX: cancel the house record. CCL and ARR only once the carrier reported them (FRX Note 2). */
+export function buildFrx(input: CancelInput): BuiltAirMessage {
+  return buildCancel('FRX', { ...input, level: 'house' });
+}
+
+/** FRX / FXX for any level; a split part is cancelled by its part arrival reference on ARR (B-12). */
+export function buildWaybillCancel(smi: CancelSmi, input: WaybillCancelInput): BuiltAirMessage {
+  return buildCancel(smi, input);
 }
 
 export interface QueryInput {
@@ -452,6 +643,8 @@ export function buildFsq(input: QueryInput): BuiltAirMessage {
   }
   const code = (input.code ?? '').padStart(2, '0');
   if (!FSQ_CODES[code]) c.fail('code', 'Status request code must be 01 to 06.', '075');
+  // FSQ/06 lists the houses under the master given (MLI-29), so it names the master alone.
+  if (code === '06' && hawb) c.fail('code', 'FSQ/06 lists the houses under a master: send the master air waybill number without a house number.', '075');
   let ccl: string | undefined;
   if (input.ccl) {
     ccl = `${checkUsAirport(c, 'ccl.airport', input.ccl.airport, '020')}${(input.ccl.carrier ?? '').toUpperCase()}`;
@@ -461,4 +654,89 @@ export function buildFsq(input: QueryInput): BuiltAirMessage {
   c.throwIfAny();
   const lines = ['FSQ', ...(ccl ? [ccl] : []), formatAwbLine({ prefix, serial, hawb, partRef }, 'query'), `FSQ/${code}`];
   return { smi: 'FSQ', lines, awbKey: hawb ? `${prefix}-${serial}-${hawb}` : `${prefix}-${serial}`, warnings: c.warnings };
+}
+
+// ── FDM: flight departure ("wheels-up"), carrier only (MST-11, MLI-23) ────
+
+export interface DepartureInput {
+  /** The carrier sending the FDM; must be the carrier on the flight (MST-11 Note 1). Never a default. */
+  carrier: string;
+  flight: string;
+  /** Scheduled arrival at the first U.S. airport: NNAAA or YYYY-MM-DD. */
+  scheduledArrival: string;
+  /** Actual liftoff from the last foreign airport, GMT/UTC. */
+  liftoff: Date | string;
+  /** Code share: the carrier and flight actually carrying the freight (DEP Note 2). */
+  actual?: { carrier: string; flight: string };
+}
+
+function departureFlight(c: Collector, field: string, value: string): string {
+  const v = (value ?? '').toUpperCase().replace(/\s/g, '');
+  if (!/^\d{3,4}[A-Z]?$/.test(v)) c.fail(field, 'The flight number is NNN, NNNA, NNNN or NNNNA (e.g. 325, 0818, 123A).', '007');
+  return v;
+}
+
+/** FDM: tell CBP the flight has left its last foreign airport. `now` guards against a future liftoff (DEP Note 1). */
+export function buildFdm(input: DepartureInput, now: Date = new Date()): BuiltAirMessage {
+  const c = new Collector();
+  const carrier = checkCarrier(c, 'carrier', input.carrier ?? '');
+  const flight = departureFlight(c, 'flight', input.flight);
+  const arrival = camirDate(c, 'scheduledArrival', input.scheduledArrival, '029');
+  const liftoff = input.liftoff instanceof Date ? input.liftoff : new Date(input.liftoff);
+  let liftoffText = '';
+  if (Number.isNaN(liftoff.getTime())) {
+    c.fail('liftoff', 'Give the actual liftoff date and time (GMT/UTC).', '051');
+  } else {
+    if (liftoff.getTime() > now.getTime()) {
+      c.fail('liftoff', 'The liftoff time is in the future: send the FDM only after the flight has departed (DEP Note 1).', '051');
+    }
+    const hhmm = `${String(liftoff.getUTCHours()).padStart(2, '0')}${String(liftoff.getUTCMinutes()).padStart(2, '0')}`;
+    liftoffText = `${formatCamirDate(liftoff.toISOString().slice(0, 10))}${hhmm}`;
+  }
+  let actual = '';
+  if (input.actual) {
+    actual = `/${checkCarrier(c, 'actual.carrier', input.actual.carrier)}${departureFlight(c, 'actual.flight', input.actual.flight)}`;
+  }
+  c.throwIfAny();
+  const dep = `DEP/${carrier}${flight}/${arrival}/${liftoffText}${actual}`;
+  return { smi: 'FDM', lines: ['FDM', dep], awbKey: departureKey(carrier, flight, arrival), warnings: c.warnings };
+}
+
+/** Correlation key for an FDM: FER answers it with the flight data, not an air waybill (DEP Note 1). */
+export function departureKey(carrier: string, flight: string, arrivalDate: string): string {
+  return `FDM-${carrier}${flight}-${arrivalDate}`;
+}
+
+// ── FSN from trade: ASN status (MST-9, MLI-25) ────────────────────────────
+
+/** ASN codes CBP accepts from trade (MLI-25 Note 1). */
+export const TRADE_ASN_CODES: Readonly<Record<string, string>> = {
+  '3': 'In-bond arrived',
+  '4': 'Local transfer arrived',
+  '7': 'In-bond exported',
+};
+
+export interface TradeStatusInput {
+  level: WaybillLevel;
+  mawb: { prefix: string; serial: string };
+  hawb?: string;
+  ccl: { airport: string; carrier: string };
+  arrival: AirArrival;
+  code: '3' | '4' | '7' | string;
+  explanation?: string;
+}
+
+/** FSN with ASN: a carrier or deconsolidator reports an in-bond arrival or export, or a local transfer arrival. */
+export function buildTradeFsn(input: TradeStatusInput): BuiltAirMessage {
+  const c = new Collector();
+  const { prefix, serial, hawb } = checkWaybillAwb(c, input.level, input.mawb, input.hawb);
+  const { ccl, arr } = cclAndArrival(c, input, { required: true, short: true });
+  const code = String(input.code ?? '');
+  if (!TRADE_ASN_CODES[code]) c.fail('code', 'Use ASN 3 (in-bond arrived), 4 (local transfer arrived) or 7 (in-bond exported).', '081');
+  const explanation = sanitizeText(input.explanation ?? '');
+  if (explanation.length > 20) c.fail('explanation', 'At most 20 characters.', '006');
+  c.throwIfAny();
+  // MLI-25 lists no separator between the status code and the explanation.
+  const lines = ['FSN', ccl!, awbLineFor(input.level, prefix, serial, hawb), arr!, `ASN${code}${explanation}`];
+  return { smi: 'FSN', lines, awbKey: keyFor(prefix, serial, hawb), warnings: c.warnings };
 }

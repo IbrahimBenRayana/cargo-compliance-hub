@@ -2,11 +2,15 @@
  * CBP CAMIR-Air Appendix B, Message Examples, v1.3 (June 10 2026), copied
  * line for line from CBP's published PDF (pages B-3 to B-17). Each example is
  * the message text that sits between STX and ETX. Used as golden fixtures:
- * every one must parse, and the house-filer ones must rebuild byte for byte.
+ * every one must parse, and every message we send must rebuild byte for byte
+ * (airAms.test.ts for the house set, airAmsCarrierExpress.test.ts for the rest).
  *
  * Known quirks kept as published: several serials fail the mod-7 check
  * (999-12345678, 999-87654321, 999-23234376), one FSI has "CSN//1A-20", and
- * one FSC carries "TXT/AGT – J999" with a typographic dash from the PDF.
+ * one FSC carries "TXT/AGT – J999" with a typographic dash from the PDF,
+ * FRX_SIMPLE has London (LHR) as its U.S. cargo control airport, and
+ * FXC_INFORMAL has an 11-digit HTS number. Appendix B has no AGT, ASN 4/7
+ * or FSQ/06 example.
  */
 
 const msg = (...lines: string[]) => lines;
@@ -90,6 +94,44 @@ export const FRX_SIMPLE = msg('FRX', 'LHRPAA', '999-12345678', 'ARR/PAA708/13NOV
 /** B-12: delete part B of a split shipment. */
 export const FRX_PART = msg('FRX', 'JFKTWA', '999-12345678-M', 'ARR/TWA001/06NOV-B', 'RFA/07');
 
+/** B-9: express house, informal entry with CED and CSD. CBP's example values the goods in JPY. */
+export const FXI_INFORMAL = msg(
+  'FXI', 'ANCFDX', '999-12345678-23456789', 'WBL/TYO/T1/K10/TOYS', 'ARR/FDX0078/25OCT', 'CED/11/90012345678',
+  'SHP/TOTLER TOYS', '/123 MAIN STREET', '/TOKYO', '/JP',
+  'CNE/TOYS R WE', '/8812 FUN STREET', '/NEW YORK/NY', '/US/12345/123-456-7890',
+  'CSD/JP/1000-JPY/4001210020',
+);
+
+/** B-9: express house without CED or CSD (CBP answers FER 188, express record incomplete). */
+export const FXI_NO_CED = msg(
+  'FXI', 'ANCFDX', '999-12345678-12345678', 'WBL/TYO/T1079/K12744/SOCK SHIPMENT', 'ARR/FDX818/27MAY',
+  'SHP/TOTLER TOYS', '/123 MAIN STREET', '/TOKYO', '/JP',
+  'CNE/TOYS R WE', '/8812 FUN STREET', '/NEW YORK/NY', '/US/90045/2135551212',
+);
+
+/** B-10: express house amendment, informal entry. CBP's example carries an 11-digit HTS. */
+export const FXC_INFORMAL = msg(
+  'FXC', 'ANCFDX', '023-12345678-23456789', 'WBL/TYO/T1/K10/TOYS', 'ARR/FDX0078/25OCT', 'CED/11/90012345678',
+  'SHP/TOTLER TOYS', '/123 MAIN STREET', '/TOKYO', '/JP',
+  'CNE/TOYS R WE', '/8812 FUN STREET', '/NEW YORK/NY', '/US/12345/123-456-7890',
+  'CSD/JP/850-USD/98765432109', 'RFA/03',
+);
+
+/** B-10: amend the waybill line of an express house. */
+export const FXC_WAYBILL = msg('FXC', 'ANCFDX', '999-12345678-23456789', 'WBL/TYO/T100/K1000/CONDENSER', 'ARR/FDX0078/12DEC', 'RFA/21');
+
+/** B-11: cancel the previous CED line. */
+export const FXC_CED_CANCEL = msg('FXC', 'ANCFDX', '999-12345678-23456789', 'WBL/TYO/T100/K1000/CONDENSER', 'ARR/FDX0078/12DEC', 'CED/000', 'RFA/21');
+
+/** B-11: delete an express house shipment. */
+export const FXX_HOUSE = msg('FXX', 'ORDKLM', '999-12345678-123456789', 'ARR/KLM123/17JUN', 'RFA/03');
+
+/** B-12: flight departure ("wheels-up"), KLM 325 arriving 25DEC, liftoff 24DEC 1430 GMT. */
+export const FDM_DEPARTURE = msg('FDM', 'DEP/KLM325/25DEC/24DEC1430');
+
+/** B-12: delete an express house; cargo terminal operator is a FIRMS-style code. */
+export const FXX_HOUSE_REMARKS = msg('FXX', 'JFKA123', '999-12345673-01924361', 'ARR/DL001/15FEB', 'RFA/03/REMARKS');
+
 /** B-13: FSN, general examination. */
 export const FSN_GENERAL_EXAM = msg('FSN', 'MIAKLM', '999-23234376', 'ARR/KLM325/01APR', 'CSN/1C-20/01APR1430/0158232873876');
 /** B-13: FSN, intensive examination. */
@@ -132,11 +174,12 @@ export const FSC_SINGLE_BILL_RUN = msg(
   'TRN/ORD-D//97000006', 'TRN/ORD-D//J999',
 );
 
-/** Every FRI/FRC/FRX/FSQ/FSN/FSI/FSC example on pages B-3 to B-17 that is in our scope or that CBP may send us. */
+/** Every example on pages B-3 to B-17 (FRI/FRC/FRX, FXI/FXC/FXX, FDM, FSN/FSI, FSQ/FSC). */
 export const ALL_EXAMPLES: Record<string, string[]> = {
   FRI_SIMPLE, FRI_MASTER_PTP, FRI_MASTER, FRI_HOUSE_ADVANCE, FRI_HOUSE_CARRIER_PTP,
   FRC_CONSIGNEE, FRC_TRN_CANCEL, FRC_WAYBILL, FRC_HOUSE_ORIGIN,
   FRI_TRANSFER_INBOND, FRI_TRANSFER_ONWARD, FRX_SIMPLE, FRX_PART,
+  FXI_INFORMAL, FXI_NO_CED, FXC_INFORMAL, FXC_WAYBILL, FXC_CED_CANCEL, FXX_HOUSE, FDM_DEPARTURE, FXX_HOUSE_REMARKS,
   FSN_GENERAL_EXAM, FSN_INTENSIVE_EXAM, FSN_EXAM_DONE, FSN_ASN3,
   FSI_GENERAL_EXAM, FSI_INTENSIVE_EXAM, FSI_EXAM_DONE,
   FSQ_STATUS, FSC_INCOMPLETE, FSQ_ROUTING, FSC_ROUTING, FSC_SPLIT, FSQ_SINGLE_BILL,
