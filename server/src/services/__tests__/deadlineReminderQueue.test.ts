@@ -40,7 +40,7 @@ describe('email queue timing', () => {
   });
 
   it('sends other alerts straight away', async () => {
-    await notifyFilingChangeRejected('o1', 'u1', 'f1', 'BOL1', 'amendment', 'reason');
+    await notifyFilingChangeRejected('o1', 'f1', 'BOL1', 'REPLACE', 'reason');
     expect(queued().nextAttemptAt).toBeUndefined();
   });
 });

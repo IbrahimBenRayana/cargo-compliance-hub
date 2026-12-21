@@ -42,7 +42,7 @@ describe('planEmailSends', () => {
       row('2', 'a@x.co', 'deadline_warning', 'BOL2'),
       row('3', 'b@x.co', 'deadline_warning', 'BOL1'),
       row('4', 'a@x.co', 'filing_accepted', 'BOL9'),
-    ] as never);
+    ]);
     expect(plan.map((g) => g.map((r) => r.id))).toEqual([['1', '2'], ['3'], ['4']]);
   });
 });
