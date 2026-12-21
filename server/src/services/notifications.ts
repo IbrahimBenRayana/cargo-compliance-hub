@@ -263,12 +263,15 @@ async function enqueueEmailDeliveries(
 
   // Build (notificationId, recipientEmail) pairs, skipping opt-outs.
   const emailById = new Map(users.map(u => [u.id, u.email]));
-  const deliveries: Array<{ notificationId: string; channel: string; recipient: string }> = [];
+  // Deadline reminders wait a minute so one deadline run finishes before the
+  // worker picks them up; the worker then sends each person one combined email.
+  const nextAttemptAt = kind === 'deadline_warning' ? new Date(Date.now() + 60_000) : undefined;
+  const deliveries: Array<{ notificationId: string; channel: string; recipient: string; nextAttemptAt?: Date }> = [];
   for (const n of notifications) {
     if (optedOutSet.has(n.userId)) continue;
     const recipient = emailById.get(n.userId);
     if (!recipient) continue;
-    deliveries.push({ notificationId: n.id, channel: 'email', recipient });
+    deliveries.push({ notificationId: n.id, channel: 'email', recipient, ...(nextAttemptAt && { nextAttemptAt }) });
   }
 
   if (deliveries.length === 0) return;

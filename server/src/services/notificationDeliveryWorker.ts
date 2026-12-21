@@ -25,7 +25,7 @@
 
 import { prisma } from '../config/database.js';
 import logger from '../config/logger.js';
-import { renderNotificationEmail, sendMail } from './email.js';
+import { renderDeadlineDigest, renderNotificationEmail, sendMail } from './email.js';
 
 const BATCH_SIZE = 50;
 const MAX_ATTEMPTS = 5;
@@ -93,56 +93,62 @@ export async function drainEmailDeliveries(): Promise<void> {
 
     logger.info({ count: due.length }, '[Delivery] Draining email queue');
 
-    for (const row of due) {
-      attempted++;
-      const n = row.notification;
+    for (const group of planEmailSends(due)) {
+      attempted += group.length;
+      const live = group.filter((r) => r.notification);
       // Defensive: notification missing (cascade-delete race?). Mark failed
       // so we stop trying.
-      if (!n) {
+      for (const row of group.filter((r) => !r.notification)) {
         await prisma.notificationDelivery.update({
           where: { id: row.id },
           data:  { status: 'failed', lastError: 'Notification record missing' },
         });
         failed++;
-        continue;
       }
+      if (live.length === 0) continue;
 
+      const renderable = live.map(({ notification: n }) => ({
+        type:     n!.type,
+        title:    n!.title,
+        message:  n!.message,
+        linkUrl:  n!.linkUrl,
+        severity: n!.severity as 'info' | 'warning' | 'critical',
+        metadata: (n!.metadata as Record<string, unknown> | null) ?? null,
+      }));
+
+      let error: string | null = null;
+      let retryable = true;
       try {
-        const rendered = renderNotificationEmail({
-          type:     n.type,
-          title:    n.title,
-          message:  n.message,
-          linkUrl:  n.linkUrl,
-          severity: n.severity as 'info' | 'warning' | 'critical',
-          metadata: (n.metadata as Record<string, unknown> | null) ?? null,
-        });
-
+        const rendered = renderable.length > 1
+          ? renderDeadlineDigest(renderable)
+          : renderNotificationEmail(renderable[0]);
         const ok = await sendMail({
-          to:      row.recipient,
+          to:      live[0].recipient,
           subject: rendered.subject,
           html:    rendered.html,
         });
+        // sendMail returned false: unknown error, treated as retryable.
+        if (!ok) error = 'sendMail returned false';
+      } catch (err: any) {
+        error = err?.message ?? String(err);
+        retryable = isRetryableError(error!);
+      }
 
-        if (ok) {
+      // Every row in the group shares the one send's outcome.
+      for (const row of live) {
+        if (error === null) {
           await prisma.notificationDelivery.update({
             where: { id: row.id },
             data:  { status: 'sent', sentAt: new Date(), attempts: row.attempts + 1 },
           });
           sent++;
-        } else {
-          // sendMail returned false: unknown error, treated as retryable.
-          await markRetryOrFailed(row.id, row.attempts, 'sendMail returned false');
-          if (row.attempts + 1 >= MAX_ATTEMPTS) failed++; else retried++;
-        }
-      } catch (err: any) {
-        const msg = err?.message ?? String(err);
-        if (isRetryableError(msg)) {
-          await markRetryOrFailed(row.id, row.attempts, msg);
+        } else if (retryable) {
+          await markRetryOrFailed(row.id, row.attempts, error);
           if (row.attempts + 1 >= MAX_ATTEMPTS) failed++; else retried++;
         } else {
           await prisma.notificationDelivery.update({
             where: { id: row.id },
-            data:  { status: 'failed', attempts: row.attempts + 1, lastError: msg.slice(0, 500) },
+            data:  { status: 'failed', attempts: row.attempts + 1, lastError: error.slice(0, 500) },
           });
           failed++;
         }
@@ -158,6 +164,32 @@ export async function drainEmailDeliveries(): Promise<void> {
     isRunning = false;
     lastDrain = new Date();
   }
+}
+
+/** Kinds whose reminders for one person are sent as a single email. */
+const DIGEST_KINDS = new Set(['deadline_warning']);
+
+/**
+ * Split due rows into emails: deadline reminders for the same recipient go
+ * out together, everything else stays one email per row. Order is kept.
+ */
+export function planEmailSends<T extends { recipient: string; notification: { type: string } | null }>(rows: T[]): T[][] {
+  const groups: T[][] = [];
+  const digestFor = new Map<string, T[]>();
+  for (const row of rows) {
+    const kind = row.notification?.type;
+    if (kind && DIGEST_KINDS.has(kind)) {
+      const key = `${kind}\u0000${row.recipient.toLowerCase()}`;
+      const existing = digestFor.get(key);
+      if (existing) { existing.push(row); continue; }
+      const group = [row];
+      digestFor.set(key, group);
+      groups.push(group);
+    } else {
+      groups.push([row]);
+    }
+  }
+  return groups;
 }
 
 async function markRetryOrFailed(rowId: string, attempts: number, error: string): Promise<void> {

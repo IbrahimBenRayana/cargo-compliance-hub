@@ -42,6 +42,7 @@ import { CBP_PORTS_4DIGIT } from '@/data/schedule-d-ports';
 import { SCHEDULE_K_PORTS } from '@/data/schedule-k-ports';
 import { HTSAutocomplete } from '@/components/HTSAutocomplete';
 import { useQuery } from '@tanstack/react-query';
+import { SameBillNotice } from '@/components/wizard/SameBillNotice';
 import { extractionsApi, organizationApi } from '@/api/client';
 
 // ─── Reference Data for Dropdowns ──────────────────────────
@@ -1342,6 +1343,12 @@ export default function ShipmentWizard() {
               hint="SCAC of the forwarder that issued the house bill. Leave blank if the house bill number already starts with it (e.g. HLCU1234567890) or if the carrier issued it." error={errors.houseBillScac} maxLength={4} />
           )}
         </div>
+
+        <SameBillNotice
+          masterBol={form.masterBol}
+          houseBol={form.filingType === 'ISF-10' && form.billType === 'REGULAR' ? '' : form.houseBol}
+          excludeId={isEdit ? id : undefined}
+        />
 
         {/* Multi-HBL consolidation editor. Hidden in edit mode (per-filing) and
             for ISF-5 (single-bill flow). When the user adds one or more extra

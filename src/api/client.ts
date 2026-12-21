@@ -392,6 +392,14 @@ export interface EntryCbpActivity {
   transmissions: CbpTransmissionView[];
 }
 
+export interface SameBillFiling {
+  id: string;
+  status: string;
+  masterBol: string | null;
+  houseBol: string | null;
+  createdAt: string;
+}
+
 export const filingsApi = {
   list(params?: FilingListParams) {
     const query = new URLSearchParams();
@@ -415,6 +423,13 @@ export const filingsApi = {
 
   get(id: string) {
     return apiFetch<Filing>(`/api/v1/filings/${id}`);
+  },
+
+  /** Other live ISFs in the org on the same bill (house number, or master for a regular bill). */
+  sameBill(params: { masterBol?: string; houseBol?: string; excludeId?: string }) {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) query.set(k, v); });
+    return apiFetch<{ data: SameBillFiling[] }>(`/api/v1/filings/same-bill?${query.toString()}`);
   },
 
   create(data: Partial<Filing> & Record<string, unknown>) {
