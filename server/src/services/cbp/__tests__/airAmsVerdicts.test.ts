@@ -45,7 +45,8 @@ describe('airAmsHandler', () => {
     const raw = inbound(['FER', 'ERF/FRI 01120000', '999-12345675-ABC1', 'ERR/000', 'ERR/021']);
     const match = await airAmsHandler(rowOf(raw));
     expect(prisma.cbpTransmission.findFirst.mock.calls[0][0].where).toMatchObject({
-      awbKey: '999-12345675-ABC1', environment: 'CERT', entityType: 'air_house_waybill', application: { in: ['FRI', 'FRC', 'FRX'] },
+      awbKey: '999-12345675-ABC1', environment: 'CERT', entityType: { in: ['air_house_waybill', 'air_cert_message'] },
+      application: { in: ['FRI', 'FRC', 'FRX', 'FXI', 'FXC', 'FXX', 'FSN', 'FDM'] },
     });
     expect(match).toMatchObject({ entityType: 'air_house_waybill', entityId: 'w1', transmissionId: 't1' });
     expect(prisma.airHouseWaybill.update.mock.calls[0][0].data).toMatchObject({ status: 'REJECTED' });
@@ -72,6 +73,47 @@ describe('airAmsHandler', () => {
     prisma.cbpTransmission.findFirst.mockResolvedValue(null);
     expect(await airAmsHandler(rowOf(inbound(B.FSN_GENERAL_EXAM)))).toBeNull();
     expect(prisma.airHouseWaybill.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('airAmsHandler: keys beyond the house set', () => {
+  const CERT_TX = { id: 't9', entityId: 'c9', entityType: 'air_cert_message' };
+
+  it('matches a master or simple bill on PPP-SSSSSSSS, and settles a cert message without touching any bill', async () => {
+    prisma.cbpTransmission.findFirst.mockResolvedValue(CERT_TX);
+    const match = await airAmsHandler(rowOf(inbound(['FER', 'XYZ123/25OCT', '999-12345675-M', 'ERR/000', 'ERR/021'])));
+    expect(prisma.cbpTransmission.findFirst.mock.calls[0][0].where.awbKey).toBe('999-12345675');
+    expect(match).toMatchObject({ entityType: 'air_cert_message', entityId: 'c9', transmissionId: 't9' });
+    expect(prisma.airHouseWaybill.findUnique).not.toHaveBeenCalled();
+    expect(prisma.airWaybillEvent.create).not.toHaveBeenCalled();
+    expect(prisma.cbpTransmission.updateMany).toHaveBeenCalledWith({
+      where: { id: 't9', status: { in: ['QUEUED', 'SENT', 'UNKNOWN'] } },
+      data: expect.objectContaining({ status: 'REJECTED' }),
+    });
+  });
+
+  it('matches an FER rejecting an FDM on the flight it names, not the 000 air waybill (DEP Note 1)', async () => {
+    prisma.cbpTransmission.findFirst.mockResolvedValue(CERT_TX);
+    await airAmsHandler(rowOf(inbound(['FER', 'KLM325/25DEC', '000-20261224-KLM325', 'ERR/000', 'ERR/051'])));
+    expect(prisma.cbpTransmission.findFirst.mock.calls[0][0].where.awbKey).toBe('FDM-KLM325-25DEC');
+  });
+
+  it('matches each FSC/10 house answer to the FSQ/06 sent for its master', async () => {
+    prisma.cbpTransmission.findFirst
+      .mockResolvedValueOnce(null) // no FSQ for the house key
+      .mockResolvedValueOnce(null) // nor any transmission for it
+      .mockResolvedValueOnce(CERT_TX); // the master's FSQ/06
+    const fsc10 = ['FSC', 'JFKXYZ', '999-12345675-ABC123', 'ARR/XYZ123/25OCT', 'FSC/10', 'WBL/NRT/T10/K2.125/WIDGETS'];
+    const match = await airAmsHandler(rowOf(inbound(fsc10)));
+    expect(prisma.cbpTransmission.findFirst.mock.calls[2][0].where).toMatchObject({ awbKey: '999-12345675', application: 'FSQ' });
+    expect(match).toMatchObject({ transmissionId: 't9' });
+  });
+
+  it('matches CBP\'s FSN on a simple bill (B-13) to a cert message, accepted', async () => {
+    prisma.cbpTransmission.findFirst.mockResolvedValue(CERT_TX);
+    await airAmsHandler(rowOf(inbound(B.FSN_GENERAL_EXAM)));
+    expect(prisma.cbpTransmission.findFirst.mock.calls[0][0].where.awbKey).toBe('999-23234376');
+    expect(prisma.cbpTransmission.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'ACCEPTED' });
   });
 });
 

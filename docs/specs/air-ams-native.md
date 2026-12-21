@@ -114,6 +114,22 @@ Open questions for CBP: AGT on FRC and FXI/FXC (the Line Identifiers allow it, t
 tables do not list it; we place it after ARR); whether an ASN explanation follows the code with no
 separator; a test carrier code for FDM and simple/master scenarios.
 
+## CERT console (staff, Dec 21 2026)
+
+For CBP's certification test of every transmission: `/air-manifest/cert` (app) and
+`/api/v1/air-manifest/cert` (`POST /preview`, `POST /send`, `GET /`). Platform admins only, 404
+outside the `AIR_AMS_NATIVE` rollout. CERT only: a server whose CBP environment is PROD answers
+409 `AIR_AMS_CERT_ONLY` whatever `AIR_AMS_PROD_ENABLED` says. A message is sent under the Air AMS
+originator set on our own organization in /admin CBP setup (CBP's test originator), with filer
+S7P, as a `CbpTransmission` of entity type `air_cert_message` and no bill behind it; CBP's answers
+settle that transmission and stay on the inbound row. Templates are the Appendix B examples. No
+product screen for carriers, deconsolidators or express operators.
+
+Matching (airAmsVerdicts.ts) now also covers: simple and master bills on `PPP-SSSSSSSS`; an FER
+that rejects an FDM (AWB `000-YYYYMMDD-flight`) on the flight in its ERF line,
+`FDM-{carrier}{flight}-{date}`; each FSC/10 answering an FSQ/06 on the FSQ sent for its master;
+FER on FXI/FXC/FXX, trade FSN and FDM.
+
 ## Envelope and codec
 
 Type-B, Appendix D. Outbound, starting at position 1:

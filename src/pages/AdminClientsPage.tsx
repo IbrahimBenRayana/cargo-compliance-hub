@@ -352,6 +352,9 @@ export function AdminClientsPage() {
           <Button variant="outline" size="sm" asChild>
             <Link to="/air-manifest"><Plane aria-hidden />Air manifest</Link>
           </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/air-manifest/cert"><Plane aria-hidden />Air CERT</Link>
+          </Button>
           <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
             <DialogTrigger asChild>
               <Button size="sm"><UserPlus aria-hidden />Provision client</Button>
