@@ -27,8 +27,10 @@ In scope:
 | from CBP | FER | Error report; first error `000` means the whole message was rejected |
 | from CBP | FSC | Answer to FSQ, and unsolicited FSC/10 when the carrier's master links our house |
 
-Out of scope: master air waybills, FDM (carrier only), express FXI/FXC/FXX, deconsolidator
-ASN status (FSN from trade), ACAS, export manifest, Cargo-XML.
+Out of scope at first: master air waybills, FDM, express FXI/FXC/FXX, ASN status from trade.
+CBP has since told us a service center must program and test every Air manifest transmission,
+not house bills alone, so the engine now builds all of them (see "All Air manifest import
+transmissions" below). Still out of scope: ACAS, the air export manifest, Cargo-XML.
 
 ## Sources (build from these, never from memory)
 
@@ -88,6 +90,29 @@ marks them `O`.
 Deadline (shown in the app, not enforced by the engine): wheels-up for flights from North
 America, Central America, South America north of the Equator, the Caribbean and Bermuda;
 otherwise 4 hours before arrival (122.48a(b)).
+
+## All Air manifest import transmissions (engine, Dec 21 2026)
+
+Builders in `server/src/abi-engine/airAms/builder.ts`, golden-tested against every Appendix B
+example in `__tests__/airAmsCarrierExpress.test.ts`. The house builders (`buildFri`, `buildFrc`,
+`buildFrx`, `buildFsq`) are unchanged and their output byte-identical.
+
+| Builder | Messages | Rules beyond the house set |
+|---|---|---|
+| `buildWaybillReport(smi, input)` | FRI, FRC, FXI, FXC for `level` house, simple or master | simple and master: no house number, CCL and ARR mandatory (carrier), AGT allowed (MLI-15), `-M` on a master, in-bond may default to an IATA AWB number (TRN Note 6), CSD without HTS warned not refused (B-8 prints it so); split part needs `-A/B{pieces}/{K|L}{weight}` on ARR, fewer pieces than the bill (MLI-11) |
+| | FXI, FXC | CED on an express house only (MLI-14): entry types 11, 86, 87, 91 to 94, number for 11/86/92, `CED/000` on an FXC; HTS 8 or 10 digits, required for 11/92 (CSD Notes 1-2); non-USD value and missing CSD warned (186, 188) |
+| `buildWaybillCancel(smi, input)` | FRX, FXX | short ARR (no boarded quantity); split part cancelled by its part reference (B-12) |
+| `buildFdm(input, now)` | FDM | `DEP/{carrier}{flight}/{sched arrival}/{liftoff date}{HHMM GMT}[/{actual carrier}{flight}]`; carrier is always an input, liftoff never in the future (DEP Note 1); key `FDM-{carrier}{flight}-{date}` because a rejecting FER names the flight, not an AWB |
+| `buildTradeFsn(input)` | FSN with ASN 3, 4 or 7 | CCL, AWB, short ARR, `ASN{code}{explanation}` (MLI-25 lists no separator) |
+| `buildFsq` | FSQ/06 | master number only; CBP answers with one FSC/10 per house |
+
+Where CBP's Appendix B breaks its own field rules, the builder follows the Line Identifiers and
+the test rebuilds the example with that one field corrected: FRX on B-11 has LHR as the U.S.
+cargo control airport (refused, 020); FXC on B-10 has an 11-digit HTS (refused, 183).
+
+Open questions for CBP: AGT on FRC and FXI/FXC (the Line Identifiers allow it, the Message Types
+tables do not list it; we place it after ARR); whether an ASN explanation follows the code with no
+separator; a test carrier code for FDM and simple/master scenarios.
 
 ## Envelope and codec
 
