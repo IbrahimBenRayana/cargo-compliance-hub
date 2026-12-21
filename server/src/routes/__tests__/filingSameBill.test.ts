@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
-  prisma: { filing: { findMany: vi.fn() } },
+  prisma: { filing: { findMany: vi.fn(), count: vi.fn() } },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -31,6 +31,7 @@ function call(query: Record<string, string>) {
 beforeEach(() => {
   vi.clearAllMocks();
   prisma.filing.findMany.mockResolvedValue([{ id: 'f2', status: 'draft', masterBol: 'MAEU1', houseBol: 'HCLA1', createdAt: new Date() }]);
+  prisma.filing.count.mockResolvedValue(1);
 });
 
 describe('GET /filings/same-bill', () => {
@@ -55,9 +56,16 @@ describe('GET /filings/same-bill', () => {
     expect(where.id).toBeUndefined();
   });
 
+  it('reports the full count when more ISFs match than it lists', async () => {
+    prisma.filing.count.mockResolvedValue(14);
+    const res = await call({ houseBol: 'HCLA1' });
+    expect(prisma.filing.count.mock.calls[0][0].where).toEqual(prisma.filing.findMany.mock.calls[0][0].where);
+    expect(res.body.total).toBe(14);
+  });
+
   it('returns nothing without a bill number and never queries', async () => {
     const res = await call({ masterBol: ' ' });
-    expect(res.body).toEqual({ data: [] });
+    expect(res.body).toEqual({ data: [], total: 0 });
     expect(prisma.filing.findMany).not.toHaveBeenCalled();
   });
 

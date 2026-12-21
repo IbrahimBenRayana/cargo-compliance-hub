@@ -24,7 +24,7 @@ beforeEach(() => sameBill.mockReset());
 
 describe('SameBillNotice', () => {
   it('names the bill and links the existing ISF in a new tab', async () => {
-    sameBill.mockResolvedValue({ data: [{ id: 'f9', status: 'draft', masterBol: 'MAEU1', houseBol: 'HCLA12345678', createdAt: '2026-11-25T16:44:21Z' }] });
+    sameBill.mockResolvedValue({ total: 1, data: [{ id: 'f9', status: 'draft', masterBol: 'MAEU1', houseBol: 'HCLA12345678', createdAt: '2026-11-25T16:44:21Z' }] });
     show({ masterBol: 'MAEU1', houseBol: 'HCLA12345678', excludeId: 'f1' });
 
     expect(await screen.findByText(/Another ISF already uses bill HCLA12345678/, {}, { timeout: 2000 })).toBeTruthy();
@@ -34,8 +34,18 @@ describe('SameBillNotice', () => {
     expect(sameBill).toHaveBeenCalledWith({ masterBol: 'MAEU1', houseBol: 'HCLA12345678', excludeId: 'f1' });
   });
 
+  it('counts every match, not just the ones it links', async () => {
+    const row = (id: string) => ({ id, status: 'draft', masterBol: 'MAEU1', houseBol: 'HCLA12345678', createdAt: '2026-11-25T16:44:21Z' });
+    sameBill.mockResolvedValue({ data: ['a', 'b', 'c', 'd', 'e'].map(row), total: 14 });
+    show({ masterBol: 'MAEU1', houseBol: 'HCLA12345678' });
+
+    expect(await screen.findByText(/14 other ISFs already use bill HCLA12345678/, {}, { timeout: 2000 })).toBeTruthy();
+    expect(screen.getByText(/The 5 newest:/)).toBeTruthy();
+    expect(screen.getAllByRole('link')).toHaveLength(5);
+  });
+
   it('stays quiet when the bill is new', async () => {
-    sameBill.mockResolvedValue({ data: [] });
+    sameBill.mockResolvedValue({ data: [], total: 0 });
     const { container } = show({ masterBol: 'MAEU1', houseBol: 'HNEW1' });
     await new Promise((r) => setTimeout(r, 600));
     expect(sameBill).toHaveBeenCalled();

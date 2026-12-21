@@ -429,7 +429,7 @@ export const filingsApi = {
   sameBill(params: { masterBol?: string; houseBol?: string; excludeId?: string }) {
     const query = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => { if (v) query.set(k, v); });
-    return apiFetch<{ data: SameBillFiling[] }>(`/api/v1/filings/same-bill?${query.toString()}`);
+    return apiFetch<{ data: SameBillFiling[]; total: number }>(`/api/v1/filings/same-bill?${query.toString()}`);
   },
 
   create(data: Partial<Filing> & Record<string, unknown>) {

@@ -34,6 +34,7 @@ export function SameBillNotice({ masterBol, houseBol, excludeId }: { masterBol: 
   });
   const matches = ready ? data?.data ?? [] : [];
   if (matches.length === 0) return null;
+  const total = Math.max(data?.total ?? 0, matches.length);
 
   const number = bill.houseBol || bill.masterBol;
   return (
@@ -41,10 +42,11 @@ export function SameBillNotice({ masterBol, houseBol, excludeId }: { masterBol: 
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <div className="space-y-1">
         <p className="font-medium">
-          {matches.length === 1 ? 'Another ISF already uses' : `${matches.length} other ISFs already use`} bill {number}.
+          {total === 1 ? 'Another ISF already uses' : `${total} other ISFs already use`} bill {number}.
         </p>
         <p>
           Open the existing one instead of starting a second, unless you mean to file this bill twice.{' '}
+          {total > matches.length && `The ${matches.length} newest: `}
           {matches.map((m, i) => (
             <span key={m.id}>
               {i > 0 && ', '}

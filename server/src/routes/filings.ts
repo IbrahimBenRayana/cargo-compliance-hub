@@ -351,25 +351,30 @@ router.get('/same-bill', async (req: AuthRequest, res: Response): Promise<void> 
   }
   const { masterBol, houseBol, excludeId } = parsed.data;
   if (!houseBol && !masterBol) {
-    res.json({ data: [] });
+    res.json({ data: [], total: 0 });
     return;
   }
   const bill: Prisma.FilingWhereInput = houseBol
     ? { houseBol: { equals: houseBol, mode: 'insensitive' } }
     : { masterBol: { equals: masterBol, mode: 'insensitive' }, OR: [{ houseBol: null }, { houseBol: '' }] };
-  const data = await prisma.filing.findMany({
-    where: {
-      orgId: req.user!.orgId,
-      ...(excludeId && { id: { not: excludeId } }),
-      status: { not: 'cancelled' },
-      cbpState: { not: 'DELETED' },
-      ...bill,
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 5,
-    select: { id: true, status: true, masterBol: true, houseBol: true, createdAt: true },
-  });
-  res.set('Cache-Control', 'private, no-store').json({ data });
+  const where: Prisma.FilingWhereInput = {
+    orgId: req.user!.orgId,
+    ...(excludeId && { id: { not: excludeId } }),
+    status: { not: 'cancelled' },
+    cbpState: { not: 'DELETED' },
+    ...bill,
+  };
+  // The wizard links the newest few but states the full count.
+  const [data, total] = await Promise.all([
+    prisma.filing.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { id: true, status: true, masterBol: true, houseBol: true, createdAt: true },
+    }),
+    prisma.filing.count({ where }),
+  ]);
+  res.set('Cache-Control', 'private, no-store').json({ data, total });
 });
 
 // ─── GET /api/v1/filings/:id — Get single filing ──────────
