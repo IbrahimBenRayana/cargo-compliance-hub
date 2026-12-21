@@ -16,6 +16,8 @@ vi.mock('../isfVerdicts.js', () => ({ applyIsfVerdict: applyIsf }));
 vi.mock('../entryVerdicts.js', () => ({ applyEntryVerdict: vi.fn() }));
 const { inbond } = vi.hoisted(() => ({ inbond: { applyInbondVerdict: vi.fn(), applyInbondStatusNotification: vi.fn() } }));
 vi.mock('../inbondVerdicts.js', () => inbond);
+const { recordPga } = vi.hoisted(() => ({ recordPga: vi.fn() }));
+vi.mock('../pgaStatus.js', () => ({ recordPgaStatuses: recordPga }));
 
 import { taggedTransmissionHandler, businessKeyHandler, inbondStatusHandler } from '../transmissionHandlers.js';
 
@@ -114,5 +116,35 @@ describe('in-bond correlation', () => {
 
   it('ignores anything that is not an NS', async () => {
     expect(await inbondStatusHandler(row(null, 'SA'))).toBeNull();
+  });
+});
+
+describe('agency (PGA) status', () => {
+  const ENTRY_TX = { id: 't2', entityType: 'abi_document', entityId: 'doc-1', status: 'ACCEPTED', isfTransactionNumber: null, entryNumber: 'S7P12345670' };
+
+  it('records the statuses an untagged SO carries on the entry it matched', async () => {
+    summary.mockReturnValue({ application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P12345670' } });
+    prisma.cbpTransmission.findFirst.mockResolvedValue(ENTRY_TX);
+    const r = row(null, 'SO');
+    await businessKeyHandler(r);
+    expect(recordPga).toHaveBeenCalledWith({ docId: 'doc-1', inboundMessageId: 'r1', application: 'SO', lines: r.lines, entryNumber: 'S7P12345670' });
+    expect(prisma.cbpTransmission.update).not.toHaveBeenCalled();
+  });
+
+  it('records them from a UC tagged with our transmission too', async () => {
+    summary.mockReturnValue({ application: 'UC', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P12345670' } });
+    prisma.cbpTransmission.findUnique.mockResolvedValue(ENTRY_TX);
+    await taggedTransmissionHandler(row('MCLABC', 'UC'));
+    expect(recordPga).toHaveBeenCalledWith(expect.objectContaining({ docId: 'doc-1', application: 'UC' }));
+  });
+
+  it('leaves other messages and other filings alone', async () => {
+    summary.mockReturnValue({ application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: { entryNumber: 'S7P12345670' } });
+    prisma.cbpTransmission.findFirst.mockResolvedValue(ENTRY_TX);
+    await businessKeyHandler(row(null, 'SX'));
+    summary.mockReturnValue({ application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P12345670' } });
+    prisma.cbpTransmission.findFirst.mockResolvedValue({ ...ENTRY_TX, entityType: 'filing' });
+    await businessKeyHandler(row(null, 'SO'));
+    expect(recordPga).not.toHaveBeenCalled();
   });
 });

@@ -629,9 +629,12 @@ Warnings:
 
 ### FDA status in the inbox
 
-1. Inbound SO and UC messages already parsed: a new step in `services/cbp/inbound.ts` writes each
-   SO70 grouping (with its SO71 and SO72) to `PgaStatusEvent`, keyed by entry, CBP line and PGA
-   line. Duplicate deliveries are idempotent (same entry, line range, codes and action time).
+1. Inbound SO and UC messages already parsed: the dispatcher handlers
+   (`services/cbp/transmissionHandlers.ts`, via `services/cbp/pgaStatus.ts`) write each SO70
+   grouping (with its SO71 and SO72) to `PgaStatusEvent`, keyed by entry, CBP line and PGA line.
+   Duplicate deliveries are idempotent (same entry, line range, codes and action time).
+   `summarizeResponse` now reads the entry number from SO and UC, which until then went to the
+   unmatched list.
 2. The entry's FDA status is the **most recent** status per line by action time (SO Note 8), shown
    with a label fixed in code from CBP's PGA Status Notification Codes (R-10):
 

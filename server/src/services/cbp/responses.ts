@@ -9,7 +9,8 @@
  */
 import { parseAeResponseBatch } from '../../abi-engine/ae/responseParser.js';
 import { parseIsfResponseBatch, parseIsfStatusAdvisoryBatch } from '../../abi-engine/isf/responseParser.js';
-import { parseCargoReleaseResponseBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import { parseCargoReleaseResponseBatch, parseCargoReleaseStatusBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import { parseUcNotificationBatch } from '../../abi-engine/apps/uc/parser.js';
 import {
   parseInbondResponseBatch,
   parseInbondEventResponseBatch,
@@ -100,6 +101,17 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const verdict: ResponseVerdict = !t?.disposition ? 'CONDITIONAL' : t.accepted ? 'ACCEPTED' : 'REJECTED';
       const entryNumber = t?.entryFilerCode && t.entryNumber ? `${t.entryFilerCode}${t.entryNumber}` : undefined;
       return { application: app, verdict, conditions: [], keys: { entryNumber }, narrative: t?.disposition?.narrative };
+    }
+    case 'SO': {
+      // Status notifications never settle anything: they carry the entry number they speak for.
+      const n = parseCargoReleaseStatusBatch(lines).notifications[0];
+      const entryNumber = n?.entryFilerCode && n.entryNumber ? `${n.entryFilerCode.trim()}${n.entryNumber.trim()}` : undefined;
+      return { application: app, verdict: 'INFO', conditions: [], keys: { entryNumber } };
+    }
+    case 'UC': {
+      const n = parseUcNotificationBatch(lines).notifications[0];
+      const entryNumber = n?.entryFilerCode && n.entryNumber ? `${n.entryFilerCode.trim()}${n.entryNumber.trim()}` : undefined;
+      return { application: app, verdict: 'INFO', conditions: [], keys: { entryNumber }, narrative: n?.dispositionDescription };
     }
     case 'QT': {
       const r = parseInbondResponseBatch(lines);

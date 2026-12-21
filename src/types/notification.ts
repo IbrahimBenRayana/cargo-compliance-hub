@@ -22,6 +22,8 @@ export type NotificationKind =
   | 'entry_submitted'
   | 'entry_accepted'
   | 'entry_rejected'
+  // FDA or another agency needs the filer on an entry
+  | 'pga_status'
   // In-bond (7512)
   | 'inbond_accepted'
   | 'inbond_rejected'
