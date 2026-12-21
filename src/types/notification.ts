@@ -22,6 +22,7 @@ export type NotificationKind =
   | 'entry_submitted'
   | 'entry_accepted'
   | 'entry_rejected'
+  | 'entry_cbp_notice'
   // In-bond (7512)
   | 'inbond_accepted'
   | 'inbond_rejected'

@@ -5,6 +5,7 @@
  *   - batch control (X1): CATAIR Batch & Block Control condition codes
  *   - ISF (SF90) message types and SA status-advisory dispositions
  *   - in-bond QT95/WT95 messages and NS30 status dispositions (CATAIR In-Bond)
+ *   - cargo release SO60 status dispositions (CATAIR SO chapter)
  * CBP's narrative is always kept; nothing here is invented. Batch-control
  * conditions are about our transmission or authorization, not the filer's
  * data, so they are flagged for operations.
@@ -13,8 +14,9 @@ import { AE_ERROR_DICTIONARY, AE_ERROR_DICTIONARY_VERSION } from '../../abi-engi
 import { CONDITION_CODES } from '../../abi-engine/envelope/conditionCodes.js';
 import { SF90_MESSAGE_TYPES, SA_DISPOSITION_CODES } from '../../abi-engine/isf/recordDefs.js';
 import { NARRATIVE_MESSAGE_TYPES } from '../../abi-engine/inbond/recordDefs.js';
+import { SO60_DISPOSITION_CODES } from '../../abi-engine/cargoRelease/recordDefs.js';
 
-export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status';
+export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status' | 'cargo-release-status';
 
 /** AX condition severities (AE output E0/E1 records). */
 export const SEVERITY_LABELS: Record<string, string> = {
@@ -53,6 +55,18 @@ const ADVISORY_GUIDANCE: Record<string, string> = {
   S5: STILL_MISSING(30),
   S6: BILL_TYPE, SA: BILL_TYPE, SB: BILL_TYPE, SC: BILL_TYPE,
   S7: 'Another filer has filed an ISF for this bill and importer. Check with your client or forwarder so only one ISF stands.',
+};
+
+// Cargo release status notices: CBP's wording doesn't say what to do.
+const NO_BILL_MATCH = 'CBP has not matched this entry to the carrier\'s bill. Check the bill number with the carrier or forwarder; CBP cancels entries whose bill never matches.';
+export const RELEASE_STATUS_GUIDANCE: Record<string, string> = {
+  '23': 'CBP cancelled this entry. It cannot be changed; file a new entry if the goods still need one.',
+  '25': 'CBP will cancel this entry in 7 days unless its bill matches. Check the bill number with the carrier or forwarder now.',
+  '26': NO_BILL_MATCH,
+  '28': NO_BILL_MATCH,
+  '96': 'CBP needs a document for this entry. Send it through DIS (Document Imaging System).',
+  '84': 'CBP needs a document before it will act on your correction request.',
+  '85': 'CBP needs a document before it will act on your cancellation request.',
 };
 
 /**
@@ -148,6 +162,20 @@ export function describeCondition(input: {
         blocking: structure || input.severity === '01',
         audience: structure ? 'operations' : 'filer',
         reference: 'CBP CATAIR In-Bond chapter, QT95/WT95 messages',
+      };
+    }
+    case 'cargo-release-status': {
+      const code = input.code.trim().toUpperCase();
+      return {
+        source: input.source,
+        code,
+        narrative: SO60_DISPOSITION_CODES[code] ?? given ?? `Status ${code}`,
+        explanation: given && SO60_DISPOSITION_CODES[code] && given !== SO60_DISPOSITION_CODES[code] ? given : undefined,
+        guidance: RELEASE_STATUS_GUIDANCE[code],
+        // Shown as needing attention: the entry is, or is about to be, cancelled.
+        blocking: code === '23' || code === '25',
+        audience: 'filer',
+        reference: 'CBP CATAIR Cargo Release Status Notification (SO60) disposition codes',
       };
     }
     case 'inbond-status': {

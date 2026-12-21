@@ -9,7 +9,7 @@
  */
 import { parseAeResponseBatch } from '../../abi-engine/ae/responseParser.js';
 import { parseIsfResponseBatch, parseIsfStatusAdvisoryBatch } from '../../abi-engine/isf/responseParser.js';
-import { parseCargoReleaseResponseBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import { parseCargoReleaseResponseBatch, parseCargoReleaseStatusBatch } from '../../abi-engine/cargoRelease/responseParser.js';
 import {
   parseInbondResponseBatch,
   parseInbondEventResponseBatch,
@@ -28,6 +28,17 @@ export interface ConditionWithPointers extends CbpConditionView {
   pointers?: { type: string; text: string }[];
 }
 
+/** One CBP cargo release status notice (SO60), in CBP's words. */
+export interface StatusNotice {
+  code: string;
+  /** MMDDYY and HHMM, as CBP sent them. */
+  date: string;
+  time: string;
+  narrative: string;
+  documentType?: string;
+  releaseDate?: string;
+}
+
 export interface ResponseSummary {
   application: string;
   verdict: ResponseVerdict;
@@ -35,6 +46,10 @@ export interface ResponseSummary {
   keys: { entryNumber?: string; isfTransactionNumber?: string; inbondNumber?: string };
   /** CBP's disposition text, when there is one. */
   narrative?: string;
+  /** SO only: CBP's status notices, in the order CBP sent them. */
+  notices?: StatusNotice[];
+  /** SO only: CBP's reason (SO20 RSN/CMT) when it rejects a request. */
+  reason?: string;
   /** Set when the message could not be parsed; it is kept for review. */
   parseError?: string;
 }
@@ -100,6 +115,26 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const verdict: ResponseVerdict = !t?.disposition ? 'CONDITIONAL' : t.accepted ? 'ACCEPTED' : 'REJECTED';
       const entryNumber = t?.entryFilerCode && t.entryNumber ? `${t.entryFilerCode}${t.entryNumber}` : undefined;
       return { application: app, verdict, conditions: [], keys: { entryNumber }, narrative: t?.disposition?.narrative };
+    }
+    case 'SO': {
+      const r = parseCargoReleaseStatusBatch(lines);
+      const n = r.notifications[0];
+      const entryNumber = n?.entryFilerCode && n.entryNumber ? `${n.entryFilerCode.trim()}${n.entryNumber.trim()}` : undefined;
+      const notices: StatusNotice[] = (n?.releaseDispositions ?? []).map((d) => ({
+        code: d.code.trim(),
+        date: d.date,
+        time: d.time,
+        narrative: d.narrative.trim(),
+        ...(d.documentType?.trim() && { documentType: d.documentType.trim() }),
+        ...(d.releaseDate?.trim() && { releaseDate: d.releaseDate.trim() }),
+      }));
+      const reason = (n?.references ?? [])
+        .filter((ref) => ref.qualifier === 'RSN' || ref.qualifier === 'CMT')
+        .map((ref) => ref.meaning && ref.qualifier === 'RSN' ? ref.meaning : ref.value.trim())
+        .filter(Boolean)
+        .join('; ');
+      const conditions = notices.map((x) => describeCondition({ source: 'cargo-release-status', code: x.code, narrative: x.narrative }));
+      return { application: app, verdict: 'INFO', conditions, keys: { entryNumber }, notices, ...(reason && { reason }) };
     }
     case 'QT': {
       const r = parseInbondResponseBatch(lines);

@@ -49,6 +49,7 @@ const typeConfig: Record<string, { icon: React.ElementType; color: string; bg: s
   entry_submitted:  { icon: Upload,        color: 'text-violet-500',  bg: 'bg-violet-500/10'  },
   entry_accepted:   { icon: FileCheck,     color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
   entry_rejected:   { icon: XCircle,       color: 'text-red-500',     bg: 'bg-red-500/10'     },
+  entry_cbp_notice: { icon: AlertCircle,   color: 'text-amber-600',   bg: 'bg-amber-500/10'   },
   // In-bond (7512)
   inbond_accepted:  { icon: CheckCircle2,  color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
   inbond_rejected:  { icon: XCircle,       color: 'text-red-500',     bg: 'bg-red-500/10'     },

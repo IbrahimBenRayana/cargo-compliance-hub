@@ -23,6 +23,8 @@ export interface EntryLifecycleState {
 
 export function deriveEntryStatus(s: EntryLifecycleState): string {
   if (s.cbpState === 'DELETED') return 'CANCELLED';
+  // CBP cancelled the entry itself (SO code 23, e.g. no bill match).
+  if (s.cargoReleaseStatus === 'CANCELLED') return 'CANCELLED';
   if (s.entrySummaryStatus === 'REJECTED' && s.cbpState === 'NOT_ON_FILE') return 'REJECTED';
   if (s.releaseRequested && s.cargoReleaseStatus === 'REJECTED') return 'REJECTED';
   if (s.entrySummaryStatus === 'ACCEPTED' && (!s.releaseRequested || s.cargoReleaseStatus === 'ACCEPTED')) {
@@ -33,6 +35,7 @@ export function deriveEntryStatus(s: EntryLifecycleState): string {
 
 export function canStartEntryAction(s: EntryLifecycleState, action: EntryAction): { ok: true } | { ok: false; reason: string } {
   if (s.pendingAction) return { ok: false, reason: `A ${s.pendingAction.toLowerCase()} is already waiting for CBP's response.` };
+  if (s.cargoReleaseStatus === 'CANCELLED') return { ok: false, reason: 'CBP cancelled this entry. File a new entry instead.' };
   if (action === 'ADD') {
     if (s.cbpState === 'ON_FILE') return { ok: false, reason: 'CBP already has this entry summary on file; replace it instead.' };
     if (s.cbpState === 'DELETED') return { ok: false, reason: 'This entry summary was deleted at CBP.' };

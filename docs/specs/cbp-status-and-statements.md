@@ -1,6 +1,6 @@
 # Spec: CBP cargo release status notices (SO) and statements (PF)
 
-Status: draft for review (Dec 21 2026). Closes BUG-043.
+Status: approved Dec 21 2026 (D1-D3 as recommended). Phase 1 built. Closes BUG-043.
 
 ## Objective
 
@@ -27,7 +27,7 @@ Both real CERT message types decode cleanly with the guide layouts. Where the re
 
 ## Phase 1: SO (P1, before the first production entry)
 
-### Parsing (`abi-engine/cargoRelease/statusParser.ts`, new)
+### Parsing (`parseCargoReleaseStatusBatch`, already in `abi-engine/cargoRelease/responseParser.ts`)
 
 | Record | Fields used |
 |---|---|
@@ -59,10 +59,11 @@ Add an `SO` case to `summarizeResponse` that returns `keys.entryNumber`. The exi
 
 Every notice is written to the entry's status history with CBP's date and time, code and text, whichever row of the table it falls in. The entry page timeline shows these, so a user sees "CBP: no bill match after 30 days" in CBP's words. Alerts are deduped on entry + code + CBP date and time, so a redelivered message never alerts twice.
 
-### Data model (additive, needs sign-off, as every schema change does)
+### As built (simpler than the table above)
 
-- `abi_documents`: `cancel_warned_at timestamptz null`, `release_date date null` (if not already present).
-- `CANCELLED` and `HOLD` as new `cargoReleaseStatus` values. The column is a string, so there's no enum change. `deriveEntryStatus` learns CANCELLED.
+- **No schema change.** The notices stay on the matched inbound row and show in the entry's CBP activity card, where every other CBP message already appears. Alert dedupe keys replace `cancel_warned_at`.
+- **Only code 23 changes the entry:** `cargoReleaseStatus = CANCELLED`, so `deriveEntryStatus` gives CANCELLED and `canStartEntryAction` refuses changes. Holds and 98 RELEASED alert or are recorded, but don't touch the release status; SX stays its only source.
+- **One alert kind, `entry_cbp_notice` (critical),** with a title per notice: cancelled, will cancel, hold, document required, request rejected, problem flagged (71, 74-82, 89). It is one toggle in alert preferences.
 
 ### Tests
 

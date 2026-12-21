@@ -56,6 +56,7 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   entry_submitted:  'info',
   entry_accepted:   'info',
   entry_rejected:   'critical',
+  entry_cbp_notice: 'critical', // CBP status notices: cancellation, holds, documents
   // Manifest queries
   manifest_query_complete: 'info',
   manifest_query_failed:   'warning',

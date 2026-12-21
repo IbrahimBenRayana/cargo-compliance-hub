@@ -17,6 +17,7 @@ import type { InboundHandler } from './dispatcher.js';
 import { summarizeResponse } from './responses.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyEntryVerdict } from './entryVerdicts.js';
+import { applyEntryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
@@ -69,6 +70,10 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   // entry's release by entry number. Other unsolicited messages are recorded only.
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
+  }
+  // Cargo release status notices (holds, documents, CBP cancelling the entry).
+  if (summary.application === 'SO' && tx.entityType === 'abi_document' && tx.entityId) {
+    await applyEntryStatusNotice({ docId: tx.entityId, summary });
   }
   return {
     entityType: tx.entityType ?? 'cbp_transmission',

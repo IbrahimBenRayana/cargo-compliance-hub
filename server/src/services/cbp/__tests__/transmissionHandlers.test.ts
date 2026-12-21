@@ -14,6 +14,8 @@ const { summary, applyIsf } = vi.hoisted(() => ({ summary: vi.fn(), applyIsf: vi
 vi.mock('../responses.js', () => ({ summarizeResponse: summary }));
 vi.mock('../isfVerdicts.js', () => ({ applyIsfVerdict: applyIsf }));
 vi.mock('../entryVerdicts.js', () => ({ applyEntryVerdict: vi.fn() }));
+const { applyNotice } = vi.hoisted(() => ({ applyNotice: vi.fn() }));
+vi.mock('../entryStatusNotices.js', () => ({ applyEntryStatusNotice: applyNotice }));
 const { inbond } = vi.hoisted(() => ({ inbond: { applyInbondVerdict: vi.fn(), applyInbondStatusNotification: vi.fn() } }));
 vi.mock('../inbondVerdicts.js', () => inbond);
 
@@ -55,6 +57,22 @@ describe('taggedTransmissionHandler', () => {
 });
 
 describe('businessKeyHandler', () => {
+  it('hands a CBP status notice (SO) to its entry', async () => {
+    const s = { application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P00006102' }, notices: [] };
+    summary.mockReturnValue(s);
+    prisma.cbpTransmission.findFirst.mockResolvedValue({ ...TX, entityType: 'abi_document', entityId: 'd1' });
+    const m = await businessKeyHandler(row(null, 'SO'));
+    expect(applyNotice).toHaveBeenCalledWith({ docId: 'd1', summary: s });
+    expect(m).toMatchObject({ entityType: 'abi_document', entityId: 'd1', transmissionId: 't1' });
+  });
+
+  it('never hands an SO to a filing that is not an entry', async () => {
+    summary.mockReturnValue({ application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P00006102' } });
+    prisma.cbpTransmission.findFirst.mockResolvedValue(TX);
+    await businessKeyHandler(row(null, 'SO'));
+    expect(applyNotice).not.toHaveBeenCalled();
+  });
+
   it('matches an ISF status advisory to the latest transmission with that ISF number', async () => {
     summary.mockReturnValue({ verdict: 'INFO', conditions: [], keys: { isfTransactionNumber: 'S7P-1' } });
     prisma.cbpTransmission.findFirst.mockResolvedValue(TX);
