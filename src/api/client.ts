@@ -3480,6 +3480,47 @@ export interface AirSendResult {
   error?: string;
 }
 
+/** Air AMS CERT console (platform admins, CERT only): any Air manifest message, no bill behind it. */
+export type AirCertSmi = 'FRI' | 'FRC' | 'FRX' | 'FXI' | 'FXC' | 'FXX' | 'FDM' | 'FSN' | 'FSQ';
+export interface AirCertRequest {
+  smi: AirCertSmi;
+  input: Record<string, unknown>;
+  amendment?: { code: string; explanation?: string };
+}
+export interface AirCertBuilt {
+  smi: AirCertSmi;
+  awbKey: string;
+  lines: string[];
+  warnings: AirIssue[];
+}
+export interface AirCertTransmission {
+  id: string;
+  environment: string;
+  application: string;
+  awbKey: string | null;
+  status: string;
+  wireText: string;
+  lastError: string | null;
+  createdAt: string;
+  respondedAt: string | null;
+  inbound: Array<{ id: string; receivedAt: string; rawText: string; parsed: unknown }>;
+}
+
+export const airCertApi = {
+  list() {
+    return apiFetch<{ data: AirCertTransmission[] }>('/api/v1/air-manifest/cert');
+  },
+  preview(body: AirCertRequest) {
+    return apiFetch<AirCertBuilt>('/api/v1/air-manifest/cert/preview', { method: 'POST', body: JSON.stringify(body) });
+  },
+  send(body: AirCertRequest) {
+    return apiFetch<AirCertBuilt & { transmissionId: string; transmissionStatus: string }>('/api/v1/air-manifest/cert/send', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+};
+
 export const airManifestApi = {
   list(params?: { search?: string; status?: AirHouseStatus }) {
     const query = new URLSearchParams();
