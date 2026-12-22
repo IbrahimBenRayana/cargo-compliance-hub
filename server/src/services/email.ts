@@ -874,6 +874,8 @@ export function renderNotificationEmail(n: RenderableNotification): RenderedEmai
       return renderFilingRejected(n);
     case 'deadline_warning':
       return renderDeadlineWarning(n);
+    case 'filing_cancelled':
+      return { ...renderGeneric({ ...n, message: n.message && escapeHtml(n.message) }), subject: `ISF filing cancelled: ${meta(n, 'bolNumber') ?? 'unknown'}` };
     default:
       return renderGeneric(n);
   }
@@ -971,6 +973,30 @@ function renderDeadlineWarning(n: RenderableNotification): RenderedEmail {
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** One email for several notifications of the same combinable kind. */
+export function renderDigestEmail(items: RenderableNotification[]): RenderedEmail {
+  return items[0].type === 'filing_cancelled' ? renderCancellationDigest(items) : renderDeadlineDigest(items);
+}
+
+function renderCancellationDigest(items: RenderableNotification[]): RenderedEmail {
+  const list = items.map((n) => {
+    const master = meta(n, 'masterBol');
+    return `
+      <tr>
+        <td style="padding:10px 16px 10px 0; border-top:1px solid #e2e8f0; font-size:15px;"><a href="${env.FRONTEND_URL}${n.linkUrl ?? ''}" style="color:#14213D; font-weight:600; text-decoration:none;">${escapeHtml(meta(n, 'bolNumber') ?? 'unknown')}</a></td>
+        <td style="padding:10px 0; border-top:1px solid #e2e8f0; font-size:13px; color:#475569; text-align:right;">${master ? `Master bill ${escapeHtml(master)}` : ''}</td>
+      </tr>`;
+  }).join('');
+  const title = `${items.length} ISF filings cancelled`;
+  const body = `
+    <h2 style="margin:0 0 16px; font-size:20px; color:#14213D;">${title}</h2>
+    <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%; margin:0 0 8px; color:#475569;">${list}
+    </table>
+    ${buttonHtml('Open shipments', `${env.FRONTEND_URL}/shipments`)}
+  `;
+  return { subject: title, html: wrapTemplate(body, `${title}.`) };
 }
 
 /**

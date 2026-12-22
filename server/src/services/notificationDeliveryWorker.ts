@@ -25,10 +25,17 @@
 
 import { prisma } from '../config/database.js';
 import logger from '../config/logger.js';
-import { renderDeadlineDigest, renderNotificationEmail, sendMail } from './email.js';
+import { renderDigestEmail, renderNotificationEmail, sendMail } from './email.js';
+import { DIGEST_KINDS } from './emailDigest.js';
 
 const BATCH_SIZE = 50;
 const MAX_ATTEMPTS = 5;
+
+const DELIVERY_INCLUDE = {
+  notification: {
+    select: { id: true, type: true, title: true, message: true, linkUrl: true, severity: true, metadata: true },
+  },
+} as const;
 
 let isRunning = false;
 let lastDrain: Date | null = null;
@@ -76,14 +83,7 @@ export async function drainEmailDeliveries(): Promise<void> {
       },
       orderBy: { nextAttemptAt: 'asc' },
       take:    BATCH_SIZE,
-      include: {
-        notification: {
-          select: {
-            id: true, type: true, title: true, message: true, linkUrl: true,
-            severity: true, metadata: true,
-          },
-        },
-      },
+      include: DELIVERY_INCLUDE,
     });
 
     if (due.length === 0) {
@@ -91,9 +91,23 @@ export async function drainEmailDeliveries(): Promise<void> {
       return;
     }
 
-    logger.info({ count: due.length }, '[Delivery] Draining email queue');
+    // When a combined email is due, take along what is still waiting for the
+    // same person, so cancellations made seconds apart don't split in two.
+    // Rows already retrying keep their own backoff.
+    const combinable = planEmailSends(due).map((g) => g[0]).filter((r) => r.notification && DIGEST_KINDS.has(r.notification.type));
+    const waiting = combinable.length === 0 ? [] : await prisma.notificationDelivery.findMany({
+      where: {
+        status: 'queued', channel: 'email', nextAttemptAt: { gt: now }, attempts: 0,
+        OR: combinable.map((r) => ({ recipient: r.recipient, notification: { type: r.notification!.type } })),
+      },
+      orderBy: { nextAttemptAt: 'asc' },
+      take:    BATCH_SIZE,
+      include: DELIVERY_INCLUDE,
+    });
 
-    for (const group of planEmailSends(due)) {
+    logger.info({ count: due.length + waiting.length }, '[Delivery] Draining email queue');
+
+    for (const group of planEmailSends([...due, ...waiting])) {
       attempted += group.length;
       const live = group.filter((r) => r.notification);
       // Defensive: notification missing (cascade-delete race?). Mark failed
@@ -120,7 +134,7 @@ export async function drainEmailDeliveries(): Promise<void> {
       let retryable = true;
       try {
         const rendered = renderable.length > 1
-          ? renderDeadlineDigest(renderable)
+          ? renderDigestEmail(renderable)
           : renderNotificationEmail(renderable[0]);
         const ok = await sendMail({
           to:      live[0].recipient,
@@ -166,12 +180,9 @@ export async function drainEmailDeliveries(): Promise<void> {
   }
 }
 
-/** Kinds whose reminders for one person are sent as a single email. */
-const DIGEST_KINDS = new Set(['deadline_warning']);
-
 /**
- * Split due rows into emails: deadline reminders for the same recipient go
- * out together, everything else stays one email per row. Order is kept.
+ * Split due rows into emails: the kinds we combine (DIGEST_KINDS) go out
+ * together per kind and recipient, everything else stays one email per row. Order is kept.
  */
 export function planEmailSends<T extends { recipient: string; notification: { type: string } | null }>(rows: T[]): T[][] {
   const groups: T[][] = [];

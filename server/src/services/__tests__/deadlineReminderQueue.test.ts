@@ -17,7 +17,7 @@ vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../webhooks.js', () => ({ emitWebhook: vi.fn() }));
 vi.mock('../notificationStream.js', () => ({ publishNotificationEvents: vi.fn(async () => undefined) }));
 
-import { notifyDeadlineApproaching, notifyFilingChangeRejected } from '../notifications.js';
+import { notifyDeadlineApproaching, notifyFilingCancelled, notifyFilingChangeRejected } from '../notifications.js';
 
 const queued = () => prisma.notificationDelivery.createMany.mock.calls[0][0].data[0];
 
@@ -39,8 +39,29 @@ describe('email queue timing', () => {
     expect(at.getTime() - before).toBeLessThan(70_000);
   });
 
+  it('holds a cancellation too, so several in a row go out as one email', async () => {
+    const before = Date.now();
+    await notifyFilingCancelled('o1', 'u1', 'f1', { houseBol: 'HOUSE1', masterBol: 'MASTER1' });
+    expect((queued().nextAttemptAt as Date).getTime() - before).toBeGreaterThanOrEqual(59_000);
+  });
+
   it('sends other alerts straight away', async () => {
     await notifyFilingChangeRejected('o1', 'f1', 'BOL1', 'REPLACE', 'reason');
     expect(queued().nextAttemptAt).toBeUndefined();
+  });
+});
+
+describe('which filing was cancelled', () => {
+  const created = () => prisma.notification.createManyAndReturn.mock.calls[0][0].data[0];
+
+  it('names the house bill, with its master bill beside it', async () => {
+    await notifyFilingCancelled('o1', 'u1', 'f1', { houseBol: 'HOUSE1', masterBol: 'MASTER1' });
+    expect(created().message).toBe('ISF filing HOUSE1 (master bill MASTER1) has been cancelled.');
+    expect(created().metadata).toMatchObject({ bolNumber: 'HOUSE1', masterBol: 'MASTER1' });
+  });
+
+  it('names the master bill when there is no house bill', async () => {
+    await notifyFilingCancelled('o1', 'u1', 'f1', { houseBol: null, masterBol: 'MASTER1' });
+    expect(created().message).toBe('ISF filing MASTER1 has been cancelled.');
   });
 });

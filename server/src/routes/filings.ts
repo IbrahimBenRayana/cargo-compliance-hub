@@ -784,7 +784,7 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
     newValue: { status: 'cancelled', reason: req.body?.reason },
     ...meta,
   });
-  notifyFilingCancelled(req.user!.orgId, req.user!.id, filing.id, filing.masterBol || '');
+  notifyFilingCancelled(req.user!.orgId, req.user!.id, filing.id, filing);
 
   res.json({ filing: updatedFiling });
 });

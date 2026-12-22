@@ -33,6 +33,7 @@ function row(id: string, recipient: string, type: string, bol: string, hours = 7
 beforeEach(() => {
   vi.clearAllMocks();
   mail.sendMail.mockResolvedValue(true);
+  prisma.notificationDelivery.findMany.mockReset().mockResolvedValue([]);
 });
 
 describe('planEmailSends', () => {
@@ -49,7 +50,7 @@ describe('planEmailSends', () => {
 
 describe('drainEmailDeliveries', () => {
   it('sends one digest for several reminders to the same person and marks every row sent', async () => {
-    prisma.notificationDelivery.findMany.mockResolvedValue([
+    prisma.notificationDelivery.findMany.mockResolvedValueOnce([
       row('1', 'a@x.co', 'deadline_warning', 'BOL1', 72),
       row('2', 'a@x.co', 'deadline_warning', 'BOL2', 24),
     ]);
@@ -66,7 +67,7 @@ describe('drainEmailDeliveries', () => {
   });
 
   it('keeps the single-filing email when only one reminder is due', async () => {
-    prisma.notificationDelivery.findMany.mockResolvedValue([row('1', 'a@x.co', 'deadline_warning', 'BOL1', 72)]);
+    prisma.notificationDelivery.findMany.mockResolvedValueOnce([row('1', 'a@x.co', 'deadline_warning', 'BOL1', 72)]);
     await drainEmailDeliveries();
     expect(mail.sendMail).toHaveBeenCalledTimes(1);
     expect(mail.sendMail.mock.calls[0][0].subject).toBe('Reminder: ISF deadline in 72h — BOL1');
@@ -74,7 +75,7 @@ describe('drainEmailDeliveries', () => {
 
   it('retries every row in the digest when the send fails', async () => {
     mail.sendMail.mockResolvedValue(false);
-    prisma.notificationDelivery.findMany.mockResolvedValue([
+    prisma.notificationDelivery.findMany.mockResolvedValueOnce([
       row('1', 'a@x.co', 'deadline_warning', 'BOL1'),
       row('2', 'a@x.co', 'deadline_warning', 'BOL2'),
     ]);

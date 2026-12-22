@@ -32,6 +32,7 @@ import { prisma } from '../config/database.js';
 import logger from '../config/logger.js';
 import { publishNotificationEvents } from './notificationStream.js';
 import { emitWebhook } from './webhooks.js';
+import { DIGEST_KINDS } from './emailDigest.js';
 // Email delivery moved to the queue worker (Phase 6) — no direct
 // send* imports here anymore.
 
@@ -264,9 +265,9 @@ async function enqueueEmailDeliveries(
 
   // Build (notificationId, recipientEmail) pairs, skipping opt-outs.
   const emailById = new Map(users.map(u => [u.id, u.email]));
-  // Deadline reminders wait a minute so one deadline run finishes before the
-  // worker picks them up; the worker then sends each person one combined email.
-  const nextAttemptAt = kind === 'deadline_warning' ? new Date(Date.now() + 60_000) : undefined;
+  // Kinds the worker combines wait a minute, so a whole deadline run (or several
+  // cancellations in a row) reaches each person as one email.
+  const nextAttemptAt = DIGEST_KINDS.has(kind) ? new Date(Date.now() + 60_000) : undefined;
   const deliveries: Array<{ notificationId: string; channel: string; recipient: string; nextAttemptAt?: Date }> = [];
   for (const n of notifications) {
     if (optedOutSet.has(n.userId)) continue;
@@ -477,15 +478,19 @@ export async function notifyFilingAmended(orgId: string, userId: string, filingI
   });
 }
 
-export async function notifyFilingCancelled(orgId: string, userId: string, filingId: string, bolNumber: string): Promise<void> {
-  const ref = bolNumber || filingId.slice(0, 8);
+export async function notifyFilingCancelled(
+  orgId: string, userId: string, filingId: string, bills: { houseBol: string | null; masterBol: string | null },
+): Promise<void> {
+  // House bills can share one master bill, so the house bill names the filing.
+  const ref = bills.houseBol || bills.masterBol || filingId.slice(0, 8);
+  const masterBol = bills.houseBol && bills.masterBol ? bills.masterBol : null;
   await notify({
     kind:     'filing_cancelled',
     audience: { orgId, userIds: [userId] },
     title:    'Filing Cancelled',
-    message:  `ISF filing ${ref} has been cancelled.`,
+    message:  `ISF filing ${ref}${masterBol ? ` (master bill ${masterBol})` : ''} has been cancelled.`,
     linkUrl:  filingLink(filingId),
-    metadata: { bolNumber: ref },
+    metadata: { bolNumber: ref, masterBol },
     filingId,
   });
 }
