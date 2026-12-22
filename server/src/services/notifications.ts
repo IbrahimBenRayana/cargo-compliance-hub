@@ -500,6 +500,24 @@ export async function notifyFilingCancelled(orgId: string, userId: string, filin
   });
 }
 
+/**
+ * CBP accepted the delete of an ISF. The webhook stays `filing.accepted`, as
+ * it has always been for a delete, but now says what CBP accepted.
+ */
+export async function notifyFilingDeletedAtCbp(orgId: string, filingId: string, bills: FilingBills): Promise<void> {
+  const { ref, masterBol, label } = nameFiling(filingId, bills);
+  await notify({
+    kind:     'filing_cancelled',
+    audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+    title:    'ISF Deleted at CBP',
+    message:  `CBP accepted the delete of ISF filing ${label}. It is no longer on file at CBP.`,
+    linkUrl:  filingLink(filingId),
+    metadata: { bolNumber: ref, masterBol },
+    filingId,
+  });
+  emitWebhook(orgId, 'filing.accepted', { filingId, bolNumber: ref, action: 'DELETE', onFile: false });
+}
+
 export async function notifyDeadlineApproaching(orgId: string, filingId: string, bolNumber: string, hoursRemaining: number): Promise<void> {
   const ref = bolNumber || filingId.slice(0, 8);
   // 24h or less → critical; 48h/72h → warning. Matches operational urgency.

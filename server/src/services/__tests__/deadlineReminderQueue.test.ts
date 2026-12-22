@@ -14,10 +14,11 @@ const { prisma } = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
-vi.mock('../webhooks.js', () => ({ emitWebhook: vi.fn() }));
+const { emitWebhook } = vi.hoisted(() => ({ emitWebhook: vi.fn() }));
+vi.mock('../webhooks.js', () => ({ emitWebhook }));
 vi.mock('../notificationStream.js', () => ({ publishNotificationEvents: vi.fn(async () => undefined) }));
 
-import { notifyDeadlineApproaching, notifyFilingAmended, notifyFilingCancelled, notifyFilingChangeRejected } from '../notifications.js';
+import { notifyDeadlineApproaching, notifyFilingAmended, notifyFilingCancelled, notifyFilingChangeRejected, notifyFilingDeletedAtCbp } from '../notifications.js';
 
 const queued = () => prisma.notificationDelivery.createMany.mock.calls[0][0].data[0];
 
@@ -70,5 +71,14 @@ describe('which filing the email means', () => {
     expect(created().message).toBe('Amendment for ISF filing HOUSE1 (master bill MASTER1) has been submitted.');
     expect(created().metadata).toMatchObject({ bolNumber: 'HOUSE1', masterBol: 'MASTER1' });
     expect(queued().nextAttemptAt).toBeUndefined();
+  });
+
+  it('says CBP deleted the ISF, and marks the webhook as a delete', async () => {
+    await notifyFilingDeletedAtCbp('o1', 'f1', { houseBol: 'HOUSE1', masterBol: 'MASTER1' });
+    expect(created()).toMatchObject({
+      type: 'filing_cancelled', title: 'ISF Deleted at CBP',
+      message: 'CBP accepted the delete of ISF filing HOUSE1 (master bill MASTER1). It is no longer on file at CBP.',
+    });
+    expect(emitWebhook).toHaveBeenCalledWith('o1', 'filing.accepted', { filingId: 'f1', bolNumber: 'HOUSE1', action: 'DELETE', onFile: false });
   });
 });
