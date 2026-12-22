@@ -668,7 +668,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       newValue: { status: 'amended', amendments: updates },
       ...meta,
     });
-    notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, filing.masterBol || '');
+    notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, updatedFiling);
 
     res.json({ filing: updatedFiling, ccResponse: ccResult.data });
   } catch (err: any) {

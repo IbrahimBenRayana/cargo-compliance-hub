@@ -71,6 +71,12 @@ describe('cancellation emails', () => {
     expect(mail.sendMail.mock.calls[0][0].html).not.toContain('<i>H1</i>');
   });
 
+  it('puts the bill in the subject of an amendment, and never combines amendments', async () => {
+    prisma.notificationDelivery.findMany.mockResolvedValueOnce([row('1', 'HOUSE1', 'filing_amended'), row('2', 'HOUSE2', 'filing_amended')]);
+    await drainEmailDeliveries();
+    expect(mail.sendMail.mock.calls.map((c) => c[0].subject)).toEqual(['ISF amendment submitted: HOUSE1', 'ISF amendment submitted: HOUSE2']);
+  });
+
   it('never mixes cancellations with deadline reminders', async () => {
     prisma.notificationDelivery.findMany.mockResolvedValueOnce([row('1', 'HOUSE1'), row('2', 'HOUSE2', 'deadline_warning')]);
     await drainEmailDeliveries();

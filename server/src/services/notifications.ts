@@ -465,30 +465,35 @@ export async function notifyFilingChangeRejected(orgId: string, filingId: string
   emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null, action, onFile: true });
 }
 
-export async function notifyFilingAmended(orgId: string, userId: string, filingId: string, bolNumber: string): Promise<void> {
-  const ref = bolNumber || filingId.slice(0, 8);
+interface FilingBills { houseBol: string | null; masterBol: string | null }
+
+/** House bills can share one master bill, so the house bill names the filing. */
+function nameFiling(filingId: string, bills: FilingBills): { ref: string; masterBol: string | null; label: string } {
+  const ref = bills.houseBol || bills.masterBol || filingId.slice(0, 8);
+  const masterBol = bills.houseBol && bills.masterBol ? bills.masterBol : null;
+  return { ref, masterBol, label: masterBol ? `${ref} (master bill ${masterBol})` : ref };
+}
+
+export async function notifyFilingAmended(orgId: string, userId: string, filingId: string, bills: FilingBills): Promise<void> {
+  const { ref, masterBol, label } = nameFiling(filingId, bills);
   await notify({
     kind:     'filing_amended',
     audience: { orgId, userIds: [userId] },
     title:    'Filing Amendment Submitted',
-    message:  `Amendment for ISF filing ${ref} has been submitted.`,
+    message:  `Amendment for ISF filing ${label} has been submitted.`,
     linkUrl:  filingLink(filingId),
-    metadata: { bolNumber: ref },
+    metadata: { bolNumber: ref, masterBol },
     filingId,
   });
 }
 
-export async function notifyFilingCancelled(
-  orgId: string, userId: string, filingId: string, bills: { houseBol: string | null; masterBol: string | null },
-): Promise<void> {
-  // House bills can share one master bill, so the house bill names the filing.
-  const ref = bills.houseBol || bills.masterBol || filingId.slice(0, 8);
-  const masterBol = bills.houseBol && bills.masterBol ? bills.masterBol : null;
+export async function notifyFilingCancelled(orgId: string, userId: string, filingId: string, bills: FilingBills): Promise<void> {
+  const { ref, masterBol, label } = nameFiling(filingId, bills);
   await notify({
     kind:     'filing_cancelled',
     audience: { orgId, userIds: [userId] },
     title:    'Filing Cancelled',
-    message:  `ISF filing ${ref}${masterBol ? ` (master bill ${masterBol})` : ''} has been cancelled.`,
+    message:  `ISF filing ${label} has been cancelled.`,
     linkUrl:  filingLink(filingId),
     metadata: { bolNumber: ref, masterBol },
     filingId,

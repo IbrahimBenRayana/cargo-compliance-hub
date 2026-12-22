@@ -17,7 +17,7 @@ vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../webhooks.js', () => ({ emitWebhook: vi.fn() }));
 vi.mock('../notificationStream.js', () => ({ publishNotificationEvents: vi.fn(async () => undefined) }));
 
-import { notifyDeadlineApproaching, notifyFilingCancelled, notifyFilingChangeRejected } from '../notifications.js';
+import { notifyDeadlineApproaching, notifyFilingAmended, notifyFilingCancelled, notifyFilingChangeRejected } from '../notifications.js';
 
 const queued = () => prisma.notificationDelivery.createMany.mock.calls[0][0].data[0];
 
@@ -51,7 +51,7 @@ describe('email queue timing', () => {
   });
 });
 
-describe('which filing was cancelled', () => {
+describe('which filing the email means', () => {
   const created = () => prisma.notification.createManyAndReturn.mock.calls[0][0].data[0];
 
   it('names the house bill, with its master bill beside it', async () => {
@@ -63,5 +63,12 @@ describe('which filing was cancelled', () => {
   it('names the master bill when there is no house bill', async () => {
     await notifyFilingCancelled('o1', 'u1', 'f1', { houseBol: null, masterBol: 'MASTER1' });
     expect(created().message).toBe('ISF filing MASTER1 has been cancelled.');
+  });
+
+  it('names the house bill of an amended filing too, and sends it straight away', async () => {
+    await notifyFilingAmended('o1', 'u1', 'f1', { houseBol: 'HOUSE1', masterBol: 'MASTER1' });
+    expect(created().message).toBe('Amendment for ISF filing HOUSE1 (master bill MASTER1) has been submitted.');
+    expect(created().metadata).toMatchObject({ bolNumber: 'HOUSE1', masterBol: 'MASTER1' });
+    expect(queued().nextAttemptAt).toBeUndefined();
   });
 });

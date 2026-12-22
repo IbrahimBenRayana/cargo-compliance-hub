@@ -875,7 +875,10 @@ export function renderNotificationEmail(n: RenderableNotification): RenderedEmai
     case 'deadline_warning':
       return renderDeadlineWarning(n);
     case 'filing_cancelled':
-      return { ...renderGeneric({ ...n, message: n.message && escapeHtml(n.message) }), subject: `ISF filing cancelled: ${meta(n, 'bolNumber') ?? 'unknown'}` };
+    case 'filing_amended': {
+      const what = n.type === 'filing_cancelled' ? 'ISF filing cancelled' : 'ISF amendment submitted';
+      return { ...renderGeneric({ ...n, message: n.message && escapeHtml(n.message) }), subject: `${what}: ${meta(n, 'bolNumber') ?? 'unknown'}` };
+    }
     default:
       return renderGeneric(n);
   }
