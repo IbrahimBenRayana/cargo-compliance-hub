@@ -137,3 +137,39 @@ describe('MqiptTransport failure classification', () => {
     await expect(closed.send(['A'])).rejects.toThrow(/^mq-bridge unreachable/);
   });
 });
+
+describe('MqiptTransport air channel (docs/specs/air-ams-native.md)', () => {
+  it('sends the air message as raw CRLF text on the air channel', async () => {
+    respond = () => ({ status: 200, body: { messageId: 'abc' } });
+    const t = new MqiptTransport({ bridgeUrl: baseUrl, channel: 'air' });
+    const wire = '\r\n\x01WASUSCR\r\n.ABCDEFG \r\n\x02FSQ\r\n999-12345675-H1\r\nFSQ/02\r\n\x03';
+    await t.send(wire.split('\r\n'), { correlationId: 'MCLX' });
+    expect(requests[0]).toMatchObject({ method: 'POST', url: '/send', body: { channel: 'air', text: wire, correlationId: 'MCLX' } });
+  });
+
+  it('browses, acks and checks health on the air pair', async () => {
+    respond = (r) => (r.url === '/browse' ? { status: 200, body: { messages: [] } } : { status: 200, body: { acked: [], missing: [], ok: true } });
+    const t = new MqiptTransport({ bridgeUrl: baseUrl, channel: 'air' });
+    await t.browse({ max: 5 });
+    await t.ack(['a'.repeat(48)]);
+    await t.healthcheck();
+    expect(requests.map((r) => r.url)).toEqual(['/browse', '/ack', '/health?channel=air']);
+    expect(requests[0].body).toMatchObject({ channel: 'air', max: 5 });
+    expect(requests[1].body).toMatchObject({ channel: 'air' });
+  });
+
+  it('leaves ABI requests exactly as before (no channel field)', async () => {
+    respond = () => ({ status: 200, body: { messageId: 'abc', messages: [] } });
+    const t = createTransport({ ABI_TRANSPORT: 'mqipt', MQIPT_BRIDGE_URL: baseUrl });
+    await t.send(['A'], {});
+    await t.browse();
+    expect(requests[0].body).toEqual({ lines: ['A'] });
+    expect(requests[1].body).not.toHaveProperty('channel');
+  });
+
+  it('reports a channel refusal as refused before sending, so it is provably not sent', async () => {
+    respond = () => ({ status: 503, body: { error: 'air queues are not configured on this bridge', code: 'CHANNEL_NOT_CONFIGURED' } });
+    const t = new MqiptTransport({ bridgeUrl: baseUrl, channel: 'air' });
+    await expect(t.send(['FRI'], { correlationId: 'MCLX' })).rejects.toThrow(/^mq-bridge refused before sending: air queues/);
+  });
+});

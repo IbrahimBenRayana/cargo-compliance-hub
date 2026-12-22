@@ -109,6 +109,21 @@ services:
       SHIPMENTS_V2: ${SHIPMENTS_V2:-off}
       # Manifest queries straight to CBP (CQ) instead of the gateway: off | staff | all.
       MANIFEST_QUERY_NATIVE: ${MANIFEST_QUERY_NATIVE:-off}
+      INBOND_NATIVE: ${INBOND_NATIVE:-off}
+      INBOND_PROD_ENABLED: ${INBOND_PROD_ENABLED:-false}
+      # ACE Air Manifest house AWBs (docs/specs/air-ams-native.md): off | staff | all;
+      # production stays off until CBP certifies us for Air AMS.
+      AIR_AMS_NATIVE: ${AIR_AMS_NATIVE:-off}
+      AIR_AMS_PROD_ENABLED: ${AIR_AMS_PROD_ENABLED:-false}
+      # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
+      DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
+      DOC_AI_MODEL: ${DOC_AI_MODEL:-}
+      DOC_LIMIT_USER_DAILY: ${DOC_LIMIT_USER_DAILY:-20}
+      DOC_LIMIT_ORG_MONTHLY: ${DOC_LIMIT_ORG_MONTHLY:-100}
+      DOC_LIMIT_GLOBAL_MONTHLY: ${DOC_LIMIT_GLOBAL_MONTHLY:-600}
+      # OCR for scanned and photographed documents (Azure AI Document Intelligence, Read). Both empty = scans are not read.
+      DOC_OCR_ENDPOINT: ${DOC_OCR_ENDPOINT:-}
+      DOC_OCR_KEY: ${DOC_OCR_KEY:-}
 
       # AI — provider-agnostic. AI_PROVIDER chooses backend; AI_API_KEY is matching credential.
       AI_ASSESSMENT_ENABLED:    ${AI_ASSESSMENT_ENABLED:-false}
@@ -236,6 +251,10 @@ services:
       MQ_QMGR:          ${MQ_QMGR:-}
       MQ_SEND_QUEUE:    ${MQ_SEND_QUEUE:-ACS.BRK.INBOUND}
       MQ_RECEIVE_QUEUE: ${MQ_RECEIVE_QUEUE:-ACS.BRK.1303S7P.OUTBOUND}
+      # ACE Air Manifest queue pair (docs/specs/air-ams-native.md). No default:
+      # set both in the VPS .env once CBP assigns them; empty keeps air off.
+      MQ_AIR_SEND_QUEUE:    ${MQ_AIR_SEND_QUEUE:-}
+      MQ_AIR_RECEIVE_QUEUE: ${MQ_AIR_RECEIVE_QUEUE:-}
       # CERT-proven framing: 80-byte records with no delimiter.
       MQ_RECORD_DELIMITER: ${MQ_RECORD_DELIMITER:-none}
       # CMS keystore path WITHOUT the .kdb extension (GSKit convention).

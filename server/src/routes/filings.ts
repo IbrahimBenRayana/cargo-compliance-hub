@@ -7,6 +7,7 @@ import { canStartIsfAction, invalidIsfDates } from '../services/cbp/isfLifecycle
 import { isfFilingDeadline } from '../services/isfDeadline.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
@@ -333,6 +334,49 @@ router.get('/facets', async (req: AuthRequest, res: Response): Promise<void> => 
   });
 });
 
+// ─── GET /api/v1/filings/same-bill — Other live ISFs on this bill ──
+// The wizard warns (does not block) when the bill is already on another ISF.
+// A house bill is matched on its house number; a regular bill on its master.
+const sameBillQuery = z.object({
+  masterBol: z.string().trim().max(50).optional(),
+  houseBol: z.string().trim().max(50).optional(),
+  excludeId: z.string().uuid().optional(),
+});
+
+router.get('/same-bill', async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = sameBillQuery.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid query', details: parsed.error.flatten() });
+    return;
+  }
+  const { masterBol, houseBol, excludeId } = parsed.data;
+  if (!houseBol && !masterBol) {
+    res.json({ data: [], total: 0 });
+    return;
+  }
+  const bill: Prisma.FilingWhereInput = houseBol
+    ? { houseBol: { equals: houseBol, mode: 'insensitive' } }
+    : { masterBol: { equals: masterBol, mode: 'insensitive' }, OR: [{ houseBol: null }, { houseBol: '' }] };
+  const where: Prisma.FilingWhereInput = {
+    orgId: req.user!.orgId,
+    ...(excludeId && { id: { not: excludeId } }),
+    status: { not: 'cancelled' },
+    cbpState: { not: 'DELETED' },
+    ...bill,
+  };
+  // The wizard links the newest few but states the full count.
+  const [data, total] = await Promise.all([
+    prisma.filing.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { id: true, status: true, masterBol: true, houseBol: true, createdAt: true },
+    }),
+    prisma.filing.count({ where }),
+  ]);
+  res.set('Cache-Control', 'private, no-store').json({ data, total });
+});
+
 // ─── GET /api/v1/filings/:id — Get single filing ──────────
 router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const filing = await prisma.filing.findFirst({
@@ -624,7 +668,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       newValue: { status: 'amended', amendments: updates },
       ...meta,
     });
-    notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, filing.masterBol || '');
+    notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, updatedFiling);
 
     res.json({ filing: updatedFiling, ccResponse: ccResult.data });
   } catch (err: any) {
@@ -740,7 +784,7 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
     newValue: { status: 'cancelled', reason: req.body?.reason },
     ...meta,
   });
-  notifyFilingCancelled(req.user!.orgId, req.user!.id, filing.id, filing.masterBol || '');
+  notifyFilingCancelled(req.user!.orgId, req.user!.id, filing.id, filing);
 
   res.json({ filing: updatedFiling });
 });

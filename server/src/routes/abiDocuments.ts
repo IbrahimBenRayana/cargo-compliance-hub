@@ -594,7 +594,9 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
       inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
     },
   });
-  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: isOverdue(t) })) });
+  // A cancelled entry is no longer waiting for an answer.
+  const live = entry.status !== 'CANCELLED';
+  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t) })) });
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────

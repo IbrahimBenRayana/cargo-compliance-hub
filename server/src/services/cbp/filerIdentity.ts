@@ -60,6 +60,26 @@ export function resolveIsfFiler(cfg: OrgCbpConfigLike | null, filingMode: string
   return ready.ok ? { ...ready, mode } : ready;
 }
 
+/**
+ * In-bond (QP/WP) filer: the client's own filer code once their rep approved
+ * our service-center queue, as for entries. Whether S7P may file in-bonds for
+ * clients is an open question to CBP (docs/specs/native-inbond.md); the answer
+ * changes only this function.
+ */
+export function resolveInbondFiler(cfg: OrgCbpConfigLike | null): FilerDecision {
+  return clientCodeReady(cfg);
+}
+
+/**
+ * ACE Air Manifest house filer: the client broker's own ABI filer code, which
+ * ACE Air knows as "BCBP" + that code (Line Identifiers, AGT Note 3), once
+ * their rep approved our service center. S7P never files house bills itself:
+ * only an ABI filer may (19 CFR 122.48a(c)(1)(i)).
+ */
+export function resolveAirAmsFiler(cfg: OrgCbpConfigLike | null): FilerDecision {
+  return clientCodeReady(cfg);
+}
+
 export function checkEntryFiler(cfg: OrgCbpConfigLike | null, entryNumber: string): FilerDecision {
   const ready = clientCodeReady(cfg);
   if (!ready.ok) return ready;
@@ -82,9 +102,11 @@ export function checkEntryFiler(cfg: OrgCbpConfigLike | null, entryNumber: strin
   return { ok: true, filerCode: filer };
 }
 
-export async function loadOrgCbpConfig(orgId: string): Promise<OrgCbpConfigLike & { gateway: string } | null> {
+export async function loadOrgCbpConfig(
+  orgId: string,
+): Promise<(OrgCbpConfigLike & { gateway: string; airAmsOriginator: string | null }) | null> {
   return prisma.orgCbpConfig.findUnique({
     where: { orgId },
-    select: { filerCode: true, isfFilerModeDefault: true, serviceCenterApprovedAt: true, gateway: true },
+    select: { filerCode: true, isfFilerModeDefault: true, serviceCenterApprovedAt: true, gateway: true, airAmsOriginator: true },
   });
 }

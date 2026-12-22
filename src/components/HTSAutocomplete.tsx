@@ -28,6 +28,8 @@ interface HTSAutocompleteProps {
   description?: string;
   error?: string;
   maxLength?: number;
+  /** Shown under the field, e.g. a note on where the value came from. */
+  footer?: React.ReactNode;
 }
 
 export const HTSAutocomplete = memo(function HTSAutocomplete({
@@ -36,6 +38,7 @@ export const HTSAutocomplete = memo(function HTSAutocomplete({
   description,
   error,
   maxLength = 10,
+  footer,
 }: HTSAutocompleteProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(description ?? '');
@@ -179,6 +182,7 @@ export const HTSAutocomplete = memo(function HTSAutocomplete({
       {maxLength && value.length > maxLength * 0.8 && !error && (
         <p className="text-xs text-muted-foreground text-right">{value.length}/{maxLength}</p>
       )}
+      {footer}
     </div>
   );
 });

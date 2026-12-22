@@ -4,11 +4,11 @@
  * Phase 1 models a single manifest (`manifest[0]`). Invoices/items belong to
  * that manifest and are handled in Step 5.
  */
-import { Ship } from '@/components/icons';
+import { Plane, Ship } from '@/components/icons';
 import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
 import { BILL_TYPES, QUANTITY_UOM, YES_NO } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
-import { needsForeignPortOfLading } from './validators';
+import { isAirEntry, needsForeignPortOfLading } from './validators';
 import {
   ComboboxField,
   SectionHeader,
@@ -41,6 +41,10 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
   };
 
   const prefilled = !!doc?.manifestQueryId;
+  // Air entries (MOT 40/41) carry air waybills and an IATA carrier code.
+  const air = isAirEntry(value);
+  const SectionIcon = air ? Plane : Ship;
+  const awb = (v: string) => v.toUpperCase().replace(/[\s-]/g, '');
 
   return (
     <div className="space-y-6">
@@ -52,8 +56,8 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
 
       <div>
         <SectionHeader
-          icon={<Ship className="h-4 w-4 text-primary" />}
-          title="Bill of Lading"
+          icon={<SectionIcon className="h-4 w-4 text-primary" />}
+          title={air ? 'Air Waybill' : 'Bill of Lading'}
         />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <SelectField
@@ -69,10 +73,11 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
             error={errors['bill.type']}
           />
           <TextField
-            label="Master BOL"
+            label={air ? 'Master AWB' : 'Master BOL'}
             required
             value={bill.mBOL || ''}
-            onChange={(v) => {
+            onChange={(raw) => {
+              const v = air ? awb(raw) : raw;
               // Auto-fill hBOL with the master value for non-consolidated
               // shipments. CC requires hBOL non-empty; CBP convention for
               // straight bills is hBOL = mBOL. The user can still override.
@@ -80,22 +85,27 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
               if (!bill.hBOL) nextBill.hBOL = v;
               setManifest({ bill: nextBill });
             }}
-            placeholder="e.g., MAEU1234567890"
-            maxLength={50}
+            placeholder={air ? 'e.g., 99912345675' : 'e.g., MAEU1234567890'}
+            maxLength={air ? 13 : 50}
+            hint={air ? '3-character airline prefix and 8-digit serial, as printed on the master air waybill.' : undefined}
             error={errors['bill.mBOL']}
           />
           <TextField
-            label="House BOL"
+            label={air ? 'House AWB' : 'House BOL'}
             required
             value={bill.hBOL || ''}
             onChange={(v) =>
               setManifest({
-                bill: { ...bill, hBOL: v } as typeof bill,
+                bill: { ...bill, hBOL: air ? awb(v) : v } as typeof bill,
               })
             }
-            placeholder="e.g., HCLA12345678"
+            placeholder={air ? 'e.g., ABC123456789' : 'e.g., HCLA12345678'}
             maxLength={50}
-            hint="If you have no separate house bill, use the Master BOL value (we auto-fill it)."
+            hint={
+              air
+                ? 'Up to 12 letters or digits. If there is no house air waybill, use the master AWB (we auto-fill it).'
+                : 'If you have no separate house bill, use the Master BOL value (we auto-fill it).'
+            }
             error={errors['bill.hBOL']}
           />
           <SelectField
@@ -114,12 +124,12 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
 
       <div>
         <SectionHeader
-          icon={<Ship className="h-4 w-4 text-primary" />}
-          title="Carrier & Port"
+          icon={<SectionIcon className="h-4 w-4 text-primary" />}
+          title={air ? 'Airline & Port' : 'Carrier & Port'}
         />
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <TextField
-            label="Carrier SCAC Code"
+            label={air ? 'IATA Carrier Code' : 'Carrier SCAC Code'}
             required
             value={carrier.code || ''}
             onChange={(v) =>
@@ -127,9 +137,9 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
                 carrier: { ...carrier, code: v.toUpperCase() } as typeof carrier,
               })
             }
-            placeholder="MAEU"
-            maxLength={4}
-            hint="Standard Carrier Alpha Code — 4 uppercase letters."
+            placeholder={air ? 'BA' : 'MAEU'}
+            maxLength={air ? 3 : 4}
+            hint={air ? 'The airline\'s 2-character IATA code, e.g. BA or LH.' : 'Standard Carrier Alpha Code — 4 uppercase letters.'}
             error={errors['carrier.code']}
           />
           <ComboboxField

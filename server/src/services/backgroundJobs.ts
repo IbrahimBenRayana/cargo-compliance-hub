@@ -33,6 +33,7 @@ import { invalidateAddCvdCache } from './compliance/addCvd.js';
 import { CRON, ABI_SENDING_TIMEOUT_MS } from '../config/schedules.js';
 import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
+import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { processInbound } from './cbp/inboundJob.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
@@ -473,6 +474,7 @@ let staleCheckTask: ScheduledTask | null = null;
 let deliveryDrainTask: ScheduledTask | null = null;
 let addCvdSyncTask: ScheduledTask | null = null;
 let abiReaperTask: ScheduledTask | null = null;
+let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
 let cbpNoAnswerTask: ScheduledTask | null = null;
@@ -549,6 +551,16 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] ABI document reaper scheduled — every 5 minutes (UTC)');
 
+  // Document extraction housekeeping. With the feature off there is nothing to
+  // sweep, so the job is not scheduled at all.
+  if (env.DOC_EXTRACTION !== 'off') {
+    docExtractionSweepTask = cron.schedule(CRON.DOC_EXTRACTION_SWEEP, () => {
+      withAdvisoryLock('jobs:doc-extraction-sweep', tracked('doc-extraction-sweep', async () => { await sweepExtractions(); }))
+        .catch(err => logger.error({ err }, '[Jobs:DocExtractionSweep] Unhandled'));
+    }, cronOpts);
+    logger.info('[Jobs] Document extraction sweep scheduled — every 5 minutes (UTC)');
+  }
+
   // ABI status sweep — the in-process post-send poller only covers ~30s;
   // this cron carries SENT documents to their terminal status (and therefore
   // to notification, webhook, and billing) no matter when CBP responds.
@@ -609,6 +621,7 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask?.stop();
   addCvdSyncTask?.stop();
   abiReaperTask?.stop();
+  docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
   cbpNoAnswerTask?.stop();
@@ -620,6 +633,7 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask = null;
   addCvdSyncTask = null;
   abiReaperTask = null;
+  docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;
   chargeRetryTask = null;

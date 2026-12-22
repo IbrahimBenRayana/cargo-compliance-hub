@@ -9,7 +9,15 @@
  */
 import { parseAeResponseBatch } from '../../abi-engine/ae/responseParser.js';
 import { parseIsfResponseBatch, parseIsfStatusAdvisoryBatch } from '../../abi-engine/isf/responseParser.js';
-import { parseCargoReleaseResponseBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import { parseCargoReleaseResponseBatch, parseCargoReleaseStatusBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import {
+  parseInbondResponseBatch,
+  parseInbondEventResponseBatch,
+  parseInbondStatusBatch,
+  type InbondEchoedRecord,
+  type InbondMessage,
+  type InbondStructureReject,
+} from '../../abi-engine/inbond/responseParser.js';
 import type { ParsedCondition } from '../../abi-engine/envelope/batch.js';
 import { describeCondition, type CbpConditionView } from './conditions.js';
 
@@ -20,13 +28,38 @@ export interface ConditionWithPointers extends CbpConditionView {
   pointers?: { type: string; text: string }[];
 }
 
+/** MMDDYY → Date (UTC), or undefined when CBP sent no usable date. */
+export function cbpDate(mmddyy: string): Date | undefined {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(mmddyy.trim());
+  if (!m) return undefined;
+  const d = new Date(Date.UTC(2000 + Number(m[3]), Number(m[1]) - 1, Number(m[2])));
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+export const formatCbpDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+/** One CBP cargo release status notice (SO60), in CBP's words. */
+export interface StatusNotice {
+  code: string;
+  /** MMDDYY and HHMM, as CBP sent them. */
+  date: string;
+  time: string;
+  narrative: string;
+  documentType?: string;
+  releaseDate?: string;
+}
+
 export interface ResponseSummary {
   application: string;
   verdict: ResponseVerdict;
   conditions: ConditionWithPointers[];
-  keys: { entryNumber?: string; isfTransactionNumber?: string };
+  keys: { entryNumber?: string; isfTransactionNumber?: string; inbondNumber?: string };
   /** CBP's disposition text, when there is one. */
   narrative?: string;
+  /** SO only: CBP's status notices, in the order CBP sent them. */
+  notices?: StatusNotice[];
+  /** SO only: CBP's reason (SO20 RSN/CMT) when it rejects a request. */
+  reason?: string;
   /** Set when the message could not be parsed; it is kept for review. */
   parseError?: string;
 }
@@ -93,7 +126,101 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const entryNumber = t?.entryFilerCode && t.entryNumber ? `${t.entryFilerCode}${t.entryNumber}` : undefined;
       return { application: app, verdict, conditions: [], keys: { entryNumber }, narrative: t?.disposition?.narrative };
     }
+    case 'SO': {
+      const r = parseCargoReleaseStatusBatch(lines);
+      const n = r.notifications[0];
+      const entryNumber = n?.entryFilerCode && n.entryNumber ? `${n.entryFilerCode.trim()}${n.entryNumber.trim()}` : undefined;
+      const notices: StatusNotice[] = (n?.releaseDispositions ?? []).map((d) => ({
+        code: d.code.trim(),
+        date: d.date,
+        time: d.time,
+        narrative: d.narrative.trim(),
+        ...(d.documentType?.trim() && { documentType: d.documentType.trim() }),
+        ...(d.releaseDate?.trim() && { releaseDate: d.releaseDate.trim() }),
+      }));
+      const reason = (n?.references ?? [])
+        .filter((ref) => ref.qualifier === 'RSN' || ref.qualifier === 'CMT')
+        .map((ref) => ref.meaning && ref.qualifier === 'RSN' ? ref.meaning : ref.value.trim())
+        .filter(Boolean)
+        .join('; ');
+      const conditions = notices.map((x) => {
+        const c = describeCondition({ source: 'cargo-release-status', code: x.code, narrative: x.narrative });
+        const on = cbpDate(x.date);
+        return on ? { ...c, explanation: [c.explanation, `From CBP, ${formatCbpDate(on)}`].filter(Boolean).join('. ') } : c;
+      });
+      return { application: app, verdict: 'INFO', conditions, keys: { entryNumber }, notices, ...(reason && { reason }) };
+    }
+    case 'QT': {
+      const r = parseInbondResponseBatch(lines);
+      const rejected = inbondRejected(r.batchRejected, r.envelopeConditions, r.structureRejects);
+      if (rejected) return { application: app, ...rejected };
+      const q = r.inBonds[0];
+      const records = q ? [...q.headerRecords, ...q.bills.flatMap((b) => b.echoedRecords)] : [];
+      const disposition = q?.disposition ?? q?.bills[q.bills.length - 1]?.disposition;
+      const verdict: ResponseVerdict = !q || !disposition ? 'CONDITIONAL' : q.accepted ? 'ACCEPTED' : 'REJECTED';
+      return {
+        application: app, verdict, conditions: inbondConditions(records),
+        keys: { inbondNumber: q?.inBondNumber?.trim() || undefined }, narrative: disposition?.narrative,
+      };
+    }
+    case 'WT': {
+      const r = parseInbondEventResponseBatch(lines);
+      const rejected = inbondRejected(r.batchRejected, r.envelopeConditions, r.structureRejects);
+      if (rejected) return { application: app, ...rejected };
+      const e = r.events[0];
+      const verdict: ResponseVerdict = !e?.disposition ? 'CONDITIONAL' : e.accepted ? 'ACCEPTED' : 'REJECTED';
+      return {
+        application: app, verdict, conditions: inbondConditions(e?.echoedRecords ?? []),
+        keys: { inbondNumber: e?.inBondNumber?.trim() || undefined }, narrative: e?.disposition?.narrative,
+      };
+    }
+    case 'NS': {
+      const r = parseInbondStatusBatch(lines);
+      const n = r.notifications[0];
+      const inbondNumber = n?.header?.kind === 'inbond' ? n.header.inBondNumber.trim() : undefined;
+      const conditions = r.notifications.filter((x) => x.dispositionCode).map((x) => ({
+        ...describeCondition({ source: 'inbond-status', code: x.dispositionCode!, narrative: x.remarks.join(' ').trim() || undefined }),
+        pointers: x.billNumber ? [{ type: 'BILL', text: `${x.billIssuerCode ?? ''} ${x.billNumber}`.trim() }] : undefined,
+      }));
+      return { application: app, verdict: 'INFO', conditions, keys: { inbondNumber: inbondNumber || undefined } };
+    }
     default:
       return { application: app, verdict: 'INFO', conditions: [], keys: {} };
   }
+}
+
+/** A rejected envelope or an EA/EB/EY/EZ structure reject: CBP never read the in-bond itself. */
+function inbondRejected(
+  batchRejected: boolean,
+  envelope: ParsedCondition[],
+  structure: InbondStructureReject[],
+): Omit<ResponseSummary, 'application'> | null {
+  if (!batchRejected && structure.length === 0) return null;
+  return {
+    verdict: 'REJECTED',
+    conditions: [
+      ...envelopeConditions(envelope),
+      ...structure.map((x) => describeCondition({ source: 'inbond', code: x.recordId, narrative: x.narrative })),
+    ],
+    keys: {},
+  };
+}
+
+/** Rejections and warnings in CBP's words, pointing at the echoed record (acceptances are the disposition). */
+function inbondConditions(records: InbondEchoedRecord[]): ConditionWithPointers[] {
+  return records.flatMap((rec) =>
+    rec.messages
+      .filter((m: InbondMessage) => m.typeCode !== '02')
+      .map((m) => ({
+        ...describeCondition({ source: 'inbond', code: m.messageId, severity: m.typeCode, narrative: m.narrative }),
+        pointers: [{ type: rec.recordId, text: inbondPointer(rec) }],
+      })),
+  );
+}
+
+function inbondPointer(rec: InbondEchoedRecord): string {
+  const v = rec.values;
+  if (v.billNumber) return `${v.billIssuerCode ?? ''} ${v.billNumber}`.trim();
+  if (v.inBondNumber) return v.inBondNumber.trim();
+  return rec.raw.slice(2, 40).trim();
 }

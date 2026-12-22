@@ -6,6 +6,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
+import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -391,6 +392,14 @@ export interface EntryCbpActivity {
   transmissions: CbpTransmissionView[];
 }
 
+export interface SameBillFiling {
+  id: string;
+  status: string;
+  masterBol: string | null;
+  houseBol: string | null;
+  createdAt: string;
+}
+
 export const filingsApi = {
   list(params?: FilingListParams) {
     const query = new URLSearchParams();
@@ -414,6 +423,13 @@ export const filingsApi = {
 
   get(id: string) {
     return apiFetch<Filing>(`/api/v1/filings/${id}`);
+  },
+
+  /** Other live ISFs in the org on the same bill (house number, or master for a regular bill). */
+  sameBill(params: { masterBol?: string; houseBol?: string; excludeId?: string }) {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) query.set(k, v); });
+    return apiFetch<{ data: SameBillFiling[]; total: number }>(`/api/v1/filings/same-bill?${query.toString()}`);
   },
 
   create(data: Partial<Filing> & Record<string, unknown>) {
@@ -959,6 +975,38 @@ export const documentsApi = {
   },
 };
 
+// ─── Document extraction (prefill an ISF from shipping documents) ──
+export const extractionsApi = {
+  /** Uploads the documents and starts reading them. Poll `get` for the result. */
+  start(files: File[], filingType: ExtractionFilingType, filingId?: string) {
+    const formData = new FormData();
+    formData.set('filingType', filingType);
+    if (filingId) formData.set('filingId', filingId);
+    files.forEach((f) => formData.append('files', f));
+    return apiUpload<{ id: string; status: ExtractionStatus }>('/api/v1/extractions', formData);
+  },
+  get(id: string) {
+    return apiFetch<Extraction>(`/api/v1/extractions/${id}`);
+  },
+  /** Reviews that can be opened again: a filing's, or the caller's own that were never applied. */
+  list(filingId?: string) {
+    return apiFetch<{ extractions: ExtractionSummary[] }>(`/api/v1/extractions${filingId ? `?filingId=${encodeURIComponent(filingId)}` : ''}`);
+  },
+  /** A page as an image. Fetched with the session, so it cannot be an <img src>. */
+  async pageImage(id: string, documentId: string, page: number): Promise<Blob> {
+    return (await apiDownload(`/api/v1/extractions/${id}/documents/${documentId}/pages/${page}`)).blob;
+  },
+  /** Records what the user accepted. Never sends field values: those reach the filing when the wizard is saved. */
+  decide(id: string, decisions: ExtractionDecision[], filingId?: string) {
+    return apiFetch<Extraction>(`/api/v1/extractions/${id}/decisions`, {
+      method: 'POST', body: JSON.stringify({ decisions, ...(filingId ? { filingId } : {}) }),
+    });
+  },
+  discard(id: string) {
+    return apiFetch<SuccessResponse>(`/api/v1/extractions/${id}`, { method: 'DELETE' });
+  },
+};
+
 // ─── Export API ───────────────────────────────────────────
 export const exportApi = {
   csvUrl(params?: { status?: string; filingType?: string }) {
@@ -1165,6 +1213,8 @@ export interface OrgCbpSetup {
   gateway: 'NATIVE' | 'CC';
   filerCode: string | null;
   isfFilerModeDefault: 'SIGMA' | 'CLIENT';
+  /** CBP-assigned ACE Air Manifest originator (7 letters/digits); null until CBP assigns it. */
+  airAmsOriginator: string | null;
   serviceCenterApprovedAt: string | null;
   serviceCenterApprovedBy: string | null;
   notes: string | null;
@@ -1742,7 +1792,7 @@ export interface ManifestQueryRecord {
 export const manifestQueryApi = {
   create(data: {
     bolNumber: string;
-    bolType?: 'BOLNUMBER' | 'AWBNUMBER';
+    bolType?: 'BOLNUMBER' | 'AWBNUMBER' | 'INBONDNUMBER';
     houseBOLNumber?: string | null;
     limitOutputOption?: '1' | '2' | '3';
     requestRelatedBOL?: boolean;
@@ -2588,15 +2638,26 @@ export interface InbondBillDetailsDraft {
   containers?: InbondContainerDraft[];
 }
 
+/** One QP33 reference identifier (INB-30..31). */
+export interface InbondReferenceDraft {
+  /** QP33 Note 1 qualifier code, e.g. 'CR' or 'FEN'. */
+  qualifier?: string;
+  /** Up to 30 characters; a FEN pedimento is 15 digits, no hyphens. */
+  value?: string;
+}
+
 export interface InbondBillDraft {
   /** SCAC or 3-char AWB prefix. */
   issuerCode?: string;
   billNumber?: string;
   /** Air only. */
   houseBillNumber?: string;
+  /** Conventional 9-digit number or a 'V' paperless number (up to 12 chars). */
   previousInBondNumber?: string;
   /** Partial quantity — only valid against a bill already on file (short form). */
   inBondQuantity?: number;
+  /** 0-999 QP33 references; allowed on both short and long form. */
+  references?: InbondReferenceDraft[];
   /** Present = full bill details (QP-Long); absent = bill already on file (QP-Short). */
   details?: InbondBillDetailsDraft;
 }
@@ -2658,14 +2719,35 @@ export interface InbondListItem {
   _count: { events: number };
 }
 
+/** RECORDED (saved only) -> SENT -> ACCEPTED | REJECTED, on CBP's verdict. */
+export type InbondEventStatus = 'RECORDED' | 'SENT' | 'ACCEPTED' | 'REJECTED';
+
+/** What CBP holds for this in-bond (native transport only). */
+export type InbondCbpState = 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
+
+/** The CBP transaction in flight; one at a time. */
+export type InbondPendingAction = 'ADD' | 'DELETE' | 'EVENT';
+
 export interface InbondEvent {
   id: string;
   filingId: string;
   action: InbondEventAction;
   payload: Record<string, unknown>;
   wireText: string | null;
-  status: string;
+  /** InbondEventStatus; typed loosely so a new server value does not break the page. */
+  status: InbondEventStatus | string;
   occurredAt: string;
+  createdAt: string;
+  /** JSON text {summary, errors:[{code, narrative, explanation, blocking}]}, CBP's words. */
+  rejectionReason?: string | null;
+  respondedAt?: string | null;
+}
+
+/** One row of the filing's status history (newest first). */
+export interface InbondHistoryEntry {
+  id: string;
+  status: string;
+  message: string | null;
   createdAt: string;
 }
 
@@ -2685,6 +2767,39 @@ export interface InbondFiling {
   createdAt: string;
   updatedAt: string;
   events?: InbondEvent[];
+  // Native CBP lifecycle (docs/specs/native-inbond.md). Optional so older
+  // responses and mutation results without them still type-check.
+  cbpState?: InbondCbpState;
+  pendingAction?: InbondPendingAction | null;
+  filerCode?: string | null;
+  /** JSON text {summary, errors:[{code, narrative, explanation, blocking}]}, CBP's words. */
+  rejectionReason?: string | null;
+  submittedAt?: string | null;
+  acceptedAt?: string | null;
+  rejectedAt?: string | null;
+  cancelledAt?: string | null;
+  arrivedAt?: string | null;
+  exportedAt?: string | null;
+  lastDispositionCode?: string | null;
+  lastDispositionAt?: string | null;
+  /** Newest first. */
+  history?: InbondHistoryEntry[];
+}
+
+/** GET /api/v1/inbond/:id */
+export interface InbondDetailResponse {
+  filing: InbondFiling;
+  /** Whether this user may send in-bonds to CBP (INBOND_NATIVE rollout switch). */
+  nativeEnabled?: boolean;
+}
+
+/** 202 from transmit, cancel and event transmit. */
+export interface InbondTransmitResult {
+  transmissionId: string;
+  outcome: 'SENT' | 'UNKNOWN';
+  filerCode: string;
+  status: InbondStatus;
+  pendingAction: InbondPendingAction | null;
 }
 
 export interface InbondListParams {
@@ -2717,7 +2832,7 @@ export const inbondApi = {
   },
 
   get(id: string) {
-    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`);
+    return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
   update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft }) {
@@ -2739,10 +2854,34 @@ export const inbondApi = {
     );
   },
 
+  /** Records the event locally (status RECORDED); sending it is a separate call. */
   recordEvent(id: string, body: InbondRecordEventBody) {
     return apiFetch<{ event: InbondEvent; wireLines: string[] }>(
       `/api/v1/inbond/${id}/events`,
       { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+
+  /** Send the in-bond add to CBP. Errors: 403 INBOND_NATIVE_OFF, 409, 422 issues, 502, 503. */
+  transmit(id: string) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST' });
+  },
+
+  /** Send a CBP delete; the filing becomes CANCELLED only when CBP accepts. */
+  cancel(id: string) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/cancel`, { method: 'POST' });
+  },
+
+  /** CANCELLED or REJECTED back to DRAFT under the same in-bond number. */
+  reopen(id: string) {
+    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}/reopen`, { method: 'POST' });
+  },
+
+  /** Send one recorded (or rejected) event to CBP. */
+  transmitEvent(id: string, eventId: string) {
+    return apiFetch<InbondTransmitResult>(
+      `/api/v1/inbond/${id}/events/${eventId}/transmit`,
+      { method: 'POST' },
     );
   },
 };
@@ -3270,5 +3409,154 @@ export const chatAdminApi = {
       `${CHAT_ADMIN_BASE}/conversations/${encodeURIComponent(id)}/handback`,
       { method: 'POST' },
     );
+  },
+};
+
+// ─── ACE Air Manifest: house air waybills (staff-only while AIR_AMS_NATIVE=staff) ───
+// Server contract: server/src/routes/airManifest.ts. The stored `payload` is the
+// engine's HouseWaybillInput without the AWB keys; the engine is the source of
+// validation truth, so a bill's detail carries the wire preview or its issues.
+
+export type AirHouseStatus = 'DRAFT' | 'SENDING' | 'SENT' | 'WARNINGS' | 'ON_FILE' | 'REJECTED' | 'CANCEL_SENT' | 'CANCELLED';
+export type AirHouseAction = 'FRI' | 'FRC' | 'FRX' | 'FSQ';
+
+export interface AirPartyDraft {
+  name: string;
+  street?: string;
+  city: string;
+  state?: string;
+  country: string;
+  postal?: string;
+  phone?: string;
+}
+
+export interface AirHousePayload {
+  trackingId?: string;
+  originAirport: string;
+  pieces: number;
+  weightCode: 'K' | 'L';
+  weight: string;
+  description: string;
+  shipper?: AirPartyDraft;
+  consignee?: AirPartyDraft;
+  transfer?: { destination: string; type: 'D' | 'I' | 'R'; onwardCarrier?: string; inbondNumber?: string };
+  shipmentDescription?: { originCountry?: string; value?: string; currency?: string; hts?: string[] };
+  fda?: boolean;
+}
+
+export interface AirIssue { field: string; message: string; cbpError?: string }
+
+export interface AirHouseListItem {
+  id: string;
+  mawbPrefix: string;
+  mawbSerial: string;
+  hawbNumber: string;
+  status: AirHouseStatus;
+  aceRecord: boolean;
+  lastAction: AirHouseAction | null;
+  lastDisposition: string | null;
+  sentAt: string | null;
+  updatedAt: string;
+}
+
+export interface AirWaybillEvent {
+  id: string;
+  kind: string;
+  code: string | null;
+  description: string | null;
+  pieces: number | null;
+  cbpTime: string | null;
+  entryType: string | null;
+  entryNumber: string | null;
+  remarks: string | null;
+  createdAt: string;
+}
+
+export interface AirHouseWaybill extends AirHouseListItem {
+  payload: AirHousePayload;
+  carrierDetail: { ccl?: { airport: string; carrier: string } | null; arrival?: { carrier: string; flight: string; date: string } | null } | null;
+  lastErrors: Array<{ code: string; text?: string }> | null;
+  events?: AirWaybillEvent[];
+}
+
+export interface AirHouseDetail {
+  data: AirHouseWaybill;
+  allowedActions: AirHouseAction[];
+  preview: { action: AirHouseAction; lines: string[] | null; issues: AirIssue[]; warnings: AirIssue[] };
+}
+
+export interface AirHouseKeys { mawbPrefix: string; mawbSerial: string; hawbNumber: string }
+
+export interface AirSendResult {
+  transmissionId?: string;
+  transmissionStatus?: 'SENT' | 'FAILED' | 'UNKNOWN';
+  action?: AirHouseAction;
+  warnings?: AirIssue[];
+  error?: string;
+}
+
+/** Air AMS CERT console (platform admins, CERT only): any Air manifest message, no bill behind it. */
+export type AirCertSmi = 'FRI' | 'FRC' | 'FRX' | 'FXI' | 'FXC' | 'FXX' | 'FDM' | 'FSN' | 'FSQ';
+export interface AirCertRequest {
+  smi: AirCertSmi;
+  input: Record<string, unknown>;
+  amendment?: { code: string; explanation?: string };
+}
+export interface AirCertBuilt {
+  smi: AirCertSmi;
+  awbKey: string;
+  lines: string[];
+  warnings: AirIssue[];
+}
+export interface AirCertTransmission {
+  id: string;
+  environment: string;
+  application: string;
+  awbKey: string | null;
+  status: string;
+  wireText: string;
+  lastError: string | null;
+  createdAt: string;
+  respondedAt: string | null;
+  inbound: Array<{ id: string; receivedAt: string; rawText: string; parsed: unknown }>;
+}
+
+export const airCertApi = {
+  list() {
+    return apiFetch<{ data: AirCertTransmission[] }>('/api/v1/air-manifest/cert');
+  },
+  preview(body: AirCertRequest) {
+    return apiFetch<AirCertBuilt>('/api/v1/air-manifest/cert/preview', { method: 'POST', body: JSON.stringify(body) });
+  },
+  send(body: AirCertRequest) {
+    return apiFetch<AirCertBuilt & { transmissionId: string; transmissionStatus: string }>('/api/v1/air-manifest/cert/send', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+};
+
+export const airManifestApi = {
+  list(params?: { search?: string; status?: AirHouseStatus }) {
+    const query = new URLSearchParams();
+    if (params?.search) query.set('search', params.search);
+    if (params?.status) query.set('status', params.status);
+    const qs = query.toString();
+    return apiFetch<{ data: AirHouseListItem[] }>(`/api/v1/air-manifest${qs ? `?${qs}` : ''}`);
+  },
+  get(id: string) {
+    return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`);
+  },
+  create(body: AirHouseKeys & { payload: AirHousePayload }) {
+    return apiFetch<{ data: AirHouseWaybill }>('/api/v1/air-manifest', { method: 'POST', body: JSON.stringify(body) });
+  },
+  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload }) {
+    return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+  },
+  remove(id: string) {
+    return apiFetch<{ deleted: true }>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string }) {
+    return apiFetch<AirSendResult>(`/api/v1/air-manifest/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(body) });
   },
 };

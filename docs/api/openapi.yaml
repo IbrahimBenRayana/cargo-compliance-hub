@@ -35,6 +35,8 @@ info:
     delete, an entry replace or delete), `filing.rejected` and `entry.rejected`
     carry `action` (`REPLACE` or `DELETE`) and `onFile: true`: the earlier version
     stays on file at CBP.
+    When CBP accepts the delete of an ISF, `filing.accepted` carries
+    `action: DELETE` and `onFile: false`: the ISF is no longer on file at CBP.
 servers:
   - url: https://app.mycargolens.com/api/public/v1
     description: Production

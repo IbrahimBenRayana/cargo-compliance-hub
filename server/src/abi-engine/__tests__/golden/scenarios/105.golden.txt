@@ -1,0 +1,17 @@
+ALA  MCLPASSWD           QP                                                     
+B  2704ZZZQP                                               SCENARIO 105         
+10A62999001076   ZZZB1704570350002500099-7777777   N                            
+20ZZZB30CAZZZB TRUCK 0820        0820        3801082026                         
+30A 0001ZZZBT999001076                                                          
+322704ZZZ                                                                       
+40015350000000100CTN  0000002000KG                                              
+50MCL CERT TEST SHIPPER              100 TEST AVENUE                            
+51TORONTO ON M5V 1A1                                                            
+55MCL CERT TEST CONSIGNEE            200 TEST STREET                            
+56ATLANTA GA 30301                                                              
+65NC                                                                            
+709403608081 000250000000002000KG                                               
+710000000100WOODEN FURNITURE, KNOCKED DOWN               CTN                    
+72MCL CERT T999001076                                                           
+Y  2704ZZZQP                                                                    
+ZLA  MCL                                                                        

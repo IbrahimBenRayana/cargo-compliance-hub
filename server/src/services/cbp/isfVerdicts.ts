@@ -11,7 +11,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
-import { notifyFilingAccepted, notifyFilingChangeRejected, notifyFilingRejected } from '../notifications.js';
+import { notifyFilingAccepted, notifyFilingChangeRejected, notifyFilingDeletedAtCbp, notifyFilingRejected } from '../notifications.js';
 import { billShipmentForFiling } from '../shipmentBilling.js';
 import { recordScoreSnapshot, triggerForStatus } from '../compliance/scoreSnapshot.js';
 import { isfEditsToRow, isfStateOnVerdict, type IsfEdits } from './isfLifecycle.js';
@@ -82,7 +82,9 @@ export async function applyIsfVerdict(opts: {
 
   await recordScoreSnapshot(filing.id, triggerForStatus(next.status));
   const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
-  if (accepted) {
+  if (accepted && action === 'DELETE') {
+    await notifyFilingDeletedAtCbp(filing.orgId, filing.id, filing);
+  } else if (accepted) {
     await notifyFilingAccepted(filing.orgId, filing.id, bol);
     if (action === 'ADD') await billShipmentForFiling(filing.id, filing.orgId);
   } else {

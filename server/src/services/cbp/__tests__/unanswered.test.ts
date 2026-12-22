@@ -4,8 +4,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const m = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), notify: vi.fn(), error: vi.fn() }));
-vi.mock('../../../config/database.js', () => ({ prisma: { cbpTransmission: { findMany: m.findMany }, notification: { findFirst: m.findFirst } } }));
+const m = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), notify: vi.fn(), error: vi.fn(), eventFind: vi.fn() }));
+vi.mock('../../../config/database.js', () => ({ prisma: { cbpTransmission: { findMany: m.findMany }, notification: { findFirst: m.findFirst }, inbondEvent: { findUnique: m.eventFind } } }));
 vi.mock('../../notifications.js', () => ({ notify: m.notify }));
 vi.mock('../../../config/logger.js', () => ({ default: { error: m.error, warn: vi.fn(), info: vi.fn() } }));
 
@@ -64,5 +64,31 @@ describe('flagUnansweredTransmissions', () => {
     const where = m.findMany.mock.calls[0][0].where;
     expect(where.status).toBe('SENT');
     expect(where.sentAt.lt).toEqual(ago(NO_ANSWER_MINUTES));
+  });
+});
+
+describe('flagUnansweredTransmissions: in-bonds', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('links an unanswered in-bond to its page and never to an entry record', async () => {
+    m.findMany.mockResolvedValue([
+      { id: 't2', orgId: 'o1', entityType: 'inbond_filing', entityId: 'b1', application: 'QP', action: 'A', filerCode: 'QA1', sentAt: ago(130) },
+    ]);
+    m.findFirst.mockResolvedValue(null);
+    await flagUnansweredTransmissions(now);
+    const sent = m.notify.mock.calls[0][0];
+    expect(sent).toMatchObject({ linkUrl: '/inbond/b1', title: 'No answer from CBP for your in-bond' });
+    expect(sent.abiDocumentId).toBeUndefined();
+    expect(sent.filingId).toBeUndefined();
+  });
+
+  it('links an unanswered in-bond event to its in-bond', async () => {
+    m.findMany.mockResolvedValue([
+      { id: 't3', orgId: 'o1', entityType: 'inbond_event', entityId: 'e1', application: 'WP', action: '1', filerCode: 'QA1', sentAt: ago(130) },
+    ]);
+    m.findFirst.mockResolvedValue(null);
+    m.eventFind.mockResolvedValue({ filingId: 'b1' });
+    await flagUnansweredTransmissions(now);
+    expect(m.notify.mock.calls[0][0]).toMatchObject({ linkUrl: '/inbond/b1', title: 'No answer from CBP for your in-bond event' });
   });
 });
