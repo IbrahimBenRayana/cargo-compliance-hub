@@ -12,22 +12,12 @@
 import { prisma } from '../../config/database.js';
 import { notify } from '../notifications.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
-import type { ResponseSummary, StatusNotice } from './responses.js';
+import { cbpDate, formatCbpDate, type ResponseSummary, type StatusNotice } from './responses.js';
 
 const HOLD = new Set(['03', '04', '29', '33', '34', '90', '99']);
 const DOCUMENT = new Set(['84', '85', '96']);
 const REQUEST_REJECTED = new Set(['86', '87']);
 const PROBLEM = new Set(['71', '74', '75', '76', '79', '80', '81', '82', '89']);
-
-/** MMDDYY → Date (UTC), or undefined when CBP sent no usable date. */
-function cbpDate(mmddyy: string): Date | undefined {
-  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(mmddyy.trim());
-  if (!m) return undefined;
-  const d = new Date(Date.UTC(2000 + Number(m[3]), Number(m[1]) - 1, Number(m[2])));
-  return Number.isNaN(d.getTime()) ? undefined : d;
-}
-
-const formatDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
   const notices = opts.summary.notices ?? [];
@@ -60,15 +50,16 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
         data: {
           cargoReleaseStatus: 'CANCELLED',
           status: 'CANCELLED',
+          pendingAction: null,
           lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
         },
       });
       await alert(n, `CBP cancelled entry ${ref}`,
-        `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. ${RELEASE_STATUS_GUIDANCE['23']}`);
+        `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`);
     } else if (n.code === '25') {
       if (cancelled) continue;
       const warned = cbpDate(n.date);
-      const on = warned ? ` on ${formatDate(new Date(warned.getTime() + 7 * 86_400_000))}` : ' in 7 days';
+      const on = warned ? ` on ${formatCbpDate(new Date(warned.getTime() + 7 * 86_400_000))}` : ' in 7 days';
       await alert(n, `CBP will cancel entry ${ref}`,
         `CBP will cancel entry ${ref}${on} because no carrier bill has matched it${bill}. Check the bill number with the carrier or forwarder now.`);
     } else if (HOLD.has(n.code)) {

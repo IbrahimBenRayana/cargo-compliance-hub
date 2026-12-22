@@ -53,10 +53,11 @@ describe('applyEntryStatusNotice', () => {
     await applyEntryStatusNotice({ docId: 'd1', summary: so(n('26', 'NO BILL MATCH AFTER 30 DAYS'), n('23', 'ENTRY CANCELLED')) });
     expect(prisma.abiDocument.update).toHaveBeenCalledWith({
       where: { id: 'd1' },
-      data: { cargoReleaseStatus: 'CANCELLED', status: 'CANCELLED', lastError: 'Cancelled by CBP: ENTRY CANCELLED (no bill match after 30 days)' },
+      data: { cargoReleaseStatus: 'CANCELLED', status: 'CANCELLED', pendingAction: null, lastError: 'Cancelled by CBP: ENTRY CANCELLED (no bill match after 30 days)' },
     });
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP cancelled entry S7P00006102', dedupeKey: 'so_d1_23_1024260000' });
+    expect(notify.mock.calls[0][0].message).toBe('CBP cancelled entry S7P00006102 (bill MAEU123) because of no bill match after 30 days. It cannot be changed; file a new entry if the goods still need one.');
   });
 
   it('does not warn about a cancellation that already happened', async () => {

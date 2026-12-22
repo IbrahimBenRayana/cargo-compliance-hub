@@ -19,6 +19,7 @@ describe('summarizeResponse: SO', () => {
     expect(s.notices).toEqual([{ code: '25', date: '102426', time: '0000', narrative: 'ENTRY WILL BE CANCELLED IN 7 DAYS' }]);
     expect(s.conditions[0]).toMatchObject({ source: 'cargo-release-status', code: '25', blocking: true });
     expect(s.conditions[0].guidance).toMatch(/7 days/);
+    expect(s.conditions[0].explanation).toBe('From CBP, Oct 24, 2026');
   });
 
   it('reads every notice in a message, in order', () => {

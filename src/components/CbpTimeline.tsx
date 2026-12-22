@@ -68,11 +68,16 @@ function CbpActivityCard({
   pending,
   badges,
   subject,
+  closed = false,
+  isf = false,
 }: {
   transmissions: CbpTransmissionView[];
   pending: boolean;
   badges?: React.ReactNode;
   subject: (t: CbpTransmissionView) => string;
+  /** Cancelled: nothing is waited for any more. */
+  closed?: boolean;
+  isf?: boolean;
 }) {
   if (transmissions.length === 0) return null;
   const noAnswer = transmissions.some((t) => t.overdue);
@@ -109,7 +114,7 @@ function CbpActivityCard({
               <div className="min-w-0 flex-1 pt-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="text-[13.5px] font-semibold">{subject(t)}</span>
-                  <span className={cn(PILL, TINT[tone])}>{STATUS_TEXT[t.status] ?? t.status}</span>
+                  <span className={cn(PILL, TINT[tone])}>{closed && (t.status === 'SENT' || t.status === 'UNKNOWN') ? 'Sent, not answered' : STATUS_TEXT[t.status] ?? t.status}</span>
                   <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">{fmt(t.respondedAt ?? t.sentAt ?? t.createdAt)}</span>
                 </div>
                 <p className="mt-0.5 text-[12px] text-muted-foreground">
@@ -121,7 +126,7 @@ function CbpActivityCard({
                     <p className="font-semibold text-soon">No answer from CBP yet.</p>
                     <p className="mt-0.5">
                       If you file under your own filer code, check with your CBP client representative that our queue is approved for filer code {t.filerCode}.
-                      MyCargoLens support has been alerted. Watch your ISF deadline.
+                      MyCargoLens support has been alerted.{isf && ' Watch your ISF deadline.'}
                     </p>
                   </div>
                 )}
@@ -175,6 +180,7 @@ export function CbpTimeline({ filingId }: { filingId: string }) {
       transmissions={data.transmissions}
       pending={!!filing.pendingAction}
       badges={filing.cbpTransactionId && <span className={cn(PILL, 'bg-muted font-mono text-[11.5px] text-foreground')}>ISF {filing.cbpTransactionId}</span>}
+      isf
       subject={(t) => `ISF ${ACTION_LABEL[t.action ?? ''] ?? t.action}`}
     />
   );
@@ -205,6 +211,7 @@ export function EntryCbpTimeline({ entryId }: { entryId: string }) {
     <CbpActivityCard
       transmissions={data.transmissions}
       pending={!!entry.pendingAction}
+      closed={entry.status === 'CANCELLED'}
       badges={
         <>
           {entry.entrySummaryStatus && (

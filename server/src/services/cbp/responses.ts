@@ -28,6 +28,16 @@ export interface ConditionWithPointers extends CbpConditionView {
   pointers?: { type: string; text: string }[];
 }
 
+/** MMDDYY → Date (UTC), or undefined when CBP sent no usable date. */
+export function cbpDate(mmddyy: string): Date | undefined {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(mmddyy.trim());
+  if (!m) return undefined;
+  const d = new Date(Date.UTC(2000 + Number(m[3]), Number(m[1]) - 1, Number(m[2])));
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+export const formatCbpDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
 /** One CBP cargo release status notice (SO60), in CBP's words. */
 export interface StatusNotice {
   code: string;
@@ -133,7 +143,11 @@ function summarize(app: string, lines: string[]): ResponseSummary {
         .map((ref) => ref.meaning && ref.qualifier === 'RSN' ? ref.meaning : ref.value.trim())
         .filter(Boolean)
         .join('; ');
-      const conditions = notices.map((x) => describeCondition({ source: 'cargo-release-status', code: x.code, narrative: x.narrative }));
+      const conditions = notices.map((x) => {
+        const c = describeCondition({ source: 'cargo-release-status', code: x.code, narrative: x.narrative });
+        const on = cbpDate(x.date);
+        return on ? { ...c, explanation: [c.explanation, `From CBP, ${formatCbpDate(on)}`].filter(Boolean).join('. ') } : c;
+      });
       return { application: app, verdict: 'INFO', conditions, keys: { entryNumber }, notices, ...(reason && { reason }) };
     }
     case 'QT': {
