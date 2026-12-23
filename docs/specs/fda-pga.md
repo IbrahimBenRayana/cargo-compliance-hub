@@ -34,7 +34,7 @@ page, post or sales message says the product "supports FDA".
   disclaimers; 14 small PRs behind `FDA_PGA` (off); about 9 to 13 weeks; start the week of Jan 11
   2027; first production FDA line realistically late March to April 2027.
 - **Decided:** all 12 questions for Ibrahim at their recommended defaults (see Decisions). Still
-  open: 4 for our CBP client rep (production authorization first), 2 for FDA ACE Support.
+  open: 4 for our CBP client rep (production authorization first), 3 for FDA ACE Support.
 
 ## Objective
 
@@ -147,15 +147,19 @@ additives and colours processing code.
 
 | Program | Processing codes | PG02 industry | Mandatory records | Conditional | Optional |
 |---|---|---|---|---|---|
-| BIO (SG 5) | ALG, BLO, CGT, HCT, VAC, XEN, BDP, BBA, BLD, PVE | 57 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23 | 04, 24-27, 55, 60, 00 |
-| COS (SG 6) | none | 50, 53 | 01, 02, 06, 10, 19, 20, 21, 30 | none | 07, 23-27, 55, 60, 00 |
-| DRU (SG 7) | PRE, OTC, RND, INV, PHN, 804 | 54, 56, 58, 60-66 (PHN: 55, others) | 01, 02, 06, 10, 19, 20, 21, 30 | 23, 25, 26 | 04, 07, 24, 55, 60, 00 |
-| FOO combined with PN (SG 9) | NSF, PRO, FEE, ADD, DSU | 02-05, 07, 09, 12-18, 20-42, 45-46, 50, 52, 54, 69-72 | 01, 02, 06, 10, 19, 20, 21, 26, 30 | 13, 14, 23, 25, 27, 28 | 07, 24, 55, 60, 00 |
-| FOO non-PN or PN already met (SG 10) | NSF, PRO, FEE, ADD, DSU, CCW | as above; CCW = 52 | 01, 02, 06, 10, 19, 20, 21, 30 | 14, 23, 28 | 07, 24-27, 55, 60, 00 |
-| DEV (SG 11) | NED, RED | 73-92 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 55, 60, 00 |
-| TOB (SG 12) | CSU, FFM, INV | 98 | 01, 02, 06, 10, 19, 20, 21, 30 | 07 | 23-26, 55, 60, 00 |
-| RAD (SG 13) | REP | 94-97 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 55, 60, 00 |
-| VME (SG 14) | ADR (54, 56, 58, 60-67), ADE (68) | as listed | 01, 02, 06, 10, 19, 20, 21, 30 | 23 | 04, 07, 24-26, 55, 60, 00 |
+| BIO (SG 5) | ALG, BLO, CGT, HCT, VAC, XEN, BDP, BBA, BLD, PVE | 57 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23 | 04, 24-27, 60, 00 |
+| COS (SG 6) | none | 50, 53 | 01, 02, 06, 10, 19, 20, 21, 30 | none | 07, 23-27, 60, 00 |
+| DRU (SG 7) | PRE, OTC, RND, INV, PHN, 804 | 54, 56, 58, 60-66 (PHN: 55, others) | 01, 02, 06, 10, 19, 20, 21, 30 | 23, 25, 26 | 04, 07, 24, 60, 00 |
+| FOO combined with PN (SG 9) | NSF, PRO, FEE, ADD, DSU | 02-05, 07, 09, 12-18, 20-42, 45-46, 50, 52, 54, 69-72 | 01, 02, 06, 10, 19, 20, 21, 26, 30 | 13, 14, 23, 25, 27, 28 | 07, 24, 60, 00 |
+| FOO non-PN or PN already met (SG 10) | NSF, PRO, FEE, ADD, DSU, CCW | as above; CCW = 52 | 01, 02, 06, 10, 19, 20, 21, 30 | 14, 23, 28 | 07, 24-27, 60, 00 |
+| DEV (SG 11) | NED, RED | 73-92 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 60, 00 |
+| TOB (SG 12) | CSU, FFM, INV | 98 | 01, 02, 06, 10, 19, 20, 21, 30 | 07 | 23-26, 60, 00 |
+| RAD (SG 13) | REP | 94-97 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 60, 00 |
+| VME (SG 14) | ADR (54, 56, 58, 60-67), ADE (68) | as listed | 01, 02, 06, 10, 19, 20, 21, 30 | 23 | 04, 07, 24-26, 60, 00 |
+
+PG55 (additional entity roles) is described as optional in every chapter but "Not supported by FDA
+at this time" (e.g. SG 9.20), so it is never sent; a party with two roles is sent as two PG19s. The
+transcribed tables for the version 1 programs are in `server/src/data/fda/` (task 2).
 
 Stand-alone Prior Notice (SG 8, on the PE/PX transaction) is out of scope.
 
@@ -235,8 +239,11 @@ The complete product code is required by regulation (21 CFR 1.72(a)(2)).
   that the product is not FDA-regulated", and its Entry Submission page (Oct 9 2024) says brokers
   "are expected to transmit FDA data for HTS codes that do not have an FD flag" when the goods are
   FDA-regulated. So the panel can be opened on any line.
-- A non-food FDA-regulated product on an FD3 line can be disclaimed from Prior Notice with AoC
-  `PND` (FDA IOM 2026, 6.1.6.1).
+- A non-food FDA-regulated product on an FD3 line is filed with its own program's data (for example
+  COS), which carries no Prior Notice. FDA's inspection manual (IOM 2026, 6.1.6.1) still describes an
+  AoC `PND` for this case, but the SG change log (v2.3.2) deleted PND from the food chapters and FDA's
+  AoC list of Oct 14 2026 does not include it, and that list says any unlisted code is rejected. The
+  app never sends PND (question F3).
 - FDA accepts only disclaimer **A** (not FDA-regulated) and **F** (US-made goods to an FTZ, entry
   type 21 only); "No other codes are accepted" (SG Table 5-3). When disclaiming, program and
   processing are both `FDA`.
@@ -258,7 +265,7 @@ Resulting decision table, applied by code:
 |---|---|---|---|
 | FD1 | allowed | allowed | rejected (P00, where enforced) |
 | FD2 | required | rejected (PL1) | rejected (P00) |
-| FD3 | allowed (PN data if food) | allowed; `PND` AoC for non-food FDA goods | rejected (P00) |
+| FD3 | allowed (PN data if food; the product's own program data if not food) | allowed | rejected (P00) |
 | FD4 | required, with PN | rejected (PL1) | rejected (P00) |
 | none | allowed | rejected (PU9) | allowed |
 
@@ -385,7 +392,7 @@ client rep.
 | PG27 | Container numbers (required for PN on containerized water cargo) | yes | yes | none |
 | PG28 | Express tracking number; container dimensions for LACF/AF (SG 9.18) | **no** | no | Gap; needed for express couriers and LACF/AF without VOL |
 | PG30 | Anticipated arrival, location | yes | yes | none |
-| PG55 | Additional roles | yes | no | Optional for FDA |
+| PG55 | Additional roles | yes | no | Not sent: every SG chapter says "Not supported by FDA at this time" (e.g. 9.20) |
 | PG60 | Overflow for long names, addresses, emails (qualifiers ENA, AD1-AD5, ECI, EMA, INA) | yes | **no** | **Gap**: without it a long name or email is cut, not continued |
 | PG00 | Data substitution (send a repeated entity once) | yes | no | Optional; a size optimisation |
 
@@ -507,9 +514,13 @@ wizard line ──▶ payload items[].pga[] ──▶ FDA adapter ──▶ PgaS
   `PgaDeclaration = { agency: 'FDA'; program; processing?; disclaimer?: 'A'; data?: FdaLineData }`.
   The envelope is agency-neutral; `data` is typed per agency. Another agency later adds its own
   `data` type and adapter; nothing in the envelope changes.
-- **Adapter interface (server, `services/pga/`):**
-  `interface PgaAdapter { agency; requiredBy(flags): Requirement; check(decl, entry): Issue[];
-  toSets(decl, entry): PgaSet[] }`, registered in a map keyed by agency code. Version 1 registers
+- **Adapter interface (server, `services/pga/types.ts`):**
+  `interface PgaAdapter { agency; flags: { FD1: 'may', FD2: 'required', ... }; disclaimer: { codes,
+  onMayFlag, programCode?, processingCode? }; check(decl, entry, path): PgaIssue[];
+  toSets(decl, entry): PgaDataSet[] }`. `createPgaEngine(adapters)` (`services/pga/engine.ts`) keys
+  them by agency code and owns what is shared: the envelope checks (PCF, empty, disclaimer code), the
+  R-7 decision table derived from each adapter's flag levels (P00, PL1, PR9, PU9), and the mapping to
+  `PgaLineInput` with each agency's sets kept together. Version 1 registers
   `FDA` only (plus the test-only NHTSA stub). Flag handling, the per-line panel, status storage and
   the inbox are agency-neutral; the FDA rules live in the adapter.
 - **`FdaLineData`** (one PGA line; a CBP line may carry several when goods split across product
@@ -981,7 +992,7 @@ Every question for Ibrahim below is settled at its recommended default:
    checks only and refusal data from the CSV download.
 10. We code the blind golden-set descriptions in FDA's Product Code Builder and record each path;
     Ibrahim (or a broker he trusts) spot-checks 50 before the release run.
-11. The client-rep questions C1-C4 go now, as one short email that Ibrahim sends. Questions F1-F2
+11. The client-rep questions C1-C4 go now, as one short email that Ibrahim sends. Questions F1-F3
     go to FDA ACE Support the same way. Nothing is sent by the build sessions.
 12. The second adapter is chosen from customer demand after FDA is live.
 
@@ -1019,3 +1030,4 @@ Every question for Ibrahim below is settled at its recommended default:
 |---|---|---|
 | F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use? | Known-code list built from refusal and Import Alert data, plus structure checks. |
 | F2 | For the FEI Portal API: may a software vendor use it to check FEIs its users enter, and with what limits? | Format check only until a key is granted (Q9). |
+| F3 | The IOM (2026, 6.1.6.1) says a non-food FDA product on an FD3 line can be disclaimed from Prior Notice with AoC `PND`, but PND is not on FDA's AoC list of Oct 14 2026 and the SG deleted it from the food chapters. Is PND still accepted? | Never send PND; file the product's own program data. |

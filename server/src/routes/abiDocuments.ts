@@ -29,6 +29,7 @@ import {
 import { sanitizeErrorMessage } from '../services/errorTranslator.js';
 import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, reopenRejectedReplace } from '../services/abiWrite.js';
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
+import { pgaSaveRefusal } from '../services/pga/index.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import logger from '../config/logger.js';
@@ -87,6 +88,11 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = createABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    return;
+  }
+  const pgaRefusal = pgaSaveRefusal(parsed.data.payload, !!req.user?.isPlatformAdmin);
+  if (pgaRefusal) {
+    res.status(pgaRefusal.httpStatus).json(pgaRefusal.body);
     return;
   }
   const outcome = await createAbiDocumentForOrg({
@@ -243,6 +249,11 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = updateABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    return;
+  }
+  const pgaRefusal = pgaSaveRefusal(parsed.data.payload, !!req.user?.isPlatformAdmin);
+  if (pgaRefusal) {
+    res.status(pgaRefusal.httpStatus).json(pgaRefusal.body);
     return;
   }
 
@@ -538,7 +549,7 @@ router.post('/:id/preflight', async (req: AuthRequest, res: Response): Promise<v
     res.json({ ready: false, ...built.body });
     return;
   }
-  res.json({ ready: true, filerCode: built.filerCode, releaseRequested: built.releaseRequested, conversions: built.conversions });
+  res.json({ ready: true, filerCode: built.filerCode, releaseRequested: built.releaseRequested, conversions: built.conversions, pgaWarnings: built.pgaWarnings });
 });
 
 router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {

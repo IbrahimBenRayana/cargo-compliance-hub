@@ -115,6 +115,10 @@ services:
       # production stays off until CBP certifies us for Air AMS.
       AIR_AMS_NATIVE: ${AIR_AMS_NATIVE:-off}
       AIR_AMS_PROD_ENABLED: ${AIR_AMS_PROD_ENABLED:-false}
+      # FDA data on entries (docs/specs/fda-pga.md): off | staff | all; production
+      # stays off until the CBP client rep confirms FDA authorization.
+      FDA_PGA: ${FDA_PGA:-off}
+      FDA_PGA_PROD_ENABLED: ${FDA_PGA_PROD_ENABLED:-false}
       # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
       DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
       DOC_AI_MODEL: ${DOC_AI_MODEL:-}

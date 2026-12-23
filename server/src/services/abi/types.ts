@@ -10,6 +10,8 @@
  * services/customscity.ts barrel for existing importers.
  */
 
+import type { PgaDeclaration } from '../pga/types.js';
+
 // ── ABI Document Types (CBP Entry Summary 7501 + Cargo Release 3461) ──
 // Field names match the official CustomsCity ABI API examples verbatim.
 // Dates are YYYYMMDD strings per the published ABI schema (not integers
@@ -126,6 +128,8 @@ export interface AbiItem {
   agriculturalExemption?: 'Y' | 'N';
   semiConductorExemption?: number | null;
   parties: AbiParty[];
+  /** Agency (PGA) declarations for this line, native engine only (docs/specs/fda-pga.md). */
+  pga?: PgaDeclaration[];
 }
 
 /** An antidumping (A-) or countervailing (C-) duty case on a line. */

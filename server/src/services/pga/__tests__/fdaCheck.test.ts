@@ -1,0 +1,292 @@
+/**
+ * FDA pre-filing checks (spec "Pre-filing checks", task 4). Each version 1
+ * chapter has a valid baseline that passes with no error; each test breaks
+ * one thing. Every CERT error in the scenario notes has a test showing the
+ * check catches it first: FPS1, FPE5, FPDL, FPDM, FPN9, FPW5, FPF6, FPI9,
+ * FPT7 (FP00 is the engine's P00; FP93 is the mapper's numeric code 47).
+ */
+import { describe, it, expect } from 'vitest';
+import { checkFda } from '../fda/check.js';
+import type { FdaLineData, FdaPartyRef } from '../fda/types.js';
+import type { PgaDeclaration, PgaEntryContext, PgaIssue, PgaPartyData } from '../types.js';
+
+const maker: PgaPartyData = { name: 'MAKER LTD', address1: '1 MILL RD', city: 'LEEDS', country: 'GB' };
+const importer: PgaPartyData = { name: 'IMPORTER LLC', address1: '100 MARKET ST', city: 'LOS ANGELES', stateProvince: 'CA', zip: '90001', country: 'US' };
+const full = { name: 'A PERSON', phone: '2135550100', email: 'A@EXAMPLE.COM' };
+const fsv = (): FdaPartyRef => ({ role: 'FSV', party: { ...importer, identifiers: [{ type: 'DUNS', value: '123456789' }] }, contact: { name: 'A PERSON', email: 'A@EXAMPLE.COM' } });
+
+const ctx: PgaEntryContext = {
+  entryType: '01',
+  modeOfTransport: '11',
+  carrierCode: 'MAEU',
+  portOfUnlading: '3001',
+  arrival: { dateMMDDCCYY: '08202026', timeHHMM: '0900' },
+  now: new Date('2026-08-19T09:00:00Z'),
+};
+
+type Base = { decl: PgaDeclaration; data: FdaLineData };
+const nonFoodParties = (extra: FdaPartyRef[] = []): FdaPartyRef[] => [
+  { role: 'MF', party: maker },
+  { role: 'DEQ', party: maker },
+  { role: 'FD1', party: importer, contact: full },
+  ...extra,
+  { role: 'DP', party: importer },
+];
+
+const BASES: Record<string, () => Base> = {
+  COS: () => {
+    const data: FdaLineData = { productCode: '53A--01', intendedUseCode: '980.000', commonName: 'LIPSTICK', countryOfProduction: 'GB', parties: nonFoodParties() };
+    return { data, decl: { agency: 'FDA', program: 'COS', data } };
+  },
+  DEV: () => {
+    const data: FdaLineData = {
+      productCode: '74D--01',
+      intendedUseCode: '140.000',
+      commonName: 'CATHETER',
+      countryOfProduction: 'GB',
+      parties: nonFoodParties([{ role: 'DII', party: importer }]),
+    };
+    return { data, decl: { agency: 'FDA', program: 'DEV', processing: 'NED', data } };
+  },
+  RAD: () => {
+    const data: FdaLineData = { productCode: '95R--01', intendedUseCode: '980.000', commonName: 'LASER POINTER', countryOfProduction: 'GB', parties: nonFoodParties() };
+    return { data, decl: { agency: 'FDA', program: 'RAD', processing: 'REP', data } };
+  },
+  CCW: () => {
+    const data: FdaLineData = { productCode: '52AOJ51', intendedUseCode: '130.029', commonName: 'COFFEE MAKER', countryOfProduction: 'GB', parties: nonFoodParties() };
+    return { data, decl: { agency: 'FDA', program: 'FOO', processing: 'CCW', data } };
+  },
+  FOO_FILED_PN: () => {
+    const data: FdaLineData = {
+      productCode: '33LGT07',
+      commonName: 'CHOCOLATE CANDY',
+      countryOfProduction: 'GB',
+      parties: [...nonFoodParties(), fsv()],
+      priorNotice: { kind: 'filed', confirmationNumber: '123456789012' },
+    };
+    return { data, decl: { agency: 'FDA', program: 'FOO', processing: 'PRO', data } };
+  },
+  FOO_PN: () => {
+    const data: FdaLineData = {
+      productCode: '33LGT07',
+      commonName: 'CHOCOLATE CANDY',
+      countryOfProduction: 'GB',
+      countryOfShipment: 'GB',
+      parties: [
+        { role: 'MF', party: maker },
+        { role: 'DEQ', party: maker },
+        { role: 'FD1', party: importer, contact: full },
+        { role: 'DFP', party: importer },
+        { role: 'UC', party: importer },
+        { role: 'PNS', party: importer, contact: full },
+        { role: 'PNT', party: importer, contact: full },
+        fsv(),
+      ],
+      affirmations: [{ code: 'PFR', value: '12345678901', role: 'MF' }],
+      packaging: [{ quantityHundredths: 500, uom: 'KG' }],
+      priorNotice: { kind: 'inEntry', vesselName: 'EVER GIVEN', voyageNumber: '0823E', containers: ['MAEU1234567'] },
+    };
+    return { data, decl: { agency: 'FDA', program: 'FOO', processing: 'PRO', data } };
+  },
+};
+
+function run(base: Base, mutate: (d: FdaLineData, decl: PgaDeclaration) => void = () => {}, c: PgaEntryContext = ctx): PgaIssue[] {
+  mutate(base.data, base.decl);
+  return checkFda(base.decl, c, 'pga[0]');
+}
+const errors = (issues: PgaIssue[]) => issues.filter((i) => i.severity === 'error');
+const codes = (issues: PgaIssue[]) => errors(issues).map((i) => i.code);
+const warnings = (issues: PgaIssue[]) => issues.filter((i) => i.severity === 'warning').map((i) => i.code);
+const role = (d: FdaLineData, r: string) => d.parties.find((p) => p.role === r)!;
+
+describe('valid baselines pass', () => {
+  it.each(Object.keys(BASES))('%s has no error and no warning', (name) => {
+    expect(run(BASES[name]())).toEqual([]);
+  });
+});
+
+describe('CERT errors are caught before transmission', () => {
+  it('FPS1: food subject to PN with no PN', () => {
+    const issues = run(BASES.FOO_FILED_PN(), (d) => delete d.priorNotice);
+    expect(errors(issues).map((i) => i.cbpCode)).toEqual(['FPS1']);
+  });
+  it('FPE5: PN in the entry without country of shipment', () => {
+    expect(errors(run(BASES.FOO_PN(), (d) => delete d.countryOfShipment)).map((i) => i.cbpCode)).toEqual(['FPE5']);
+  });
+  it('FPDL: a mandatory PN role is missing', () => {
+    const issues = run(BASES.FOO_PN(), (d) => (d.parties = d.parties.filter((p) => p.role !== 'PNT')));
+    expect(errors(issues).map((i) => [i.code, i.cbpCode])).toEqual([['FDA_ROLE_MISSING', 'FPDL']]);
+  });
+  it('FPDM: DP on a chapter 9 PN line', () => {
+    const issues = run(BASES.FOO_PN(), (d) => d.parties.push({ role: 'DP', party: importer }));
+    expect(errors(issues).map((i) => i.cbpCode)).toEqual(['FPDM']);
+  });
+  it('FPN9: no PFR or FME with the manufacturer', () => {
+    expect(errors(run(BASES.FOO_PN(), (d) => (d.affirmations = []))).map((i) => i.cbpCode)).toEqual(['FPN9']);
+    expect(codes(run(BASES.FOO_PN(), (d) => (d.affirmations = [{ code: 'FME', value: '1', role: 'MF' }])))).toEqual([]);
+  });
+  it('FPW5: containerized water PN without containers', () => {
+    const issues = run(BASES.FOO_PN(), (d) => (d.priorNotice = { kind: 'inEntry', vesselName: 'V' }));
+    expect(errors(issues).map((i) => i.cbpCode)).toEqual(['FPW5']);
+  });
+  it('FPF6: an identifier FDA does not take', () => {
+    const issues = run(BASES.COS(), (d) => (role(d, 'MF').identifier = 'EIN'));
+    expect(errors(issues).map((i) => i.cbpCode)).toEqual(['FPF6']);
+  });
+  it('FPI9: a contact without a phone', () => {
+    const issues = run(BASES.CCW(), (d) => (role(d, 'FD1').contact = { name: 'A PERSON', email: 'A@EXAMPLE.COM' }));
+    expect(errors(issues).map((i) => i.cbpCode)).toEqual(['FPI9', 'FPI9']);
+  });
+  it('FPT7: PN with no port of arrival', () => {
+    expect(errors(run(BASES.FOO_PN(), undefined, { ...ctx, portOfUnlading: undefined })).map((i) => i.cbpCode)).toEqual(['FPT7']);
+  });
+});
+
+describe('product code (SG Table 9-7, Table 4-1)', () => {
+  it.each(['33LGT0', '33LGT071', '3XLGT07', '33L1T07', '33lgt07'])('rejects the structure of %s', (code) => {
+    expect(codes(run(BASES.COS(), (d) => (d.productCode = code)))).toContain('FDA_PRODUCT_CODE');
+  });
+  it('rejects an industry outside the program', () => {
+    expect(codes(run(BASES.COS(), (d) => (d.productCode = '33LGT07')))).toEqual(['FDA_PRODUCT_INDUSTRY']);
+  });
+});
+
+describe('intended use (spec R-4)', () => {
+  it('is required for COS, DEV, RAD and CCW', () => {
+    for (const name of ['COS', 'DEV', 'RAD', 'CCW']) expect(codes(run(BASES[name](), (d) => delete d.intendedUseCode))).toEqual(['FDA_INTENDED_USE']);
+  });
+  it('is optional for other food, but must be one of its codes', () => {
+    expect(codes(run(BASES.FOO_PN(), (d) => delete d.intendedUseCode))).toEqual([]);
+    expect(codes(run(BASES.FOO_PN(), (d) => (d.intendedUseCode = '260.000')))).toEqual([]);
+    expect(codes(run(BASES.FOO_PN(), (d) => (d.intendedUseCode = '130.029')))).toEqual(['FDA_INTENDED_USE']);
+  });
+  it('accepts UNK with a manual-review warning', () => {
+    const issues = run(BASES.DEV(), (d) => (d.intendedUseCode = 'UNK'));
+    expect(codes(issues)).toEqual([]);
+    expect(warnings(issues)).toEqual(['FDA_INTENDED_USE_UNKNOWN']);
+  });
+});
+
+describe('roles (spec R-5)', () => {
+  it('DEV needs the device initial importer', () => {
+    expect(codes(run(BASES.DEV(), (d) => (d.parties = d.parties.filter((p) => p.role !== 'DII'))))).toEqual(['FDA_ROLE_MISSING']);
+  });
+  it('sends each role once', () => {
+    expect(codes(run(BASES.COS(), (d) => d.parties.push({ role: 'DEQ', party: maker })))).toEqual(['FDA_ROLE_DUPLICATE']);
+  });
+  it('PN lines take exactly one of MF, DFI, FDC; grower only for natural state', () => {
+    expect(codes(run(BASES.FOO_PN(), (d) => d.parties.push({ role: 'DFI', party: maker })))).toEqual(['FDA_ROLE_ONE_OF', 'FDA_ROLE_NATURAL_STATE']);
+    const grower = run(BASES.FOO_PN(), (d, decl) => {
+      decl.processing = 'NSF';
+      d.productCode = '20AGT07';
+      role(d, 'MF').role = 'DFI';
+      d.affirmations = [];
+    });
+    expect(codes(grower)).toEqual([]);
+  });
+});
+
+describe('parties, identifiers and contacts', () => {
+  it('checks DUNS and FEI formats', () => {
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'MF').party = { ...maker, identifiers: [{ type: 'DUNS', value: '12345678' }] })))).toEqual(['FDA_PARTY_IDENTIFIER']);
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'MF').party = { ...maker, identifiers: [{ type: 'FEI', value: '12345678901' }] })))).toEqual(['FDA_PARTY_IDENTIFIER']);
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'MF').party = { ...maker, identifiers: [{ type: 'FEI', value: '3004567891' }] })))).toEqual([]);
+  });
+  it('a chosen identifier must be on file', () => {
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'MF').identifier = 'FEI')))).toEqual(['FDA_PARTY_IDENTIFIER']);
+  });
+  it('a US address needs state and postal code', () => {
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'DP').party = { ...importer, zip: undefined })))).toEqual(['FDA_PARTY_ADDRESS']);
+  });
+  it('non-food lines need a full FD1 contact and take contacts on FD1 and PK only', () => {
+    expect(codes(run(BASES.RAD(), (d) => delete role(d, 'FD1').contact))).toEqual(['FDA_CONTACT_MISSING']);
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'DP').contact = full)))).toEqual(['FDA_CONTACT_ROLE']);
+  });
+  it('one plain email address per contact', () => {
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'FD1').contact = { ...full, email: 'A@EXAMPLE.COM; B@EXAMPLE.COM' })))).toEqual(['FDA_CONTACT']);
+  });
+});
+
+describe('FSVP importer (spec R-9)', () => {
+  it('is required for processed food unless exempt', () => {
+    const noFsv = (d: FdaLineData) => (d.parties = d.parties.filter((p) => p.role !== 'FSV'));
+    expect(codes(run(BASES.FOO_FILED_PN(), noFsv))).toEqual(['FDA_FSVP_MISSING']);
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (noFsv(d), (d.affirmations = [{ code: 'FSX' }]))))).toEqual([]);
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (noFsv(d), (d.productCode = '16AGT07'))))).toEqual([]);
+    expect(codes(run(BASES.CCW()))).toEqual([]);
+  });
+  it('needs DUNS, a US address in a state, DC or PR, and an email', () => {
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (role(d, 'FSV').party = { ...importer, identifiers: [{ type: 'FEI', value: '1' }] })))).toEqual(['FDA_FSVP_DUNS']);
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (role(d, 'FSV').party = { ...role(d, 'FSV').party, stateProvince: 'ON', country: 'CA' })))).toEqual(['FDA_FSVP_ADDRESS']);
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (role(d, 'FSV').contact = { name: 'A PERSON' })))).toEqual(['FDA_FSVP_EMAIL']);
+  });
+});
+
+describe('affirmations (spec R-6)', () => {
+  it('rejects codes off FDA list, missing values and duplicates', () => {
+    expect(codes(run(BASES.COS(), (d) => (d.affirmations = [{ code: 'PND' }])))).toEqual(['FDA_AOC_UNKNOWN']);
+    expect(codes(run(BASES.COS(), (d) => (d.affirmations = [{ code: 'COS' }])))).toEqual(['FDA_AOC_QUALIFIER']);
+    expect(codes(run(BASES.FOO_PN(), (d) => d.affirmations!.push({ code: 'PFR', value: '1', role: 'MF' })))).toEqual(['FDA_AOC_DUPLICATE']);
+  });
+  it('warns on a listed code outside the chapter table', () => {
+    const issues = run(BASES.COS(), (d) => (d.affirmations = [{ code: 'VES', value: 'V' }]));
+    expect(codes(issues)).toEqual([]);
+    expect(warnings(issues)).toEqual(['FDA_AOC_CHAPTER']);
+  });
+  it('PN conveyance codes come from the entry, not typed on the line', () => {
+    expect(codes(run(BASES.FOO_PN(), (d) => d.affirmations!.push({ code: 'VES', value: 'V' })))).toEqual(['FDA_AOC_FROM_ENTRY']);
+  });
+  it('low-acid canned food needs FCE, SID and VOL', () => {
+    const lacf = run(BASES.FOO_FILED_PN(), (d) => (d.productCode = '33LGF07'));
+    expect(codes(lacf)).toEqual(['FDA_AOC_LACF', 'FDA_AOC_LACF', 'FDA_AOC_LACF']);
+    const done = run(BASES.FOO_FILED_PN(), (d) => {
+      d.productCode = '33LGF07';
+      d.affirmations = [{ code: 'FCE', value: '12345' }, { code: 'SID', value: '20260101001' }, { code: 'VOL', value: '12 OZ' }];
+    });
+    expect(codes(done)).toEqual([]);
+  });
+  it('devices for human use need DEV, DFE and LST', () => {
+    expect(codes(run(BASES.DEV(), (d) => (d.intendedUseCode = '081.001')))).toEqual(['FDA_AOC_DEVICE', 'FDA_AOC_DEVICE', 'FDA_AOC_DEVICE']);
+  });
+  it('an affirmation tied to a role must have that role', () => {
+    expect(codes(run(BASES.COS(), (d) => (d.affirmations = [{ code: 'ERR', value: 'X', role: 'PNS' }])))).toEqual(['FDA_AFFIRMATION_ROLE']);
+  });
+});
+
+describe('Prior Notice (spec R-8)', () => {
+  it('a filed PN needs a 12-digit confirmation', () => {
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.priorNotice = { kind: 'filed', confirmationNumber: '12345678901' })))).toEqual(['FDA_PN_CONFIRMATION']);
+  });
+  it('never applies to CCW or non-food', () => {
+    expect(codes(run(BASES.CCW(), (d) => (d.priorNotice = { kind: 'filed', confirmationNumber: '123456789012' })))).toEqual(['FDA_PN_NOT_APPLICABLE']);
+    expect(codes(run(BASES.COS(), (d) => (d.priorNotice = { kind: 'filed', confirmationNumber: '123456789012' })))).toEqual(['FDA_PN_NOT_APPLICABLE']);
+  });
+  it('needs packaging, vessel by water, carrier name without a SCAC, and arrival time', () => {
+    expect(codes(run(BASES.FOO_PN(), (d) => (d.packaging = [])))).toEqual(['FDA_PACKAGING']);
+    expect(codes(run(BASES.FOO_PN(), (d) => (d.priorNotice = { kind: 'inEntry', containers: ['C'] })))).toEqual(['FDA_PN_VESSEL']);
+    expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, carrierCode: undefined }))).toEqual(['FDA_PN_CARRIER']);
+    expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, arrival: { dateMMDDCCYY: '08202026' } }))).toEqual(['FDA_PN_ARRIVAL_TIME']);
+  });
+  it('by rail needs rail car numbers', () => {
+    expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '20' }))).toEqual(['FDA_PN_RAIL_CAR']);
+    expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '20', railCars: ['TTGX1'] }))).toEqual([]);
+  });
+  it('warns, never blocks, on timing: 8 hours by water, 30 days at most', () => {
+    const late = run(BASES.FOO_PN(), undefined, { ...ctx, now: new Date('2026-08-20T03:00:00Z') });
+    expect(codes(late)).toEqual([]);
+    expect(warnings(late)).toEqual(['FDA_PN_TIMING']);
+    expect(warnings(run(BASES.FOO_PN(), undefined, { ...ctx, now: new Date('2026-07-01T00:00:00Z') }))).toEqual(['FDA_PN_TIMING']);
+    expect(warnings(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '31', now: new Date('2026-08-20T03:00:00Z') }))).toEqual([]);
+  });
+});
+
+describe('line facts', () => {
+  it('needs the common name and the arrival date', () => {
+    expect(codes(run(BASES.COS(), (d) => delete d.commonName))).toEqual(['FDA_COMMON_NAME']);
+    expect(codes(run(BASES.COS(), undefined, { ...ctx, arrival: undefined }))).toEqual(['FDA_ARRIVAL']);
+  });
+  it('reports malformed JSON data once', () => {
+    const issues = checkFda({ agency: 'FDA', program: 'COS', data: { productCode: '53A--01', countryOfProduction: 'GB', parties: [{ role: 'MF' }] } }, ctx, 'pga[0]');
+    expect(codes(issues)).toEqual(['FDA_DATA_INVALID']);
+  });
+});

@@ -37,6 +37,8 @@ import { transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
+import { entryPga, payloadHasPga, pgaEnabledFor } from '../pga/index.js';
+import type { PgaIssue } from '../pga/types.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
@@ -92,6 +94,8 @@ type BuildOutcome =
       filerCode: string;
       releaseRequested: boolean;
       conversions: CurrencyConversion[];
+      /** Agency (PGA) warnings: shown to the filer, never a block. */
+      pgaWarnings: PgaIssue[];
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -166,6 +170,7 @@ export async function buildNativeEntry(opts: {
   }
   let lines: string[];
   let districtPort: string;
+  let pgaWarnings: PgaIssue[] = [];
   try {
     const now = new Date();
     const applicabilityDate = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
@@ -215,6 +220,39 @@ export async function buildNativeEntry(opts: {
       input.cargoEntities = entities.entities;
     }
 
+    // Agency (PGA) data rides each line after its 50-record (spec R-1), only
+    // on an AE certified for cargo release, only while FDA_PGA is on.
+    if (opts.action !== 'DELETE' && payloadHasPga(body)) {
+      const user = await prisma.user.findUnique({ where: { id: opts.userId }, select: { isPlatformAdmin: true } });
+      if (!pgaEnabledFor(!!user?.isPlatformAdmin)) {
+        return { ok: false, httpStatus: 403, body: { error: 'Agency (PGA) data on entries is not switched on for your account yet.', code: 'PGA_NOT_ENABLED' } };
+      }
+      if (cbpTrafficConfig.environment === 'PROD' && !env.FDA_PGA_PROD_ENABLED) {
+        return { ok: false, httpStatus: 422, body: { error: "Agency (PGA) data cannot be sent to CBP's production environment yet.", code: 'PGA_PROD_NOT_ENABLED' } };
+      }
+      if (!releaseRequested) {
+        return { ok: false, httpStatus: 422, body: { error: 'Agency (PGA) data goes only on an entry certified for cargo release.', code: 'PGA_NEEDS_RELEASE' } };
+      }
+      const pga = entryPga(body);
+      const pgaErrors = pga.issues.filter((i) => i.severity === 'error');
+      if (pgaErrors.length > 0) {
+        return {
+          ok: false,
+          httpStatus: 422,
+          body: {
+            error: 'The agency (PGA) data on this entry is not complete yet.',
+            code: 'ENTRY_DATA_INCOMPLETE',
+            issues: pga.issues.map((i) => ({ record: 'PGA', field: i.path, message: i.message, severity: i.severity, code: i.code, cbpCode: i.cbpCode })),
+          },
+        };
+      }
+      for (const [i, pgaLine] of pga.lines) {
+        if (!input.lines?.[i]) throw new Error(`PGA line ${i} has no AE line`);
+        input.lines[i].pga = pgaLine;
+      }
+      pgaWarnings = pga.issues;
+    }
+
     const issues = validateEntrySummary(input).map(wordLinePartyIssue);
     if (issues.length > 0) {
       return { ok: false, httpStatus: 422, body: { error: 'This entry does not meet CBP rules yet.', code: 'ENTRY_DATA_INCOMPLETE', issues } };
@@ -227,7 +265,7 @@ export async function buildNativeEntry(opts: {
     throw err;
   }
 
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions };
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, pgaWarnings };
 }
 
 export async function transmitEntryNative(opts: {
@@ -241,7 +279,7 @@ export async function transmitEntryNative(opts: {
   }
   const built = await buildNativeEntry(opts);
   if (!built.ok) return { httpStatus: built.httpStatus, body: built.body };
-  const { doc, body, lines, districtPort, releaseRequested, conversions } = built;
+  const { doc, body, lines, districtPort, releaseRequested, conversions, pgaWarnings } = built;
   const filer = { filerCode: built.filerCode };
 
   const sender = requireCbpSender();
@@ -311,10 +349,25 @@ export async function transmitEntryNative(opts: {
   writeAuditLog({
     orgId: opts.orgId, userId: opts.userId,
     action: `entry.native_${opts.action.toLowerCase()}`, entityType: 'abi_document', entityId: doc.id,
-    newValue: { transmissionId: result.id, outcome: result.status, filerCode: filer.filerCode, releaseRequested, currencyConversions: conversions },
+    newValue: {
+      transmissionId: result.id,
+      outcome: result.status,
+      filerCode: filer.filerCode,
+      releaseRequested,
+      currencyConversions: conversions,
+      ...(pgaWarnings.length > 0 && { pgaWarnings: pgaWarnings.map((w) => w.code) }),
+    },
   });
   return {
     httpStatus: 202,
-    body: { transmissionId: result.id, outcome: result.status, filerCode: filer.filerCode, status: started.status, pendingAction: started.pendingAction, releaseRequested },
+    body: {
+      transmissionId: result.id,
+      outcome: result.status,
+      filerCode: filer.filerCode,
+      status: started.status,
+      pendingAction: started.pendingAction,
+      releaseRequested,
+      ...(pgaWarnings.length > 0 && { pgaWarnings }),
+    },
   };
 }
