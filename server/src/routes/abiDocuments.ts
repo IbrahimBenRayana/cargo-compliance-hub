@@ -27,7 +27,7 @@ import {
   extractDenormFromPayload,
 } from '../services/abiDocumentMapper.js';
 import { sanitizeErrorMessage } from '../services/errorTranslator.js';
-import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable } from '../services/abiWrite.js';
+import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, reopenRejectedReplace } from '../services/abiWrite.js';
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
@@ -583,6 +583,12 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
   res.status(outcome.httpStatus).json(outcome.body);
 });
 
+// ── POST /:id/reopen-rejected — Edits from a rejected replace, back to fix ──
+router.post('/:id/reopen-rejected', async (req: AuthRequest, res: Response): Promise<void> => {
+  const outcome = await reopenRejectedReplace({ docId: String(req.params.id), orgId: req.user!.orgId });
+  res.status(outcome.httpStatus).json(outcome.body);
+});
+
 // ── GET /:id/cbp — Every transmission to CBP and CBP's answers ──
 router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> => {
   const entry = await prisma.abiDocument.findFirst({
@@ -605,7 +611,9 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
       inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
     },
   });
-  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: isOverdue(t) })) });
+  // A cancelled entry is no longer waiting for an answer.
+  const live = entry.status !== 'CANCELLED';
+  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t) })) });
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────

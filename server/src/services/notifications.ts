@@ -32,6 +32,7 @@ import { prisma } from '../config/database.js';
 import logger from '../config/logger.js';
 import { publishNotificationEvents } from './notificationStream.js';
 import { emitWebhook } from './webhooks.js';
+import { DIGEST_KINDS } from './emailDigest.js';
 // Email delivery moved to the queue worker (Phase 6) — no direct
 // send* imports here anymore.
 
@@ -46,6 +47,9 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   filing_cancelled: 'info',
   filing_on_hold:   'critical',
   filing_stale:     'warning',
+  // In-bond
+  inbond_accepted:  'info',
+  inbond_rejected:  'critical',
   // Deadlines
   deadline_warning: 'warning',  // overridden to critical when hoursRemaining <= 24
   deadline_overdue: 'critical',
@@ -53,6 +57,7 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   entry_submitted:  'info',
   entry_accepted:   'info',
   entry_rejected:   'critical',
+  entry_cbp_notice: 'critical', // CBP status notices: cancellation, holds, documents
   // Manifest queries
   manifest_query_complete: 'info',
   manifest_query_failed:   'warning',
@@ -260,12 +265,15 @@ async function enqueueEmailDeliveries(
 
   // Build (notificationId, recipientEmail) pairs, skipping opt-outs.
   const emailById = new Map(users.map(u => [u.id, u.email]));
-  const deliveries: Array<{ notificationId: string; channel: string; recipient: string }> = [];
+  // Kinds the worker combines wait a minute, so a whole deadline run (or several
+  // cancellations in a row) reaches each person as one email.
+  const nextAttemptAt = DIGEST_KINDS.has(kind) ? new Date(Date.now() + 60_000) : undefined;
+  const deliveries: Array<{ notificationId: string; channel: string; recipient: string; nextAttemptAt?: Date }> = [];
   for (const n of notifications) {
     if (optedOutSet.has(n.userId)) continue;
     const recipient = emailById.get(n.userId);
     if (!recipient) continue;
-    deliveries.push({ notificationId: n.id, channel: 'email', recipient });
+    deliveries.push({ notificationId: n.id, channel: 'email', recipient, ...(nextAttemptAt && { nextAttemptAt }) });
   }
 
   if (deliveries.length === 0) return;
@@ -435,30 +443,79 @@ export async function notifyFilingRejected(orgId: string, filingId: string, bolN
   emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null });
 }
 
-export async function notifyFilingAmended(orgId: string, userId: string, filingId: string, bolNumber: string): Promise<void> {
+/**
+ * CBP refused an amendment or delete of an ISF it already holds. Same kind as
+ * any rejection (so the same preferences apply), but the filing stays accepted
+ * and has no rejection item in the action queue, so this links to the filing.
+ */
+export async function notifyFilingChangeRejected(orgId: string, filingId: string, bolNumber: string, action: 'REPLACE' | 'DELETE', reason?: string): Promise<void> {
   const ref = bolNumber || filingId.slice(0, 8);
+  const change = action === 'REPLACE' ? 'amendment' : 'delete';
+  await notify({
+    kind:     'filing_rejected',
+    audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+    title:    `ISF ${action === 'REPLACE' ? 'Amendment' : 'Delete'} Rejected by CBP`,
+    message:  action === 'REPLACE'
+      ? `CBP rejected the amendment to ISF filing ${ref}. The earlier version stays on file at CBP, so your changes are not in effect.${reason ? ` Reason: ${reason}` : ''}`
+      : `CBP rejected the delete of ISF filing ${ref}. The ISF stays on file at CBP.${reason ? ` Reason: ${reason}` : ''}`,
+    linkUrl:  filingLink(filingId),
+    metadata: { bolNumber: ref, reason: reason ?? null, rejectedChange: change },
+    filingId,
+  });
+  emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null, action, onFile: true });
+}
+
+interface FilingBills { houseBol: string | null; masterBol: string | null }
+
+/** House bills can share one master bill, so the house bill names the filing. */
+function nameFiling(filingId: string, bills: FilingBills): { ref: string; masterBol: string | null; label: string } {
+  const ref = bills.houseBol || bills.masterBol || filingId.slice(0, 8);
+  const masterBol = bills.houseBol && bills.masterBol ? bills.masterBol : null;
+  return { ref, masterBol, label: masterBol ? `${ref} (master bill ${masterBol})` : ref };
+}
+
+export async function notifyFilingAmended(orgId: string, userId: string, filingId: string, bills: FilingBills): Promise<void> {
+  const { ref, masterBol, label } = nameFiling(filingId, bills);
   await notify({
     kind:     'filing_amended',
     audience: { orgId, userIds: [userId] },
     title:    'Filing Amendment Submitted',
-    message:  `Amendment for ISF filing ${ref} has been submitted.`,
+    message:  `Amendment for ISF filing ${label} has been submitted.`,
     linkUrl:  filingLink(filingId),
-    metadata: { bolNumber: ref },
+    metadata: { bolNumber: ref, masterBol },
     filingId,
   });
 }
 
-export async function notifyFilingCancelled(orgId: string, userId: string, filingId: string, bolNumber: string): Promise<void> {
-  const ref = bolNumber || filingId.slice(0, 8);
+export async function notifyFilingCancelled(orgId: string, userId: string, filingId: string, bills: FilingBills): Promise<void> {
+  const { ref, masterBol, label } = nameFiling(filingId, bills);
   await notify({
     kind:     'filing_cancelled',
     audience: { orgId, userIds: [userId] },
     title:    'Filing Cancelled',
-    message:  `ISF filing ${ref} has been cancelled.`,
+    message:  `ISF filing ${label} has been cancelled.`,
     linkUrl:  filingLink(filingId),
-    metadata: { bolNumber: ref },
+    metadata: { bolNumber: ref, masterBol },
     filingId,
   });
+}
+
+/**
+ * CBP accepted the delete of an ISF. The webhook stays `filing.accepted`, as
+ * it has always been for a delete, but now says what CBP accepted.
+ */
+export async function notifyFilingDeletedAtCbp(orgId: string, filingId: string, bills: FilingBills): Promise<void> {
+  const { ref, masterBol, label } = nameFiling(filingId, bills);
+  await notify({
+    kind:     'filing_cancelled',
+    audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+    title:    'ISF Deleted at CBP',
+    message:  `CBP accepted the delete of ISF filing ${label}. It is no longer on file at CBP.`,
+    linkUrl:  filingLink(filingId),
+    metadata: { bolNumber: ref, masterBol },
+    filingId,
+  });
+  emitWebhook(orgId, 'filing.accepted', { filingId, bolNumber: ref, action: 'DELETE', onFile: false });
 }
 
 export async function notifyDeadlineApproaching(orgId: string, filingId: string, bolNumber: string, hoursRemaining: number): Promise<void> {

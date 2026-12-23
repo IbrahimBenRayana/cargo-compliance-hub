@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {
   UserPlus, Loader2, MoreHorizontal, Mail, ArrowRightLeft, Search, Trash2, UserX, UserCheck,
-  Radio, Landmark, Activity, DollarSign, FileText,
+  Radio, Landmark, Activity, DollarSign, FileText, Plane,
 } from '@/components/icons';
 import { CbpSetupDialog } from '@/components/admin/CbpSetupDialog';
 import { PricingDialog } from '@/components/admin/PricingDialog';
@@ -348,6 +348,12 @@ export function AdminClientsPage() {
           </Button>
           <Button variant="outline" size="sm" asChild>
             <Link to="/admin/cert"><Radio aria-hidden />Certification console</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/air-manifest"><Plane aria-hidden />Air manifest</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/air-manifest/cert"><Plane aria-hidden />Air CERT</Link>
           </Button>
           <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
             <DialogTrigger asChild>

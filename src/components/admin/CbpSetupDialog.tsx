@@ -23,6 +23,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
   const [filerCode, setFilerCode] = useState('');
   const [gateway, setGateway] = useState<'NATIVE' | 'CC'>('NATIVE');
   const [isfDefault, setIsfDefault] = useState<'SIGMA' | 'CLIENT'>('SIGMA');
+  const [originator, setOriginator] = useState('');
   const [approvedAt, setApprovedAt] = useState('');
   const [approvedBy, setApprovedBy] = useState('');
   const [notes, setNotes] = useState('');
@@ -32,6 +33,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
     setFilerCode(org.cbp?.filerCode ?? '');
     setGateway(org.cbp?.gateway ?? 'NATIVE');
     setIsfDefault(org.cbp?.isfFilerModeDefault ?? 'SIGMA');
+    setOriginator(org.cbp?.airAmsOriginator ?? '');
     setApprovedAt(org.cbp?.serviceCenterApprovedAt ? org.cbp.serviceCenterApprovedAt.slice(0, 10) : '');
     setApprovedBy(org.cbp?.serviceCenterApprovedBy ?? '');
     setNotes(org.cbp?.notes ?? '');
@@ -42,6 +44,8 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
     code && !/^[A-Z0-9]{3}$/.test(code) ? 'Three letters or digits'
     : code === 'S7P' ? "S7P is Sigma's own filer code"
     : undefined;
+  const orig = originator.trim().toUpperCase();
+  const originatorError = orig && !/^[A-Z0-9]{7}$/.test(orig) ? 'Seven letters or digits' : undefined;
   const clientModeBlocked = isfDefault === 'CLIENT' && (!code || !approvedAt);
 
   const save = useMutation({
@@ -50,6 +54,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
         gateway,
         filerCode: code || null,
         isfFilerModeDefault: isfDefault,
+        airAmsOriginator: orig || null,
         serviceCenterApprovedAt: approvedAt || null,
         serviceCenterApprovedBy: approvedBy.trim() || null,
         notes: notes.trim() || null,
@@ -113,6 +118,27 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
           </div>
 
           <div className="space-y-1.5 border-t border-border/70 pt-4">
+            <Label htmlFor="cbp-air-originator">Air AMS originator</Label>
+            <Input
+              id="cbp-air-originator"
+              value={originator}
+              onChange={(e) => setOriginator(e.target.value.toUpperCase())}
+              maxLength={7}
+              placeholder="Assigned by CBP"
+              className="font-mono uppercase sm:max-w-[12rem]"
+              aria-invalid={originatorError ? true : undefined}
+              aria-describedby="cbp-air-originator-hint"
+            />
+            {originatorError ? (
+              <p className="text-xs text-urgent">{originatorError}</p>
+            ) : (
+              <p id="cbp-air-originator-hint" className="text-xs text-muted-foreground">
+                The 7-character address CBP assigns this client for house air waybills. Air sends refuse until it is set.
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1.5 border-t border-border/70 pt-4">
             <Label>Default ISF filer</Label>
             <Select value={isfDefault} onValueChange={(v) => setIsfDefault(v as 'SIGMA' | 'CLIENT')}>
               <SelectTrigger><SelectValue /></SelectTrigger>
@@ -136,7 +162,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || !!codeError || clientModeBlocked}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !!codeError || !!originatorError || clientModeBlocked}>
             {save.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />}
             Save
           </Button>

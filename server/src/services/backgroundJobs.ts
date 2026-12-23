@@ -6,8 +6,8 @@
  * 1. STATUS POLLING — Every 5 min: Checks CustomsCity for CBP responses
  *    on all "submitted" filings, updates status, creates notifications
  * 
- * 2. DEADLINE ALERTS — Every hour: Scans all draft/submitted filings with
- *    approaching deadlines (72h, 48h, 24h) and creates warning notifications
+ * 2. DEADLINE ALERTS — Every hour: Scans all draft/rejected/submitted filings
+ *    with approaching deadlines (72h, 48h, 24h) and creates warning notifications
  * 
  * 3. STALE FILING CLEANUP — Every 6 hours: Flags filings that have been
  *    "submitted" for > 72 hours without a CBP response (possible issue)
@@ -33,6 +33,7 @@ import { invalidateAddCvdCache } from './compliance/addCvd.js';
 import { CRON, ABI_SENDING_TIMEOUT_MS } from '../config/schedules.js';
 import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
+import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { processInbound } from './cbp/inboundJob.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
@@ -260,7 +261,7 @@ async function pollSubmittedFilings(): Promise<void> {
 
 // ─── 2. DEADLINE ALERT JOB ────────────────────────────────
 
-const DEADLINE_THRESHOLDS = [72, 48, 24]; // hours
+const DEADLINE_THRESHOLDS = [24, 48, 72]; // hours, tightest first: the first match is the one sent
 
 async function checkDeadlines(): Promise<void> {
   if (isDeadlineCheckRunning) {
@@ -271,13 +272,14 @@ async function checkDeadlines(): Promise<void> {
   isDeadlineCheckRunning = true;
 
   try {
-    // Find all draft and submitted filings with deadlines in the next 72 hours
+    // Find every filing not yet accepted by CBP with a deadline in the next 72
+    // hours. A rejected ISF is not on file, so its clock is still running.
     const now = new Date();
     const cutoff72h = new Date(now.getTime() + 72 * 60 * 60 * 1000);
 
     const filingsWithDeadlines = await prisma.filing.findMany({
       where: {
-        status: { in: ['draft', 'submitted'] },
+        status: { in: ['draft', 'rejected', 'submitted'] },
         filingDeadline: {
           not: null,
           lte: cutoff72h, // Deadline is within 72 hours
@@ -293,12 +295,6 @@ async function checkDeadlines(): Promise<void> {
         status: true,
       },
     });
-
-    if (filingsWithDeadlines.length === 0) {
-      isDeadlineCheckRunning = false;
-      lastDeadlineCheck = new Date();
-      return;
-    }
 
     let alertsSent = 0;
 
@@ -320,10 +316,10 @@ async function checkDeadlines(): Promise<void> {
       }
     }
 
-    // Also check for OVERDUE filings (deadline passed but still draft)
+    // Also check for OVERDUE filings (deadline passed and still not with CBP)
     const overdueFilings = await prisma.filing.findMany({
       where: {
-        status: 'draft',
+        status: { in: ['draft', 'rejected'] },
         filingDeadline: {
           not: null,
           lt: now, // Deadline has passed
@@ -478,6 +474,7 @@ let staleCheckTask: ScheduledTask | null = null;
 let deliveryDrainTask: ScheduledTask | null = null;
 let addCvdSyncTask: ScheduledTask | null = null;
 let abiReaperTask: ScheduledTask | null = null;
+let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
 let cbpNoAnswerTask: ScheduledTask | null = null;
@@ -554,6 +551,16 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] ABI document reaper scheduled — every 5 minutes (UTC)');
 
+  // Document extraction housekeeping. With the feature off there is nothing to
+  // sweep, so the job is not scheduled at all.
+  if (env.DOC_EXTRACTION !== 'off') {
+    docExtractionSweepTask = cron.schedule(CRON.DOC_EXTRACTION_SWEEP, () => {
+      withAdvisoryLock('jobs:doc-extraction-sweep', tracked('doc-extraction-sweep', async () => { await sweepExtractions(); }))
+        .catch(err => logger.error({ err }, '[Jobs:DocExtractionSweep] Unhandled'));
+    }, cronOpts);
+    logger.info('[Jobs] Document extraction sweep scheduled — every 5 minutes (UTC)');
+  }
+
   // ABI status sweep — the in-process post-send poller only covers ~30s;
   // this cron carries SENT documents to their terminal status (and therefore
   // to notification, webhook, and billing) no matter when CBP responds.
@@ -614,6 +621,7 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask?.stop();
   addCvdSyncTask?.stop();
   abiReaperTask?.stop();
+  docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
   cbpNoAnswerTask?.stop();
@@ -625,6 +633,7 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask = null;
   addCvdSyncTask = null;
   abiReaperTask = null;
+  docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;
   chargeRetryTask = null;

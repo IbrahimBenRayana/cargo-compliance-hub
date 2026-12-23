@@ -66,6 +66,16 @@ const GROUPS: Group[] = [
       { kind: 'entry_submitted', label: 'Sent',              desc: 'An entry you sent to CBP is awaiting acceptance.' },
       { kind: 'entry_accepted',  label: 'Accepted by CBP',   desc: 'CBP accepted the entry.' },
       { kind: 'entry_rejected',  label: 'Rejected by CBP',   desc: 'CBP rejected the entry. It needs your attention.', critical: true },
+      { kind: 'entry_cbp_notice', label: 'CBP status notices', desc: 'CBP will cancel or has cancelled an entry, holds the cargo, or needs a document.', critical: true },
+    ],
+  },
+  {
+    id: 'inbond',
+    title: 'In-bond (7512)',
+    desc: 'CBP responses to in-bonds you send.',
+    kinds: [
+      { kind: 'inbond_accepted', label: 'Accepted by CBP', desc: 'CBP accepted an in-bond or an event you sent.' },
+      { kind: 'inbond_rejected', label: 'Rejected by CBP', desc: 'CBP rejected an in-bond or an event. It needs your attention.', critical: true },
     ],
   },
   {

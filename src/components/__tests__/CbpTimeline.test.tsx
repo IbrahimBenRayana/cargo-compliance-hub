@@ -5,10 +5,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { CbpTimeline } from '../CbpTimeline';
+import { CbpTimeline, EntryCbpTimeline } from '../CbpTimeline';
 
-const { cbpActivity } = vi.hoisted(() => ({ cbpActivity: vi.fn() }));
-vi.mock('@/api/client', () => ({ filingsApi: { cbpActivity }, abiDocumentsApi: {} }));
+const { cbpActivity, entryActivity } = vi.hoisted(() => ({ cbpActivity: vi.fn(), entryActivity: vi.fn() }));
+vi.mock('@/api/client', () => ({ filingsApi: { cbpActivity }, abiDocumentsApi: { cbpActivity: entryActivity } }));
 
 const activity = (pendingAction: string | null, status: string) => ({
   filing: { id: 'f1', status, cbpState: 'NOT_ON_FILE', pendingAction, isfFilerCode: null, cbpTransactionId: null },
@@ -48,5 +48,27 @@ describe('CbpTimeline (ISF) when CBP never answers (BUG-022)', () => {
     expect((await findAllByText(/No answer from CBP/)).length).toBe(2); // badge + warning
     expect(await findByText(/approved for filer code QA1/i)).toBeInTheDocument();
     expect(queryByText(/Waiting for CBP/)).not.toBeInTheDocument();
+  });
+});
+
+describe('EntryCbpTimeline', () => {
+  const show = (status: string, overdue: boolean) => {
+    entryActivity.mockReset().mockResolvedValue({
+      entry: { id: 'd1', status, cbpState: 'NOT_ON_FILE', pendingAction: null, entryNumber: 'QA190000703', entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: true },
+      transmissions: [{ id: 't1', environment: 'CERT', action: 'A', filerCode: 'QA1', status: 'SENT', sentAt: '2026-10-27T12:38:00Z', respondedAt: null, createdAt: '2026-10-27T12:38:00Z', lastError: null, inbound: [], overdue }],
+    });
+    return render(<QueryClientProvider client={new QueryClient()}><EntryCbpTimeline entryId="d1" /></QueryClientProvider>);
+  };
+
+  it('does not say a cancelled entry is waiting for CBP', async () => {
+    const view = show('CANCELLED', false);
+    expect(await view.findByText('Sent, not answered')).toBeInTheDocument();
+    expect(view.queryByText(/waiting for CBP/i)).not.toBeInTheDocument();
+  });
+
+  it('never mentions an ISF deadline on an entry', async () => {
+    const view = show('SENT', true);
+    expect(await view.findByText(/approved for filer code QA1/)).toBeInTheDocument();
+    expect(view.queryByText(/ISF deadline/)).not.toBeInTheDocument();
   });
 });

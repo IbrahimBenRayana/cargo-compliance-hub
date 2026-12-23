@@ -139,13 +139,26 @@ export function needsForeignPortOfLading(d: ABIDocumentDraft): boolean {
   return invoices.length === 0 || invoices.some((inv) => inv?.countryOfExport !== 'US');
 }
 
+/** Air entries (MOT 40 air, 41 air container) carry air waybills and an IATA carrier, not BOLs and a SCAC. */
+export function isAirEntry(d: Pick<ABIDocumentDraft, 'modeOfTransport'>): boolean {
+  return d.modeOfTransport === '40' || d.modeOfTransport === '41';
+}
+
+/** Master AWB: 3-character airline prefix + 8-digit serial (ACE Air AWB line). */
+export const MASTER_AWB = /^(\d{3}|[A-Z]{3}|[A-Z]\d{2})\d{8}$/;
+/** IATA airline code (2 characters) or ICAO code (3 letters). */
+export const AIR_CARRIER = /^([A-Z0-9]{2}|[A-Z]{3})$/;
+
 export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   const e: FieldErrors = {};
   const m = d.manifest?.[0];
+  const air = isAirEntry(d);
   if (!m?.bill?.type) e['bill.type'] = 'Required';
   if (!m?.bill?.mBOL) e['bill.mBOL'] = 'Required';
-  if (!m?.bill?.hBOL) e['bill.hBOL'] = 'Required (use Master BOL if no separate house bill)';
+  else if (air && !MASTER_AWB.test(m.bill.mBOL)) e['bill.mBOL'] = 'Use the 11-character master AWB: 3-character airline prefix and 8-digit serial';
+  if (!m?.bill?.hBOL) e['bill.hBOL'] = air ? 'Required (use the master AWB if there is no house AWB)' : 'Required (use Master BOL if no separate house bill)';
   if (!m?.carrier?.code) e['carrier.code'] = 'Required';
+  else if (air && !AIR_CARRIER.test(m.carrier.code)) e['carrier.code'] = 'Use the 2-character IATA airline code';
   if (!m?.ports?.portOfUnlading) e['ports.portOfUnlading'] = 'Required';
   const lading = m?.ports?.foreignPortOfLading;
   if (lading && !/^\d{5}$/.test(lading)) e['ports.foreignPortOfLading'] = 'Use the 5-digit Schedule K code';

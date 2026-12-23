@@ -122,9 +122,10 @@ function reducer(state: ChatState, action: Action): ChatState {
     case 'finishStream':
       return {
         ...state,
-        messages: state.messages.map((m) =>
-          m.id === action.id ? { ...m, streaming: false } : m,
-        ),
+        // A reply that never produced anything leaves no empty bubble behind.
+        messages: state.messages
+          .filter((m) => m.id !== action.id || m.content || m.deeplinks?.length)
+          .map((m) => (m.id === action.id ? { ...m, streaming: false } : m)),
       };
     case 'busy':
       return { ...state, busy: action.busy };

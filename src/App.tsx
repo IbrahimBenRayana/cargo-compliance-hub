@@ -23,6 +23,8 @@ const AdminClientsPage = lazyPage(() => import("@/pages/AdminClientsPage"), "Adm
 const AdminChatConsolePage = lazyPage(() => import("@/pages/AdminChatConsolePage"), "AdminChatConsolePage");
 const AdminCertConsolePage = lazyPage(() => import("@/pages/AdminCertConsolePage"), "AdminCertConsolePage");
 const AdminCbpTrafficPage = lazyPage(() => import("@/pages/AdminCbpTrafficPage"), "AdminCbpTrafficPage");
+const AirManifestPage = lazyPage(() => import("@/pages/AirManifestPage"), "default");
+const AirCertConsolePage = lazyPage(() => import("@/pages/AirCertConsolePage"), "default");
 const VerifyEmailPage = lazyPage(() => import("@/pages/VerifyEmailPage"), "default");
 const MfaSetupPage = lazyPage(() => import("@/pages/MfaSetupPage"), "default");
 const OnboardingPage = lazyPage(() => import("@/pages/OnboardingPage"), "default");
@@ -127,6 +129,9 @@ const App = () => (
                   <Route path="/admin/chat" element={<ErrorBoundary><AdminChatConsolePage /></ErrorBoundary>} />
                   <Route path="/admin/cert" element={<ErrorBoundary><AdminCertConsolePage /></ErrorBoundary>} />
                   <Route path="/admin/cbp" element={<ErrorBoundary><AdminCbpTrafficPage /></ErrorBoundary>} />
+                  {/* ACE Air Manifest house AWBs: staff-only while AIR_AMS_NATIVE=staff (server 404s otherwise) */}
+                  <Route path="/air-manifest" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.AIR_MANIFEST}><AirManifestPage /></CapabilityGate></ErrorBoundary>} />
+                  <Route path="/air-manifest/cert" element={<ErrorBoundary><AirCertConsolePage /></ErrorBoundary>} />
                 </Route>
               </Route>
             </Route>

@@ -111,6 +111,7 @@ router.get('/organizations', async (_req: AuthRequest, res: Response): Promise<v
               gateway: o.cbpConfig.gateway,
               filerCode: o.cbpConfig.filerCode,
               isfFilerModeDefault: o.cbpConfig.isfFilerModeDefault,
+              airAmsOriginator: o.cbpConfig.airAmsOriginator,
               serviceCenterApprovedAt: o.cbpConfig.serviceCenterApprovedAt,
               serviceCenterApprovedBy: o.cbpConfig.serviceCenterApprovedBy,
               notes: o.cbpConfig.notes,
@@ -132,6 +133,11 @@ const cbpConfigSchema = z.object({
     .refine((v) => v !== 'S7P', 'S7P is Sigma\'s own filer code and cannot be assigned to a client')
     .nullable().optional(),
   isfFilerModeDefault: z.enum(['SIGMA', 'CLIENT']).optional(),
+  /** CBP-assigned ACE Air Manifest originator (Type-B address): 7 letters/digits; null clears it. */
+  airAmsOriginator: z
+    .string().trim().toUpperCase()
+    .regex(/^[A-Z0-9]{7}$/, 'Air AMS originator must be 7 letters/digits')
+    .nullable().optional(),
   /** ISO date the client's CBP client rep approved our queue; null clears it. */
   serviceCenterApprovedAt: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).nullable().optional(),
   serviceCenterApprovedBy: z.string().trim().max(200).nullable().optional(),
@@ -158,11 +164,19 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
       return;
     }
   }
+  if (d.airAmsOriginator) {
+    const taken = await prisma.orgCbpConfig.findFirst({ where: { airAmsOriginator: d.airAmsOriginator, orgId: { not: orgId } }, select: { orgId: true } });
+    if (taken) {
+      res.status(409).json({ error: `Air AMS originator ${d.airAmsOriginator} is already assigned to another organization.` });
+      return;
+    }
+  }
   const before = await prisma.orgCbpConfig.findUnique({ where: { orgId } });
   const data = {
     ...(d.gateway !== undefined && { gateway: d.gateway }),
     ...(d.filerCode !== undefined && { filerCode: d.filerCode }),
     ...(d.isfFilerModeDefault !== undefined && { isfFilerModeDefault: d.isfFilerModeDefault }),
+    ...(d.airAmsOriginator !== undefined && { airAmsOriginator: d.airAmsOriginator }),
     ...(d.serviceCenterApprovedAt !== undefined && {
       serviceCenterApprovedAt: d.serviceCenterApprovedAt ? new Date(d.serviceCenterApprovedAt) : null,
     }),
@@ -366,6 +380,15 @@ router.put('/organizations/:id/pricing', async (req: AuthRequest, res: Response)
     ...(billingStartsOn !== undefined && { billingStartsOn: billingStartsOn ? new Date(`${billingStartsOn}T00:00:00Z`) : null }),
   };
   const mode = parsed.data.billingMode ?? existing.billingMode;
+  if (existing.billingMode === 'invoiced' && mode === 'card') {
+    // Accrued shipments are only billed by a monthly invoice, which card orgs
+    // never get: invoice them before switching.
+    const accrued = await prisma.shipmentCharge.count({ where: { orgId, status: 'accrued' } });
+    if (accrued > 0) {
+      res.status(409).json({ error: `${accrued} accepted shipment(s) are still waiting for a monthly invoice. Invoice them before switching to card billing.` });
+      return;
+    }
+  }
   if (mode === 'invoiced') {
     // Pilot defaults for anything the admin didn't set (pricing plan v2 §5.1).
     data.isfCents ??= PILOT_DEFAULTS.isfCents;

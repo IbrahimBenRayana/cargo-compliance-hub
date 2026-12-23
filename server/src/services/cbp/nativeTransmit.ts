@@ -5,6 +5,8 @@
  *    with the tag in the B-record user data (CBP echoes it back), and store
  *    the row as QUEUED before anything is sent.
  * 2. Send. Success -> SENT with the MQ MsgId.
+ *    An answer can land before the send returns, so these writes only move a
+ *    row that is still QUEUED and never overwrite CBP's verdict.
  * 3. Failure is classified, never retried here:
  *    - FAILED: provably never left (environment guard refusal, bridge
  *      unreachable), so the caller may retry with a new transmission;
@@ -15,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '../../config/database.js';
 import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 import { CbpEnvironmentMismatchError, CbpTransportUnavailableError } from './guardedTransport.js';
+import { BRIDGE_REFUSED } from '../../abi-engine/transport/mqiptTransport.js';
 
 /** B-record user data is 21 characters: "MCL" + 18 hex of the transmission id. */
 export function correlationTag(transmissionId: string): string {
@@ -24,10 +27,13 @@ export function correlationTag(transmissionId: string): string {
 function provablyNotSent(err: unknown): boolean {
   if (err instanceof CbpEnvironmentMismatchError || err instanceof CbpTransportUnavailableError) return true;
   // MqiptTransport: fetch rejected before any request reached the bridge.
-  return err instanceof Error && err.message.startsWith('mq-bridge unreachable');
+  // MqiptTransport: the bridge refused the channel before any MQ call.
+  return err instanceof Error && (err.message.startsWith('mq-bridge unreachable') || err.message.startsWith(BRIDGE_REFUSED));
 }
 
 export interface NativeTransmitInput {
+  /** The id the caller claimed the filing with, so a response can match from the first moment. */
+  id?: string;
   transport: Pick<AbiTransport, 'send'>;
   orgId: string | null;
   environment: 'CERT' | 'PROD' | 'MOCK';
@@ -38,7 +44,10 @@ export interface NativeTransmitInput {
   filerCode: string;
   entryNumber?: string;
   isfTransactionNumber?: string;
+  inbondNumber?: string;
   reference?: string;
+  /** ACE Air Manifest: PPP-SSSSSSSS-HAWB, the key CBP's air answers are matched on. */
+  awbKey?: string;
   /** Build the complete batch with this tag as the B-record user data. */
   buildWire: (userDataTag: string) => string[];
 }
@@ -52,7 +61,7 @@ export interface NativeTransmitResult {
 }
 
 export async function transmitNative(input: NativeTransmitInput): Promise<NativeTransmitResult> {
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const userDataTag = correlationTag(id);
   const lines = input.buildWire(userDataTag);
 
@@ -69,7 +78,9 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
       userDataTag,
       entryNumber: input.entryNumber,
       isfTransactionNumber: input.isfTransactionNumber,
+      inbondNumber: input.inbondNumber,
       reference: input.reference,
+      awbKey: input.awbKey,
       wireText: lines.join('\n'),
       status: 'QUEUED',
     },
@@ -77,15 +88,19 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
 
   try {
     const receipt = await input.transport.send(lines, { correlationId: userDataTag });
-    await prisma.cbpTransmission.update({
-      where: { id },
-      data: { status: 'SENT', mqMessageId: receipt.messageId, sentAt: new Date() },
+    const sentAt = new Date();
+    const marked = await prisma.cbpTransmission.updateMany({
+      where: { id, status: 'QUEUED' },
+      data: { status: 'SENT', mqMessageId: receipt.messageId, sentAt },
     });
+    if (marked.count === 0) {
+      await prisma.cbpTransmission.update({ where: { id }, data: { mqMessageId: receipt.messageId, sentAt } });
+    }
     return { id, userDataTag, status: 'SENT', mqMessageId: receipt.messageId };
   } catch (err) {
     const status = provablyNotSent(err) ? 'FAILED' : 'UNKNOWN';
     const lastError = err instanceof Error ? err.message : String(err);
-    await prisma.cbpTransmission.update({ where: { id }, data: { status, lastError } });
+    await prisma.cbpTransmission.updateMany({ where: { id, status: 'QUEUED' }, data: { status, lastError } });
     return { id, userDataTag, status, lastError };
   }
 }

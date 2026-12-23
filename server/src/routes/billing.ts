@@ -68,14 +68,18 @@ router.post(
 );
 
 // ─── Event dispatch with an idempotency ledger ─────────────────────────────
-// Stripe delivers at-least-once. We INSERT event.id ON CONFLICT DO NOTHING; an
-// empty result means we already processed it. processedAt is set only after the
-// handler finishes (and nulled on failure) so a crashed handler can be retried.
+// Stripe delivers at-least-once. We INSERT event.id; an empty result means we
+// already processed it. processedAt is set only after the handler finishes (and
+// nulled on failure), so Stripe's retry of a failed event re-claims the row
+// instead of being skipped as a duplicate. The 2-minute gap keeps a retry from
+// re-claiming an event whose first delivery is still being handled.
 export async function handleStripeEvent(event: Stripe.Event): Promise<void> {
   const inserted = await prisma.$queryRaw<Array<{ event_id: string }>>`
     INSERT INTO "stripe_webhook_events" ("event_id", "type", "received_at")
     VALUES (${event.id}, ${event.type}, NOW())
-    ON CONFLICT ("event_id") DO NOTHING
+    ON CONFLICT ("event_id") DO UPDATE SET "received_at" = NOW()
+      WHERE "stripe_webhook_events"."processed_at" IS NULL
+        AND "stripe_webhook_events"."received_at" < NOW() - INTERVAL '2 minutes'
     RETURNING "event_id"
   `;
   if (inserted.length === 0) {
@@ -103,6 +107,10 @@ export async function handleStripeEvent(event: Stripe.Event): Promise<void> {
       case 'invoice.voided':
       case 'invoice.marked_uncollectible':
         await syncInvoiceStatus((event.data.object as Stripe.Invoice).id!, (event.data.object as Stripe.Invoice).status);
+        break;
+      // A draft deleted in the dashboard: free the month so it can be redone.
+      case 'invoice.deleted':
+        await syncInvoiceStatus((event.data.object as Stripe.Invoice).id!, 'deleted');
         break;
       case 'invoice.payment_failed':
         await onInvoicePaymentFailed(event.data.object as Stripe.Invoice);
@@ -378,8 +386,12 @@ router.post('/card', requireRole('owner', 'admin'), requireVerifiedEmail, requir
 });
 
 // GET /api/v1/billing/subscription → { plan, capabilities, card, canFile, usage }
+// Every role reads this: the capability gate depends on it. Card, price and
+// invoice detail is for owners and admins; operators and viewers get what the
+// gates need (plan, capabilities, whether a card is on file, filing holds).
 router.get('/subscription', async (req: AuthRequest, res: Response): Promise<void> => {
   const orgId = req.user!.orgId;
+  const seesDetail = req.user!.role === 'owner' || req.user!.role === 'admin';
   const sub = await prisma.subscription.findUnique({ where: { orgId }, include: { plan: true } });
   const ent = await getOrgEntitlements(orgId);
   const plan = ent.hasActiveTier ? sub?.plan ?? null : null;
@@ -394,7 +406,7 @@ router.get('/subscription', async (req: AuthRequest, res: Response): Promise<voi
     _sum: { amountCents: true },
   });
   // Invoiced accounts: this month so far, rated as the monthly invoice will be.
-  const invoiced = ent.billingMode === 'invoiced' && sub ? await previewMonth(orgId, periodStart) : null;
+  const invoiced = seesDetail && ent.billingMode === 'invoiced' && sub ? await previewMonth(orgId, periodStart) : null;
 
   res.json({
     plan: plan
@@ -402,7 +414,7 @@ router.get('/subscription', async (req: AuthRequest, res: Response): Promise<voi
           id: plan.id,
           name: plan.name,
           description: plan.description,
-          perFilingCents: ent.perFilingCents,
+          perFilingCents: seesDetail ? ent.perFilingCents : null,
           isPublic: plan.isPublic,
           capabilities: plan.capabilities,
           features: plan.features,
@@ -410,11 +422,12 @@ router.get('/subscription', async (req: AuthRequest, res: Response): Promise<voi
       : null,
     capabilities: ent.capabilities,
     // This org's prices by what was filed (cents; entry prices null = not offered).
-    pricing: ent.hasActiveTier ? ent.pricing : null,
+    pricing: seesDetail && ent.hasActiveTier ? ent.pricing : null,
     canFile: ent.canFile,
     status: ent.status,
     delinquent: ent.delinquent,
-    card: ent.cardOnFile
+    cardOnFile: ent.cardOnFile,
+    card: seesDetail && ent.cardOnFile
       ? { brand: sub?.cardBrand, last4: sub?.cardLast4, expMonth: sub?.cardExpMonth, expYear: sub?.cardExpYear }
       : null,
     billingMode: ent.billingMode,
@@ -433,7 +446,7 @@ router.get('/subscription', async (req: AuthRequest, res: Response): Promise<voi
       periodStart,
       periodEnd,
       filingsBilled: agg._count._all,
-      amountCents: agg._sum.amountCents ?? 0,
+      amountCents: seesDetail ? agg._sum.amountCents ?? 0 : null,
     },
   });
 });

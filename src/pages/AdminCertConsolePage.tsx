@@ -109,6 +109,82 @@ const EMPTY_PARAMS: CertParamsInput = {
   senderSiteCode: '', senderIdCode: '', senderPassword: '',
 };
 
+// In-bond scenarios (091-111). Kept beside the shared CertParamsInput type
+// so the page can edit them; the server stores them on the same row.
+interface InbondParams {
+  inbondCarrierCode: string;
+  inbondBondedCarrierId: string;
+  inbondNumberBase: string;
+  inbondNumberNext: number;
+  inbondFirmsCode: string;
+  inbondBills: string;
+  inbondArrivalPort: string;
+  inbondFirmsPort: string;
+  inbondTransferCarrierCode: string;
+  inbondTransferBondedCarrierId: string;
+  inbondTruckCarrierCode: string;
+  inbondTruckBondedCarrierId: string;
+  inbondTruckNumberBase: string;
+  inbondFtzFirmsCode: string;
+  inbondFtzPort: string;
+  inbondFtzCarrierCode: string;
+  inbondFtzBondedCarrierId: string;
+  inbondFtzNumberBase: string;
+  inbondWarehouseFirmsCode: string;
+  inbondWarehousePort: string;
+  inbondRailBills: string;
+  inbondRailCarrierCode: string;
+  inbondRailBondedCarrierId: string;
+  inbondRailArrivalPort: string;
+  inbondRailNumberBase: string;
+  inbondRailSnpCodes: string;
+  inbondRailContainerNumber: string;
+  inbondRailTransferCarrierCode: string;
+  inbondRailTransferBondedCarrierId: string;
+}
+type InbondParamsForm = { [K in keyof InbondParams]: string };
+
+const INBOND_PARAM_FIELDS: { key: keyof InbondParams; label: string; placeholder?: string }[] = [
+  { key: 'inbondCarrierCode', label: 'In-bond carrier', placeholder: 'SCAC' },
+  { key: 'inbondBondedCarrierId', label: 'Bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondFirmsCode', label: 'FIRMS code', placeholder: '4 characters' },
+  { key: 'inbondFirmsPort', label: 'FIRMS code port', placeholder: '4 digits' },
+  { key: 'inbondNumberBase', label: 'In-bond number base', placeholder: '8 digits' },
+  { key: 'inbondNumberNext', label: 'In-bond number counter', placeholder: '0' },
+  { key: 'inbondArrivalPort', label: 'Port of unlading', placeholder: '4 digits' },
+  { key: 'inbondTransferCarrierCode', label: 'Transfer carrier', placeholder: 'SCAC' },
+  { key: 'inbondTransferBondedCarrierId', label: 'Transfer bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondTruckCarrierCode', label: 'Truck SCAC (099 to 105)', placeholder: 'SCAC' },
+  { key: 'inbondTruckBondedCarrierId', label: 'Truck bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondTruckNumberBase', label: 'Truck in-bond number base', placeholder: '8 digits' },
+  { key: 'inbondFtzFirmsCode', label: 'FTZ FIRMS code (106 to 111)', placeholder: '4 characters' },
+  { key: 'inbondFtzPort', label: 'FTZ port', placeholder: '4 digits' },
+  { key: 'inbondFtzCarrierCode', label: 'FTZ bonded carrier SCAC', placeholder: '4 characters' },
+  { key: 'inbondFtzBondedCarrierId', label: 'FTZ bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondFtzNumberBase', label: 'FTZ in-bond number base', placeholder: '8 digits' },
+  { key: 'inbondWarehouseFirmsCode', label: 'Warehouse FIRMS code (diversion)', placeholder: '4 characters' },
+  { key: 'inbondWarehousePort', label: 'Warehouse port', placeholder: '4 digits' },
+  { key: 'inbondBills', label: 'Bills on file (in-bond 1 to 7)', placeholder: 'Issuer SCAC + bill number, comma separated' },
+  { key: 'inbondRailCarrierCode', label: 'Rail in-bond carrier (112 to 118)', placeholder: 'SCAC' },
+  { key: 'inbondRailBondedCarrierId', label: 'Rail bonded carrier ID', placeholder: 'NN-NNNNNNNNN' },
+  { key: 'inbondRailArrivalPort', label: 'Rail arrival port', placeholder: '4 digits' },
+  { key: 'inbondRailNumberBase', label: 'Rail in-bond number base', placeholder: '8 digits' },
+  { key: 'inbondRailSnpCodes', label: 'Rail sub-leg 3 notify parties', placeholder: 'Up to 4, comma separated' },
+  { key: 'inbondRailContainerNumber', label: 'Rail bill 5 container', placeholder: 'For the export by container' },
+  { key: 'inbondRailTransferCarrierCode', label: 'Rail transfer carrier', placeholder: 'SCAC' },
+  { key: 'inbondRailTransferBondedCarrierId', label: 'Rail transfer bonded carrier ID', placeholder: 'NN-NNNNNNN' },
+  { key: 'inbondRailBills', label: 'Rail bills and prior in-bonds (sub-leg 1 to 7)', placeholder: 'SCAC + bill / prior in-bond, comma separated' },
+];
+
+const EMPTY_INBOND_PARAMS: InbondParamsForm = {
+  inbondCarrierCode: '', inbondBondedCarrierId: '', inbondNumberBase: '', inbondNumberNext: '0', inbondFirmsCode: '',
+  inbondBills: '', inbondArrivalPort: '', inbondFirmsPort: '', inbondTransferCarrierCode: '', inbondTransferBondedCarrierId: '',
+  inbondTruckCarrierCode: '', inbondTruckBondedCarrierId: '', inbondTruckNumberBase: '',
+  inbondFtzFirmsCode: '', inbondFtzPort: '', inbondFtzCarrierCode: '', inbondFtzBondedCarrierId: '', inbondFtzNumberBase: '',
+  inbondWarehouseFirmsCode: '', inbondWarehousePort: '',
+  inbondRailBills: '', inbondRailCarrierCode: '', inbondRailBondedCarrierId: '', inbondRailArrivalPort: '', inbondRailNumberBase: '', inbondRailSnpCodes: '', inbondRailContainerNumber: '', inbondRailTransferCarrierCode: '', inbondRailTransferBondedCarrierId: '',
+};
+
 /**
  * Certification traffic reaches CBP only on CERT. The server enforces it
  * (409 elsewhere); the page mirrors it so send/receive controls are disabled
@@ -127,6 +203,7 @@ function ParamsCard() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<CertParamsInput>(EMPTY_PARAMS);
+  const [inbondForm, setInbondForm] = useState<InbondParamsForm>(EMPTY_INBOND_PARAMS);
 
   const { data, isLoading } = useQuery({
     queryKey: ['cert', 'params'],
@@ -139,10 +216,14 @@ function ParamsCard() {
     const next = { ...EMPTY_PARAMS };
     for (const f of PARAM_FIELDS) next[f.key] = data.params[f.key] ?? '';
     setForm(next);
+    const row = data.params as typeof data.params & Partial<InbondParams>;
+    const nextInbond = { ...EMPTY_INBOND_PARAMS };
+    for (const f of INBOND_PARAM_FIELDS) nextInbond[f.key] = String(row[f.key] ?? EMPTY_INBOND_PARAMS[f.key]);
+    setInbondForm(nextInbond);
   }, [data]);
 
   const save = useMutation({
-    mutationFn: (body: CertParamsInput) => certApi.updateParams(body),
+    mutationFn: (body: CertParamsInput & Partial<InbondParams>) => certApi.updateParams(body),
     onSuccess: () => {
       toast.success('CERT parameters saved');
       queryClient.invalidateQueries({ queryKey: ['cert', 'params'] });
@@ -152,6 +233,48 @@ function ParamsCard() {
 
   const setField = (key: keyof CertParamsInput, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
+  const setInbondField = (key: keyof InbondParams, value: string) =>
+    setInbondForm((f) => ({ ...f, [key]: value }));
+
+  const saveAll = () => {
+    const counter = Number(inbondForm.inbondNumberNext);
+    if (!Number.isInteger(counter) || counter < 0) {
+      toast.error('The in-bond number counter must be a whole number, 0 or more');
+      return;
+    }
+    save.mutate({
+      ...form,
+      inbondCarrierCode: inbondForm.inbondCarrierCode.trim().toUpperCase(),
+      inbondBondedCarrierId: inbondForm.inbondBondedCarrierId.trim(),
+      inbondNumberBase: inbondForm.inbondNumberBase.trim(),
+      inbondNumberNext: counter,
+      inbondFirmsCode: inbondForm.inbondFirmsCode.trim().toUpperCase(),
+      inbondBills: inbondForm.inbondBills.split(/[\s,]+/).filter(Boolean).join(',').toUpperCase(),
+      inbondArrivalPort: inbondForm.inbondArrivalPort.trim(),
+      inbondFirmsPort: inbondForm.inbondFirmsPort.trim(),
+      inbondTransferCarrierCode: inbondForm.inbondTransferCarrierCode.trim().toUpperCase(),
+      inbondTransferBondedCarrierId: inbondForm.inbondTransferBondedCarrierId.trim(),
+      inbondTruckCarrierCode: inbondForm.inbondTruckCarrierCode.trim().toUpperCase(),
+      inbondTruckBondedCarrierId: inbondForm.inbondTruckBondedCarrierId.trim(),
+      inbondTruckNumberBase: inbondForm.inbondTruckNumberBase.trim(),
+      inbondFtzFirmsCode: inbondForm.inbondFtzFirmsCode.trim().toUpperCase(),
+      inbondFtzPort: inbondForm.inbondFtzPort.trim(),
+      inbondFtzCarrierCode: inbondForm.inbondFtzCarrierCode.trim().toUpperCase(),
+      inbondFtzBondedCarrierId: inbondForm.inbondFtzBondedCarrierId.trim(),
+      inbondFtzNumberBase: inbondForm.inbondFtzNumberBase.trim(),
+      inbondWarehouseFirmsCode: inbondForm.inbondWarehouseFirmsCode.trim().toUpperCase(),
+      inbondWarehousePort: inbondForm.inbondWarehousePort.trim(),
+      inbondRailBills: inbondForm.inbondRailBills.split(',').map((b) => b.replace(/\s+/g, '')).filter(Boolean).join(',').toUpperCase(),
+      inbondRailCarrierCode: inbondForm.inbondRailCarrierCode.trim().toUpperCase(),
+      inbondRailBondedCarrierId: inbondForm.inbondRailBondedCarrierId.trim(),
+      inbondRailArrivalPort: inbondForm.inbondRailArrivalPort.trim(),
+      inbondRailNumberBase: inbondForm.inbondRailNumberBase.trim(),
+      inbondRailSnpCodes: inbondForm.inbondRailSnpCodes.split(',').map((c) => c.trim()).filter(Boolean).join(',').toUpperCase(),
+      inbondRailContainerNumber: inbondForm.inbondRailContainerNumber.replace(/\s+/g, '').toUpperCase(),
+      inbondRailTransferCarrierCode: inbondForm.inbondRailTransferCarrierCode.trim().toUpperCase(),
+      inbondRailTransferBondedCarrierId: inbondForm.inbondRailTransferBondedCarrierId.trim(),
+    });
+  };
 
   const filerIsPlaceholder = (data?.params?.filerCode ?? '').toUpperCase() === 'ZZZ';
 
@@ -204,8 +327,31 @@ function ParamsCard() {
                     </div>
                   ))}
                 </div>
+                <div className="space-y-3 border-t pt-4">
+                  <div>
+                    <h3 className="text-sm font-medium">In-bond scenarios (091 to 118)</h3>
+                    <p className="text-xs text-muted-foreground">
+                      From CBP&apos;s in-bond test list: the seven bills on file, the carrier and bonded carrier ID that move them, the carrier taking liability in the transfer, and the FIRMS code for arrivals. The truck list (099 to 105) creates its own bills under the truck SCAC; the FTZ list (106 to 111) withdraws from the zone's FIRMS code; the rail list (112 to 118) adds sub-leg in-bonds to rail bills already arrived on a prior in-bond. Raise the counter to draw fresh in-bond numbers.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {INBOND_PARAM_FIELDS.map((f) => (
+                      <div key={f.key} className={f.key === 'inbondBills' || f.key === 'inbondRailBills' ? 'space-y-2 sm:col-span-2 lg:col-span-3' : 'space-y-2'}>
+                        <Label htmlFor={`cert-param-${f.key}`}>{f.label}</Label>
+                        <Input
+                          id={`cert-param-${f.key}`}
+                          placeholder={f.placeholder}
+                          value={inbondForm[f.key]}
+                          onChange={(e) => setInbondField(f.key, e.target.value)}
+                          inputMode={f.key === 'inbondNumberNext' || f.key === 'inbondNumberBase' || f.key === 'inbondTruckNumberBase' || f.key === 'inbondFtzNumberBase' || f.key === 'inbondRailNumberBase' ? 'numeric' : undefined}
+                          className="font-mono"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex justify-end">
-                  <Button onClick={() => save.mutate(form)} disabled={save.isPending}>
+                  <Button onClick={saveAll} disabled={save.isPending}>
                     {save.isPending
                       ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                       : <Save className="mr-2 h-4 w-4" />}

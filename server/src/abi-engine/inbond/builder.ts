@@ -98,7 +98,8 @@ export interface InbondCargoLine {
 export interface InbondCargoGroup {
   commodities?: InbondCommodity[];
   descriptions: InbondCargoLine[];
-  marksAndNumbers?: string[];
+  /** At least one QP72 (INB-10, INB-48). */
+  marksAndNumbers: string[];
 }
 
 /** Up to two QP76 free-form continuations per QP75 (INB-52). */
@@ -470,6 +471,11 @@ function emitBillDetails(
           }),
         );
       }
+      // QP72 is mandatory in every Cargo Description Grouping of a
+      // QP-Long bill and on every FTZ/warehouse withdrawal (INB-10, INB-48).
+      if ((group.marksAndNumbers ?? []).length === 0) {
+        fail(gLabel, 'each cargo description grouping requires at least one QP72 marks and numbers record (INB-10, INB-48)');
+      }
       for (const marks of group.marksAndNumbers ?? []) {
         qp72Count += 1;
         lines.push(writeRecord(QP72, { marksAndNumbers: marks }));
@@ -582,6 +588,9 @@ function emitBill(input: InbondAddInput, bill: InbondBill, index: number, lines:
     if (!QP33_REFERENCE_QUALIFIERS[ref.qualifier]) {
       fail(`${label}.references[${i}]`, `unknown reference identifier qualifier '${ref.qualifier}' (QP33 Note 1, INB-30..31)`);
     }
+    if (ref.qualifier === 'FEN' && !/^[0-9]{15}$/.test(ref.value)) {
+      fail(`${label}.references[${i}]`, 'a Mexican Pedimento (FEN) is 15 digits, yyppbbbbddddddd, with no hyphens or spaces (QP33 Note 2, INB-31)');
+    }
     lines.push(writeRecord(QP33, { qualifier: ref.qualifier, referenceIdentifier: ref.value }));
   }
 
@@ -663,11 +672,10 @@ export function buildInbond(input: InbondInput): string[] {
     if (!input.conveyance.ftzFirmsCode) {
       fail('conveyance.ftzFirmsCode', 'the FIRMS code of the FTZ or bonded warehouse must be reported when the FTZ flag is set (QP20 Note 2, INB-24)');
     }
-    // "If the FIRMS code is provided it must match the FIRMS code provided
-    // in QP10 'Carrier code' and QP20 'Carrier code'." (Note 2, INB-25)
-    if (input.conveyance.ftzFirmsCode !== input.carrierCode || input.conveyance.ftzFirmsCode !== input.conveyance.importingCarrierCode) {
-      fail('conveyance.ftzFirmsCode', 'the FTZ FIRMS code must match the QP10 carrier code and the QP20 importing carrier code (QP20 Note 2, INB-25)');
-    }
+    // The QP10 and QP20 carrier codes are the carriers' SCACs; the zone's
+    // FIRMS code "may be used in lieu of the SCAC" and then must match the
+    // QP20 FTZ FIRMS code (INB-18, INB-23, Note 2 INB-25). A 4AN SCAC and a
+    // FIRMS code cannot be told apart, so either is accepted here.
     if (input.conveyance.importMotCode !== '30') {
       fail('conveyance.importMotCode', "use MOT code 30 (Truck) for in-bonds created from an FTZ or bonded-warehouse withdrawal (INB-24)");
     }

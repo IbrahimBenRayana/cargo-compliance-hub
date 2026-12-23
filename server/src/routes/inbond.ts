@@ -7,8 +7,11 @@
  * structured 422s). Lifecycle events (arrive/export/transfer/divert)
  * build their WP wire preview the same way.
  *
- * Transport to CBP is pending (Phase 4): filings stop at READY and events
- * at RECORDED until the connection exists — the UI makes that explicit.
+ * Native transmission (docs/specs/native-inbond.md): with INBOND_NATIVE on
+ * for the caller, /transmit, /cancel and /events/:eventId/transmit send to
+ * CBP through services/cbp/nativeInbond, and the filing's status follows
+ * CBP's verdict only. With it off, nothing reaches CBP and recorded events
+ * keep their old local status change.
  */
 import { Router, Response } from 'express';
 import { z } from 'zod';
@@ -24,13 +27,19 @@ import {
   type InbondEventInput,
 } from '../abi-engine/index.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
+import { env } from '../config/env.js';
+import { seesRollout } from '../services/rollout.js';
+import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
+import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
 
 const router = Router();
 router.use(authMiddleware);
 router.use(requireCapability(CAPABILITIES.IN_BOND));
 
 const ENTRY_TYPES = new Set(['61', '62', '63']);
-const EDITABLE_STATUSES = new Set(['DRAFT', 'READY']);
+const EDITABLE_STATUSES = INBOND_EDITABLE_STATUSES;
+
+const nativeFor = (req: AuthRequest) => seesRollout(env.INBOND_NATIVE, !!req.user?.isPlatformAdmin);
 
 function issuesFrom(err: unknown) {
   if (err instanceof RecordCodecError) {
@@ -123,13 +132,16 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
 router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const filing = await prisma.inbondFiling.findFirst({
     where: { id: String(req.params.id), orgId: req.user!.orgId },
-    include: { events: { orderBy: { occurredAt: 'desc' } } },
+    include: {
+      events: { orderBy: { occurredAt: 'desc' } },
+      history: { orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, status: true, message: true, createdAt: true } },
+    },
   });
   if (!filing) {
     res.status(404).json({ error: 'In-bond filing not found' });
     return;
   }
-  res.json({ filing });
+  res.json({ filing, nativeEnabled: nativeFor(req) });
 });
 
 const updateSchema = z.object({
@@ -202,6 +214,8 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
 // ─── POST /:id/build ──────────────────────────────────────
 // Run the payload through the engine: on success store the wire text and
 // mark READY; on engine rejection return the structured issues (422).
+// With native sending on, the bills go through addBillsAsSent first, so the
+// stored preview carries our own notify party exactly as the send will.
 router.post('/:id/build', async (req: AuthRequest, res: Response): Promise<void> => {
   const existing = await prisma.inbondFiling.findFirst({
     where: { id: String(req.params.id), orgId: req.user!.orgId },
@@ -210,8 +224,23 @@ router.post('/:id/build', async (req: AuthRequest, res: Response): Promise<void>
     res.status(404).json({ error: 'In-bond filing not found' });
     return;
   }
+  if (!EDITABLE_STATUSES.has(existing.status) || existing.pendingAction) {
+    res.status(409).json({ error: `A filing in status ${existing.status} cannot be rebuilt` });
+    return;
+  }
   try {
     const input = { kind: 'add', ...(existing.payload as object) } as InbondAddInput;
+    if (nativeFor(req)) {
+      const asSent = await addBillsAsSent(req.user!.orgId, input.bills ?? []);
+      if (!asSent.ok) {
+        res.status(422).json({
+          error: 'The filing is not yet valid for transmission',
+          issues: [{ field: 'bills.secondaryNotifyParties', message: asSent.message }],
+        });
+        return;
+      }
+      input.bills = asSent.bills;
+    }
     const lines = buildInbond(input);
     const filing = await prisma.inbondFiling.update({
       where: { id: existing.id },
@@ -266,6 +295,8 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
       ...parsed.data.payload,
     } as unknown as InbondEventInput;
     const lines = buildInbondEvent(input);
+    // Native on: the event is only recorded; CBP's verdict moves the filing.
+    const legacyStatusChange = !nativeFor(req) && EVENT_STATUS[parsed.data.action];
     const [event] = await prisma.$transaction([
       prisma.inbondEvent.create({
         data: {
@@ -274,9 +305,10 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
           payload: JSON.parse(JSON.stringify(parsed.data.payload)),
           wireText: lines.join('\n'),
           occurredAt: occurred,
+          status: 'RECORDED',
         },
       }),
-      ...(EVENT_STATUS[parsed.data.action]
+      ...(legacyStatusChange
         ? [
             prisma.inbondFiling.update({
               where: { id: existing.id },
@@ -294,6 +326,76 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
     }
     throw err;
   }
+});
+
+// ─── Native transmission ──────────────────────────────────
+const caller = (req: AuthRequest) => ({
+  filingId: String(req.params.id),
+  orgId: req.user!.orgId,
+  userId: req.user!.id,
+  isPlatformAdmin: !!req.user!.isPlatformAdmin,
+});
+
+async function audit(req: AuthRequest, action: string, status: number) {
+  await writeAuditLog({
+    orgId: req.user!.orgId, userId: req.user!.id,
+    action, entityType: 'inbond_filing', entityId: String(req.params.id),
+    newValue: { httpStatus: status },
+    ...getRequestMeta(req),
+  });
+}
+
+// ─── POST /:id/transmit ── send the in-bond (QP add) ──────
+router.post('/:id/transmit', async (req: AuthRequest, res: Response): Promise<void> => {
+  const out = await transmitInbondAdd(caller(req));
+  await audit(req, 'inbond.transmitted', out.httpStatus);
+  res.status(out.httpStatus).json(out.body);
+});
+
+// ─── POST /:id/cancel ── QP delete; CANCELLED only when CBP accepts ──
+router.post('/:id/cancel', async (req: AuthRequest, res: Response): Promise<void> => {
+  const out = await transmitInbondDelete(caller(req));
+  await audit(req, 'inbond.cancel_transmitted', out.httpStatus);
+  res.status(out.httpStatus).json(out.body);
+});
+
+// ─── POST /:id/events/:eventId/transmit ── send a recorded event (WP) ──
+router.post('/:id/events/:eventId/transmit', async (req: AuthRequest, res: Response): Promise<void> => {
+  const out = await transmitInbondEvent({ ...caller(req), eventId: String(req.params.eventId) });
+  await audit(req, 'inbond.event_transmitted', out.httpStatus);
+  res.status(out.httpStatus).json(out.body);
+});
+
+// ─── POST /:id/reopen ── cancelled or rejected back to draft ──
+// CBP has no amend: a correction is cancel, reopen, fix and resend under
+// the same in-bond number (In-Bond Process Document v2.1, p.11).
+router.post('/:id/reopen', async (req: AuthRequest, res: Response): Promise<void> => {
+  const existing = await prisma.inbondFiling.findFirst({
+    where: { id: String(req.params.id), orgId: req.user!.orgId },
+  });
+  if (!existing) {
+    res.status(404).json({ error: 'In-bond filing not found' });
+    return;
+  }
+  const allowed = canReopenInbond(existing);
+  if (!allowed.ok) {
+    res.status(409).json({ error: allowed.reason, code: 'INBOND_ACTION_NOT_ALLOWED' });
+    return;
+  }
+  const claimed = await prisma.inbondFiling.updateMany({
+    where: { id: existing.id, status: existing.status, pendingAction: null },
+    data: { status: 'DRAFT', wireText: null },
+  });
+  if (claimed.count === 0) {
+    res.status(409).json({ error: 'This in-bond changed while you were reopening it; reload and try again.' });
+    return;
+  }
+  await prisma.inbondStatusHistory.create({
+    data: { filingId: existing.id, status: 'DRAFT', message: `Reopened from ${existing.status.toLowerCase()} for correction`, changedById: req.user!.id },
+  });
+  await audit(req, 'inbond.reopened', 200);
+  const filing = await prisma.inbondFiling.findUnique({ where: { id: existing.id } });
+  res.json({ filing });
 });
 
 export default router;
