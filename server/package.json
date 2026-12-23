@@ -15,7 +15,8 @@
     "db:studio": "prisma studio",
     "test": "vitest run",
     "test:watch": "vitest",
-    "hts:ingest": "tsx src/abi-engine/refdata/ingestCli.ts"
+    "hts:ingest": "tsx src/abi-engine/refdata/ingestCli.ts",
+    "fda:load-reference": "tsx src/services/pga/fda/reference/loadCli.ts"
   },
   "dependencies": {
     "@napi-rs/canvas": "0.1.100",

@@ -2386,6 +2386,59 @@ export interface EntryPreflight {
   conversions?: Array<{ currency: string; amount: number; usd: number; rate: number; rateDate: string }>;
 }
 
+/** One FDA product code we know (FDA's refusal and Import Alert data) or this org used. */
+export interface FdaProductCodeHit {
+  code: string;
+  description: string | null;
+  industry: string;
+  /** fda-refusals, fda-import-alert, filings; empty when only this org used it. */
+  sources: string[];
+}
+
+export interface FdaProductCodeSearch {
+  /** Industries FDA allows for the program and processing (SG Table 4-1); null when not limited. */
+  industries: string[] | null;
+  usedBefore: Array<FdaProductCodeHit & { lastUsedAt: string }>;
+  known: FdaProductCodeHit[];
+  /** The query itself, when it is a whole 7-character code. */
+  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean };
+}
+
+/** One AI product code suggestion: the code, FDA's wording, and the user's words it was read from. */
+export interface FdaSuggestionChip {
+  code: string;
+  description: string;
+  evidence: string[];
+  /** high: a blind second pass agreed on industry and class. */
+  confidence: 'high' | 'check';
+}
+
+export interface FdaSuggestion {
+  status: 'suggested' | 'needs_detail' | 'no_match';
+  chips: FdaSuggestionChip[];
+  questions: Array<{ code: string; text: string }>;
+  intendedUse: { code: string; description: string; evidence: string[] } | null;
+  model: string;
+  verifyModel: string;
+  version: string;
+}
+
+export const fdaApi = {
+  /** AI product code suggestions for one line (staff only until the evaluation gate passes). */
+  suggestProductCode(body: { description: string; program: string; processing?: string; hts?: string }) {
+    return apiFetch<FdaSuggestion>('/api/v1/fda/product-code-suggestions', { method: 'POST', body: JSON.stringify(body) });
+  },
+  /** Logs what the user did with the chips: the code picked (or null), the codes shown, and which model made them. */
+  recordSuggestionChoice(body: { chosen: string | null; shown: string[]; model: string; version: string }) {
+    return apiFetch<{ ok: true }>('/api/v1/fda/product-code-suggestions/choice', { method: 'POST', body: JSON.stringify(body) });
+  },
+  /** Known FDA product codes for the picker, this org's own past codes first. */
+  productCodes(params: { q?: string; program?: string; processing?: string }) {
+    const qs = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]));
+    return apiFetch<FdaProductCodeSearch>(`/api/v1/fda/product-codes?${qs}`);
+  },
+};
+
 export const abiDocumentsApi = {
   /** Full native build + CBP-rule validation, without sending anything. */
   preflight(id: string) {

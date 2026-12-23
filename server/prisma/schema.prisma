@@ -1659,3 +1659,25 @@ model AirWaybillEvent {
   @@index([waybillId, createdAt])
   @@map("air_waybill_events")
 }
+
+/// FDA product codes we know, with FDA's own description (docs/specs/fda-pga.md,
+/// Reference data). FDA publishes no code file: codes come from FDA's import
+/// refusal data and Import Alert product lines, plus codes on our users'
+/// accepted entries (code only). Not org-scoped; read-only to users.
+model FdaReferenceProductCode {
+  /// 7 characters, SG v2.6 Table 9-7.
+  code        String   @id @db.VarChar(7)
+  industry    String   @db.VarChar(2)
+  /// FDA's wording for the code, from refusal data first, else an Import Alert line.
+  description String?  @db.VarChar(200)
+  /// fda-refusals, fda-import-alert, filings.
+  sources     String[]
+  /// Refusal rows naming the code in the latest refusal file loaded: ranks common codes first.
+  refusalRows Int      @default(0) @map("refusal_rows")
+  firstSeenAt DateTime @map("first_seen_at") @db.Timestamptz()
+  lastSeenAt  DateTime @map("last_seen_at") @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([industry])
+  @@map("fda_reference_product_codes")
+}
