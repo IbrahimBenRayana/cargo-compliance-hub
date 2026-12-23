@@ -163,28 +163,42 @@ export async function escalateConversation(input: {
 
   logger.info({ conversationId: input.conversationId, surface: conv.surface }, '[Chat] escalated');
 
-  // Marketing visitors aren't watching an in-app console, so email support too.
-  if (conv.surface === 'marketing') {
-    void emailEscalation(input.conversationId, input.reason).catch((err) =>
-      logger.warn({ err: err?.message }, '[Chat] escalation email failed'),
-    );
-  }
+  // The staff console only shows this to someone already looking at it.
+  void emailEscalation(input.conversationId, input.reason).catch((err) =>
+    logger.warn({ err: err?.message }, '[Chat] escalation email failed'),
+  );
   return { ...conv, mode: 'pending_human' as const };
 }
 
-async function emailEscalation(conversationId: string, reason: string) {
+async function emailEscalation(conversationId: string, rawReason: string) {
+  const conv = await prisma.chatConversation.findUnique({
+    where: { id: conversationId },
+    select: {
+      surface: true, visitorName: true, visitorEmail: true,
+      user: { select: { firstName: true, lastName: true, email: true } },
+      organization: { select: { name: true } },
+    },
+  });
   const t = await getTranscript(conversationId);
-  if (!t) return;
-  const lines = t.messages
-    .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-    .join('\n');
-  const contact = [t.conversation.visitorName, t.conversation.visitorEmail].filter(Boolean).join(' · ') || 'anonymous visitor';
+  if (!conv || !t) return;
+
+  const customer = conv.surface === 'app';
+  const who = customer ? conv.organization?.name ?? 'A customer' : 'Website visitor';
+  const contact = (customer
+    ? [[conv.user?.firstName, conv.user?.lastName].filter(Boolean).join(' '), conv.user?.email, conv.organization?.name]
+    : [conv.visitorName, conv.visitorEmail]
+  ).filter(Boolean).join(' · ') || 'anonymous visitor';
+  const reason = rawReason === 'ai_unavailable' ? 'The AI assistant was unavailable.' : rawReason;
+  const consoleUrl = `${env.FRONTEND_URL}/admin/chat`;
+  const lines = t.messages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n');
+
   await sendMail({
     to: env.CHAT_SUPPORT_EMAIL,
-    subject: `[Chat] Visitor needs a human — ${reason.slice(0, 80)}`,
-    text: `A marketing-site visitor asked to talk to a human.\n\nContact: ${contact}\nReason: ${reason}\n\nTranscript:\n${lines}\n\nConversation id: ${conversationId}`,
-    html: `<p>A marketing-site visitor asked to talk to a human.</p>
+    subject: `[Chat] ${who} is waiting for a person`,
+    text: `${who} asked to talk to a person.\n\nContact: ${contact}\nReason: ${reason}\nReply in the staff chat: ${consoleUrl}\n\nTranscript:\n${lines}\n\nConversation id: ${conversationId}`,
+    html: `<p>${escapeHtml(who)} asked to talk to a person.</p>
 <p><strong>Contact:</strong> ${escapeHtml(contact)}<br/><strong>Reason:</strong> ${escapeHtml(reason)}</p>
+<p><a href="${consoleUrl}">Reply in the staff chat</a></p>
 <pre style="white-space:pre-wrap;font-family:monospace;background:#f6f7f9;padding:12px;border-radius:8px">${escapeHtml(lines)}</pre>
 <p style="color:#888">Conversation id: ${conversationId}</p>`,
   });
