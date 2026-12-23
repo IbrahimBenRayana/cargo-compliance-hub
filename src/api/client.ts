@@ -2386,6 +2386,32 @@ export interface EntryPreflight {
   conversions?: Array<{ currency: string; amount: number; usd: number; rate: number; rateDate: string }>;
 }
 
+/** One FDA product code we know (FDA's refusal and Import Alert data) or this org used. */
+export interface FdaProductCodeHit {
+  code: string;
+  description: string | null;
+  industry: string;
+  /** fda-refusals, fda-import-alert, filings; empty when only this org used it. */
+  sources: string[];
+}
+
+export interface FdaProductCodeSearch {
+  /** Industries FDA allows for the program and processing (SG Table 4-1); null when not limited. */
+  industries: string[] | null;
+  usedBefore: Array<FdaProductCodeHit & { lastUsedAt: string }>;
+  known: FdaProductCodeHit[];
+  /** The query itself, when it is a whole 7-character code. */
+  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean };
+}
+
+export const fdaApi = {
+  /** Known FDA product codes for the picker, this org's own past codes first. */
+  productCodes(params: { q?: string; program?: string; processing?: string }) {
+    const qs = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]));
+    return apiFetch<FdaProductCodeSearch>(`/api/v1/fda/product-codes?${qs}`);
+  },
+};
+
 export const abiDocumentsApi = {
   /** Full native build + CBP-rule validation, without sending anything. */
   preflight(id: string) {
