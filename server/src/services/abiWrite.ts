@@ -7,6 +7,7 @@
  * Covers CREATE (createAbiDocumentForOrg) and SEND (sendAbiDocumentToCBP).
  * The send path's polling subsystem lives in ./abiPolling.ts.
  */
+import { stampIorAttestation } from './abi/iorAttestation.js';
 import { transmitEntryNative } from './cbp/nativeEntry.js';
 import { checkEntryFiler, loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { Prisma } from '@prisma/client';
@@ -45,6 +46,8 @@ export async function createAbiDocumentForOrg(params: {
   data: CreateAbiInput;
   orgId: string;
   userId: string;
+  /** The signed-in user, when a person may confirm a U.S. IOR. Absent for the public API. */
+  attestedBy?: { id: string; email: string };
 }): Promise<AbiWriteOutcome> {
   const { data, orgId, userId } = params;
   const { payload: providedPayload, manifestQueryId, filingId } = data;
@@ -79,6 +82,10 @@ export async function createAbiDocumentForOrg(params: {
       }
     }
   }
+
+  // An API key is not a person: its attestation box is dropped, not stamped.
+  if (params.attestedBy) initialPayload = stampIorAttestation(null, initialPayload, params.attestedBy);
+  else if (initialPayload.ior) initialPayload = { ...initialPayload, ior: { ...initialPayload.ior, usIorAttested: undefined } };
 
   const denorm = extractDenormFromPayload(initialPayload);
 
@@ -151,6 +158,8 @@ export async function sendAbiDocumentToCBP(params: {
   requestMeta?: AuditMeta;
   /** Send despite CTPAT warnings (native only; spec §4 R4/R5). */
   acknowledgeWarnings?: boolean;
+  /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). */
+  requireUsAttestation?: boolean;
 }): Promise<AbiWriteOutcome> {
   const { docId, orgId, userId, requestMeta = {} } = params;
 
@@ -233,7 +242,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (((await loadOrgCbpConfig(orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
     // Keep the list columns (entry number, MBOL, ports) in step with the payload.
     await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings });
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });

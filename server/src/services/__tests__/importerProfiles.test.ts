@@ -5,7 +5,7 @@ const { prisma } = vi.hoisted(() => ({
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
 
-import { profileFromIor, rememberImporter, savedAttestation } from '../importerProfiles.js';
+import { profileFromIor, rememberImporter } from '../importerProfiles.js';
 
 const ana = { id: 'u-1', email: 'ana@broker.test' };
 const ben = { id: 'u-2', email: 'ben@broker.test' };
@@ -29,6 +29,11 @@ describe('profileFromIor', () => {
     expect(profileFromIor({ number: '12-3456789', usImporterOfRecord: true }, ana)).toBeNull();
     expect(profileFromIor({ number: '12-3456789' }, ana)).toBeNull();
     expect(profileFromIor({ number: 'ACME', usImporterOfRecord: false }, ana)).toBeNull();
+  });
+
+  it("never saves a client's answer under the broker's own number", () => {
+    expect(profileFromIor({ ...usIor, brokerActingAsIor: true }, ana)).toBeNull();
+    expect(profileFromIor({ number: '12-3456789', usImporterOfRecord: false, brokerActingAsIor: true }, ana)).toBeNull();
   });
 
   it('records the saving user as declarer of a foreign answer', () => {
@@ -70,19 +75,5 @@ describe('rememberImporter', () => {
     });
     await rememberImporter('o1', usIor, ben);
     expect(prisma.importerProfile.upsert.mock.calls[0][0].update).toMatchObject({ usIorStatus: 'US', declaredById: 'u-1' });
-  });
-});
-
-describe('savedAttestation', () => {
-  it('returns the saved U.S. declarer, nothing for foreign or unknown importers', async () => {
-    prisma.importerProfile.findUnique.mockResolvedValueOnce({
-      usIorStatus: 'US', declaredById: 'u-1', declaredByEmail: 'ana@broker.test', declaredAt: new Date('2026-11-16T10:00:00Z'),
-    });
-    expect(await savedAttestation('o1', '12-3456789')).toEqual({
-      usIorAttestedById: 'u-1', usIorAttestedByEmail: 'ana@broker.test', usIorAttestedAt: '2026-11-16T10:00:00.000Z',
-    });
-    prisma.importerProfile.findUnique.mockResolvedValueOnce({ usIorStatus: 'FOREIGN' });
-    expect(await savedAttestation('o1', '12-3456789')).toBeUndefined();
-    expect(await savedAttestation('o1', 'bad')).toBeUndefined();
   });
 });

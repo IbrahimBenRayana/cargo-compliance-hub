@@ -45,7 +45,7 @@ import {
 import { renderEntry7501Pdf } from '../services/entryPdf.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
 import { stampIorAttestation } from '../services/abi/iorAttestation.js';
-import { rememberImporter, savedAttestation } from '../services/importerProfiles.js';
+import { rememberImporter } from '../services/importerProfiles.js';
 import {
   parseLineImportCsv,
   LINE_IMPORT_TEMPLATE,
@@ -95,6 +95,7 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     data: parsed.data,
     orgId: req.user!.orgId,
     userId: req.user!.id,
+    attestedBy: req.user!,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -249,13 +250,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   }
 
   const unstamped = mergePayload(existing.payload, parsed.data.payload);
-  const merged = stampIorAttestation(
-    existing.payload as { ior?: unknown } | null,
-    unstamped,
-    req.user!,
-    new Date(),
-    unstamped.ior?.usIorAttested ? await savedAttestation(req.user!.orgId, unstamped.ior.number) : undefined
-  );
+  const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
   const denorm = extractDenormFromPayload(merged);
 
   const updated = await prisma.abiDocument.update({
@@ -546,6 +541,7 @@ router.post('/:id/preflight', async (req: AuthRequest, res: Response): Promise<v
     orgId: req.user!.orgId,
     userId: req.user!.id,
     action: doc.cbpState === 'ON_FILE' ? 'REPLACE' : 'ADD',
+    requireUsAttestation: true,
   });
   if (!built.ok) {
     res.json({ ready: false, ...built.body });
@@ -562,6 +558,7 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -579,6 +576,7 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
   const outcome = await transmitEntryNative({
     docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action,
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });

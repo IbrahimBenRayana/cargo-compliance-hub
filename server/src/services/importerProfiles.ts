@@ -2,17 +2,18 @@
  * Saved importers (CBP foreign IOR rule, docs/specs/foreign-ior-rule.md §3).
  * When an entry's declaration is complete, the org's answer for that
  * importer of record is remembered, so the next entry for the same IOR
- * fills itself in. The entry payload stays the legal declaration.
+ * suggests it. A U.S. answer still needs a person's confirmation on each
+ * entry, and the entry payload stays the legal declaration.
  */
 import { prisma } from '../config/database.js';
 import { canonicalImporterNumber } from '../abi-engine/records/importerNumber.js';
-import type { IorAttestationStamp } from './abi/iorAttestation.js';
 
 type IorSlice = {
   number?: unknown;
   name?: unknown;
   usImporterOfRecord?: unknown;
   ctpatStatus?: unknown;
+  brokerActingAsIor?: unknown;
   usIorAttestedById?: unknown;
   usIorAttestedByEmail?: unknown;
   usIorAttestedAt?: unknown;
@@ -31,8 +32,10 @@ export interface ProfileUpsert {
 
 /**
  * The profile an entry's `ior` slice declares, or null when it declares
- * nothing worth remembering: no valid number, no answer, or a U.S. answer
- * nobody has attested yet.
+ * nothing worth remembering: no valid number, no answer, a U.S. answer
+ * nobody has attested yet, or a broker acting as IOR. In that last case the
+ * answer describes the client, while the IOR number is the broker's own:
+ * saved under it, one client's answer would be offered for the next.
  */
 export function profileFromIor(
   ior: IorSlice | undefined,
@@ -40,6 +43,7 @@ export function profileFromIor(
   now: Date = new Date()
 ): ProfileUpsert | null {
   if (!ior || typeof ior.number !== 'string' || typeof ior.usImporterOfRecord !== 'boolean') return null;
+  if (ior.brokerActingAsIor === true) return null;
   const number = canonicalImporterNumber(ior.number);
   if (!number) return null;
   const ctpatStatus = typeof ior.ctpatStatus === 'string' ? ior.ctpatStatus : undefined;
@@ -99,19 +103,4 @@ export async function findImporterProfile(orgId: string, rawNumber: string) {
   const number = canonicalImporterNumber(rawNumber);
   if (!number) return null;
   return prisma.importerProfile.findUnique({ where: { orgId_iorNumber: { orgId, iorNumber: number.number } } });
-}
-
-/**
- * The attestation a saved U.S. importer already carries, so a new entry for
- * the same IOR keeps the original declarer instead of re-stamping.
- */
-export async function savedAttestation(orgId: string, rawNumber: unknown): Promise<IorAttestationStamp | undefined> {
-  if (typeof rawNumber !== 'string') return undefined;
-  const profile = await findImporterProfile(orgId, rawNumber);
-  if (profile?.usIorStatus !== 'US' || !profile.declaredById || !profile.declaredAt) return undefined;
-  return {
-    usIorAttestedById: profile.declaredById,
-    usIorAttestedByEmail: profile.declaredByEmail ?? '',
-    usIorAttestedAt: profile.declaredAt.toISOString(),
-  };
 }

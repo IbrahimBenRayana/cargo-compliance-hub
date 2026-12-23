@@ -40,6 +40,7 @@ import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
+import { usIorUnattested } from '../abi/iorAttestation.js';
 import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
@@ -117,6 +118,18 @@ function wordLinePartyIssue<T extends { field: string; message: string }>(issue:
   return words ? { ...issue, message: `Line ${Number(m[1]) + 1} needs ${words}.` } : issue;
 }
 
+/**
+ * The declaration CBP holds for an accepted entry. An entry sent before the
+ * cutover may carry an answer in its payload that CBP never received.
+ */
+async function declarationAtCbp(acceptedVersion: unknown) {
+  const held = acceptedVersion as { payload?: AbiDocumentBody; transmissionId?: string } | null;
+  if (!held?.payload || !held.transmissionId) return undefined;
+  const sent = await prisma.cbpTransmission.findUnique({ where: { id: held.transmissionId }, select: { createdAt: true } });
+  if (!sent || !iorDeclarationRequired(cbpTrafficConfig.environment, sent.createdAt)) return undefined;
+  return iorDeclarationFrom(held.payload.ior);
+}
+
 /** 15-Record issues, keyed to the entry's own `ior` fields and worded for people. */
 const IOR_DECLARATION_ISSUES: Record<string, { field: string; message: string }> = {
   iorDeclaration: {
@@ -139,8 +152,9 @@ export async function buildNativeEntry(opts: {
   orgId: string;
   userId: string;
   action: EntryAction;
+  /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). API callers declare by sending. */
+  requireUsAttestation?: boolean;
 }): Promise<BuildOutcome> {
-
   const doc = await prisma.abiDocument.findFirst({ where: { id: opts.docId, orgId: opts.orgId } });
   if (!doc) return { ok: false, httpStatus: 404, body: { error: 'Entry not found' } };
   if (doc.entryType === '86') {
@@ -243,14 +257,16 @@ export async function buildNativeEntry(opts: {
     const requireIorDeclaration = iorDeclarationRequired(cbpTrafficConfig.environment);
     if (!requireIorDeclaration) input.iorDeclaration = undefined;
     const issues = validateEntrySummary(input, { requireIorDeclaration }).map(wordLinePartyIssue).map(wordIorIssue);
+    if (requireIorDeclaration && opts.action !== 'DELETE' && opts.requireUsAttestation && usIorUnattested(body.ior)) {
+      issues.push({ severity: 'F', field: 'ior.usIorAttested', message: 'Confirm on the Importer step that this importer meets 19 CFR 110.2.' });
+    }
     if (requireIorDeclaration && input.iorDeclaration) {
       const org = await prisma.organization.findUnique({ where: { id: opts.orgId }, select: { ctpatStatus: true } });
       const ctpat = ctpatChecks({ declaration: input.iorDeclaration, filerCtpat: org?.ctpatStatus ?? 'UNKNOWN', iorCtpat: body.ior?.ctpatStatus, now });
       issues.push(...ctpat.blocks.map((b) => ({ severity: 'F' as const, ...b })));
       warnings = ctpat.warnings;
       if (opts.action === 'REPLACE') {
-        const held = (doc.acceptedVersion as { payload?: AbiDocumentBody } | null)?.payload;
-        const changed = declarationChange(iorDeclarationFrom(held?.ior), input.iorDeclaration);
+        const changed = declarationChange(await declarationAtCbp(doc.acceptedVersion), input.iorDeclaration);
         if (changed) warnings.push(changed);
       }
     }
@@ -275,6 +291,7 @@ export async function transmitEntryNative(opts: {
   action: EntryAction;
   /** The user saw the warnings and chose to send anyway (audit-logged). */
   acknowledgeWarnings?: boolean;
+  requireUsAttestation?: boolean;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };

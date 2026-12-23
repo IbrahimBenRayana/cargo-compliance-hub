@@ -8,6 +8,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
     htsRateLine: {},
+    cbpTransmission: { findUnique: vi.fn() },
   },
   filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn() },
   engine: {
@@ -16,7 +17,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
     validateEntrySummary: vi.fn((_input: unknown): unknown[] => []), buildEntrySummary: vi.fn((_input: any) => ['AE10']),
   },
   transmit: { transmitNative: vi.fn() },
-  gate: { iorDeclarationRequired: vi.fn(() => true) },
+  gate: { iorDeclarationRequired: vi.fn((_env?: unknown, _at?: Date) => true) },
   cfg: { transport: 'mqipt', environment: 'CERT' },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
@@ -170,9 +171,10 @@ describe('transmitEntryNative', () => {
   it('asks first when a replacement changes the declaration CBP holds (896)', async () => {
     const onFile = {
       ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
-      acceptedVersion: { payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true } } },
+      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true } } },
     };
     prisma.abiDocument.findFirst.mockResolvedValue(onFile);
+    prisma.cbpTransmission.findUnique.mockResolvedValue({ createdAt: new Date('2027-01-06T12:00:00Z') });
     prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
     const changed = { districtPortOfEntry: '2704', iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false } };
     engine.toAeEntrySummaryInput.mockReturnValueOnce(changed as never);
@@ -182,6 +184,32 @@ describe('transmitEntryNative', () => {
 
     engine.toAeEntrySummaryInput.mockReturnValueOnce({ ...changed, iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: false } } as never);
     expect((await transmitEntryNative({ ...ARGS, action: 'REPLACE' })).httpStatus).toBe(202);
+  });
+
+  it('does not ask when CBP never received the first answer (sent before the cutover)', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({
+      ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
+      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true } } },
+    });
+    prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
+    const before = new Date('2026-12-28T12:00:00Z');
+    prisma.cbpTransmission.findUnique.mockResolvedValue({ createdAt: before });
+    gate.iorDeclarationRequired.mockImplementation((_env, at) => at !== before);
+    try {
+      engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false } } as never);
+      expect((await transmitEntryNative({ ...ARGS, action: 'REPLACE' })).httpStatus).toBe(202);
+    } finally {
+      gate.iorDeclarationRequired.mockImplementation(() => true);
+    }
+  });
+
+  it('refuses an unconfirmed U.S. answer sent from the app, and takes it from the API', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true, usIorAttested: true } } });
+    const out = await transmitEntryNative({ ...ARGS, requireUsAttestation: true });
+    expect(out.httpStatus).toBe(422);
+    expect(out.body.issues).toMatchObject([{ field: 'ior.usIorAttested' }]);
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
+    expect((await transmitEntryNative(ARGS)).httpStatus).toBe(202);
   });
 
   it('refuses an informal entry over $2,500 before any claim', async () => {

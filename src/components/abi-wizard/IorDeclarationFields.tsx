@@ -16,7 +16,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { SectionHeader, SelectField, TextField } from './shared';
-import { canonicalIorNumber } from './validators';
+import { brokerAsIorChange, canonicalIorNumber, principalChange } from './validators';
 
 type Ior = NonNullable<ABIDocumentDraft['ior']>;
 
@@ -68,20 +68,25 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
   const status = ior.usImporterOfRecord === undefined ? '' : ior.usImporterOfRecord ? 'US' : 'FOREIGN';
 
   // Saved importers: the org's last declaration for this IOR fills an
-  // unanswered entry in. It never overrides an answer already given.
+  // unanswered entry in. It never overrides an answer already given, never
+  // ticks the confirmation, and does not apply when the broker is the IOR:
+  // the answer is about the client then, not about this number.
   const lookupNumber = canonicalIorNumber(ior.number ?? '');
-  const { data: saved } = useQuery({
+  const forClient = ior.brokerActingAsIor === true;
+  const { data } = useQuery({
     queryKey: ['importer-profile', lookupNumber],
     queryFn: () => importerProfilesApi.lookup(lookupNumber!).then((r) => r.data),
-    enabled: lookupNumber !== null,
-    staleTime: 60_000,
+    enabled: lookupNumber !== null && !forClient,
+    // Always the current answer: an old one could undo a correction.
+    staleTime: 0,
+    gcTime: 0,
   });
+  const saved = forClient ? null : data;
   const unanswered = ior.usImporterOfRecord === undefined;
   useEffect(() => {
     if (!saved || !unanswered) return;
     setIor({
       usImporterOfRecord: saved.usIorStatus === 'US',
-      usIorAttested: saved.usIorStatus === 'US' && saved.declaredAt ? true : undefined,
       ...(saved.ctpatStatus !== 'UNKNOWN' && { ctpatStatus: saved.ctpatStatus }),
       ...(!ior.name && saved.name && { name: saved.name }),
     });
@@ -89,18 +94,18 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved, unanswered]);
   const fromSaved = saved && saved.usIorStatus === status && saved.iorNumber === lookupNumber ? saved : null;
-  const stamp =
-    attestedLine(ior) ??
-    (fromSaved?.usIorStatus === 'US' && ior.usIorAttested && fromSaved.declaredAt
-      ? attestedLine({ usIorAttestedAt: fromSaved.declaredAt, usIorAttestedByEmail: fromSaved.declaredByEmail ?? undefined })
-      : null);
+  const stamp = ior.usIorAttested ? attestedLine(ior) : null;
 
   return (
     <div>
       <SectionHeader
         icon={<ShieldCheck className="h-4 w-4 text-primary" />}
         title="Importer of record status"
-        description="CBP asks this on every entry. You declare it and CBP verifies it."
+        description={
+          forClient
+            ? 'CBP asks this on every entry. Answer for your client, not for your brokerage. You declare it and CBP verifies it.'
+            : 'CBP asks this on every entry. You declare it and CBP verifies it.'
+        }
       />
 
       <div className="rounded-lg border border-border/70">
@@ -158,14 +163,16 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
             <Checkbox
               id={`${id}-attest`}
               checked={ior.usIorAttested === true}
-              onCheckedChange={(c) => setIor({ usIorAttested: c === true ? true : undefined })}
+              onCheckedChange={(c) =>
+                setIor({ usIorAttested: c === true ? true : undefined, usIorAttestedAt: undefined, usIorAttestedByEmail: undefined })
+              }
               aria-invalid={attestError ? true : undefined}
               aria-describedby={attestError ? `${id}-attest-error` : undefined}
               className="mt-0.5 rounded-[4px]"
             />
             <div>
               <Label htmlFor={`${id}-attest`} className="cursor-pointer text-sm font-normal leading-snug">
-                I have checked that this importer meets 19 CFR 110.2.
+                I have checked that {forClient ? 'my client' : 'this importer'} meets 19 CFR 110.2.
               </Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {stamp ??
@@ -182,13 +189,13 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
           <div className="space-y-0.5">
             <Label htmlFor={`${id}-bic`} className="text-sm">Our brokerage is the importer of record</Label>
             <p className="text-xs text-muted-foreground">
-              Turn on when you, the broker, act as importer of record for a client under power of attorney.
+              Turn on when you, the broker, act as importer of record for a client under power of attorney. The answer above is then about your client.
             </p>
           </div>
           <Switch
             id={`${id}-bic`}
             checked={ior.brokerActingAsIor === true}
-            onCheckedChange={(c) => setIor(c ? { brokerActingAsIor: true } : { brokerActingAsIor: false, principalOnPoa: undefined })}
+            onCheckedChange={(c) => setIor(brokerAsIorChange(c))}
           />
         </div>
         {ior.brokerActingAsIor && (
@@ -196,7 +203,7 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
             className={cn('mt-3 md:max-w-sm')}
             label="Client's importer number"
             value={ior.principalOnPoa || ''}
-            onChange={(v) => setIor({ principalOnPoa: v.trim().toUpperCase() || undefined })}
+            onChange={(v) => setIor(principalChange(ior, v.trim().toUpperCase() || undefined))}
             placeholder="12-3456789"
             maxLength={12}
             hint="The principal on your power of attorney: EIN, SSN or CBP-assigned number. CBP asks for it unless your brokerage is in CTPAT, and rejects entries without it from May 6, 2027."

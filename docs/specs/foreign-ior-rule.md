@@ -189,7 +189,7 @@ with the gate off unless a scenario opts in. New goldens cover the 15-record cas
 | R4 | Foreign IOR, BIC=N, IOR CTPAT ≠ VALIDATED, filer CTPAT ≠ VALIDATED | **Warn** "CBP will likely reject (894)"; send needs explicit "send anyway" (decision 2) |
 | R5 | Foreign IOR, BIC=Y, filer not CTPAT, principal CTPAT ≠ VALIDATED | **Warn** (894 / SE 339) |
 | R7 | Replacement changes the declaration CBP accepted | **Warn** (896) |
-| R6 | U.S. IOR chosen but no declaration on the profile by a named user | **Block** until the user ticks the §110.2 attestation |
+| R6 | U.S. IOR chosen in the app but not confirmed on this entry by a named user (a saved importer only suggests the answer; another importer or principal needs a new confirmation) | **Block** until the user ticks the §110.2 attestation |
 
 ### 5. UI (entry wizard step 2, `Step2ImporterBond`)
 - **"Importer of record status"** is a required two-option choice with no default: *U.S. importer
@@ -207,7 +207,7 @@ with the gate off unless a scenario opts in. New goldens cover the 15-record cas
   verifies.
 
 ### 6. Public API (`/api/public/v1`)
-- Additive fields on the existing `ior` object of `POST /entries` and `PATCH` (as built in PR #242):
+- Additive fields on the existing `ior` object of `POST /entries` (there is no public PATCH yet, so a draft created without them is recreated or completed in the app):
   `ior.usImporterOfRecord: boolean`, `ior.brokerActingAsIor?: boolean` (default `false`),
   `ior.principalOnPoa?: string` (EIN `NN-NNNNNNN[ss]`, SSN `NNN-NN-NNNN` or CBP-assigned
   `YYDDPP-NNNNN`; the type is inferred from the format). Returned on GET.

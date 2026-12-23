@@ -213,6 +213,11 @@ function DetailSkeleton() {
   );
 }
 
+/** What a refused send says to fix first, for the toast. */
+function firstIssue(err: unknown): string | undefined {
+  return (err as { body?: { issues?: { message: string }[] } } | null)?.body?.issues?.[0]?.message;
+}
+
 export default function ABIDocumentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -226,8 +231,9 @@ export default function ABIDocumentDetailPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [cbpAction, setCbpAction] = useState<'REPLACE' | 'DELETE' | null>(null);
   const [cbpActionPending, setCbpActionPending] = useState(false);
-  // CTPAT warnings (foreign IOR rule) on a replacement: the server asks first.
+  // CBP warnings (foreign IOR rule) on a replacement or a send: the server asks first.
   const [actionWarnings, setActionWarnings] = useState<CbpWarning[] | null>(null);
+  const [sendWarnings, setSendWarnings] = useState<CbpWarning[] | null>(null);
   const [reopening, setReopening] = useState(false);
   const queryClient = useQueryClient();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -259,9 +265,9 @@ export default function ABIDocumentDetailPage() {
   const bond = payload.bond as any | undefined;
   const payment = payload.payment as any | undefined;
 
-  const handleTransmit = async () => {
+  const handleTransmit = async (acknowledgeWarnings = false) => {
     try {
-      const result = await sendDoc.mutateAsync(doc.id);
+      const result = await sendDoc.mutateAsync({ id: doc.id, acknowledgeWarnings });
       if (result.note) {
         toast.info(result.note);
       } else {
@@ -269,10 +275,14 @@ export default function ABIDocumentDetailPage() {
       }
       setShowTransmitConfirm(false);
     } catch (err: any) {
-      if (err?.status === 429) {
+      const warnings = cbpWarningsFrom(err);
+      if (warnings) {
+        setShowTransmitConfirm(false);
+        setSendWarnings(warnings);
+      } else if (err?.status === 429) {
         toast.error('Please wait a moment before trying again');
       } else {
-        toast.error(err?.body?.error || err?.message || 'Transmission failed');
+        toast.error(err?.body?.error || err?.message || 'Transmission failed', { description: firstIssue(err) });
       }
     }
   };
@@ -352,7 +362,7 @@ export default function ABIDocumentDetailPage() {
         setActionWarnings(warnings);
         return;
       }
-      toast.error(err?.body?.error || err?.message || 'Could not send to CBP');
+      toast.error(err?.body?.error || err?.message || 'Could not send to CBP', { description: firstIssue(err) });
     } finally {
       setCbpActionPending(false);
     }
@@ -755,6 +765,15 @@ export default function ABIDocumentDetailPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <SendAnywayDialog
+        warnings={sendWarnings}
+        onCancel={() => setSendWarnings(null)}
+        onSendAnyway={() => {
+          setSendWarnings(null);
+          handleTransmit(true);
+        }}
+      />
 
       {/* Replace / delete at CBP */}
       <AlertDialog open={cbpAction !== null && actionWarnings === null} onOpenChange={(open) => !open && setCbpAction(null)}>

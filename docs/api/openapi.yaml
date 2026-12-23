@@ -303,8 +303,9 @@ paths:
 
         From January 5, 2027 CBP requires every entry to say whether the
         importer of record is a U.S. or a foreign importer of record. Set
-        `ior.usImporterOfRecord` on the entry first: without it this call
-        returns 422 ENTRY_DATA_INCOMPLETE. When CBP is expected to warn about
+        `ior.usImporterOfRecord` when you create the entry: without it this call
+        returns 422 ENTRY_DATA_INCOMPLETE, and the entry has to be created again
+        or completed in the app. When CBP is expected to warn about
         or reject the entry over CTPAT, the call returns 409
         CBP_WARNINGS_UNACKNOWLEDGED with the warnings and sends nothing; repeat
         it with `acknowledgeWarnings: true` to send anyway.

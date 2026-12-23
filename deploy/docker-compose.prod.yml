@@ -179,6 +179,8 @@ services:
       ABI_TRANSPORT:      ${ABI_TRANSPORT:-mock}
       CBP_ENVIRONMENT:    ${CBP_ENVIRONMENT:-}
       # Our ABI transmitter identity for the batch A record (CBP-issued secrets).
+      # Set only if CBP moves the Jan 5 2027 importer of record cutover (ISO date-time with offset).
+      IOR_DECLARATION_FROM: ${IOR_DECLARATION_FROM:-}
       CBP_SENDER_SITE:     ${CBP_SENDER_SITE:-}
       CBP_SENDER_ID:       ${CBP_SENDER_ID:-}
       CBP_SENDER_PASSWORD: ${CBP_SENDER_PASSWORD:-}

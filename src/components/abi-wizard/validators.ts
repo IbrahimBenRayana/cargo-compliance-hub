@@ -54,6 +54,25 @@ export function iorNumberChange(ior: NonNullable<ABIDocumentDraft['ior']>, numbe
   };
 }
 
+/**
+ * The patch for the broker becoming (or ceasing to be) the importer of record,
+ * or for another principal: the U.S. answer is about the principal then, so an
+ * answer given for someone else never carries over.
+ */
+export function principalChange(ior: NonNullable<ABIDocumentDraft['ior']>, principal: string | undefined): Partial<NonNullable<ABIDocumentDraft['ior']>> {
+  const previous = canonicalIorNumber(ior.principalOnPoa ?? '');
+  const another = previous !== null && previous !== canonicalIorNumber(principal ?? '');
+  return {
+    principalOnPoa: principal,
+    usIorAttested: undefined,
+    ...(another && { usImporterOfRecord: undefined, ctpatStatus: undefined }),
+  };
+}
+
+export function brokerAsIorChange(on: boolean): Partial<NonNullable<ABIDocumentDraft['ior']>> {
+  return { brokerActingAsIor: on, principalOnPoa: undefined, usImporterOfRecord: undefined, usIorAttested: undefined, ctpatStatus: undefined };
+}
+
 const ENTRY_NUMBER_RE = /^[A-Z0-9-]{9,13}$/;
 const HTS_RE = /^\d{10}$/;
 const TAXID_HINT =

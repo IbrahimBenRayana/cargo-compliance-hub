@@ -1,6 +1,6 @@
 /** ENT-01 (testing week): CBP needs a "sold to" (Buyer + tax ID) party on each line of a type 01/03 entry. */
 import { describe, it, expect } from 'vitest';
-import { canonicalIorNumber, iorNumberChange, validateStep2, validateStep5 } from '../validators';
+import { brokerAsIorChange, canonicalIorNumber, iorNumberChange, principalChange, validateStep2, validateStep5 } from '../validators';
 import type { ABIDocumentDraft } from '@/api/client';
 
 const item = (parties: Array<Record<string, string>>) => ({
@@ -79,5 +79,23 @@ describe('iorNumberChange', () => {
 
   it('keeps everything when only the format changes', () => {
     expect(iorNumberChange(us, '123456789')).not.toHaveProperty('usImporterOfRecord');
+  });
+});
+
+describe('broker acting as importer of record', () => {
+  const forA = { number: '57-1234567', name: 'BROKER', brokerActingAsIor: true, principalOnPoa: '12-3456789', usImporterOfRecord: true, usIorAttested: true };
+
+  it("never carries one client's answer over to another", () => {
+    expect({ ...forA, ...principalChange(forA, '98-7654321') }).toMatchObject({ principalOnPoa: '98-7654321', usImporterOfRecord: undefined, usIorAttested: undefined });
+  });
+
+  it('keeps an answer given while the client number is still being typed, unconfirmed', () => {
+    expect(principalChange({ ...forA, principalOnPoa: '12-34567' }, '12-3456789')).toEqual({ principalOnPoa: '12-3456789', usIorAttested: undefined });
+  });
+
+  it('asks again when the broker becomes, or stops being, the importer of record', () => {
+    for (const on of [true, false]) {
+      expect(brokerAsIorChange(on)).toMatchObject({ brokerActingAsIor: on, usImporterOfRecord: undefined, usIorAttested: undefined });
+    }
   });
 });

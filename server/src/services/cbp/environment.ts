@@ -50,7 +50,7 @@ export const cbpEnvShape = {
     .string()
     .trim()
     .default('')
-    .refine((v) => v === '' || !Number.isNaN(Date.parse(v)), 'must be an ISO date-time'),
+    .refine((v) => v === '' || (/T.*(Z|[+-]\d{2}:\d{2})$/.test(v) && !Number.isNaN(Date.parse(v))), 'must be an ISO date-time with an offset, such as 2027-01-05T00:00:00-05:00'),
 };
 
 const QUEUE_MANAGERS: Record<Exclude<CbpEnvironment, 'NONE'>, string> = {
