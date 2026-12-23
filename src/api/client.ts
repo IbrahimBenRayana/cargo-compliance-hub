@@ -1228,7 +1228,7 @@ export interface OrgCbpIdentity {
   serviceCenterApprovedAt: string | null;
   sigmaFilerCode: string;
   environment: 'NONE' | 'CERT' | 'PROD';
-  /** The org's own CTPAT validation as a filer (self-attested). */
+  /** The org's own CTPAT status as a filer (self-attested). */
   ctpatStatus: CtpatStatus;
 }
 
@@ -2107,9 +2107,9 @@ export interface ABILocation {
   destinationStateUS: string;
 }
 
-export type CtpatStatus = 'VALIDATED' | 'NONE' | 'UNKNOWN';
+export type CtpatStatus = 'VALIDATED' | 'CERTIFIED' | 'NONE' | 'UNKNOWN';
 
-/** CBP will likely reject (foreign IOR rule, ES 894); sending needs "send anyway". */
+/** CBP will warn about or reject this (foreign IOR rule); sending needs "send anyway". */
 export interface CbpWarning {
   code: string;
   message: string;
@@ -2136,7 +2136,7 @@ export interface ABIIOR {
   principalOnPoa?: string;
   /** Attestation box next to a U.S. declaration. */
   usIorAttested?: boolean;
-  /** The importer's (or principal's) CTPAT validation as the user states it. Warnings only; never sent to CBP. */
+  /** The importer's (or principal's) CTPAT status as the user states it. Warnings only; never sent to CBP. */
   ctpatStatus?: CtpatStatus;
   /** Server-stamped when the box is ticked; read-only. */
   usIorAttestedById?: string;
@@ -2425,7 +2425,7 @@ export interface EntryPreflight {
   filerCode?: string;
   releaseRequested?: boolean;
   conversions?: Array<{ currency: string; amount: number; usd: number; rate: number; rateDate: string }>;
-  /** Ready to send, but CBP will likely reject; sending needs "send anyway". */
+  /** Ready to send, but CBP will warn or reject; sending needs "send anyway". */
   warnings?: CbpWarning[];
 }
 

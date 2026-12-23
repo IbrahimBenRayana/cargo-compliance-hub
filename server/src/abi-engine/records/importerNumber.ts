@@ -2,7 +2,7 @@
  * Importer of Record number formats — Entry Summary Create/Update usage
  * note (f) "Party Reporting" (ESF-143), shared by the 11-Record IOR, the
  * 15-Record Principal on Power of Attorney, and the SE20 PPA/PPT pair
- * (Cargo Release V41.1, SE-64):
+ * (Cargo Release V41.2, SE-64):
  *   34  NNN-NN-NNNN    SSN
  *   EI  NN-NNNNNNN     IRS number, optional 2-char suffix (NN-NNNNNNNss)
  *   ANI YYDDPP-NNNNN   CBP-assigned number

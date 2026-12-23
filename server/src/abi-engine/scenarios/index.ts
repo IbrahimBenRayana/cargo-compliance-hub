@@ -12,7 +12,8 @@
  * land batch by batch; companion-app scenarios (006/021/022/050/062–066/
  * 080) reuse the apps/ builders.
  */
-import { type Scenario, aeScenario, aeRejectScenario, appScenario, statementDateFrom } from './aeBase.js';
+import type { AeIorDeclaration } from '../ae/builder.js';
+import { type AeScenarioOptions, type Scenario, aeScenario, aeRejectScenario, appScenario, statementDateFrom } from './aeBase.js';
 import { buildEntrySummaryQuery } from '../apps/esQuery/builder.js';
 import { buildAdCvdCaseQuery } from '../apps/adcvd/builder.js';
 import { buildQuotaQuery } from '../apps/quota/builder.js';
@@ -60,6 +61,61 @@ const NO_ADDITIONAL = 'The duty provided in the applicable subheading';
 const S232_CONTENT_50 = 'The duty provided in the applicable subheading + 50%';
 const S232_DERIVATIVE_25 = 'The duty provided in the applicable subheading + 25%';
 const NT52_JP_125 = '12.5%';
+
+/** Type 01 certified for cargo release, so CBP answers with both AX and SX (scenarios 061 and 119-122). */
+function releaseCertifiedEntry(entryNumber: string, notes: string, iorDeclaration?: AeIorDeclaration): AeScenarioOptions {
+  return {
+    // Rebuilt 9/30 on Michael Barela's working example: the prior 061 entry
+    // (S7P-0000061-8) sits in CBP control status and cannot return to trade
+    // status, so this files a NEW entry number certified for cargo release.
+    // Its SX came back with SE10 Estimated Entry Value = 0 (errors 11022 and
+    // 11119); Michael's reference line derives a value of 15288.
+    rates: {
+      '99030531': NT52_125,
+      '9404409022': '12.8%',
+    },
+    mutate: (p) => {
+      p.entrySummary.entryNumber = entryNumber;
+      p.entrySummary.cargoReleaseCertification = true;
+      p.entrySummary.iorDeclaration = iorDeclaration;
+      const line = p.entrySummary.lines[0];
+      line.countryOfOrigin = 'CN';
+      line.countryOfExport = 'CN';
+      line.descriptions = ['QUILTS AND COMFORTERS'];
+      line.foreignPortOfLading = '57035'; // Shanghai (Schedule K)
+      line.parties = [
+        { type: 'M', identifier: 'CNSHEBAT123SHA' },
+        { type: 'S', identifier: p.entrySummary.importerOfRecord.number },
+      ];
+      // Michael's reference 50-records, verbatim: NT52 CN 12.5% = $1,911.00
+      // and 12.8% = $1,956.86 on $15,288 (672 NO, 3,487 KG), both assessed.
+      line.tariffs = [
+        { htsNumber: '99030531', valueDollars: 0, dutyCents: 191100 },
+        { htsNumber: '9404409022', valueDollars: 15288, uomCode1: 'NO', quantity1Hundredths: 67200, uomCode2: 'KG', quantity2Hundredths: 348700, dutyCents: 195686 },
+      ];
+    },
+    postMap: (input, params) => {
+      // Release entities, all accepted on the 9/17 SX: SE13 contact, Seller
+      // (name route), Buyer (EIN route, qualifier EI), and the Manufacturer
+      // as a line-level SE50 entity.
+      const firm = {
+        name: 'SHENZHEN BATTERY CO',
+        addressComponents: [
+          { qualifier: '01', information: '123' },
+          { qualifier: '02', information: 'PUDONG AVE' },
+        ],
+        geography: { city: 'SHANGHAI', postalCode: '200001', countryCode: 'CN' },
+      };
+      input.certifyContact = { name: 'IMRAN SIDDIQUE', phone: '5715551234' };
+      input.cargoEntities = [
+        { code: 'SE', ...firm },
+        { code: 'BY', identifier: { qualifier: 'EI', value: params.importerOfRecordNumber } },
+      ];
+      input.lines![0].cargoEntities = [{ code: 'MF', ...firm }];
+    },
+    notes,
+  };
+}
 
 export const SCENARIOS: Scenario[] = [
   aeScenario('001', 'Singapore Free Trade Agreement', {
@@ -2016,58 +2072,9 @@ export const SCENARIOS: Scenario[] = [
     notes: 'Value recon flagged via reconciliation issue code 001 \u2014 confirm code with client rep.',
   }),
 
-  aeScenario('061', 'Cargo Release Certification', {
-    // Rebuilt 9/30 on Michael Barela's working example: the prior 061 entry
-    // (S7P-0000061-8) sits in CBP control status and cannot return to trade
-    // status, so this files a NEW entry number certified for cargo release.
-    // Its SX came back with SE10 Estimated Entry Value = 0 (errors 11022 and
-    // 11119); Michael's reference line derives a value of 15288.
-    rates: {
-      '99030531': NT52_125,
-      '9404409022': '12.8%',
-    },
-    mutate: (p) => {
-      // 0000610 (9/30) was accepted but its SX rejected; each retry needs a
-      // fresh number (Michael Barela 10/2).
-      p.entrySummary.entryNumber = '0000611';
-      p.entrySummary.cargoReleaseCertification = true;
-      const line = p.entrySummary.lines[0];
-      line.countryOfOrigin = 'CN';
-      line.countryOfExport = 'CN';
-      line.descriptions = ['QUILTS AND COMFORTERS'];
-      line.foreignPortOfLading = '57035'; // Shanghai (Schedule K)
-      line.parties = [
-        { type: 'M', identifier: 'CNSHEBAT123SHA' },
-        { type: 'S', identifier: p.entrySummary.importerOfRecord.number },
-      ];
-      // Michael's reference 50-records, verbatim: NT52 CN 12.5% = $1,911.00
-      // and 12.8% = $1,956.86 on $15,288 (672 NO, 3,487 KG), both assessed.
-      line.tariffs = [
-        { htsNumber: '99030531', valueDollars: 0, dutyCents: 191100 },
-        { htsNumber: '9404409022', valueDollars: 15288, uomCode1: 'NO', quantity1Hundredths: 67200, uomCode2: 'KG', quantity2Hundredths: 348700, dutyCents: 195686 },
-      ];
-    },
-    postMap: (input, params) => {
-      // Release entities, all accepted on the 9/17 SX: SE13 contact, Seller
-      // (name route), Buyer (EIN route, qualifier EI), and the Manufacturer
-      // as a line-level SE50 entity.
-      const firm = {
-        name: 'SHENZHEN BATTERY CO',
-        addressComponents: [
-          { qualifier: '01', information: '123' },
-          { qualifier: '02', information: 'PUDONG AVE' },
-        ],
-        geography: { city: 'SHANGHAI', postalCode: '200001', countryCode: 'CN' },
-      };
-      input.certifyContact = { name: 'IMRAN SIDDIQUE', phone: '5715551234' };
-      input.cargoEntities = [
-        { code: 'SE', ...firm },
-        { code: 'BY', identifier: { qualifier: 'EI', value: params.importerOfRecordNumber } },
-      ];
-      input.lines![0].cargoEntities = [{ code: 'MF', ...firm }];
-    },
-    notes: 'New entry 0000611 certified for cargo release; numerics zero-filled per CBP (10/2).',
-  }),
+  // 0000610 (9/30) was accepted but its SX rejected; each retry needs a
+  // fresh number (Michael Barela 10/2).
+  aeScenario('061', 'Cargo Release Certification', releaseCertifiedEntry('0000611', 'New entry 0000611 certified for cargo release; numerics zero-filled per CBP (10/2).')),
 
   appScenario('063', 'AD/CVD Case Information Query \u2014 HTS Number', 'AD', () =>
     buildAdCvdCaseQuery({ type: 'criteria', companyCaseStatus: 'A', htsNumber: '7210703000' })
@@ -3045,6 +3052,14 @@ export const SCENARIOS: Scenario[] = [
   ...INBOND_TRUCK_SCENARIOS,
   ...INBOND_FTZ_SCENARIOS,
   ...INBOND_RAIL_SCENARIOS,
+
+  // ── Foreign importer of record rule (Create/Update V114, CSMS #70729636) ──
+  // Not part of the certification package: our own proof on CERT. The app
+  // refuses to send 119, so the console is the only way to see CBP's answer.
+  aeScenario('119', 'Foreign IOR rule: no declaration', releaseCertifiedEntry('0000119', 'Expect AX REJECTED with 888 US IOR RECORD MISSING.')),
+  aeScenario('120', 'Foreign IOR rule: U.S. importer of record', releaseCertifiedEntry('0000120', 'Expect AX and SX accepted, no 88x-89x or 33x-34x conditions.', { usImporterOfRecord: true, brokerActingAsIor: false })),
+  aeScenario('121', 'Foreign IOR rule: foreign importer of record', releaseCertifiedEntry('0000121', 'Neither importer nor filer in CTPAT: expect accepted with AX 894/897 (informational) and SX 337 (warning).', { usImporterOfRecord: false, brokerActingAsIor: false })),
+  aeScenario('122', 'Foreign IOR rule: broker as IOR, no principal', releaseCertifiedEntry('0000122', 'Expect accepted with AX 892 (informational) and SX 338/340/346 (warning).', { usImporterOfRecord: false, brokerActingAsIor: true })),
 ];
 
 export const SCENARIO_INDEX: Map<string, Scenario> = new Map(SCENARIOS.map((s) => [s.id, s]));

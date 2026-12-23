@@ -141,16 +141,16 @@ function checkDesignation(
   }
 }
 
-/**
- * Validate an Add/Replace entry summary against the entry-type reporting
- * matrix and targeted cross-field rules. Returns [] when transmittable.
- * Delete actions carry no conditional data and always pass.
- */
 export interface ValidateEntrySummaryOptions {
   /** The 15-Record is mandatory (ACE PROD from 2027-01-05; CERT from 2026-11-12). */
   requireIorDeclaration?: boolean;
 }
 
+/**
+ * Validate an Add/Replace entry summary against the entry-type reporting
+ * matrix and targeted cross-field rules. Returns [] when transmittable.
+ * Delete actions carry no conditional data and always pass.
+ */
 export function validateEntrySummary(input: AeEntrySummaryInput, options: ValidateEntrySummaryOptions = {}): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const entryType = input.entryTypeCode;
@@ -218,11 +218,11 @@ export function validateEntrySummary(input: AeEntrySummaryInput, options: Valida
 
 // ── Workstream C cross-field rules ─────────────────────────
 
-/** Bond configuration tables + waiver restrictions, usage note (i) (ESF-156–158). */
 /**
- * 15-Record (V112, ESF-42): errors 888 (missing) and 893 (principal format).
- * 892 (principal required) depends on the broker's CTPAT status, which only
- * ACE knows, so the caller's preflight owns it.
+ * 15-Record (V114, ESF-42): errors 888 (missing) and 893 (principal format).
+ * ACE only warns on 893 until May 6, 2027, but a number in no known format is
+ * always a typing mistake, so it stops here. 892 (principal required) depends
+ * on the broker's CTPAT status, so the caller's preflight owns it.
  */
 function validateIorDeclaration(input: AeEntrySummaryInput, required: boolean, issues: ValidationIssue[]): void {
   const declaration = input.iorDeclaration;
@@ -241,6 +241,7 @@ function validateIorDeclaration(input: AeEntrySummaryInput, required: boolean, i
   }
 }
 
+/** Bond configuration tables + waiver restrictions, usage note (i) (ESF-156–158). */
 function validateBonds(input: AeEntrySummaryInput, entryType: string, issues: ValidationIssue[]): void {
   const bonds = input.bonds ?? [];
   const push = (field: string, message: string) => issues.push({ severity: 'F', field, message });

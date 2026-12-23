@@ -1,6 +1,6 @@
 /**
  * Foreign Importer of Record enhancement — Importer of Record Information
- * 15-Record (Entry Summary Create/Update V112, ESF-42; CSMS #70409426) and
+ * 15-Record (Entry Summary Create/Update V114, ESF-42; CSMS #70729636) and
  * the usage-note-(f) importer number formats it reuses.
  */
 import { describe, it, expect } from 'vitest';

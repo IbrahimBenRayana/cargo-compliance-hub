@@ -1,6 +1,6 @@
 /** ENT-01 (testing week): CBP needs a "sold to" (Buyer + tax ID) party on each line of a type 01/03 entry. */
 import { describe, it, expect } from 'vitest';
-import { canonicalIorNumber, validateStep2, validateStep5 } from '../validators';
+import { canonicalIorNumber, iorNumberChange, validateStep2, validateStep5 } from '../validators';
 import type { ABIDocumentDraft } from '@/api/client';
 
 const item = (parties: Array<Record<string, string>>) => ({
@@ -61,5 +61,23 @@ describe('canonicalIorNumber', () => {
     expect(canonicalIorNumber('123-45-6789')).toBe('123-45-6789');
     expect(canonicalIorNumber('261303 12345')).toBe('261303-12345');
     expect(canonicalIorNumber('ACME')).toBeNull();
+  });
+});
+
+describe('iorNumberChange', () => {
+  const us = { number: '12-3456789', name: 'ACME', usImporterOfRecord: true, usIorAttested: true, ctpatStatus: 'NONE' as const };
+
+  it('never carries a U.S. answer over to another importer', () => {
+    expect(iorNumberChange(us, '12-3456780')).toEqual({ number: '12-3456780', usIorAttested: undefined, usImporterOfRecord: undefined, ctpatStatus: undefined });
+    expect(iorNumberChange(us, '12-345678')).toHaveProperty('usImporterOfRecord', undefined);
+  });
+
+  it('keeps an answer chosen while the number was still being typed, without the attestation', () => {
+    const change = iorNumberChange({ ...us, number: '12-34567' }, '12-3456789');
+    expect(change).toEqual({ number: '12-3456789', usIorAttested: undefined });
+  });
+
+  it('keeps everything when only the format changes', () => {
+    expect(iorNumberChange(us, '123456789')).not.toHaveProperty('usImporterOfRecord');
   });
 });

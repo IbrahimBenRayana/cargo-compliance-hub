@@ -130,7 +130,9 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
 
   const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
   const accepted = next.status === 'ACCEPTED' && !refusedChange;
-  const reasons = summary.conditions.map((c) => c.narrative).join('; ') || summary.narrative || 'see details';
+  // CBP lists warnings next to the errors that caused the rejection.
+  const causes = summary.conditions.filter((c) => c.blocking);
+  const reasons = (causes.length > 0 ? causes : summary.conditions).map((c) => c.narrative).join('; ') || summary.narrative || 'see details';
   await notify({
     kind: accepted ? 'entry_accepted' : 'entry_rejected',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },

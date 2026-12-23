@@ -38,6 +38,22 @@ export function canonicalIorNumber(raw: string): string | null {
   return ein ? `${ein[1]}-${ein[2]}${ein[3] ?? ''}` : null;
 }
 
+/**
+ * What a new IOR number does to the importer's answers. The attestation is
+ * for one importer, so any edit clears it; once a complete number changes it
+ * is another importer, whose status must be chosen again.
+ */
+export function iorNumberChange(ior: NonNullable<ABIDocumentDraft['ior']>, number: string): Partial<NonNullable<ABIDocumentDraft['ior']>> {
+  if (number === ior.number) return { number };
+  const previous = canonicalIorNumber(ior.number ?? '');
+  const another = previous !== null && previous !== canonicalIorNumber(number);
+  return {
+    number,
+    usIorAttested: undefined,
+    ...(another && { usImporterOfRecord: undefined, ctpatStatus: undefined }),
+  };
+}
+
 const ENTRY_NUMBER_RE = /^[A-Z0-9-]{9,13}$/;
 const HTS_RE = /^\d{10}$/;
 const TAXID_HINT =

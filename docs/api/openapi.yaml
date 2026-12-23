@@ -51,6 +51,23 @@ components:
         `X-API-Key` header). Keys are scoped (filings:read, filings:write,
         entries:read, entries:write) and can be revoked anytime.
   schemas:
+    ImporterOfRecord:
+      type: object
+      required: [number, name]
+      properties:
+        number: { type: string, description: "EIN NN-NNNNNNN[ss], SSN NNN-NN-NNNN or CBP-assigned YYDDPP-NNNNN." }
+        name: { type: string }
+        usImporterOfRecord:
+          type: boolean
+          description: >
+            Your declaration that the importer of record (or the principal, when
+            you act as importer of record) meets the U.S. importer of record
+            criteria of 19 CFR 110.2. Required to send from January 5, 2027;
+            there is no default. Once CBP has taken control of the entry summary
+            it cannot be changed (error 896).
+        brokerActingAsIor: { type: boolean, default: false, description: "The filing broker is the importer of record on behalf of a principal." }
+        principalOnPoa: { type: string, maxLength: 12, description: "The principal's importer number, when brokerActingAsIor is true. CBP warns without it unless the broker is in CTPAT, and rejects from May 6, 2027." }
+        ctpatStatus: { type: string, enum: [VALIDATED, CERTIFIED, NONE, UNKNOWN], description: "The importer's (or principal's) CTPAT status as you state it. Only drives our warnings; never sent to CBP." }
     Error:
       type: object
       properties:
@@ -216,7 +233,11 @@ paths:
             schema:
               type: object
               properties:
-                payload: { type: object, description: "ABI entry body (7501/3461 fields)." }
+                payload:
+                  type: object
+                  description: "ABI entry body (7501/3461 fields)."
+                  properties:
+                    ior: { $ref: "#/components/schemas/ImporterOfRecord" }
                 filingId: { type: string, format: uuid, nullable: true, description: "Pre-fill from a linked ISF filing." }
                 manifestQueryId: { type: string, format: uuid, nullable: true, description: "Pre-fill from a manifest query." }
       responses:
@@ -278,11 +299,28 @@ paths:
         linked ISF+Entry bills once). 200 on success/idempotent, 400 on
         incomplete payload or bad state, 502 on a CBP transmission error
         (document rolls back to DRAFT for retry).
+
+
+        From January 5, 2027 CBP requires every entry to say whether the
+        importer of record is a U.S. or a foreign importer of record. Set
+        `ior.usImporterOfRecord` on the entry first: without it this call
+        returns 422 ENTRY_DATA_INCOMPLETE. When CBP is expected to warn about
+        or reject the entry over CTPAT, the call returns 409
+        CBP_WARNINGS_UNACKNOWLEDGED with the warnings and sends nothing; repeat
+        it with `acknowledgeWarnings: true` to send anyway.
       parameters:
         - name: id
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acknowledgeWarnings: { type: boolean, default: false, description: "Send despite the warnings a previous call returned with 409." }
       responses:
         "200":
           description: Transmitted (or already in a terminal/in-flight status)
@@ -293,6 +331,8 @@ paths:
                 properties: { data: { $ref: "#/components/schemas/Entry" } }
         "400": { description: Incomplete payload or invalid state }
         "403": { description: Missing scope or ABI Entry not in plan }
+        "409": { description: "CBP_WARNINGS_UNACKNOWLEDGED: `warnings` lists each `code` and `message`. Nothing was sent." }
+        "422": { description: "ENTRY_DATA_INCOMPLETE: `issues` lists each `field` and `message` (for example `ior.usImporterOfRecord`)." }
         "502": { description: CBP transmission error (rolled back to DRAFT) }
 # ── Coming next release ──────────────────────────────────────────────
 # Phase 1 of the public API is complete (read + ISF/Entry write + XML + webhooks).

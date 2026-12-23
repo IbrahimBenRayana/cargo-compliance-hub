@@ -276,7 +276,7 @@ export interface AeEntrySummaryInput {
     foreignTradeZoneId?: string;
   };
   /**
-   * 15-Record U.S. IOR declaration (V112). Absent = not emitted, which is
+   * 15-Record U.S. IOR declaration (V114). Absent = not emitted, which is
    * right only before the 2027-01-05 PROD deployment; the caller decides.
    */
   iorDeclaration?: AeIorDeclaration;

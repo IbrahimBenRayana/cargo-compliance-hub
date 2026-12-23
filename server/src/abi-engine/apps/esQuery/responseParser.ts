@@ -156,6 +156,10 @@ export interface EsQuerySummary {
   liquidation?: EsQueryLiquidation;
   estimates?: EsQueryEstimates;
   importerOfRecordNumber?: string;
+  /** 15-Record CBP holds: Y/N as sent, absent on summaries filed before it existed. */
+  usImporterOfRecordIndicator?: string;
+  brokerActingAsIorIndicator?: string;
+  principalOnPowerOfAttorney?: string;
   entryType?: string;
   rejectDate?: string;
   acceleratedDrawbackIndicator?: string;
@@ -342,6 +346,9 @@ export function parseEsQueryResponse(lines: string[]): EsQueryResponse {
       s.electronicInvoiceIndicator = v.electronicInvoiceIndicator;
       s.districtPortOfEntry = v.districtPortOfEntry;
       s.entrySummaryFilingDate = v.entrySummaryFilingDate;
+      s.usImporterOfRecordIndicator = v.usImporterOfRecordIndicator;
+      s.brokerActingAsIorIndicator = v.brokerActingAsIorIndicator;
+      s.principalOnPowerOfAttorney = v.principalOnPowerOfAttorney;
     } else if (id === 'JG') {
       const v = parseRecord(OUTPUT_JG, line).values;
       const s = ensure();

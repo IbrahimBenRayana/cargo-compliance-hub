@@ -22,7 +22,7 @@ model Organization {
   ccEnvironment       String   @default("sandbox") @map("cc_environment") @db.VarChar(20)
   maxUsers            Int      @default(10) @map("max_users") // Seat limit
   onboardingCompleted Boolean  @default(false) @map("onboarding_completed")
-  /// The org's own CTPAT validation as a filer (self-attested): VALIDATED | NONE | UNKNOWN.
+  /// The org's own CTPAT validation as a filer (self-attested): VALIDATED | CERTIFIED | NONE | UNKNOWN.
   /// Only drives pre-send warnings for CBP's foreign IOR rule; never sent to CBP.
   ctpatStatus         String   @default("UNKNOWN") @map("ctpat_status") @db.VarChar(10)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz()
@@ -1617,7 +1617,7 @@ model ImporterProfile {
   name            String?   @db.VarChar(255)
   /// US | FOREIGN.
   usIorStatus     String    @map("us_ior_status") @db.VarChar(8)
-  /// The importer's CTPAT validation as the user stated it: VALIDATED | NONE | UNKNOWN.
+  /// The importer's CTPAT validation as the user stated it: VALIDATED | CERTIFIED | NONE | UNKNOWN.
   ctpatStatus     String    @default("UNKNOWN") @map("ctpat_status") @db.VarChar(10)
   /// Who declared the current status, and when (for U.S.: the 19 CFR 110.2 attestation).
   declaredById    String?   @map("declared_by_id") @db.Uuid

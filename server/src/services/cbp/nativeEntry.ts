@@ -21,6 +21,7 @@ import { entryRuleIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
+import { iorDeclarationFrom } from '../../abi-engine/payload/iorDeclaration.js';
 import { enrichWithDuty } from '../../abi-engine/duty/engine.js';
 import { DbHtsRateSource } from '../../abi-engine/refdata/dbRateSource.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
@@ -39,7 +40,7 @@ import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
-import { ctpatChecks, type CtpatWarning } from './ctpatRules.js';
+import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
@@ -95,8 +96,8 @@ type BuildOutcome =
       filerCode: string;
       releaseRequested: boolean;
       conversions: CurrencyConversion[];
-      /** CTPAT predictions (spec §4 R4/R5): sending needs an explicit "send anyway". */
-      warnings: CtpatWarning[];
+      /** Predictions of CBP's answer (services/cbp/ctpatRules.ts): sending needs an explicit "send anyway". */
+      warnings: CbpSendWarning[];
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -188,7 +189,7 @@ export async function buildNativeEntry(opts: {
   }
   let lines: string[];
   let districtPort: string;
-  let warnings: CtpatWarning[] = [];
+  let warnings: CbpSendWarning[] = [];
   try {
     const now = new Date();
     const applicabilityDate = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
@@ -244,9 +245,14 @@ export async function buildNativeEntry(opts: {
     const issues = validateEntrySummary(input, { requireIorDeclaration }).map(wordLinePartyIssue).map(wordIorIssue);
     if (requireIorDeclaration && input.iorDeclaration) {
       const org = await prisma.organization.findUnique({ where: { id: opts.orgId }, select: { ctpatStatus: true } });
-      const ctpat = ctpatChecks({ declaration: input.iorDeclaration, filerCtpat: org?.ctpatStatus ?? 'UNKNOWN', iorCtpat: body.ior?.ctpatStatus });
+      const ctpat = ctpatChecks({ declaration: input.iorDeclaration, filerCtpat: org?.ctpatStatus ?? 'UNKNOWN', iorCtpat: body.ior?.ctpatStatus, now });
       issues.push(...ctpat.blocks.map((b) => ({ severity: 'F' as const, ...b })));
       warnings = ctpat.warnings;
+      if (opts.action === 'REPLACE') {
+        const held = (doc.acceptedVersion as { payload?: AbiDocumentBody } | null)?.payload;
+        const changed = declarationChange(iorDeclarationFrom(held?.ior), input.iorDeclaration);
+        if (changed) warnings.push(changed);
+      }
     }
     if (issues.length > 0) {
       return { ok: false, httpStatus: 422, body: { error: 'This entry does not meet CBP rules yet.', code: 'ENTRY_DATA_INCOMPLETE', issues } };
@@ -267,7 +273,7 @@ export async function transmitEntryNative(opts: {
   orgId: string;
   userId: string;
   action: EntryAction;
-  /** The user saw the CTPAT warnings and chose to send anyway (audit-logged). */
+  /** The user saw the warnings and chose to send anyway (audit-logged). */
   acknowledgeWarnings?: boolean;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
@@ -278,7 +284,7 @@ export async function transmitEntryNative(opts: {
   if (built.warnings.length > 0 && !opts.acknowledgeWarnings) {
     return {
       httpStatus: 409,
-      body: { error: 'CBP will likely reject this entry. Send it anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: built.warnings },
+      body: { error: 'Check these warnings before sending. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: built.warnings },
     };
   }
   if (built.warnings.length > 0) {

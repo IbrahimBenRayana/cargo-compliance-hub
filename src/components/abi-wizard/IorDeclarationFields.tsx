@@ -50,6 +50,7 @@ export function iorStatusLabel(ior: Pick<Ior, 'usImporterOfRecord'> | undefined)
 
 const CTPAT_OPTIONS = [
   { value: 'VALIDATED', label: 'Yes, validated (Tier 2 or 3)' },
+  { value: 'CERTIFIED', label: 'Certified, validation pending' },
   { value: 'NONE', label: 'No' },
   { value: 'UNKNOWN', label: 'Not sure' },
 ];
@@ -142,12 +143,12 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
       {ior.usImporterOfRecord === false && (
         <SelectField
           className="mt-3 md:max-w-sm"
-          label={ior.brokerActingAsIor ? 'Is your client CTPAT validated?' : 'Is this importer CTPAT validated?'}
+          label={ior.brokerActingAsIor ? 'Is your client in CTPAT?' : 'Is this importer in CTPAT?'}
           value={ior.ctpatStatus ?? ''}
           onChange={(v) => setIor({ ctpatStatus: v as Ior['ctpatStatus'] })}
           options={CTPAT_OPTIONS}
           placeholder="Choose…"
-          hint="CBP checks CTPAT itself and is not told your answer. It only lets us warn you before CBP would reject a foreign importer's entry."
+          hint="CBP checks CTPAT itself and is not told your answer. It only lets us warn you before you send a foreign importer's entry. Certified counts until July 5, 2028, if the CTPAT application was in by January 31, 2027."
         />
       )}
 
@@ -198,7 +199,7 @@ export default function IorDeclarationFields({ ior, setIor, errors }: Props) {
             onChange={(v) => setIor({ principalOnPoa: v.trim().toUpperCase() || undefined })}
             placeholder="12-3456789"
             maxLength={12}
-            hint="The principal on your power of attorney: EIN, SSN or CBP-assigned number. CBP requires it unless your brokerage is CTPAT validated."
+            hint="The principal on your power of attorney: EIN, SSN or CBP-assigned number. CBP asks for it unless your brokerage is in CTPAT, and rejects entries without it from May 6, 2027."
             error={errors['ior.principalOnPoa']}
           />
         )}

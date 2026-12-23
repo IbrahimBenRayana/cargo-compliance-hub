@@ -5,7 +5,8 @@
  *   - batch control (X1): CATAIR Batch & Block Control condition codes
  *   - ISF (SF90) message types and SA status-advisory dispositions
  *   - in-bond QT95/WT95 messages and NS30 status dispositions (CATAIR In-Bond)
- *   - cargo release SO60 status dispositions (CATAIR SO chapter)
+ *   - cargo release SX conditions (Cargo Release Condition Codes) and SO60
+ *     status dispositions (CATAIR SO chapter)
  * CBP's narrative is always kept; nothing here is invented. Batch-control
  * conditions are about our transmission or authorization, not the filer's
  * data, so they are flagged for operations.
@@ -16,7 +17,7 @@ import { SF90_MESSAGE_TYPES, SA_DISPOSITION_CODES } from '../../abi-engine/isf/r
 import { NARRATIVE_MESSAGE_TYPES } from '../../abi-engine/inbond/recordDefs.js';
 import { SO60_DISPOSITION_CODES } from '../../abi-engine/cargoRelease/recordDefs.js';
 
-export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status' | 'cargo-release-status';
+export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status' | 'cargo-release' | 'cargo-release-status';
 
 /** AX condition severities (AE output E0/E1 records). */
 export const SEVERITY_LABELS: Record<string, string> = {
@@ -67,6 +68,20 @@ export const RELEASE_STATUS_GUIDANCE: Record<string, string> = {
   '96': 'CBP needs a document for this entry. Send it through DIS (Document Imaging System).',
   '84': 'CBP needs a document before it will act on your correction request.',
   '85': 'CBP needs a document before it will act on your cancellation request.',
+};
+
+// Foreign importer of record conditions on a release (Cargo Release Condition
+// Codes, Dec 15 2026). Warnings become rejections on May 6, 2027 (CSMS #70738275).
+const FROM_MAY_6 = 'CBP only warns about this until May 5, 2027; from May 6, 2027 it rejects the entry.';
+const NAME_THE_PRINCIPAL = `The broker is the importer of record, so CBP wants the client's importer number (the principal on the power of attorney). ${FROM_MAY_6}`;
+const CARGO_RELEASE_GUIDANCE: Record<string, string> = {
+  '337': `The importer of record is foreign, and CBP finds neither the importer nor the broker in CTPAT. ${FROM_MAY_6}`,
+  '338': NAME_THE_PRINCIPAL,
+  '339': `The importer of record is foreign, and CBP finds neither the broker nor the client it acts for in CTPAT. ${FROM_MAY_6}`,
+  '340': NAME_THE_PRINCIPAL,
+  '341': `CBP does not recognise the client's importer number (the principal on the power of attorney). ${FROM_MAY_6}`,
+  '343': 'The entry does not say whether the importer of record is a U.S. or a foreign importer of record. Choose one on the Importer step and send again.',
+  '346': NAME_THE_PRINCIPAL,
 };
 
 /**
@@ -120,6 +135,19 @@ export function describeCondition(input: {
         blocking: true,
         audience: 'operations',
         reference: 'CBP CATAIR Batch & Block Control, X1 condition codes',
+      };
+    }
+    case 'cargo-release': {
+      const code = input.code.trim().toUpperCase();
+      return {
+        source: input.source,
+        code,
+        severity: input.severity,
+        narrative: given || `Condition ${code}`,
+        guidance: CARGO_RELEASE_GUIDANCE[code],
+        blocking: input.severity !== 'W',
+        audience: 'filer',
+        reference: 'CBP ACE Cargo Release Condition Codes',
       };
     }
     case 'isf': {

@@ -9,7 +9,7 @@
  */
 import { parseAeResponseBatch } from '../../abi-engine/ae/responseParser.js';
 import { parseIsfResponseBatch, parseIsfStatusAdvisoryBatch } from '../../abi-engine/isf/responseParser.js';
-import { parseCargoReleaseResponseBatch, parseCargoReleaseStatusBatch } from '../../abi-engine/cargoRelease/responseParser.js';
+import { parseCargoReleaseResponseBatch, parseCargoReleaseStatusBatch, type SeRecordError } from '../../abi-engine/cargoRelease/responseParser.js';
 import {
   parseInbondResponseBatch,
   parseInbondEventResponseBatch,
@@ -124,7 +124,12 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const t = r.transactions[0];
       const verdict: ResponseVerdict = !t?.disposition ? 'CONDITIONAL' : t.accepted ? 'ACCEPTED' : 'REJECTED';
       const entryNumber = t?.entryFilerCode && t.entryNumber ? `${t.entryFilerCode}${t.entryNumber}` : undefined;
-      return { application: app, verdict, conditions: [], keys: { entryNumber }, narrative: t?.disposition?.narrative };
+      const conditions: ConditionWithPointers[] = [
+        ...(t?.unattachedErrors ?? []).map((e) => releaseCondition(e)),
+        ...(t?.echoedRecords ?? []).flatMap((rec) =>
+          rec.errors.map((e) => ({ ...releaseCondition(e), pointers: [{ type: rec.recordId, text: rec.raw.slice(4, 40).trim() }] }))),
+      ];
+      return { application: app, verdict, conditions, keys: { entryNumber }, narrative: t?.disposition?.narrative };
     }
     case 'SO': {
       const r = parseCargoReleaseStatusBatch(lines);
@@ -187,6 +192,11 @@ function summarize(app: string, lines: string[]): ResponseSummary {
     default:
       return { application: app, verdict: 'INFO', conditions: [], keys: {} };
   }
+}
+
+/** SE90 record level: 11 = record rejected, 13 = accepted with a warning. */
+function releaseCondition(e: SeRecordError): CbpConditionView {
+  return describeCondition({ source: 'cargo-release', code: e.errorCode ?? e.messageTypeCode, severity: e.messageTypeCode === '11' ? 'F' : 'W', narrative: e.narrative });
 }
 
 /** A rejected envelope or an EA/EB/EY/EZ structure reject: CBP never read the in-bond itself. */

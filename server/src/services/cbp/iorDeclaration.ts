@@ -1,7 +1,7 @@
 /**
  * Cutover for CBP's Foreign Importer of Record enhancement (19 CFR 141.22,
- * CSMS #70409426): the 15-Record went to ACE CERT on 2026-11-12 and reaches
- * PROD on 2027-01-05. Before that date PROD does not know the record, so we
+ * CSMS #70409426, #70739661): the 15-Record went to ACE CERT on 2026-11-12
+ * (current V114 on 2026-12-22) and reaches PROD on 2027-01-05. Before that date PROD does not know the record, so we
  * neither send nor require it; from then on every Add/Replace needs it.
  * IOR_DECLARATION_FROM overrides the date if CBP's deployment moves.
  */

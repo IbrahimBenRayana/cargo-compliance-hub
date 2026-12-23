@@ -136,14 +136,52 @@ describe('transmitEntryNative', () => {
     expect((await transmitEntryNative(ARGS)).httpStatus).toBe(202);
   });
 
-  it('blocks a non-CTPAT broker acting as IOR without the principal (892)', async () => {
-    engine.toAeEntrySummaryInput.mockReturnValueOnce({
-      districtPortOfEntry: '2704',
-      iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: true },
-    } as never);
-    const out = await transmitEntryNative({ ...ARGS, acknowledgeWarnings: true });
-    expect(out.httpStatus).toBe(422);
-    expect((out.body.issues as { field: string }[]).map((i) => i.field)).toEqual(['ior.principalOnPoa']);
+  it('holds a broker acting as IOR without the principal until it is acknowledged (892 only warns before May 6, 2027)', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-05T15:00:00Z'), toFake: ['Date'] });
+    try {
+      engine.toAeEntrySummaryInput.mockReturnValueOnce({
+        districtPortOfEntry: '2704',
+        iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: true },
+      } as never);
+      const out = await transmitEntryNative(ARGS);
+      expect(out.httpStatus).toBe(409);
+      expect(out.body).toMatchObject({ code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: [{ code: 'PRINCIPAL_MISSING' }] });
+      expect(out.body.error).not.toMatch(/reject/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('blocks the same entry from May 6, 2027', async () => {
+    vi.useFakeTimers({ now: new Date('2027-05-06T12:00:00Z'), toFake: ['Date'] });
+    try {
+      engine.toAeEntrySummaryInput.mockReturnValueOnce({
+        districtPortOfEntry: '2704',
+        iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: true },
+      } as never);
+      const out = await transmitEntryNative(ARGS);
+      expect(out.httpStatus).toBe(422);
+      expect(out.body.issues).toMatchObject([{ field: 'ior.principalOnPoa' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks first when a replacement changes the declaration CBP holds (896)', async () => {
+    const onFile = {
+      ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
+      acceptedVersion: { payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true } } },
+    };
+    prisma.abiDocument.findFirst.mockResolvedValue(onFile);
+    prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
+    const changed = { districtPortOfEntry: '2704', iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false } };
+    engine.toAeEntrySummaryInput.mockReturnValueOnce(changed as never);
+    const held = await transmitEntryNative({ ...ARGS, action: 'REPLACE' });
+    expect(held.httpStatus).toBe(409);
+    expect(held.body).toMatchObject({ warnings: [{ code: 'IOR_DECLARATION_CHANGED' }] });
+
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ ...changed, iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: false } } as never);
+    expect((await transmitEntryNative({ ...ARGS, action: 'REPLACE' })).httpStatus).toBe(202);
   });
 
   it('refuses an informal entry over $2,500 before any claim', async () => {

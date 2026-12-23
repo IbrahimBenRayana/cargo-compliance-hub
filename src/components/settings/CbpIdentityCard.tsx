@@ -8,7 +8,8 @@ import { FILL, TINT, type Tone } from '@/components/dashboard/tones';
 import { cn } from '@/lib/utils';
 
 const CTPAT_CHOICES: { value: CtpatStatus; label: string }[] = [
-  { value: 'VALIDATED', label: 'Yes, we are CTPAT validated' },
+  { value: 'VALIDATED', label: 'Yes, validated (Tier 2 or 3)' },
+  { value: 'CERTIFIED', label: 'Certified, validation pending' },
   { value: 'NONE', label: 'No' },
   { value: 'UNKNOWN', label: 'Not sure' },
 ];
@@ -135,16 +136,17 @@ export function CbpIdentityCard({ canEdit }: { canEdit: boolean }) {
             </div>
 
             <div>
-              <h3 className="text-[13px] font-medium">CTPAT validation</h3>
+              <h3 className="text-[13px] font-medium">CTPAT status</h3>
               <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                Is your company CTPAT validated (a Tier 2 or 3 partner)? CBP checks this itself; your answer only lets us
-                warn you before CBP would reject an entry for a foreign importer of record.
+                Is your company in CTPAT? CBP checks this itself; your answer only lets us warn you before you send an
+                entry for a foreign importer of record. Certified counts until July 5, 2028, if you applied by
+                January 31, 2027.
               </p>
               <RadioGroup
                 value={cbp.ctpatStatus}
                 onValueChange={(v) => setCtpat.mutate(v as CtpatStatus)}
                 disabled={!canEdit || setCtpat.isPending}
-                aria-label="CTPAT validation"
+                aria-label="CTPAT status"
                 className="mt-1 gap-0 divide-y divide-border/60"
               >
                 {CTPAT_CHOICES.map((c) => (

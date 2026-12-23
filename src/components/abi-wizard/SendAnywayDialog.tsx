@@ -1,8 +1,8 @@
 /**
- * "Send anyway?" for CBP warnings (foreign IOR rule, ES 894): the server
- * answers 409 CBP_WARNINGS_UNACKNOWLEDGED when CBP will likely reject the
- * entry for CTPAT. The user can go back and fix it, or send anyway, which
- * the server records in the audit log.
+ * "Send anyway?" for CBP warnings (foreign IOR rule): the server answers
+ * 409 CBP_WARNINGS_UNACKNOWLEDGED when it expects CBP to warn about or
+ * reject the entry, and each message says which. The user can go back and
+ * fix it, or send anyway, which the server records in the audit log.
  */
 import { useState } from 'react';
 import { AlertTriangle } from '@/components/icons';
@@ -50,17 +50,19 @@ export function SendAnywayDialog({
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-soon" />
-            CBP will likely reject this entry
+            Check this before you send
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-2">
               {warnings?.map((w) => (
                 <p key={w.code}>{w.message}</p>
               ))}
-              <p>
-                CBP checks CTPAT itself. If your CTPAT answers are out of date, fix them on the Importer step or in
-                Settings instead.
-              </p>
+              {warnings?.some((w) => w.code.startsWith('CTPAT_') || w.code === 'PRINCIPAL_MISSING') && (
+                <p>
+                  CBP checks CTPAT itself. If your CTPAT answers are out of date, fix them on the Importer step or in
+                  Settings instead.
+                </p>
+              )}
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>

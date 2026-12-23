@@ -50,6 +50,17 @@ describe('applyEntryVerdict', () => {
     expect(b.billShipment).not.toHaveBeenCalled();
   });
 
+  it('names the error that rejected the entry, not the CTPAT warning CBP sent beside it', async () => {
+    prisma.abiDocument.findUnique.mockResolvedValue(SENT);
+    const conditions = [
+      { code: '894', narrative: 'PARTY NOT CTPAT VALIDATED', blocking: false },
+      { code: '204', narrative: 'Prelim Stmt Date is Sat, Sun, or Hol', blocking: true },
+    ];
+    await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: { ...ax('REJECTED'), conditions } as never });
+    expect(n.notify.mock.calls[0][0].message).toMatch(/Prelim Stmt Date/);
+    expect(n.notify.mock.calls[0][0].message).not.toMatch(/CTPAT/);
+  });
+
   describe('a rejected change to an entry CBP already holds', () => {
     const ON_FILE = { ...SENT, cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' };
     const refused = { ...ax('REJECTED'), conditions: [{ code: '204', narrative: 'Prelim Stmt Date is Sat, Sun, or Hol' }] };

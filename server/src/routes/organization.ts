@@ -16,6 +16,7 @@ import { sendInvitationEmail } from '../services/email.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
 import { resolveIsfFiler, SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
+import { CTPAT_STATUSES } from '../services/cbp/ctpatRules.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -414,9 +415,9 @@ router.get('/cbp', async (req: AuthRequest, res: Response): Promise<void> => {
 // CTPAT validation as a filer. Self-attested; it only drives the foreign IOR
 // pre-send warnings (services/cbp/ctpatRules.ts) and is never sent to CBP.
 router.patch('/cbp/ctpat', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
-  const parsed = z.object({ ctpatStatus: z.enum(['VALIDATED', 'NONE', 'UNKNOWN']) }).strict().safeParse(req.body);
+  const parsed = z.object({ ctpatStatus: z.enum(CTPAT_STATUSES) }).strict().safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'ctpatStatus must be VALIDATED, NONE or UNKNOWN' });
+    res.status(400).json({ error: 'ctpatStatus must be VALIDATED, CERTIFIED, NONE or UNKNOWN' });
     return;
   }
   const orgId = req.user!.orgId;

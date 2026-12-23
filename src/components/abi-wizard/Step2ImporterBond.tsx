@@ -11,6 +11,7 @@ import {
   TextField,
 } from './shared';
 import IorDeclarationFields from './IorDeclarationFields';
+import { iorNumberChange } from './validators';
 
 interface Props {
   value: ABIDocumentDraft;
@@ -50,8 +51,7 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
             label="IOR Number"
             required
             value={ior.number || ''}
-            // The attestation is for one importer: a new number needs a new one.
-            onChange={(v) => setIor({ number: v, ...(v !== ior.number && { usIorAttested: undefined }) })}
+            onChange={(v) => setIor(iorNumberChange(ior, v))}
             placeholder="XX-XXXXXXXXX"
             maxLength={15}
             hint="EIN, SSN, or CBP-assigned importer number."

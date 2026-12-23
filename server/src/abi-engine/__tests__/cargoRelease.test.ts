@@ -251,6 +251,16 @@ describe('SE input record layouts', () => {
     expect(find('SE20')).toBe(expected);
   });
 
+  it('takes the foreign IOR references UIR, BIC, PPA and PPT in their V41.2 formats', () => {
+    const refs = (qualifier: 'UIR' | 'BIC' | 'PPA' | 'PPT', value: string) =>
+      buildCargoRelease({ ...ADD_01, references: [{ qualifier, value }] });
+    expect(refs('UIR', 'N')).toContain('SE20' + 'UIR' + 'N' + sp(72));
+    expect(refs('PPA', '12-3456789')).toContain('SE20' + 'PPA' + '12-3456789' + sp(63));
+    expect(() => refs('BIC', 'X')).toThrow(/BIC reference/);
+    expect(() => refs('PPA', '123456789')).toThrow(/PPA reference/);
+    expect(() => refs('PPT', 'SSN')).toThrow(/PPT reference/);
+  });
+
   it('lays out an identifier-only SE30 and a name-route SE30 per CR p.58', () => {
     const cn = 'SE30' + 'CN ' + sp(35) + 'EI ' + '12-3456789' + sp(10) + sp(15);
     const by = 'SE30' + 'BY ' + 'ACME IMPORTS LLC' + sp(19) + sp(3) + sp(20) + sp(15);

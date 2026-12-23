@@ -76,8 +76,8 @@ export const INPUT_11: RecordDef = {
 };
 
 /**
- * Importer of Record Information — input 15-Record (V112, ESF-42; Foreign
- * IOR enhancement, CSMS #70409426). Mandatory in the HEADER grouping from
+ * Importer of Record Information — input 15-Record (V114, ESF-42; Foreign
+ * IOR enhancement, CSMS #70409426 and #70729636). Mandatory in the HEADER grouping from
  * the PROD deployment on 2027-01-05; on an entry summary certified for cargo
  * release it also carries the 3461 declaration (no SE20 UIR/BIC/PPA).
  */
@@ -89,7 +89,7 @@ export const INPUT_15: RecordDef = {
     { name: 'filler', start: 3, end: 3, class: 'S', designation: 'M' },
     { name: 'usImporterOfRecordIndicator', start: 4, end: 4, class: 'A', designation: 'M' }, // Y | N
     { name: 'filler2', start: 5, end: 5, class: 'S', designation: 'M' },
-    { name: 'brokerActingAsIorIndicator', start: 6, end: 6, class: 'A', designation: 'M' }, // Y | N
+    { name: 'brokerActingAsIorIndicator', start: 6, end: 6, class: 'A', designation: 'C' }, // Y | N; C since V114, we always send it
     { name: 'principalOnPowerOfAttorney', start: 7, end: 18, class: 'X', designation: 'C' }, // usage note f
     { name: 'filler3', start: 19, end: 80, class: 'S', designation: 'M' },
   ],
