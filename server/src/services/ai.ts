@@ -53,6 +53,17 @@ export class AiRateLimitedError extends Error {
   }
 }
 
+/**
+ * No credit, a refused key, throttling, an outage or a lost connection all mean
+ * the same to a user: AI is unavailable. Our own bad requests stay as they are.
+ */
+function asUnavailable(err: unknown): unknown {
+  const { status } = (err ?? {}) as { status?: number };
+  const providerDown = status === 401 || status === 403 || status === 429 || (status !== undefined && status >= 500);
+  // Covers timeouts too: the SDK's timeout error extends its connection error.
+  return providerDown || err instanceof OpenAI.APIConnectionError ? new AiUnavailableError('AI is not available right now.') : err;
+}
+
 // ─── Lazy-initialized client ─────────────────────────────────────────
 // Module-load shouldn't crash if the key is empty; we only instantiate
 // when the first call actually happens AND the key is present.
@@ -201,7 +212,7 @@ export async function complete(opts: CompleteOptions): Promise<string> {
     return text;
   } catch (err: any) {
     logger.error({ err: err?.message, userId: opts.userId }, '[AI] complete failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
@@ -252,7 +263,7 @@ export async function* stream(opts: CompleteOptions): AsyncIterable<string> {
     }, '[AI] stream');
   } catch (err: any) {
     logger.error({ err: err?.message, userId: opts.userId }, '[AI] stream failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
@@ -334,7 +345,7 @@ export async function readDocument(opts: ReadDocumentOptions): Promise<ReadDocum
     };
   } catch (err: any) {
     logger.error({ err: err?.message, userId: opts.userId }, '[AI] readDocument failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
@@ -392,7 +403,7 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<OpenAI.Chat.Compl
     return res;
   } catch (err: any) {
     logger.error({ err: err?.message, rateKey: opts.rateKey }, '[AI] chatTurn failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
@@ -439,6 +450,6 @@ export async function* streamMessages(opts: ChatTurnOptions): AsyncIterable<stri
     }, '[AI] streamMessages');
   } catch (err: any) {
     logger.error({ err: err?.message, rateKey: opts.rateKey }, '[AI] streamMessages failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }

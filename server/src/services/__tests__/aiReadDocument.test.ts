@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const create = vi.hoisted(() => vi.fn());
-vi.mock('openai', () => ({ default: class { chat = { completions: { create } }; } }));
+vi.mock('openai', async (original) => {
+  const real = await original<typeof import('openai')>();
+  return { ...real, default: class extends real.default { chat = { completions: { create } } as never; } };
+});
 
 process.env.AI_ASSESSMENT_ENABLED = 'true';
 process.env.AI_API_KEY = 'test-key';
