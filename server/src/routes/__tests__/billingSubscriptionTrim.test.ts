@@ -84,4 +84,23 @@ describe('GET /billing/subscription', () => {
     const body = await getAs('owner');
     expect(body.invoicing.monthToDate.lines).toEqual(PREVIEW.lines);
   });
+
+  describe('noCharge, the flag that hides card, charge and price text', () => {
+    const FREE = { isfCents: 0, entryLinkedCents: 0, entryOnlyCents: 0 };
+
+    it.each(['owner', 'operator', 'viewer'])('is true for the %s when all three prices are $0', async (role) => {
+      entitlements.getOrgEntitlements.mockResolvedValue({ ...ENT, pricing: FREE });
+      expect((await getAs(role)).noCharge).toBe(true);
+    });
+
+    it.each([
+      ['any price is above $0', { pricing: { ...FREE, entryOnlyCents: 100 } }],
+      ['entries are not priced yet', { pricing: { ...FREE, entryLinkedCents: null, entryOnlyCents: null } }],
+      ['the account is invoiced', { pricing: FREE, billingMode: 'invoiced' }],
+      ['there is no plan', { pricing: FREE, hasActiveTier: false }],
+    ])('is false when %s', async (_name, over) => {
+      entitlements.getOrgEntitlements.mockResolvedValue({ ...ENT, ...over });
+      expect((await getAs('owner')).noCharge).toBe(false);
+    });
+  });
 });

@@ -232,7 +232,8 @@ router.post('/invitations', requireRole('owner', 'admin'), async (req: AuthReque
       role: invitation.role,
       status: invitation.status,
       expiresAt: invitation.expiresAt,
-      inviteLink: `/register?invite=${token}`,
+      // The token is only emailed; owners and admins fetch the link on demand
+      // (POST /invitations/:id/link), which is audited.
       invitedBy: invitation.invitedBy,
       organization: invitation.organization,
     });
@@ -269,7 +270,11 @@ router.get('/invitations', async (req: AuthRequest, res: Response): Promise<void
   try {
     const invitations = await prisma.orgInvitation.findMany({
       where: { orgId: req.user!.orgId },
-      include: {
+      // Every member can read this list, so never the token: it is a credential
+      // that registers an account with the invited role.
+      select: {
+        id: true, email: true, role: true, status: true,
+        expiresAt: true, acceptedAt: true, createdAt: true,
         invitedBy: { select: { firstName: true, lastName: true, email: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -280,6 +285,32 @@ router.get('/invitations', async (req: AuthRequest, res: Response): Promise<void
   } catch (err: any) {
     logger.error({ err: err.message }, '[Org] Error listing invitations:');
     res.status(500).json({ error: 'Failed to list invitations' });
+  }
+});
+
+// ─── POST /api/v1/organization/invitations/:id/link — The link to share
+// Owners and admins only, for an open invitation of their own org. POST, so the
+// token never lands in a cache or a prefetch; each request is audited.
+router.post('/invitations/:id/link', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const invitation = await prisma.orgInvitation.findFirst({
+      where: { id: req.params.id as string, orgId: req.user!.orgId, status: 'pending', expiresAt: { gt: new Date() } },
+      select: { id: true, email: true, token: true },
+    });
+    if (!invitation) {
+      res.status(404).json({ error: 'Invitation not found, already used or expired' });
+      return;
+    }
+    writeAuditLog({
+      orgId: req.user!.orgId, userId: req.user!.id,
+      action: 'invitation.link_copied', entityType: 'invitation', entityId: invitation.id,
+      newValue: { email: invitation.email },
+      ...getRequestMeta(req),
+    });
+    res.json({ inviteLink: `/register?invite=${invitation.token}` });
+  } catch (err: any) {
+    logger.error({ err: err.message }, '[Org] Error reading invitation link:');
+    res.status(500).json({ error: 'Failed to get the invitation link' });
   }
 });
 

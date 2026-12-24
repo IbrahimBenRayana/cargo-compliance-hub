@@ -774,7 +774,7 @@ export const settingsApi = {
     return apiFetch<SettingsOrganization>('/api/v1/settings/organization');
   },
 
-  updateOrganization(data: { name?: string; iorNumber?: string; einNumber?: string; address?: OrgAddress; phone?: string }) {
+  updateOrganization(data: { name?: string; iorNumber?: string; einNumber?: string; address?: OrgAddress; phone?: string; website?: string }) {
     return apiFetch<SettingsOrganization>('/api/v1/settings/organization', {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -1073,6 +1073,8 @@ export const billingApi = {
       capabilities: string[];
       /** This org's prices by what was filed; entry prices null = entries not offered. */
       pricing: OrgPricing | null;
+      /** Nothing this org files costs money: show no card, charge or price text. */
+      noCharge?: boolean;
       /** May submit/file: a card is on file (or a $0 tier) and no unpaid charge. */
       canFile: boolean;
       status: string | null;
@@ -1286,7 +1288,7 @@ export const adminApi = {
   },
 
   organizations() {
-    return apiFetch<{ organizations: AdminOrganization[] }>('/api/v1/admin/organizations');
+    return apiFetch<{ organizations: AdminOrganization[]; sigmaFilerCodeAllowed?: boolean }>('/api/v1/admin/organizations');
   },
 
   provisionOrganization(body: {
@@ -1302,12 +1304,24 @@ export const adminApi = {
       organization: { id: string; name: string; iorNumber: string | null };
       owner: { id: string; email: string };
       plan: { id: string; name: string };
+      setupEmailSent?: boolean;
     }>('/api/v1/admin/organizations', { method: 'POST', body: JSON.stringify(body) });
   },
 
   setCbpSetup(orgId: string, body: Partial<Omit<OrgCbpSetup, 'serviceCenterApprovedAt'>> & { serviceCenterApprovedAt?: string | null }) {
     return apiFetch<{ cbp: OrgCbpSetup }>(`/api/v1/admin/organizations/${orgId}/cbp`, {
       method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listEntryBlocks(orgId: string) {
+    return apiFetch<{ data: EntryNumberBlock[] }>(`/api/v1/admin/organizations/${orgId}/entry-blocks`);
+  },
+
+  createEntryBlock(orgId: string, body: { filerCode: string; rangeStart: number; rangeEnd: number; label?: string }) {
+    return apiFetch<{ data: EntryNumberBlock }>(`/api/v1/admin/organizations/${orgId}/entry-blocks`, {
+      method: 'POST',
       body: JSON.stringify(body),
     });
   },
@@ -2074,6 +2088,11 @@ export const organizationApi = {
       method: 'POST',
       body: JSON.stringify({ email, role }),
     });
+  },
+
+  /** Owner/admin: the link of an open invitation, to share by hand. */
+  invitationLink(invitationId: string) {
+    return apiFetch<{ inviteLink: string }>(`/api/v1/organization/invitations/${invitationId}/link`, { method: 'POST' });
   },
 
   revokeInvitation(invitationId: string) {

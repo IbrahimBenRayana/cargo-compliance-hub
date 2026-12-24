@@ -72,6 +72,19 @@ export function certTrafficAllowed(cfg: { transport: AbiTransportKind; environme
   return cfg.transport === 'mock' || cfg.environment === 'CERT';
 }
 
+/**
+ * May a client organization carry S7P, Sigma's own filer code?
+ *
+ * Only for testing, on a server really connected to CBP's certification
+ * system: CERT knows S7P but not a client's code, so test entries for a client
+ * can go out under it there. In PROD, S7P on a client's entry would make Sigma
+ * the filer of record for a broker's customs business, so production, an
+ * undeclared environment and the mock all refuse it.
+ */
+export function sigmaCodeAllowedForClients(cfg: { transport: AbiTransportKind; environment: CbpEnvironment }): boolean {
+  return cfg.transport === 'mqipt' && cfg.environment === 'CERT';
+}
+
 /** Boot-time configuration problems; empty when the configuration is safe. */
 export function cbpConfigProblems(cfg: {
   ABI_TRANSPORT: AbiTransportKind;
