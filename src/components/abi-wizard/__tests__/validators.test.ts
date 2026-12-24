@@ -123,3 +123,14 @@ describe('validateStep3 consignee number', () => {
     expect(missing('123456789').filter((m) => m.startsWith('Consignee Tax ID'))).toHaveLength(1);
   });
 });
+
+describe('importer of record number', () => {
+  const draft = (number: string) => ({ ior: { number } }) as unknown as ABIDocumentDraft;
+  it.each(['12-3456789', '12-345678900', '123-45-6789', '261303-12345'])('takes %s', (n) => {
+    expect(validateStep2(draft(n))['ior.number']).toBeUndefined();
+  });
+  it.each(['123456789', '12-345678', 'PENDING'])('refuses %s, with an example', (n) => {
+    expect(validateStep2(draft(n))['ior.number']).toMatch(/12-3456789/);
+    expect(validateAbiDraft(draft(n)).missing).toContain('IOR Number format, for example 12-3456789');
+  });
+});

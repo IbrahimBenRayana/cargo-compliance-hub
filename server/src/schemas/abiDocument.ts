@@ -25,8 +25,16 @@ const abiLocationSchema = z.object({
   destinationStateUS: USState,
 });
 
+// Number formats CBP takes for the importer and the consignee on the 11-Record (Entry Summary
+// Create/Update usage note f, ESF-144): IRS number with an optional
+// 2-character suffix, SSN, or CBP-assigned (YYDDPP-NNNNN). Kept as typed: the
+// codec space-fills the 12-character field.
+const PARTY_NUMBER_PATTERN = /^(?:\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{3}-\d{2}-\d{4}|\d{6}-\d{5})$/;
+const PARTY_NUMBER_MESSAGE =
+  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
+
 const abiIORSchema = z.object({
-  number: z.string().min(1).max(50),
+  number: z.string().min(1).max(50).regex(PARTY_NUMBER_PATTERN, PARTY_NUMBER_MESSAGE),
   name: z.string().min(1).max(255),
   // 19 CFR 141.22 declaration (15-Record). Optional here: required at
   // transmission from CBP's cutover date (services/cbp/iorDeclaration.ts).
@@ -40,14 +48,6 @@ const abiIORSchema = z.object({
   // drives pre-send warnings only (services/cbp/ctpatRules.ts).
   ctpatStatus: z.enum(CTPAT_STATUSES).optional(),
 });
-
-// Consignee number formats CBP takes on the 11-Record (Entry Summary
-// Create/Update usage note f, ESF-144): IRS number with an optional
-// 2-character suffix, SSN, or CBP-assigned (YYDDPP-NNNNN). Kept as typed: the
-// codec space-fills the 12-character field.
-const CONSIGNEE_NUMBER_PATTERN = /^(?:\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{3}-\d{2}-\d{4}|\d{6}-\d{5})$/;
-const CONSIGNEE_NUMBER_MESSAGE =
-  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
 
 const abiBondSchema = z.object({
   type: z.enum(['8', '9']), // CC: only "8" continuous or "9" single-transaction
@@ -75,8 +75,8 @@ const abiConsigneeSchema = z.object({
     .min(1)
     .max(50)
     .regex(
-      CONSIGNEE_NUMBER_PATTERN,
-      CONSIGNEE_NUMBER_MESSAGE,
+      PARTY_NUMBER_PATTERN,
+      PARTY_NUMBER_MESSAGE,
     ),
   address: z.string().min(1).max(255),
   city: z.string().min(1).max(100),

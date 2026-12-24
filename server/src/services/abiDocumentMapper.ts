@@ -180,6 +180,9 @@ function invoicesFromFiling(filing: any): unknown[] | undefined {
   return [{ currency: 'USD', items }];
 }
 
+/** With CBP's hyphens when it is a number CBP knows, else as typed. */
+const partyNumber = (raw: string | null | undefined) => canonicalImporterNumber(raw ?? '')?.number ?? raw ?? '';
+
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
  * consignee, master/house BOL and its issuer, carrier (SCAC), bond type,
@@ -197,7 +200,7 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
 
   if (filing.importerName || filing.importerNumber) {
     prefill.ior = {
-      number: filing.importerNumber ?? '',
+      number: partyNumber(filing.importerNumber),
       name: filing.importerName ?? '',
     };
   }
@@ -208,7 +211,7 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
   if (filing.consigneeName || ca) {
     prefill.entryConsignee = {
       name: filing.consigneeName ?? '',
-      taxId: canonicalImporterNumber(filing.consigneeNumber ?? '')?.number ?? filing.consigneeNumber ?? '',
+      taxId: partyNumber(filing.consigneeNumber),
       address: [partyField(ca, 'address1'), partyField(ca, 'address2')].filter(Boolean).join(', '),
       city: ca?.city ?? '',
       state: ca?.state ?? '',
@@ -242,9 +245,9 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
 
   // ISF bondType uses words; ABI uses CBP codes.
   if (filing.bondType === 'continuous') {
-    prefill.bond = { type: '8', taxId: filing.importerNumber ?? '' } as any;
+    prefill.bond = { type: '8', taxId: partyNumber(filing.importerNumber) } as any;
   } else if (filing.bondType === 'single') {
-    prefill.bond = { type: '9', taxId: filing.importerNumber ?? '' } as any;
+    prefill.bond = { type: '9', taxId: partyNumber(filing.importerNumber) } as any;
   }
 
   if (filing.estimatedArrival) {

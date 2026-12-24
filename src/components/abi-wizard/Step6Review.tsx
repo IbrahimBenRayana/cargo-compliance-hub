@@ -53,6 +53,7 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
   if (!draft.location?.destinationStateUS) missing.push('Destination State');
 
   if (!draft.ior?.number) missing.push('IOR Number');
+  else if (!isPartyNumber(draft.ior.number)) missing.push('IOR Number format, for example 12-3456789');
   if (!draft.ior?.name) missing.push('IOR Name');
   if (draft.ior?.usImporterOfRecord === undefined) missing.push('Importer of record status (U.S. or foreign)');
   else if (draft.ior.usImporterOfRecord && !draft.ior.usIorAttested) missing.push('U.S. importer of record confirmation');

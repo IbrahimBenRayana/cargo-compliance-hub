@@ -37,3 +37,15 @@ it('does not ask for an exchange rate: CBP\'s certified one is used', () => {
   delete invoice(body).items[0].values.exchangeRate;
   expect(messages(body)).toEqual([]);
 });
+
+describe('importer of record number (11-record, usage note f)', () => {
+  const withIor = (number: string) => {
+    const body = entryBody();
+    body.ior.number = number;
+    return messages(body);
+  };
+  it.each(['12-3456789', '12-345678900', '123-45-6789', '261303-12345'])('takes %s', (n) => expect(withIor(n)).toEqual([]));
+  it.each(['123456789', '12-345678', 'PENDING', '12-3456789A', 'AB-1234567'])('refuses %s with an example', (n) => {
+    expect(withIor(n)).toEqual([expect.stringMatching(/^Importer of record, number: Use an EIN \(12-3456789/)]);
+  });
+});

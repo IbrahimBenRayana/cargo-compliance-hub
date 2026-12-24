@@ -107,6 +107,7 @@ export function validateStep1(d: ABIDocumentDraft): FieldErrors {
 export function validateStep2(d: ABIDocumentDraft): FieldErrors {
   const e: FieldErrors = {};
   if (!d.ior?.number) e['ior.number'] = 'Required';
+  else if (!isPartyNumber(d.ior.number)) e['ior.number'] = TAXID_HINT;
   if (!d.ior?.name) e['ior.name'] = 'Required';
   // CBP foreign IOR rule: a person must choose, and a U.S. answer is attested.
   if (d.ior?.usImporterOfRecord === undefined) {

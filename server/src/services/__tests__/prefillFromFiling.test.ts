@@ -31,6 +31,11 @@ describe('prefillFromFiling', () => {
     expect(prefillFromFiling(filing({ consigneeAddress })).entryConsignee?.address).toBe(address);
   });
 
+  it('writes the importer number as CBP does, on the importer and the bond', () => {
+    const p = prefillFromFiling(filing({ importerNumber: '123456789', bondType: 'continuous' }));
+    expect([p.ior?.number, p.bond?.taxId]).toEqual(['12-3456789', '12-3456789']);
+  });
+
   it('keeps a number it cannot read as typed', () => {
     expect(prefillFromFiling(filing({ consigneeNumber: 'PENDING' })).entryConsignee?.taxId).toBe('PENDING');
   });
