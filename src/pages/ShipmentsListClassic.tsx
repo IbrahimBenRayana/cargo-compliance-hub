@@ -30,6 +30,7 @@ import {
 } from '@/components/icons';
 import { ShipmentStatus, Filing, getPartyName, getFirstCommodity } from '@/types/shipment';
 import { format, formatDistanceToNow } from 'date-fns';
+import { calendarDay, formatDay } from '@/lib/calendarDay';
 import { toast } from 'sonner';
 
 type SortField = 'bol' | 'importer' | 'status' | 'departure' | 'deadline' | 'origin' | 'created';
@@ -250,7 +251,7 @@ export default function ShipmentsList() {
       const matchStatus = selectedStatuses.length === 0 || selectedStatuses.includes(f.status as ShipmentStatus);
       const commodity = getFirstCommodity(f);
       const matchCountry = selectedCountries.length === 0 || selectedCountries.includes(commodity.countryOfOrigin);
-      const dep = f.estimatedDeparture ? new Date(f.estimatedDeparture) : null;
+      const dep = f.estimatedDeparture ? calendarDay(f.estimatedDeparture) : null;
       const matchDateFrom = !dateFrom || (dep && dep >= dateFrom);
       const matchDateTo = !dateTo || (dep && dep <= dateTo);
       return matchStatus && matchCountry && matchDateFrom && matchDateTo;
@@ -714,7 +715,7 @@ export default function ShipmentsList() {
                     <StatusBadge status={f.status as ShipmentStatus} />
                   </TableCell>
                   <TableCell>
-                    <span className="text-sm tabular-nums">{f.estimatedDeparture ? new Date(f.estimatedDeparture).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</span>
+                    <span className="text-sm tabular-nums">{f.estimatedDeparture ? formatDay(f.estimatedDeparture) : '—'}</span>
                   </TableCell>
                   <TableCell>
                     <span className={`text-sm tabular-nums font-medium ${f.filingDeadline ? getDeadlineUrgency(f.filingDeadline) : 'text-muted-foreground'}`}>
