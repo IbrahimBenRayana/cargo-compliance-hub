@@ -5,7 +5,7 @@
  * under a client code until their CBP client rep has approved our queue.
  */
 import { describe, it, expect } from 'vitest';
-import { resolveIsfFiler, checkEntryFiler, SIGMA_FILER_CODE } from '../filerIdentity.js';
+import { resolveIsfFiler, resolveInbondFiler, resolveAirAmsFiler, checkEntryFiler, SIGMA_FILER_CODE } from '../filerIdentity.js';
 import { computeEntryCheckDigit } from '../../../abi-engine/ae/checkDigit.js';
 
 const approved = { filerCode: 'ABC', isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: new Date('2026-10-01') };
@@ -54,5 +54,51 @@ describe('checkEntryFiler', () => {
   it('refuses entries without a filer code or approval', () => {
     expect(checkEntryFiler(null, entry('ABC', '1234567'))).toMatchObject({ ok: false, code: 'CBP_SETUP_INCOMPLETE' });
     expect(checkEntryFiler({ ...approved, serviceCenterApprovedAt: null }, entry('ABC', '1234567'))).toMatchObject({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED' });
+  });
+});
+
+/**
+ * S7P on a client org is for testing against CBP's certification system only.
+ * This is the guard at send time: a row saved on a test server and copied to
+ * production, or edited by hand, still can't file.
+ */
+describe('a client org set up with S7P', () => {
+  const s7p = { ...approved, filerCode: 'S7P', gateway: 'NATIVE' };
+  const number = entry('S7P', '1234567');
+  const CERT = { transport: 'mqipt', environment: 'CERT' } as const;
+
+  it('files entries, ISFs and in-bonds on a server connected to CERT', () => {
+    expect(checkEntryFiler(s7p, number, CERT)).toEqual({ ok: true, filerCode: 'S7P' });
+    expect(resolveIsfFiler(s7p, 'CLIENT', CERT)).toEqual({ ok: true, filerCode: 'S7P', mode: 'CLIENT' });
+    expect(resolveInbondFiler(s7p, CERT)).toEqual({ ok: true, filerCode: 'S7P' });
+  });
+
+  it.each([
+    ['production', { transport: 'mqipt', environment: 'PROD' }],
+    ['no declared environment', { transport: 'mqipt', environment: 'NONE' }],
+    ['the mock, even labelled CERT', { transport: 'mock', environment: 'CERT' }],
+    ['the mock', { transport: 'mock', environment: 'NONE' }],
+    ['the server default', undefined],
+  ] as const)('is refused on %s', (_name, traffic) => {
+    const refused = { ok: false, code: 'FILER_CODE_NOT_ALLOWED' };
+    expect(checkEntryFiler(s7p, number, traffic)).toMatchObject(refused);
+    expect(resolveIsfFiler(s7p, 'CLIENT', traffic)).toMatchObject(refused);
+    expect(resolveInbondFiler(s7p, traffic)).toMatchObject(refused);
+  });
+
+  it('is refused through the fallback gateway, which does not go to CERT', () => {
+    expect(checkEntryFiler({ ...s7p, gateway: 'CC' }, number, CERT)).toMatchObject({ ok: false, code: 'FILER_CODE_NOT_ALLOWED' });
+  });
+
+  it('still needs the approval date on CERT', () => {
+    expect(checkEntryFiler({ ...s7p, serviceCenterApprovedAt: null }, number, CERT)).toMatchObject({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED' });
+  });
+
+  it('never files air house bills, on any system', () => {
+    expect(resolveAirAmsFiler(s7p, CERT)).toMatchObject({ ok: false, code: 'FILER_CODE_NOT_ALLOWED' });
+  });
+
+  it('leaves Sigma as ISF filer alone in production', () => {
+    expect(resolveIsfFiler(s7p, 'SIGMA', { transport: 'mqipt', environment: 'PROD' })).toMatchObject({ ok: true, filerCode: 'S7P' });
   });
 });

@@ -10,8 +10,14 @@
  *     their service center.
  *   - Entry numbers must carry the client's filer code and a valid check
  *     digit; S7P or another org's code is refused.
+ *   - A client org set up with S7P itself (testing on CERT) files only while
+ *     this server is connected to CERT. The /admin form refuses S7P elsewhere;
+ *     this check is the second guard, at send time, for a row that got into
+ *     another database some other way.
  */
 import { prisma } from '../../config/database.js';
+import { env } from '../../config/env.js';
+import { sigmaCodeAllowedForClients, type AbiTransportKind, type CbpEnvironment } from './environment.js';
 import { computeEntryCheckDigit } from '../../abi-engine/ae/checkDigit.js';
 
 export const SIGMA_FILER_CODE = 'S7P';
@@ -22,11 +28,21 @@ export interface OrgCbpConfigLike {
   filerCode: string | null;
   isfFilerModeDefault: string;
   serviceCenterApprovedAt: Date | null;
+  /** NATIVE | CC. */
+  gateway?: string;
 }
+
+/** What this server is connected to; read at call time. */
+export interface CbpConnection {
+  transport: AbiTransportKind;
+  environment: CbpEnvironment;
+}
+export const cbpConnection = (): CbpConnection => ({ transport: env.ABI_TRANSPORT, environment: env.CBP_ENVIRONMENT });
 
 export type FilerRefusalCode =
   | 'CBP_SETUP_INCOMPLETE'
   | 'SERVICE_CENTER_NOT_APPROVED'
+  | 'FILER_CODE_NOT_ALLOWED'
   | 'ENTRY_FILER_MISMATCH'
   | 'ENTRY_CHECK_DIGIT'
   | 'ENTRY_NUMBER_FORMAT';
@@ -35,7 +51,13 @@ export type FilerDecision =
   | { ok: true; filerCode: string; mode?: IsfFilerMode }
   | { ok: false; code: FilerRefusalCode; message: string };
 
-function clientCodeReady(cfg: OrgCbpConfigLike | null): FilerDecision {
+const S7P_REFUSED: FilerDecision = {
+  ok: false,
+  code: 'FILER_CODE_NOT_ALLOWED',
+  message: `Filer code ${SIGMA_FILER_CODE} belongs to MyCargoLens and can't be used for your filings. Contact MyCargoLens support to set up your own filer code.`,
+};
+
+function clientCodeReady(cfg: OrgCbpConfigLike | null, connection: CbpConnection): FilerDecision {
   if (!cfg?.filerCode) {
     return {
       ok: false,
@@ -43,6 +65,8 @@ function clientCodeReady(cfg: OrgCbpConfigLike | null): FilerDecision {
       message: 'Your CBP filer code is not set up yet. Contact MyCargoLens support to complete your CBP setup.',
     };
   }
+  // The CC gateway does not go to CERT, so S7P is refused through it too.
+  if (cfg.filerCode === SIGMA_FILER_CODE && (cfg.gateway === 'CC' || !sigmaCodeAllowedForClients(connection))) return S7P_REFUSED;
   if (!cfg.serviceCenterApprovedAt) {
     return {
       ok: false,
@@ -53,10 +77,14 @@ function clientCodeReady(cfg: OrgCbpConfigLike | null): FilerDecision {
   return { ok: true, filerCode: cfg.filerCode };
 }
 
-export function resolveIsfFiler(cfg: OrgCbpConfigLike | null, filingMode: string | null | undefined): FilerDecision {
+export function resolveIsfFiler(
+  cfg: OrgCbpConfigLike | null,
+  filingMode: string | null | undefined,
+  connection: CbpConnection = cbpConnection(),
+): FilerDecision {
   const mode: IsfFilerMode = (filingMode ?? cfg?.isfFilerModeDefault ?? 'SIGMA') === 'CLIENT' ? 'CLIENT' : 'SIGMA';
   if (mode === 'SIGMA') return { ok: true, filerCode: SIGMA_FILER_CODE, mode };
-  const ready = clientCodeReady(cfg);
+  const ready = clientCodeReady(cfg, connection);
   return ready.ok ? { ...ready, mode } : ready;
 }
 
@@ -66,8 +94,8 @@ export function resolveIsfFiler(cfg: OrgCbpConfigLike | null, filingMode: string
  * clients is an open question to CBP (docs/specs/native-inbond.md); the answer
  * changes only this function.
  */
-export function resolveInbondFiler(cfg: OrgCbpConfigLike | null): FilerDecision {
-  return clientCodeReady(cfg);
+export function resolveInbondFiler(cfg: OrgCbpConfigLike | null, connection: CbpConnection = cbpConnection()): FilerDecision {
+  return clientCodeReady(cfg, connection);
 }
 
 /**
@@ -76,12 +104,17 @@ export function resolveInbondFiler(cfg: OrgCbpConfigLike | null): FilerDecision 
  * their rep approved our service center. S7P never files house bills itself:
  * only an ABI filer may (19 CFR 122.48a(c)(1)(i)).
  */
-export function resolveAirAmsFiler(cfg: OrgCbpConfigLike | null): FilerDecision {
-  return clientCodeReady(cfg);
+export function resolveAirAmsFiler(cfg: OrgCbpConfigLike | null, connection: CbpConnection = cbpConnection()): FilerDecision {
+  if (cfg?.filerCode === SIGMA_FILER_CODE) return S7P_REFUSED;
+  return clientCodeReady(cfg, connection);
 }
 
-export function checkEntryFiler(cfg: OrgCbpConfigLike | null, entryNumber: string): FilerDecision {
-  const ready = clientCodeReady(cfg);
+export function checkEntryFiler(
+  cfg: OrgCbpConfigLike | null,
+  entryNumber: string,
+  connection: CbpConnection = cbpConnection(),
+): FilerDecision {
+  const ready = clientCodeReady(cfg, connection);
   if (!ready.ok) return ready;
   const flat = entryNumber.replace(/-/g, '').toUpperCase();
   if (!/^[A-Z0-9]{3}\d{8}$/.test(flat)) {
