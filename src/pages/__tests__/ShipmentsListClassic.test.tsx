@@ -10,6 +10,7 @@ vi.mock('@/api/client', () => ({
   bulkApi: { submit: m.bulk, delete: vi.fn() },
   exportApi: {},
   organizationApi: { cbpIdentity: m.cbp },
+  billingApi: { subscription: vi.fn().mockResolvedValue({ noCharge: true }) },
 }));
 
 import ShipmentsListClassic from '../ShipmentsListClassic';

@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Checkbox } from '@/components/ui/checkbox';
 import { organizationApi, type OrgCbpIdentity } from '@/api/client';
+import { FREE_PLAN_TEXT, useNoCharge } from '@/components/billing/noCharge';
 import { TINT } from '@/components/dashboard/tones';
 import { lateness, refOf } from '@/components/shipments/status';
 import type { IsfChange } from '@/lib/isfAmendment';
@@ -60,6 +61,7 @@ export function TransmitConfirmDialog({
 }) {
   const { data, isError, refetch } = useQuery({ queryKey: ['org', 'cbp'], queryFn: () => organizationApi.cbpIdentity(), enabled: open });
   const cbp = data?.cbp;
+  const { noCharge, isLoading: costLoading } = useNoCharge();
   const ackId = useId();
   const [ack, setAck] = useState(false);
   useEffect(() => { if (open) setAck(false); }, [open]);
@@ -123,11 +125,13 @@ export function TransmitConfirmDialog({
                   </div>
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">
-                {changes
-                  ? 'CBP keeps the version it accepted until it accepts this one. If CBP rejects this amendment, the accepted version stays on file.'
-                  : one ? 'The shipment is charged under your plan when CBP accepts it.' : 'Each shipment is charged under your plan when CBP accepts it.'}
-              </p>
+              {changes ? (
+                <p className="text-xs text-muted-foreground">CBP keeps the version it accepted until it accepts this one. If CBP rejects this amendment, the accepted version stays on file.</p>
+              ) : !costLoading && (
+                <p className="text-xs text-muted-foreground">
+                  {noCharge ? FREE_PLAN_TEXT : `${one ? 'The' : 'Each'} shipment is charged under your plan when CBP accepts it.`}
+                </p>
+              )}
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>

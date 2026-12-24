@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Filing } from '@/types/shipment';
 
 const org = vi.hoisted(() => ({ cbpIdentity: vi.fn() }));
-vi.mock('@/api/client', () => ({ organizationApi: org }));
+const billing = vi.hoisted(() => ({ subscription: vi.fn() }));
+vi.mock('@/api/client', () => ({ organizationApi: org, billingApi: billing }));
 
 import { TransmitConfirmDialog } from '../TransmitConfirmDialog';
 
@@ -27,6 +28,7 @@ const send = () => screen.getByRole('button', { name: 'Send to CBP' });
 beforeEach(() => {
   vi.clearAllMocks();
   org.cbpIdentity.mockResolvedValue({ cbp: { filerCode: 'ABC', isfFilerModeDefault: 'SIGMA', sigmaFilerCode: 'S7P', environment: 'PROD' } });
+  billing.subscription.mockResolvedValue({ noCharge: false });
 });
 
 describe('TransmitConfirmDialog', () => {
@@ -73,6 +75,25 @@ describe('TransmitConfirmDialog', () => {
     show({ filings: [isf({ filingType: 'ISF-5', cutoff: { at: at(-1), basis: 'ETD_ESTIMATE' } })] });
     await waitFor(() => expect(send()).toBeEnabled());
     expect(screen.queryByText(/late/)).not.toBeInTheDocument();
+  });
+
+  it.each([[1, 'The shipment is charged under your plan when CBP accepts it.'], [2, 'Each shipment is charged under your plan when CBP accepts it.']])(
+    'says what %i costs, and tells a free account it is free', async (n, sentence) => {
+      const filings = Array.from({ length: n }, (_, i) => isf({ id: `f${i}` }));
+      const paid = show({ filings });
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      paid.unmount();
+      billing.subscription.mockResolvedValue({ noCharge: true });
+      show({ filings });
+      expect(await screen.findByText('Filing is free on your plan.')).toBeInTheDocument();
+      expect(screen.queryByText(/charged/)).not.toBeInTheDocument();
+    });
+
+  it('says nothing about cost until it knows', async () => {
+    billing.subscription.mockReturnValue(new Promise(() => {}));
+    show();
+    await waitFor(() => expect(send()).toBeEnabled());
+    expect(screen.queryByText(/charged|free/)).not.toBeInTheDocument();
   });
 
   it('lists what an amendment changes, and does not say it is charged', async () => {

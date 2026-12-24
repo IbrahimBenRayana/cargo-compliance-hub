@@ -17,6 +17,7 @@ vi.mock('@/api/client', () => ({
   templatesApi: { list: vi.fn(async () => ({ data: [] })) },
   bulkApi: bulk,
   organizationApi: org,
+  billingApi: { subscription: vi.fn().mockResolvedValue({ noCharge: true }) },
   exportApi: {},
 }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role } }) }));
