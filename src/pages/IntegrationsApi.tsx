@@ -15,7 +15,7 @@ import {
 import { useTestCCConnection } from '@/hooks/useFilings';
 import { useAuthStore } from '@/hooks/useAuth';
 import { integrationsApi, apiKeysApi, type ApiKey, type ApiKeyCreated } from '@/api/client';
-import { CheckCircle2, Loader2, Zap, Activity, Send, KeyRound, Copy, Trash2, Plus } from '@/components/icons';
+import { CheckCircle2, Loader2, Activity, Send, KeyRound, Copy, Trash2, Plus } from '@/components/icons';
 import { TINT, FILL, type Tone } from '@/components/dashboard/tones';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -31,13 +31,14 @@ const HEALTH_TONE: Record<Health, Tone> = { ok: 'done', error: 'urgent', warning
 
 // ─── API Key scopes (must match server) ────────────────────
 const API_KEY_SCOPES: { value: string; label: string; desc: string }[] = [
-  { value: 'filings:read', label: 'filings:read', desc: 'Read filings and their status' },
-  { value: 'filings:write', label: 'filings:write', desc: 'Create, update and submit filings' },
-  { value: 'entries:read', label: 'entries:read', desc: 'Read entry summaries' },
-  { value: 'entries:write', label: 'entries:write', desc: 'Create and amend entry summaries' },
+  { value: 'filings:read', label: 'filings:read', desc: 'Read ISFs and their status' },
+  { value: 'filings:write', label: 'filings:write', desc: 'Create and send ISFs' },
+  { value: 'entries:read', label: 'entries:read', desc: 'Read entries and their status' },
+  { value: 'entries:write', label: 'entries:write', desc: 'Create and send entries' },
 ];
 
-const PUBLIC_API_BASE_URL = 'https://app.mycargolens.com/api/public/v1';
+// The API is served from the same site as the app, so staging shows staging's address.
+const PUBLIC_API_BASE_URL = `${window.location.origin}/api/public/v1`;
 
 function fmtKeyDate(ts: string | null) {
   if (!ts) return '—';
@@ -58,13 +59,11 @@ function fmtKeyRelative(ts: string | null) {
 }
 
 export default function IntegrationsApi() {
-  // The connection test is a platform-admin check; for anyone else it always failed (BUG-003).
+  // The connection test is for MyCargoLens staff; for anyone else it always failed (BUG-003).
   const isPlatformAdmin = useAuthStore((st) => !!st.user?.isPlatformAdmin);
   const testConnection = useTestCCConnection();
 
-  const [connectionResult, setConnectionResult] = useState<{
-    connected: boolean; environment: string; baseUrl: string;
-  } | null>(null);
+  const [connected, setConnected] = useState<boolean | null>(null);
 
   const [emailStatus, setEmailStatus] = useState<{
     configured: boolean; connected: boolean; from: string;
@@ -75,7 +74,7 @@ export default function IntegrationsApi() {
   const handleTestConnection = async () => {
     try {
       const result = await testConnection.mutateAsync();
-      setConnectionResult(result);
+      setConnected(result.connected);
       if (result.connected) toast.success('Connection successful');
       else toast.error('Connection failed');
     } catch {
@@ -88,9 +87,8 @@ export default function IntegrationsApi() {
     try {
       const result = await integrationsApi.getEmailStatus();
       setEmailStatus(result);
-      if (result.connected) toast.success('Email SMTP connected');
-      else if (result.configured) toast.error('SMTP configured but connection failed');
-      else toast.warning('Email SMTP not configured');
+      if (result.connected) toast.success('Email is working');
+      else toast.error('Email is not sending right now');
     } catch {
       toast.error('Failed to check email status');
     } finally {
@@ -103,7 +101,7 @@ export default function IntegrationsApi() {
     try {
       const result = await integrationsApi.testEmail();
       if (result.success) toast.success(result.message || 'Test email sent! Check your inbox.');
-      else toast.error(result.error || 'Failed to send test email');
+      else toast.error('Failed to send test email');
     } catch {
       toast.error('Failed to send test email');
     } finally {
@@ -111,13 +109,15 @@ export default function IntegrationsApi() {
     }
   };
 
+  // Where each thing works today. The API creates, sends and reads; it cannot
+  // change or cancel what CBP already holds (server/src/routes/publicApi.ts).
   const capabilities = [
-    { label: 'ISF-10 filing', desc: 'Importer Security Filing (10+2)', status: 'active' as const },
-    { label: 'ISF-5 filing', desc: 'Carrier Security Filing (5+2)', status: 'active' as const },
-    { label: 'Status updates', desc: 'CBP responses are checked automatically', status: 'active' as const },
-    { label: 'HTS classification', desc: 'AI-powered tariff code suggestions', status: 'active' as const },
-    { label: 'Amendment and cancel', desc: 'File amendments and cancellations', status: 'active' as const },
-    { label: 'MID lookup', desc: 'Manufacturer Identification (MID) database', status: 'beta' as const },
+    { label: 'ISF-10', desc: 'Importer Security Filing (10+2) for goods imported into the U.S.', where: 'App and API' },
+    { label: 'ISF-5', desc: 'Importer Security Filing (5 data elements) for cargo staying on board (FROB) and IE or T&E shipments', where: 'App and API' },
+    { label: 'Entries', desc: 'Entry summary (7501) and cargo release (3461), on plans with entry filing', where: 'App and API' },
+    { label: 'Status', desc: "CBP's answer is recorded on each filing when it arrives", where: 'App and API' },
+    { label: 'Replace and cancel', desc: 'Change or withdraw a filing CBP already holds', where: 'App only' },
+    { label: 'HTS suggestions', desc: 'AI suggests tariff codes from a product description', where: 'App only' },
   ];
 
   const emailTriggers = [
@@ -136,74 +136,40 @@ export default function IntegrationsApi() {
         <div className="min-w-0">
           <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.015em]">API & integrations</h1>
           <p className="text-[13px] text-muted-foreground">
-            Filing connectivity, email delivery and API keys for your organization.
+            What you can file and where, email delivery, and API keys for your organization.
           </p>
         </div>
-        {isPlatformAdmin && (
-        <Button size="sm" onClick={handleTestConnection} disabled={testConnection.isPending} className="shrink-0">
-          {testConnection.isPending ? <Loader2 className={SPIN} aria-hidden /> : <Zap aria-hidden />}
-          Test all connections
-        </Button>
-        )}
       </header>
 
-      {/* ─── Top stats ──────────────────────────────────── */}
-      <dl className={cn(PANEL, 'grid grid-cols-2 divide-border/70 max-md:[&>div:nth-child(n+3)]:border-t md:grid-cols-4 md:divide-x')}>
-        <Stat
-          label="Filing gateway"
-          value={connectionResult ? (connectionResult.connected ? 'Online' : 'Offline') : 'Unchecked'}
-          status={connectionResult ? (connectionResult.connected ? 'ok' : 'error') : 'neutral'}
-        />
-        <Stat
-          label="Email service"
-          value={emailStatus ? (emailStatus.connected ? 'Online' : 'Offline') : 'Unchecked'}
-          status={emailStatus ? (emailStatus.connected ? 'ok' : 'error') : 'neutral'}
-        />
-        <Stat label="Status poller" value="5 min interval" status="ok" />
-        <Stat label="Environment" value={connectionResult?.environment || 'Unchecked'} status={connectionResult?.environment ? 'ok' : 'neutral'} />
-      </dl>
-
-      {/* ─── Filing gateway ─────────────────────────────── */}
+      {/* ─── What can be filed ──────────────────────────── */}
       <section className={PANEL}>
         <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-3.5">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-[14px] font-semibold">
-              CBP filing gateway
-              <span className="rounded-md bg-muted px-1.5 py-px font-mono text-[11.5px] font-normal text-muted-foreground">v2</span>
-            </h2>
+            <h2 className="text-[14px] font-semibold">Filing with CBP</h2>
             <p className="text-[13px] text-muted-foreground">
-              Transmits your ISF and entry filings to US Customs and Border Protection.
+              What you can do here, and what your own systems can do through the API.
             </p>
           </div>
-          <Button onClick={handleTestConnection} disabled={testConnection.isPending} variant="outline" size="sm">
-            {testConnection.isPending ? <Loader2 className={SPIN} aria-hidden /> : <Activity aria-hidden />}
-            Test
-          </Button>
+          {isPlatformAdmin && (
+            <div className="flex items-center gap-3">
+              {connected !== null && <Pill tone={connected ? 'done' : 'urgent'}>{connected ? 'Connected' : 'Not connected'}</Pill>}
+              <Button onClick={handleTestConnection} disabled={testConnection.isPending} variant="outline" size="sm">
+                {testConnection.isPending ? <Loader2 className={SPIN} aria-hidden /> : <Activity aria-hidden />}
+                Test connection
+              </Button>
+            </div>
+          )}
         </div>
-        {connectionResult && (
-          <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-border/70 px-5 py-4 sm:grid-cols-3">
-            <InfoTile label="Connection" value={connectionResult.connected ? 'Connected' : 'Failed'} variant={connectionResult.connected ? 'ok' : 'error'} />
-            <InfoTile label="Environment" value={connectionResult.environment} variant="neutral" uppercase />
-            <InfoTile label="Base URL" value={connectionResult.baseUrl} variant="neutral" mono />
-          </dl>
-        )}
-
         {/* Capabilities */}
         <div className="border-t border-border/70 px-5 py-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-[12px] text-muted-foreground">Available capabilities</p>
-            <span className="text-[12px] tabular-nums text-muted-foreground">
-              {capabilities.filter((c) => c.status === 'active').length} / {capabilities.length} active
-            </span>
-          </div>
-          <ul className="mt-2 grid gap-x-8 md:grid-cols-2">
+          <ul className="grid gap-x-8 md:grid-cols-2 [&>li:first-child]:border-t-0 md:[&>li:nth-child(2)]:border-t-0">
             {capabilities.map((cap) => (
               <li key={cap.label} className="flex min-w-0 items-start justify-between gap-3 border-t border-border/60 py-2.5">
                 <div className="min-w-0">
                   <p className="text-[13px] font-medium">{cap.label}</p>
                   <p className="text-[12.5px] text-muted-foreground">{cap.desc}</p>
                 </div>
-                <Pill tone={cap.status === 'active' ? 'done' : 'info'}>{cap.status === 'active' ? 'Active' : 'Beta'}</Pill>
+                <span className="shrink-0 whitespace-nowrap text-[12.5px] text-muted-foreground">{cap.where}</span>
               </li>
             ))}
           </ul>
@@ -216,7 +182,7 @@ export default function IntegrationsApi() {
           <div className="min-w-0">
             <h2 className="text-[14px] font-semibold">Email notifications</h2>
             <p className="text-[13px] text-muted-foreground">
-              Transactional email delivery via Azure Communication Services.
+              Emails MyCargoLens sends to your team.
             </p>
           </div>
           <div className="flex gap-2">
@@ -231,7 +197,7 @@ export default function IntegrationsApi() {
           </div>
         </div>
         {emailStatus && (
-          <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-border/70 px-5 py-4 sm:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-border/70 px-5 py-4 sm:grid-cols-2">
             <InfoTile
               label="Connection"
               value={
@@ -239,7 +205,6 @@ export default function IntegrationsApi() {
               }
               variant={emailStatus.connected ? 'ok' : emailStatus.configured ? 'warning' : 'error'}
             />
-            <InfoTile label="Provider" value="Azure Comm Services" variant="neutral" />
             <InfoTile label="From address" value={emailStatus.from} variant="neutral" mono />
           </dl>
         )}
@@ -571,32 +536,16 @@ function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   );
 }
 
-function Stat({ label, value, status }: { label: string; value: string; status: Health }) {
-  return (
-    <div className="min-w-0 px-5 py-3.5">
-      <dt className="text-[12px] text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="truncate text-[16px] font-semibold leading-6 tabular-nums">{value}</span>
-        <Pill tone={HEALTH_TONE[status]}>
-          {status === 'ok' ? 'Live' : status === 'error' ? 'Down' : status === 'warning' ? 'Warn' : 'Idle'}
-        </Pill>
-      </dd>
-    </div>
-  );
-}
-
 function InfoTile({
   label,
   value,
   variant,
   mono,
-  uppercase,
 }: {
   label: string;
   value: string;
   variant: Health;
   mono?: boolean;
-  uppercase?: boolean;
 }) {
   return (
     <div className="min-w-0">
@@ -609,7 +558,6 @@ function InfoTile({
           className={cn(
             'truncate text-[14px] font-medium',
             mono && 'font-mono text-[13px]',
-            uppercase && 'capitalize',
             variant === 'ok' && 'text-done',
             variant === 'error' && 'text-urgent',
             variant === 'warning' && 'text-soon',

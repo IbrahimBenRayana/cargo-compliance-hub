@@ -626,7 +626,7 @@ export const notificationsApi = {
 // ─── Integrations API ─────────────────────────────────────
 export const integrationsApi = {
   testConnection() {
-    return apiFetch<{ connected: boolean; environment: string; baseUrl: string }>('/api/v1/integrations/test', { method: 'POST' });
+    return apiFetch<{ connected: boolean; environment: string }>('/api/v1/integrations/test', { method: 'POST' });
   },
 
   classifyHTS(description: string) {
