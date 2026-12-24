@@ -22,11 +22,11 @@ function day(iso: string) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
-function Fact({ label, sub, mono, children }: { label: string; sub?: React.ReactNode; mono?: boolean; children: React.ReactNode }) {
+function Fact({ label, sub, mono, wrap, children }: { label: string; sub?: React.ReactNode; mono?: boolean; /** Show it whole on a narrow screen instead of cutting it short. */ wrap?: boolean; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-muted-foreground">{label}</dt>
-      <dd className={cn('mt-0.5 truncate text-[14px] font-medium', mono && 'font-mono text-[13.5px]')}>
+      <dd className={cn('mt-0.5 text-[14px] font-medium', !wrap && 'truncate', mono && 'font-mono text-[13.5px]')}>
         {children || <span className="font-sans font-normal text-muted-foreground">Not on file</span>}
       </dd>
       {sub && <dd className="truncate text-[12px] text-muted-foreground">{sub}</dd>}
@@ -84,7 +84,7 @@ export function SummaryCard({ filing, summary, now }: { filing: Filing; summary:
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-3 lg:grid-cols-5">
         <Fact label="Est. departure" sub={etd ? relDay(etd, now) ?? undefined : undefined}>{etd && day(etd)}</Fact>
         <Fact label="Est. arrival" sub={eta ? relDay(eta, now) ?? undefined : undefined}>{eta && day(eta)}</Fact>
-        <Fact label="ISF cutoff" sub={cutoff ? (cutoff.basis === 'ETD_ESTIMATE' ? 'Estimated from the sailing date' : '24 hours before lading') : undefined}>
+        <Fact label="ISF cutoff" wrap sub={cutoff ? (cutoff.basis === 'ETD_ESTIMATE' ? 'Estimated from the sailing date' : '24 hours before lading') : undefined}>
           {cutoff && <time dateTime={cutoff.at}>{cutoffStamp(cutoff.at)}</time>}
         </Fact>
         <Fact label="Vessel" sub={filing.voyageNumber ? <>Voyage <span className="font-mono">{filing.voyageNumber}</span></> : undefined}>{filing.vesselName}</Fact>
