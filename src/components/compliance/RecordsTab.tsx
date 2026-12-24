@@ -341,7 +341,7 @@ function PipelineRow({ t }: { t: LiquidationTracked }) {
             sub={fmtDate(t.estimatedLiquidationAt)}
           />
           {t.daysUntilPscDeadline >= 0 && t.daysUntilPscDeadline <= 14 && (
-            <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium', TINT.urgent)}>
+            <span className={cn('inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium', TINT.urgent)}>
               <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
               PSC window open. File corrections in ACE for now.
             </span>
@@ -363,7 +363,7 @@ function PipelineRow({ t }: { t: LiquidationTracked }) {
             style={{ left: `${pscMarker}%` }}
             title={`PSC deadline (day ${pscDay})`}
           />
-          <div className="mt-1 flex justify-between text-[12px] tabular-nums text-muted-foreground">
+          <div className="mt-1 flex justify-between gap-3 text-[12px] tabular-nums text-muted-foreground">
             <span>Entry</span>
             {/* PSC (299d) sits too close to liquidation (314d) for its own floating label. */}
             <span>PSC due {pscDay} days after entry, est. liquidation at 314</span>
