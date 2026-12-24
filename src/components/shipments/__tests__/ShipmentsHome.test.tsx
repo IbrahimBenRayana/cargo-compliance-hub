@@ -237,6 +237,20 @@ describe('sending from the list', () => {
     await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith(['f1', 'b']));
   });
 
+  const many = (n: number) => Array.from({ length: n }, (_, i) => filing({ id: `f${i}`, houseBol: `HBL${String(i).padStart(3, '0')}` }));
+
+  it('says more than 20 cannot go at once before anything is confirmed', async () => {
+    api.list.mockResolvedValue(page(many(21)));
+    show();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select every shipment on this page' }));
+    const send = screen.getByRole('button', { name: 'Send 21 drafts' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAccessibleDescription('You can send up to 20 at a time. Deselect 1 to continue.');
+    fireEvent.click(screen.getByRole('checkbox', { name: /HBL000/ }));
+    expect(screen.getByRole('button', { name: 'Send 20 drafts' })).toBeEnabled();
+    expect(screen.queryByText(/up to 20 at a time/)).not.toBeInTheDocument();
+  });
+
   it('never shows a raw id as a shipment name', async () => {
     api.list.mockResolvedValue(page([filing({ id: '3975c5c8-aaaa', houseBol: '', masterBol: null })]));
     show();

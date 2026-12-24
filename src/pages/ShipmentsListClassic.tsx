@@ -4,7 +4,7 @@ import { useFilings, useSubmitFiling, useTemplates, useApplyTemplate, useBulkSub
 import { StatusBadge } from '@/components/StatusBadge';
 import { PlanLimitModal } from '@/components/PlanLimitModal';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
-import { refOf } from '@/components/shipments/status';
+import { refOf, tooManyToSend } from '@/components/shipments/status';
 import { CAPABILITIES, type Capability } from '@/lib/planMeta';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -299,6 +299,7 @@ export default function ShipmentsList() {
     Array.from(selectedIds).filter(id => filtered.find(f => f.id === id && f.status === 'draft')),
     [selectedIds, filtered]
   );
+  const tooMany = tooManyToSend(selectedDraftIds.length);
 
   const countByStatus = (s: ShipmentStatus) => filings.filter(x => x.status === s).length;
 
@@ -553,8 +554,9 @@ export default function ShipmentsList() {
             <Badge variant="secondary" className="text-xs">{selectedIds.size} selected</Badge>
             {selectedDraftIds.length > 0 && (
               <>
+                {tooMany && <span id="send-limit" role="status" className="text-xs text-muted-foreground">{tooMany}</span>}
                 <Button variant="outline" size="sm" className="h-7 text-xs gap-1 border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/30"
-                  onClick={() => askToSend(filings.filter((f) => selectedDraftIds.includes(f.id)))} disabled={bulkSubmit.isPending}>
+                  onClick={() => askToSend(filings.filter((f) => selectedDraftIds.includes(f.id)))} disabled={bulkSubmit.isPending || tooMany !== null} aria-describedby={tooMany ? 'send-limit' : undefined}>
                   {bulkSubmit.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
                   Submit {selectedDraftIds.length}
                 </Button>

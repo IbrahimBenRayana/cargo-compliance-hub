@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { countryName } from './countries';
+import { tooManyToSend } from './status';
 import { hasFilters, toDay, type ListState } from './useListState';
 
 /** Outline buttons fill with the accent on hover; a filter that is not set stays quiet. */
@@ -131,12 +132,13 @@ export function SelectionBar({ count, drafts, sending, deleting, onSend, onDelet
   count: number; drafts: number; sending: boolean; deleting: boolean; onSend: () => void; onDelete: () => void; onClear: () => void;
 }) {
   const noun = drafts === 1 ? 'draft' : 'drafts';
+  const tooMany = tooManyToSend(drafts);
   return (
     <div className="flex min-h-[49px] flex-wrap items-center gap-2 border-b border-border bg-primary/[0.03] px-4 py-2" role="region" aria-label="Selected shipments">
       <span className="mr-1 text-[13px] font-medium tabular-nums">{count.toLocaleString()} selected</span>
       {drafts > 0 ? (
         <>
-          <Button size="sm" className="h-8 gap-1.5 text-[13px]" disabled={sending} onClick={onSend}>
+          <Button size="sm" className="h-8 gap-1.5 text-[13px]" disabled={sending || tooMany !== null} aria-describedby={tooMany ? 'send-limit' : undefined} onClick={onSend}>
             {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <Send className="icon-send h-3.5 w-3.5" aria-hidden />}
             Send {drafts} {noun}
           </Button>
@@ -160,6 +162,7 @@ export function SelectionBar({ count, drafts, sending, deleting, onSend, onDelet
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
+          {tooMany && <span id="send-limit" role="status" className="text-[12.5px] text-muted-foreground">{tooMany}</span>}
           {drafts < count && <span className="text-[12.5px] text-muted-foreground">Only drafts can be sent or deleted.</span>}
         </>
       ) : (
