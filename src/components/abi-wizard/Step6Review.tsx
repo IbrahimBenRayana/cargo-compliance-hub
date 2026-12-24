@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { needsForeignPortOfLading } from './validators';
+import { isPartyNumber, needsForeignPortOfLading } from './validators';
 import { iorStatusLabel } from './IorDeclarationFields';
 
 export interface ValidationResult {
@@ -82,12 +82,8 @@ export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
   if (!c?.name) missing.push('Consignee Name');
   if (!c?.taxId) {
     missing.push('Consignee Tax ID');
-  } else if (
-    !/^(?:[A-Z0-9]{2}-[A-Z0-9]{9}|[A-Z0-9]{3}-[A-Z0-9]{2}-[A-Z0-9]{4}|[A-Z0-9]{6}-[A-Z0-9]{5})$/.test(
-      c.taxId,
-    )
-  ) {
-    missing.push('Consignee Tax ID format (EIN 12-3456789 / SSN 123-45-6789 / CBP-assigned ABCDEF-12345)');
+  } else if (!isPartyNumber(c.taxId)) {
+    missing.push('Consignee Tax ID format, for example 12-3456789');
   }
   if (!c?.address) missing.push('Consignee Address');
   if (!c?.city) missing.push('Consignee City');

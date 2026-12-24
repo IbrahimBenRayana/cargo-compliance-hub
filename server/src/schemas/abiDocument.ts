@@ -41,19 +41,13 @@ const abiIORSchema = z.object({
   ctpatStatus: z.enum(CTPAT_STATUSES).optional(),
 });
 
-// IRS / EIN / SSN / CBP-assigned identifier formats used by
-// entryConsignee.taxId. Three valid forms:
-//   • XX-XXXXXXXXX     (EIN-style: 2 chars + dash + 9 chars)
-//   • XXX-XX-XXXX      (SSN-style: 3-2-4)
-//   • XXXXXX-XXXXX     (CBP-assigned: 6-5)
-//
-// CC's published regex is `^A|B|C$` which has an alternation-anchor bug
-// (the middle branch matches the pattern anywhere in the string, so e.g.
-// "SSN 123-45-6789 " is accepted). We anchor the whole alternation in
-// a non-capturing group so our client-side validation is strict even
-// when CC's isn't.
-const CC_TAXID_PATTERN =
-  /^(?:[A-Z0-9]{2}-[A-Z0-9]{9}|[A-Z0-9]{3}-[A-Z0-9]{2}-[A-Z0-9]{4}|[A-Z0-9]{6}-[A-Z0-9]{5})$/;
+// Consignee number formats CBP takes on the 11-Record (Entry Summary
+// Create/Update usage note f, ESF-144): IRS number with an optional
+// 2-character suffix, SSN, or CBP-assigned (YYDDPP-NNNNN). Kept as typed: the
+// codec space-fills the 12-character field.
+const CONSIGNEE_NUMBER_PATTERN = /^(?:\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{3}-\d{2}-\d{4}|\d{6}-\d{5})$/;
+const CONSIGNEE_NUMBER_MESSAGE =
+  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
 
 const abiBondSchema = z.object({
   type: z.enum(['8', '9']), // CC: only "8" continuous or "9" single-transaction
@@ -81,8 +75,8 @@ const abiConsigneeSchema = z.object({
     .min(1)
     .max(50)
     .regex(
-      CC_TAXID_PATTERN,
-      'Tax ID must be in EIN (12-3456789), SSN (123-45-6789), or CBP-assigned (ABCDEF-12345) format',
+      CONSIGNEE_NUMBER_PATTERN,
+      CONSIGNEE_NUMBER_MESSAGE,
     ),
   address: z.string().min(1).max(255),
   city: z.string().min(1).max(100),

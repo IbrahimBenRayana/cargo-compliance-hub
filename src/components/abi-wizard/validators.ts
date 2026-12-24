@@ -23,10 +23,9 @@ import type { ABIDocumentDraft } from '@/api/client';
 
 export type FieldErrors = Record<string, string>;
 
-const TAXID_RE =
-  /^(?:[A-Z0-9]{2}-[A-Z0-9]{9}|[A-Z0-9]{3}-[A-Z0-9]{2}-[A-Z0-9]{4}|[A-Z0-9]{6}-[A-Z0-9]{5})$/;
-// Importer number formats CBP accepts for the principal on power of
-// attorney (ES usage note f): SSN, EIN with optional suffix, CBP-assigned.
+// Party number formats CBP accepts (ES usage note f), for the consignee and
+// the principal on power of attorney: SSN, EIN with optional suffix,
+// CBP-assigned.
 const IMPORTER_NUMBER_RE = /^(?:\d{3}-\d{2}-\d{4}|\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{6}-\d{5})$/;
 /** An importer number in CBP's hyphenated form, or null (mirrors the server's canonicalImporterNumber). */
 export function canonicalIorNumber(raw: string): string | null {
@@ -75,8 +74,9 @@ export function brokerAsIorChange(on: boolean): Partial<NonNullable<ABIDocumentD
 
 const ENTRY_NUMBER_RE = /^[A-Z0-9-]{9,13}$/;
 const HTS_RE = /^\d{10}$/;
-const TAXID_HINT =
-  'EIN (12-3456789) / SSN (123-45-6789) / CBP-assigned (ABCDEF-12345)';
+export const TAXID_HINT =
+  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
+export const isPartyNumber = (value: string) => IMPORTER_NUMBER_RE.test(value);
 
 // ─── Step 1 — Entry & Shipment Info ───────────────────────────
 export function validateStep1(d: ABIDocumentDraft): FieldErrors {
@@ -153,7 +153,7 @@ export function validateStep3(d: ABIDocumentDraft): FieldErrors {
   if (!c?.name) e['entryConsignee.name'] = 'Required';
   if (!c?.taxId) {
     e['entryConsignee.taxId'] = 'Required';
-  } else if (!TAXID_RE.test(c.taxId)) {
+  } else if (!isPartyNumber(c.taxId)) {
     e['entryConsignee.taxId'] = TAXID_HINT;
   }
   if (!c?.address) e['entryConsignee.address'] = 'Required';
