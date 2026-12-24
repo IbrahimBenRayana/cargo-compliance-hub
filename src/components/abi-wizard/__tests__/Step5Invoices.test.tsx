@@ -5,12 +5,13 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
 import Step5Invoices from '../Step5Invoices';
 import { currencyOptions } from '../shared';
+import { validateStep5 } from '../validators';
 import Step4Manifest from '../Step4Manifest';
 
 const ITEM = { sku: 'A', htsNumber: '8507600030', quantity1: '500', steelPercentage: 40, cottonFeeExemption: 'Y' };
 let latest: ABIDocumentDraft;
-function Harness({ htsUnits }: { htsUnits?: HtsUnitsByNumber }) {
-  const [draft, setDraft] = useState({ entryType: '01', manifest: [{ invoices: [{ items: [ITEM] }] }] } as unknown as ABIDocumentDraft);
+function Harness({ htsUnits, item = ITEM }: { htsUnits?: HtsUnitsByNumber; item?: object }) {
+  const [draft, setDraft] = useState({ entryType: '01', manifest: [{ invoices: [{ items: [item] }] }] } as unknown as ABIDocumentDraft);
   latest = draft;
   return (
     <QueryClientProvider client={new QueryClient()}>
@@ -33,6 +34,16 @@ describe('Step 5 lines', () => {
     fireEvent.change(screen.getByLabelText(/^SKU/), { target: { value: 'B' } });
     expect(latest.manifest?.[0].invoices?.[0].items?.[0]).toMatchObject({ sku: 'B', steelPercentage: 40, cottonFeeExemption: 'Y' });
   });
+});
+
+it('opens a line started from an ISF, and asks for what the ISF does not hold', () => {
+  const item = { htsNumber: '850760', description: 'Battery packs', origin: { country: 'CN' }, values: { currency: 'USD', exchangeRate: 1 }, parties: [{ type: 'manufacturer', name: 'Example Works' }] };
+  render(<Harness item={item} />);
+  expect(screen.getByDisplayValue('Example Works')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/^Gross Weight/), { target: { value: '12' } });
+  expect(latest.manifest?.[0].invoices?.[0].items?.[0].weight).toEqual({ gross: '12', uom: 'K' });
+  const errors = validateStep5(latest);
+  expect(Object.keys(errors)).toEqual(expect.arrayContaining(['invoices.0.items.0.htsNumber', 'invoices.0.items.0.quantity1', 'invoices.0.items.0.values.totalValueOfGoods']));
 });
 
 it('step 4 has no grouped bill choice: CBP never receives it', () => {

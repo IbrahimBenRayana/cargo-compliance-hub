@@ -1,4 +1,6 @@
 import type { AbiDocument, Prisma } from '@prisma/client';
+import { canonicalImporterNumber } from '../abi-engine/records/importerNumber.js';
+import { partyField } from './customscity/helpers.js';
 import {
   abiDocumentBodySchema,
   type ABIDocumentBody,
@@ -134,14 +136,53 @@ export function buildSendPayload(
  * Dates from CC come through as YYYYMMDD strings already; we pass them
  * through unchanged (ABI uses YYYYMMDD strings, unlike ISF which uses ints).
  */
+type DraftParty = { type: 'manufacturer' | 'seller' | 'buyer' } & Record<string, string>;
+
+/** An ISF party as an invoice-line party; only what the ISF holds. The
+ *  address is the street line alone: the manufacturer ID is derived from it. */
+function lineParty(type: DraftParty['type'], party: unknown): DraftParty | null {
+  const name = partyField(party, 'name');
+  if (!name) return null;
+  const fields = {
+    name,
+    address: partyField(party, 'address1'),
+    city: partyField(party, 'city'),
+    state: partyField(party, 'state'),
+    postalCode: partyField(party, 'zip'),
+    country: partyField(party, 'country').toUpperCase(),
+  };
+  return { type, ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v)) };
+}
+
+/** One invoice holding a line per ISF commodity, or none. */
+function invoicesFromFiling(filing: any): unknown[] | undefined {
+  const commodities: any[] = Array.isArray(filing.commodities) ? filing.commodities : [];
+  if (commodities.length === 0) return undefined;
+  const manufacturers: unknown[] = Array.isArray(filing.manufacturer) ? filing.manufacturer : [filing.manufacturer];
+  const items = commodities.map((c) => {
+    // With several manufacturers, only the ISF's own link says who made this line.
+    const maker = manufacturers.length === 1 ? manufacturers[0] : manufacturers[c?.manufacturerIndex];
+    return {
+      htsNumber: String(c?.htsCode ?? '').replace(/\D/g, ''),
+      description: c?.description ?? '',
+      origin: { country: String(c?.countryOfOrigin ?? '').toUpperCase() },
+      values: { currency: 'USD', exchangeRate: 1 },
+      parties: [lineParty('manufacturer', maker), lineParty('seller', filing.seller), lineParty('buyer', filing.buyer)].filter((p) => p !== null),
+    };
+  });
+  return [{ currency: 'USD', exchangeRate: 1, items }];
+}
+
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
- * consignee, master/house BOL, carrier (SCAC), bond type, and estimated
- * arrival date. Bond type is translated from the ISF enum
+ * consignee, master/house BOL and its issuer, carrier (SCAC), bond type,
+ * estimated arrival date, and one invoice line per ISF commodity (HTS,
+ * country, description, manufacturer, seller, buyer). Bond type is translated from the ISF enum
  * ("continuous" | "single") to the ABI enum ("8" | "9"). Fields the user
  * still has to fill: bond.taxId, payment, firms, location.portOfEntry,
  * destinationStateUS, dates.entryDate / importDate, manifest.ports,
- * quantity / quantityUOM, the entire invoices tree, and the filer-assigned
+ * quantity / quantityUOM, the invoice's own details, each line's value,
+ * quantities and weight (the ISF's are estimates), and the filer-assigned
  * entryNumber.
  */
 export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
@@ -154,14 +195,14 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
     };
   }
 
-  // ISF stores consigneeAddress as JSONB: { street, city, state, zip, country }
-  // Some legacy rows may use { address, postalCode } — handle both shapes.
+  // ISF stores consigneeAddress as { address1, address2, city, state, zip, country };
+  // older rows use street or address (partyField reads them all).
   const ca = filing.consigneeAddress as any;
   if (filing.consigneeName || ca) {
     prefill.entryConsignee = {
       name: filing.consigneeName ?? '',
-      taxId: filing.consigneeNumber ?? '',
-      address: ca?.street ?? ca?.address ?? '',
+      taxId: canonicalImporterNumber(filing.consigneeNumber ?? '')?.number ?? filing.consigneeNumber ?? '',
+      address: [partyField(ca, 'address1'), partyField(ca, 'address2')].filter(Boolean).join(', '),
       city: ca?.city ?? '',
       state: ca?.state ?? '',
       postalCode: ca?.zip ?? ca?.postalCode ?? '',
@@ -180,11 +221,14 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
       mBOL,
       hBOL,
       groupBOL: 'N',
+      ...(filing.houseBol && /^[A-Z]{4}$/.test(filing.houseBillScac ?? '') && { houseIssuerCode: filing.houseBillScac }),
     };
   }
   if (filing.scacCode) {
     manifestEntry.carrier = { code: filing.scacCode };
   }
+  const invoices = invoicesFromFiling(filing);
+  if (invoices) manifestEntry.invoices = invoices;
   if (Object.keys(manifestEntry).length > 0) {
     prefill.manifest = [manifestEntry];
   }
