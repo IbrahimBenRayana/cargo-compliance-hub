@@ -40,7 +40,7 @@ import {
 } from './shared';
 import { ImportLinesDialog } from './ImportLinesDialog';
 import { AdCvdCasesEditor } from './AdCvdCasesEditor';
-import { quantityLabel } from './quantities';
+import { QuantityField } from './QuantityField';
 import { currencyDiffers } from './validators';
 import { Ch99Picker } from './Ch99Picker';
 
@@ -472,14 +472,12 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             note={item.values?.totalValueOfGoods === 0 ? 'CBP will receive a value of $0 for this line.' : undefined}
                             error={errors[`${itemPath}.values.totalValueOfGoods`]}
                           />
-                          <TextField
-                            label={quantityLabel(units, 0)}
+                          <QuantityField
+                            index={0}
+                            units={units}
                             required
                             value={item.quantity1 || ''}
-                            onChange={(v) =>
-                              updateItem(invIdx, itemIdx, { quantity1: v })
-                            }
-                            maxLength={30}
+                            onChange={(v) => updateItem(invIdx, itemIdx, { quantity1: v })}
                             placeholder={units === null ? '500 KG' : undefined}
                             hint={units === null
                               ? "We have no reporting unit for this HTS number. Type CBP's unit code after the quantity."
@@ -487,14 +485,12 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             error={errors[`${itemPath}.quantity1`]}
                           />
                           {(units?.length === 2 || item.quantity2) && (
-                            <TextField
-                              label={quantityLabel(units, 1)}
+                            <QuantityField
+                              index={1}
+                              units={units}
                               required={units?.length === 2}
                               value={item.quantity2 || ''}
-                              onChange={(v) =>
-                                updateItem(invIdx, itemIdx, { quantity2: v || undefined })
-                              }
-                              maxLength={30}
+                              onChange={(v) => updateItem(invIdx, itemIdx, { quantity2: v || undefined })}
                               hint="This HTS number is reported in two units."
                               error={errors[`${itemPath}.quantity2`]}
                             />

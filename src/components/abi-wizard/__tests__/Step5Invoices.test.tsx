@@ -9,7 +9,7 @@ import { validateStep5 } from '../validators';
 import { validateAbiDraft } from '../Step6Review';
 import Step4Manifest from '../Step4Manifest';
 
-const ITEM = { sku: 'A', htsNumber: '8507600030', quantity1: '500', steelPercentage: 40, cottonFeeExemption: 'Y' };
+const ITEM = { sku: 'A', htsNumber: '8507600030', quantity1: '500 NO', steelPercentage: 40, cottonFeeExemption: 'Y' };
 let latest: ABIDocumentDraft;
 function Harness({ htsUnits, item = ITEM }: { htsUnits?: HtsUnitsByNumber; item?: object }) {
   const [draft, setDraft] = useState({ entryType: '01', manifest: [{ invoices: [{ items: [item] }] }] } as unknown as ABIDocumentDraft);
@@ -26,7 +26,25 @@ describe('Step 5 lines', () => {
     render(<Harness htsUnits={{ '8507600030': [{ code: 'NO', name: 'number' }, { code: 'KG', name: 'kilograms' }] }} />);
     expect(screen.getByLabelText(/^Quantity, number \(NO\)/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Second quantity, kilograms \(KG\)/), { target: { value: '1150' } });
-    expect(latest.manifest?.[0].invoices?.[0].items?.[0].quantity2).toBe('1150');
+    expect(latest.manifest?.[0].invoices?.[0].items?.[0].quantity2).toBe('1150 KG');
+    expect((screen.getByLabelText(/^Second quantity/) as HTMLInputElement).value).toBe('1150');
+  });
+
+  it('asks about a number saved without a unit, and changes nothing until answered', () => {
+    const quantity = () => latest.manifest?.[0].invoices?.[0].items?.[0].quantity1;
+    const units = { '8507600030': [{ code: 'KG', name: 'kilograms' }] };
+    render(<Harness htsUnits={units} item={{ ...ITEM, quantity1: '500' }} />);
+    fireEvent.change(screen.getByLabelText(/^SKU/), { target: { value: 'B' } });
+    expect(quantity()).toBe('500');
+    expect(validateAbiDraft(latest, units).missing).toContain('Invoice 1 Item 1: Quantity, kilograms (KG)');
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, it is 500 kilograms (KG)' }));
+    expect(quantity()).toBe('500 KG');
+    expect(screen.queryByRole('button', { name: /^Yes, it is/ })).toBeNull();
+  });
+
+  it('keeps a quantity in the unit it was typed in when the tariff changes', () => {
+    render(<Harness htsUnits={{ '8507600030': [{ code: 'KG', name: 'kilograms' }] }} />);
+    expect(screen.getByDisplayValue('500 NO')).toBeTruthy();
   });
 
   it('offers no field that CBP never receives, and keeps what was stored in them', () => {

@@ -237,7 +237,7 @@ describe('estimateDutyForBody — incomplete or unpriceable drafts', () => {
 describe('estimate of a per-unit rate', () => {
   it("multiplies the quantity in the rate's unit when the tariff units are known", async () => {
     const body = completeBody();
-    Object.assign(body.manifest[0].invoices[0].items[0], { quantity1: '10', quantity2: '50' });
+    Object.assign(body.manifest[0].invoices[0].items[0], { quantity1: '10 DOZ', quantity2: '50 KG' });
     const units = [{ code: 'DOZ', name: 'dozens' }, { code: 'KG', name: 'kilograms' }];
     const result = await estimateDutyForBody(body, new StaticRateSource({ '8507600020': '10\u00a2/kg' }), {
       loadUnits: async () => new Map([['8507600020', units]]),

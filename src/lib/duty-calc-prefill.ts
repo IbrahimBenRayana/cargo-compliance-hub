@@ -244,7 +244,7 @@ function itemFromAbiItem(it: ABIItem): PrefillItemDraft {
     hts:         it.htsNumber ?? '',
     description: it.description ?? '',
     totalValue:  totalValue != null ? String(totalValue) : '',
-    quantity1:   it.quantity1 ?? '',
+    quantity1:   (it.quantity1 ?? '').replace(/,/g, '').replace(/\s*[A-Za-z]\w*$/, ''), // "500 KG"
     quantity2:   '',
     spi:         '',
     aluminumPercentage: it.aluminumPercentage != null ? String(it.aluminumPercentage) : '',
