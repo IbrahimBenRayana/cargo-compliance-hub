@@ -75,4 +75,18 @@ describe('a new invoice', () => {
     expect(validateStep5(latest)['invoices.0.relatedParties']).toBe('Required');
     expect(validateAbiDraft(latest).missing).toContain('Invoice 1: Related parties, Yes or No');
   });
+
+  it('has no value until one is typed, and takes a typed zero', () => {
+    render(<NewInvoice />);
+    fireEvent.click(screen.getByRole('button', { name: /Add invoice/ }));
+    const key = 'invoices.0.items.0.values.totalValueOfGoods';
+    const value = () => latest.manifest?.[0].invoices?.[0].items?.[0].values?.totalValueOfGoods;
+    expect(value()).toBeUndefined();
+    expect(validateStep5(latest)[key]).toBe('Required');
+    expect(validateAbiDraft(latest).missing).toContain('Invoice 1 Item 1: Total Value');
+    fireEvent.change(screen.getByLabelText(/^Total Value of Goods/), { target: { value: '0' } });
+    expect(value()).toBe(0);
+    expect(validateStep5(latest)[key]).toBeUndefined();
+    expect(screen.getByText('CBP will receive a value of $0 for this line.')).toBeTruthy();
+  });
 });

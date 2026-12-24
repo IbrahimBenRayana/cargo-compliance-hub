@@ -19,3 +19,14 @@ describe('related parties (40-record column 56)', () => {
     }
   });
 });
+
+describe('the value of the goods (50-record columns 25-34)', () => {
+  it('must be typed; zero is a value CBP takes', () => {
+    const body = entryBody();
+    const { values } = invoice(body).items[0];
+    values.totalValueOfGoods = 0;
+    expect(messages(body)).toEqual([]);
+    delete values.totalValueOfGoods;
+    expect(messages(body)).toEqual(['Invoice 1, line 1, total value: missing']);
+  });
+});

@@ -130,7 +130,7 @@ const importedItemSchema = z.object({
   values: z.object({
     currency: z.string().length(3, 'Currency must be a 3-letter code'),
     exchangeRate: z.number().positive('Exchange rate must be > 0').max(8, 'Exchange rate cannot exceed 8'),
-    totalValueOfGoods: z.number().nonnegative('Value must be ≥ 0'),
+    totalValueOfGoods: z.number({ message: 'Type the value of the goods (0 only if it is zero)' }).nonnegative('Value must be ≥ 0'),
   }),
   quantity1: z.string().min(1, 'Quantity is required').max(30, 'Quantity is too long'),
   quantity2: z.string().max(30, 'Second quantity is too long').optional(),
@@ -166,7 +166,9 @@ const FIELD_TO_COLUMN: Record<string, string> = {
 };
 
 function parseNumber(raw: string): number {
-  return Number(raw.replace(/,/g, '').trim());
+  const text = raw.replace(/,/g, '').trim();
+  // Number('') is 0: an empty cell is no answer, not zero.
+  return text === '' ? NaN : Number(text);
 }
 
 function normaliseWeightUom(raw: string): string {

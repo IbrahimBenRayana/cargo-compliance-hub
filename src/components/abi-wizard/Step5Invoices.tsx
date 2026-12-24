@@ -60,7 +60,7 @@ const emptyItem = (): PartialItem => ({
   htsNumber: '',
   description: '',
   origin: { country: '' },
-  values: { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 0 },
+  values: { currency: 'USD', exchangeRate: 1 } as ABIItem['values'],
   quantity1: '',
   weight: { gross: '', uom: 'K' },
   parties: [],
@@ -454,7 +454,6 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                                 values: {
                                   ...(item.values || {
                                     exchangeRate: 1,
-                                    totalValueOfGoods: 0,
                                   }),
                                   currency: v,
                                 } as ABIItem['values'],
@@ -475,7 +474,6 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                                 values: {
                                   ...(item.values || {
                                     currency: 'USD',
-                                    totalValueOfGoods: 0,
                                   }),
                                   exchangeRate:
                                     v === '' ? undefined : Number(v),
@@ -508,6 +506,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             }
                             type="number"
                             hint="In the item currency above."
+                            note={item.values?.totalValueOfGoods === 0 ? 'CBP will receive a value of $0 for this line.' : undefined}
                             error={errors[`${itemPath}.values.totalValueOfGoods`]}
                           />
                           <TextField
