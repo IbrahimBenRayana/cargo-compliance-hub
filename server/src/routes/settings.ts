@@ -5,7 +5,7 @@
  */
 
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
@@ -341,7 +341,7 @@ const entryBlockUpdateSchema = z.object({
 }).strict();
 
 /** Shape a block row for the API: usage counters included. */
-function serializeEntryBlock(b: {
+export function serializeEntryBlock(b: {
   id: string; filerCode: string; rangeStart: number; rangeEnd: number;
   nextSequence: number; active: boolean; label: string | null; createdAt: Date;
 }) {
@@ -369,15 +369,18 @@ router.get('/entry-blocks', async (req: AuthRequest, res: Response): Promise<voi
   res.json({ data: blocks.map(serializeEntryBlock) });
 });
 
-// POST /api/v1/settings/entry-blocks — register a new block
-router.post('/entry-blocks', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
+/**
+ * Register an entry number block for an org: from Settings by its owner or
+ * admin, or from /admin by MyCargoLens staff. One set of rules for both.
+ */
+export async function createEntryBlockFor(orgId: string, userId: string, req: Request, res: Response): Promise<void> {
   const parsed = entryBlockCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Validation failed', issues: parsed.error.issues });
     return;
   }
   const { rangeStart, rangeEnd, label } = parsed.data;
-  const cbp = await loadOrgCbpConfig(req.user!.orgId);
+  const cbp = await loadOrgCbpConfig(orgId);
   if (!cbp?.filerCode) {
     res.status(409).json({
       error: 'Your CBP filer code is not set up yet. Contact MyCargoLens support to complete your CBP setup.',
@@ -413,7 +416,7 @@ router.post('/entry-blocks', requireRole('owner', 'admin'), async (req: AuthRequ
 
   const block = await prisma.entryNumberBlock.create({
     data: {
-      orgId: req.user!.orgId,
+      orgId,
       filerCode,
       rangeStart,
       rangeEnd,
@@ -423,8 +426,8 @@ router.post('/entry-blocks', requireRole('owner', 'admin'), async (req: AuthRequ
   });
 
   await writeAuditLog({
-    orgId: req.user!.orgId,
-    userId: req.user!.id,
+    orgId,
+    userId,
     action: 'entry_block.create',
     entityType: 'entry_number_block',
     entityId: block.id,
@@ -433,6 +436,11 @@ router.post('/entry-blocks', requireRole('owner', 'admin'), async (req: AuthRequ
   });
 
   res.status(201).json({ data: serializeEntryBlock(block) });
+}
+
+// POST /api/v1/settings/entry-blocks — register a new block
+router.post('/entry-blocks', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
+  await createEntryBlockFor(req.user!.orgId, req.user!.id, req, res);
 });
 
 // PATCH /api/v1/settings/entry-blocks/:id — activate/deactivate, relabel, extend
