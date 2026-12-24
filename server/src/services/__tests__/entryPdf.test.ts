@@ -299,10 +299,11 @@ describe('renderEntry7501Pdf', () => {
     for (const label of ['U.S. IOR Indicator', 'Acting on Behalf of', 'Principal Identifier Number']) expect(after(pdf, label)).toBe('Not answered');
   });
 
-  it('does not fill in the second answer from the first', async () => {
+  it('prints what CBP receives when only the first question is answered: not acting for anyone', async () => {
     const pdf = await render('ACCEPTED', (b) => { b.ior.usImporterOfRecord = true; });
     expect(after(pdf, 'U.S. IOR Indicator')).toBe('Yes');
-    expect(after(pdf, 'Acting on Behalf of')).toBe('Not answered');
+    expect(after(pdf, 'Acting on Behalf of')).toBe('No');
+    expect(pdf).not.toContain('Not answered');
   });
 
   it('leaves blocks we hold no data for blank', async () => {

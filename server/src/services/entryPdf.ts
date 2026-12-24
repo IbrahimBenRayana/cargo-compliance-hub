@@ -314,14 +314,16 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   pdf.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000')
     .text(consigneeAddress, PAGE_LEFT + 3, y + 12, { width: half - 6 });
 
-  // Block 30 carries the importer declaration (19 CFR 141.22): the stored
-  // answers and nothing else. A principal belongs only to an importer acting
-  // on someone's behalf. We hold no importer address.
+  // Block 30 carries the importer declaration (19 CFR 141.22) as CBP receives
+  // it: once the first question is answered, an untouched second one is sent as
+  // "N" (abi-engine/payload/iorDeclaration.ts). A principal belongs only to an
+  // importer acting on someone's behalf. We hold no importer address.
   const ior = body.ior;
-  const principal = ior?.principalOnPoa?.trim() || (ior?.brokerActingAsIor === false ? '' : 'Not answered');
+  const forClient = ior?.usImporterOfRecord === undefined ? ior?.brokerActingAsIor : ior.brokerActingAsIor ?? false;
+  const principal = ior?.principalOnPoa?.trim() || (forClient === false ? '' : 'Not answered');
   const answers: Array<[label: string, value: string, dx: number, dy: number]> = [
     ['U.S. IOR Indicator:', fmtAnswer(ior?.usImporterOfRecord), 0, 12],
-    ['Acting on Behalf of:', fmtAnswer(ior?.brokerActingAsIor), 128, 12],
+    ['Acting on Behalf of:', fmtAnswer(forClient), 128, 12],
     ['Principal Identifier Number:', principal, 0, 22],
   ];
   for (const [label, value, dx, dy] of answers) {

@@ -510,13 +510,13 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
 
   try {
     const estimate = await estimateDutyForBody(doc.payload, new DbHtsRateSource(prisma.htsRateLine), { convertToUsd: convertInvoiceValuesToUsd, loadUnits });
-    // Block 32/35 show dollars: the same CBP-rate conversion the duty uses.
+    // The value blocks show dollars: the same CBP-rate conversion the duty uses.
     // A currency that cannot be converted prints as entered (the estimate
     // then shows dashes and its issue).
     const pdfBody = await convertInvoiceValuesToUsd(doc.payload as unknown as AbiDocumentBody)
       .then((c) => c.body)
       .catch(() => doc.payload);
-    // Column 33 rate text: exact 10-digit rate line, falling back to the
+    // Rate column text: exact 10-digit rate line, falling back to the
     // 8-digit parent — same resolution DbHtsRateSource uses.
     const rateText = async (hts: string): Promise<string | null> => {
       const flat = hts.replace(/\D/g, '');
@@ -532,6 +532,10 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
       body: pdfBody,
       estimate,
       rateText,
+      units: await loadUnits(
+        ((pdfBody as Partial<AbiDocumentBody>).manifest ?? [])
+          .flatMap((m) => m.invoices ?? []).flatMap((i) => i.items ?? []).map((i) => i.htsNumber ?? ''),
+      ),
       orgName: doc.organization.name,
       filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: doc.organization.cbpConfig?.filerCode ?? null },
     });
