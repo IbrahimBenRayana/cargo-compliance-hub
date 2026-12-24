@@ -1,5 +1,5 @@
 /** The Compliance page's numbers: the score, the counts and the brief must tell one story. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { prisma, ai } = vi.hoisted(() => ({
   prisma: {
@@ -106,6 +106,22 @@ describe('score', () => {
     const { currentScore, points } = await get('/filings/:id/score-history', { id });
     expect(points[0].score).toBe(100);
     expect(currentScore).toBeLessThan(50);
+  });
+});
+
+describe('corrections', () => {
+  beforeEach(() => {
+    prisma.filing.findMany.mockResolvedValue([]);
+    // Entered 290 days ago: the correction window is open and closes within 14 days.
+    const at = new Date(Date.now() - 290 * 86_400_000);
+    prisma.abiDocument.findMany.mockResolvedValue([{ id: 'e1', entryNumber: 'XYZ-1', mbolNumber: null, entryType: '01', payload: {}, respondedAt: at, sentAt: at }] as never);
+  });
+  afterEach(() => { prisma.abiDocument.findMany.mockResolvedValue([]); });
+
+  it('says they are filed in ACE, which this app cannot do', async () => {
+    const { actionQueue } = await get('/action-queue');
+    expect(actionQueue.find((i: { kind: string }) => i.kind === 'psc').context).toBe('PSC window open. File corrections in ACE for now.');
+    expect((await get('/health-narrative')).narrative).toContain('File corrections in ACE for now.');
   });
 });
 

@@ -46,7 +46,8 @@ suggestions and manifest (MBOL) queries are free.
   7501 is the Entry Summary (duties/taxes/fees).
 - **PSC (Post-Summary Correction)** — a correction to an entry summary before
   liquidation. A PSC must be filed within 300 days from the date of entry or
-  15 days before the scheduled liquidation date, whichever is earlier.
+  15 days before the scheduled liquidation date, whichever is earlier. MyCargoLens tracks
+  the deadline but cannot file the correction: file it in ACE for now.
 - **Liquidation** — CBP's final computation of duties on an entry; MyCargoLens
   tracks each accepted entry through a 314-day liquidation window.
 - **In-Bond (7512)** — moves cargo under bond without entry at the first port.

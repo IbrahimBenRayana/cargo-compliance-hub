@@ -525,7 +525,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
       severity: psc ? (liq.daysUntilPscDeadline <= 7 ? 'high' : 'medium') : 'medium',
       title: psc ? `PSC window closes in ${liq.daysUntilPscDeadline}d: ${e.ref}` : `Liquidation in ${liq.daysUntilLiquidation}d: ${e.ref}`,
       context: psc
-        ? 'File a Post-Summary Correction within the window, or accept the current duty assessment.'
+        ? 'PSC window open. File corrections in ACE for now.'
         : 'After liquidation you have 180 days to file a protest if the duty assessment is contested.',
       bol: e.ref,
       timestamp: e.entryDate.getTime(),
@@ -1018,7 +1018,7 @@ function ruleBasedNarrative(s: NarrativeSignals): string {
     return `${s.uflpaHigh} high-risk UFLPA filing${s.uflpaHigh === 1 ? '' : 's'} needs evidence of origin before clearance.`;
   }
   if (s.pscClosingSoon > 0) {
-    return `${s.pscClosingSoon} PSC deadline${s.pscClosingSoon === 1 ? '' : 's'} closing within 14 days. File corrections soon.`;
+    return `${s.pscClosingSoon} PSC deadline${s.pscClosingSoon === 1 ? '' : 's'} closing within 14 days. File corrections in ACE for now.`;
   }
   if (s.drafts > 0) {
     return `${s.drafts} draft${s.drafts === 1 ? '' : 's'} waiting on you. Check each one before you send it.`;
@@ -1102,7 +1102,7 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
           `- filings rejected by CBP: ${rejected}\n` +
           `- UFLPA high-risk filings: ${uflpaHigh}\n` +
           `- UFLPA elevated filings: ${uflpaElevated}\n` +
-          `- accepted entries with PSC window closing in ≤14 days: ${pscClosingSoon}\n` +
+          `- accepted entries with PSC window closing in ≤14 days (corrections are filed in ACE, not in this app): ${pscClosingSoon}\n` +
           `- accepted entries liquidating in ≤14 days: ${liquidatingSoon}\n` +
           `- submitted filings awaiting CBP response: ${awaitingCbp}\n\n` +
           `Write the one-sentence summary now.`,
