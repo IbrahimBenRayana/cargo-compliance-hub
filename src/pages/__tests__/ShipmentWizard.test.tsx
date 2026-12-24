@@ -122,6 +122,36 @@ describe('clearing a field on a saved draft', () => {
     expect(consigneeAddress).toMatchObject({ city: 'Long Beach' });
     expect(consigneeAddress.address1).toBeUndefined();
   });
+
+  it('drops the house bill and its issuer when the bill becomes a regular one', async () => {
+    show(draft({ houseBillScac: 'HLCU' }), '?step=0');
+    await screen.findByDisplayValue('HLCU7654321');
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /Bill type/ }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: /Regular bill/ }));
+    expect(await saved()).toMatchObject({ houseBol: null, houseBillScac: null, masterBol: 'MAEU1234567' });
+  });
+
+  it('drops a stored house number that only repeats the master, which the form shows as a regular bill', async () => {
+    show(draft({ houseBol: 'MAEU1234567' }), '?step=3');
+    fireEvent.change(await screen.findByDisplayValue('EVER TEST'), { target: { value: 'EVER NEW' } });
+    expect((await saved()).houseBol).toBeNull();
+  });
+
+  it('saves the house bill when a regular bill becomes a house bill', async () => {
+    show(draft({ houseBol: null }), '?step=0');
+    await screen.findByDisplayValue('MAEU1234567');
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /Bill type/ }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: /House bill/ }));
+    fireEvent.change(screen.getByLabelText(/House Bill of Lading/), { target: { value: 'HLCU999' } });
+    expect(await saved()).toMatchObject({ houseBol: 'HLCU999', masterBol: 'MAEU1234567' });
+  });
+
+  it('saves a house bill typed on an ISF-5 that had none', async () => {
+    show(draft({ filingType: 'ISF-5', houseBol: null, isf5Data: { ISFFilerName: 'Carrier Co' } }), '?step=0');
+    await screen.findByDisplayValue('MAEU1234567');
+    fireEvent.change(screen.getByLabelText(/House Bill of Lading/), { target: { value: 'HLCU999' } });
+    expect((await saved()).houseBol).toBe('HLCU999');
+  });
 });
 
 describe('several manufacturers', () => {

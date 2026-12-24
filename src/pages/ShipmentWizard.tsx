@@ -819,6 +819,8 @@ export default function ShipmentWizard() {
     loadedRef.current = loaded;
     const held = payloadOf(loaded) as Record<string, unknown>;
     savedFieldsRef.current = new Set(CLEARABLE_FIELDS.filter((key) => held[key]));
+    // A regular bill shows no house number, so one still stored goes with the first change.
+    if (existing.houseBol) savedFieldsRef.current.add('houseBol');
     setForm(loaded);
     baseRef.current = existing;
     // Flag the form as hydrated AFTER setForm so the autosave effect below
@@ -1130,7 +1132,7 @@ export default function ShipmentWizard() {
     return {
       filingType: form.filingType,
       masterBol: form.masterBol || undefined,
-      houseBol: form.billType === 'REGULAR' ? undefined : form.houseBol || undefined,
+      houseBol: form.filingType === 'ISF-10' && form.billType === 'REGULAR' ? undefined : form.houseBol || undefined,
       houseBillScac: form.billType === 'HOUSE' && form.houseBillScac.trim() ? form.houseBillScac.trim().toUpperCase() : undefined,
       bondType: form.bondType || undefined,
       bondSuretyCode: form.bondType === 'single' ? form.bondSuretyCode.trim().toUpperCase() || undefined : undefined,
@@ -2425,7 +2427,7 @@ export default function ShipmentWizard() {
           {form.filingType === 'ISF-10' && (
             <Item label="Bill type" value={form.billType === 'HOUSE' ? 'House bill (BM)' : 'Regular bill (OB)'} />
           )}
-          {form.billType === 'HOUSE' && <Item label="House BOL" value={form.houseBol} />}
+          {(form.filingType === 'ISF-5' || form.billType === 'HOUSE') && <Item label="House BOL" value={form.houseBol} />}
           {form.billType === 'HOUSE' && form.houseBillScac && <Item label="House bill SCAC" value={form.houseBillScac} />}
           {form.filingType === 'ISF-10' && (
             <Item
