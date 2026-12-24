@@ -116,4 +116,17 @@ describe('Review', () => {
       doc.payload = partial;
     }
   });
+
+  it('shows the related-party answer for each invoice, or that there is none', () => {
+    const partial = doc.payload;
+    const [first] = COMPLETE.manifest[0].invoices;
+    doc.payload = { ...COMPLETE, manifest: [{ ...COMPLETE.manifest[0], invoices: [first, { ...first, invoiceNumber: 'INV2', relatedParties: undefined }] }] } as unknown as typeof doc.payload;
+    try {
+      open('/abi-documents/e1/edit?step=review');
+      expect(screen.getByRole('row', { name: /INV1.*No/ })).toBeInTheDocument();
+      expect(screen.getByRole('row', { name: /INV2.*Not answered/ })).toBeInTheDocument();
+    } finally {
+      doc.payload = partial;
+    }
+  });
 });

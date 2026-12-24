@@ -70,7 +70,6 @@ const emptyInvoice = (): PartialInvoice => ({
   purchaseOrder: '',
   invoiceNumber: '',
   exportDate: '',
-  relatedParties: 'N',
   countryOfExport: '',
   currency: 'USD',
   exchangeRate: 1,
@@ -279,7 +278,8 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                 <SelectField
                   label="Related Parties"
                   required
-                  value={inv.relatedParties || 'N'}
+                  value={inv.relatedParties || ''}
+                  placeholder="Choose Yes or No"
                   onChange={(v) =>
                     updateInvoice(invIdx, { relatedParties: v as 'Y' | 'N' })
                   }

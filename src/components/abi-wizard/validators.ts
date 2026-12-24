@@ -229,6 +229,7 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
     if (!inv?.purchaseOrder) e[`${p}.purchaseOrder`] = 'Required';
     if (!inv?.invoiceNumber) e[`${p}.invoiceNumber`] = 'Required';
     if (!inv?.exportDate) e[`${p}.exportDate`] = 'Required';
+    if (!inv?.relatedParties) e[`${p}.relatedParties`] = 'Required';
     if (!inv?.countryOfExport) e[`${p}.countryOfExport`] = 'Required';
     if (!inv?.currency) e[`${p}.currency`] = 'Required';
     if (inv?.exchangeRate === undefined) {

@@ -6,6 +6,7 @@ import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
 import Step5Invoices from '../Step5Invoices';
 import { currencyOptions } from '../shared';
 import { validateStep5 } from '../validators';
+import { validateAbiDraft } from '../Step6Review';
 import Step4Manifest from '../Step4Manifest';
 
 const ITEM = { sku: 'A', htsNumber: '8507600030', quantity1: '500', steelPercentage: 40, cottonFeeExemption: 'Y' };
@@ -57,5 +58,21 @@ describe('currencyOptions', () => {
   });
   it('still shows a currency already on the entry, marked', () => {
     expect(currencyOptions('GBP').at(-1)).toEqual({ value: 'GBP', label: 'GBP (not supported yet, use USD)' });
+  });
+});
+
+describe('a new invoice', () => {
+  function NewInvoice() {
+    const [draft, setDraft] = useState({ entryType: '01', manifest: [{}] } as unknown as ABIDocumentDraft);
+    latest = draft;
+    return <QueryClientProvider client={new QueryClient()}><Step5Invoices value={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} /></QueryClientProvider>;
+  }
+  it('has no answer on related parties, and needs one', () => {
+    render(<NewInvoice />);
+    fireEvent.click(screen.getByRole('button', { name: /Add invoice/ }));
+    expect(latest.manifest?.[0].invoices?.[0].relatedParties).toBeUndefined();
+    expect(screen.getByRole('combobox', { name: /Related parties/i }).textContent).toBe('Choose Yes or No');
+    expect(validateStep5(latest)['invoices.0.relatedParties']).toBe('Required');
+    expect(validateAbiDraft(latest).missing).toContain('Invoice 1: Related parties, Yes or No');
   });
 });

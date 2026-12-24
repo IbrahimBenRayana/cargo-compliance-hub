@@ -200,7 +200,8 @@ const abiInvoiceSchema = z.object({
   // (the native engine writes it to AE 40-record column 56 and nothing else
   // changes). Transaction value must still be arm's-length-defensible, which
   // is the filer's determination to make, not ours to block.
-  relatedParties: z.enum(['Y', 'N']).default('N'),
+  // It is a declaration, so no answer is never read as 'N'.
+  relatedParties: z.enum(['Y', 'N']),
   countryOfExport: CountryCode,
   currency: z.string().length(3),
   exchangeRate: z.number().positive().max(8), // CC max 8 (see item.values)
@@ -344,7 +345,7 @@ const FIELD_WORDS: Record<string, string> = {
   destinationStateUS: 'Destination state', taxId: 'Tax ID', suretyCode: 'Surety code', stbAmount: 'Bond amount', typeCode: 'Payment type',
   preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', postalCode: 'Postal code',
   mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
-  quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date',
+  quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date', relatedParties: 'Related parties',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
   quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
 };

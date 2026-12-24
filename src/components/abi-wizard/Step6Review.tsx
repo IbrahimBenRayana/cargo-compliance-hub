@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
+import { InvoiceSummary } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
 import { isPartyNumber, needsForeignPortOfLading } from './validators';
 import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName } from './codeNames';
@@ -123,6 +124,7 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
         if (!inv?.purchaseOrder) missing.push(`${prefix}: Purchase Order`);
         if (!inv?.invoiceNumber) missing.push(`${prefix}: Invoice Number`);
         if (!inv?.exportDate) missing.push(`${prefix}: Export Date`);
+        if (!inv?.relatedParties) missing.push(`${prefix}: Related parties, Yes or No`);
         if (!inv?.countryOfExport) missing.push(`${prefix}: Country of Export`);
         if (!inv?.currency) missing.push(`${prefix}: Currency`);
         if (inv?.exchangeRate !== undefined && inv.exchangeRate > 8) {
@@ -324,6 +326,8 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
           </div>
         </div>
       )}
+
+      <InvoiceSummary draft={value} />
 
       {/* Shipment summary card */}
       <Card>
