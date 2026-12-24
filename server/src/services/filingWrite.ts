@@ -129,6 +129,10 @@ export async function submitFilingToCBP(params: {
     };
   }
 
+  // A late ISF still goes: the answer to the caller says so beside the result.
+  const late = validation.errors.filter((e) => e.code === 'DEADLINE_PASSED');
+  const lateWarning = late.length > 0 ? { warnings: late } : {};
+
   // Billing gate — ISF filing is in every tier. A card must be on file before
   // we transmit, since the shipment is charged the moment CBP accepts it.
   const ent = await getOrgEntitlements(orgId);
@@ -154,10 +158,10 @@ export async function submitFilingToCBP(params: {
     const updated = await prisma.filing.findUnique({ where: { id: filing.id } });
     writeAuditLog({
       orgId, userId, action: 'filing.submitted', entityType: 'filing', entityId: filing.id,
-      newValue: { gateway: 'NATIVE', ...native.body },
+      newValue: { gateway: 'NATIVE', ...native.body, ...(late.length > 0 && { late: true }) },
       ...requestMeta,
     });
-    return { httpStatus: 200, body: { filing: updated, native: native.body } };
+    return { httpStatus: 200, body: { filing: updated, native: native.body, ...lateWarning } };
   }
 
   try {
@@ -292,7 +296,7 @@ export async function submitFilingToCBP(params: {
       orgId, userId,
       action: `filing.${newStatus}`, entityType: 'filing', entityId: filing.id,
       oldValue: { status: filing.status },
-      newValue: { status: newStatus, ccFilingId },
+      newValue: { status: newStatus, ccFilingId, ...(late.length > 0 && { late: true }) },
       ...requestMeta,
     });
     if (newStatus === 'submitted') {
@@ -303,7 +307,7 @@ export async function submitFilingToCBP(params: {
 
     return {
       httpStatus: 200,
-      body: { filing: updatedFiling, ccFilingId, sendResponse: sendResult?.data ?? createResult.data },
+      body: { filing: updatedFiling, ccFilingId, sendResponse: sendResult?.data ?? createResult.data, ...lateWarning },
     };
   } catch (err: any) {
     await prisma.submissionLog.create({

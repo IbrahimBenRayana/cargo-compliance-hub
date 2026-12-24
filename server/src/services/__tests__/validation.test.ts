@@ -217,3 +217,21 @@ describe('departure date warnings', () => {
     expect(dep?.message).not.toMatch(/filed before departure/i);
   });
 });
+
+// ─── Late ISF ────────────────────────────────────────────────────────
+
+describe('a passed ISF cutoff', () => {
+  const PAST = new Date(Date.now() - 3_600_000).toISOString();
+  const late = (over: Record<string, unknown> = {}) => validateFiling(validIsf10({ filingDeadline: PAST, estimatedLading: new Date(Date.now() + 23 * 3_600_000).toISOString(), ...over }));
+
+  it('warns that the ISF is late and never blocks the send', () => {
+    const err = late().errors.find((e) => e.code === 'DEADLINE_PASSED');
+    expect(err).toMatchObject({ severity: 'warning', field: 'filingDeadline' });
+    expect(err?.message).toBe('This ISF is late. CBP may assess liquidated damages. Send it as soon as you can.');
+    expect(late().criticalCount).toBe(validateFiling(validIsf10()).criticalCount);
+  });
+
+  it('says "may be late" when the cutoff is only estimated from the sailing date', () => {
+    expect(late({ estimatedLading: null }).errors.find((e) => e.code === 'DEADLINE_PASSED')?.message).toMatch(/^This ISF may be late\./);
+  });
+});
