@@ -16,14 +16,12 @@ import { EntryBlocksSection } from './EntryBlocksSection';
 
 /**
  * Set a client's CBP identity (native go-live Phase 2). This is what makes
- * their filings legal to transmit: their own filer code (S7P only on a test
- * server connected to CBP CERT), and the date their CBP client rep added our
+ * their filings legal to transmit: their own filer code (never S7P), and the date their CBP client rep added our
  * queue as their service center.
  */
-export function CbpSetupDialog({ org, onClose, sigmaCodeAllowed = false }: {
+export function CbpSetupDialog({ org, onClose }: {
   org: AdminOrganization | null;
   onClose: () => void;
-  sigmaCodeAllowed?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [filerCode, setFilerCode] = useState('');
@@ -51,13 +49,13 @@ export function CbpSetupDialog({ org, onClose, sigmaCodeAllowed = false }: {
   const code = filerCode.trim().toUpperCase();
   const codeError =
     code && !/^[A-Z0-9]{3}$/.test(code) ? 'Three letters or digits'
-    : code === 'S7P' && !sigmaCodeAllowed ? "S7P is Sigma's own filer code"
+    : code === 'S7P' ? "S7P is Sigma's own filer code"
     : undefined;
   const orig = originator.trim().toUpperCase();
   const originatorError = orig && !/^[A-Z0-9]{7}$/.test(orig) ? 'Seven letters or digits' : undefined;
   // The default is ours, so a client with their own approved code would file
   // ISFs under S7P unless someone chooses.
-  const mustChooseFiler = isfDefault === 'SIGMA' && !keepSigma && !!code && code !== 'S7P' && !codeError && !!approvedAt;
+  const mustChooseFiler = isfDefault === 'SIGMA' && !keepSigma && !!code && !codeError && !!approvedAt;
   const clientModeBlocked = isfDefault === 'CLIENT' && (!code || !approvedAt);
 
   const save = useMutation({
@@ -104,9 +102,6 @@ export function CbpSetupDialog({ org, onClose, sigmaCodeAllowed = false }: {
                 aria-invalid={codeError ? true : undefined}
               />
               {codeError && <p className="text-xs text-urgent">{codeError}</p>}
-              {code === 'S7P' && !codeError && (
-                <p className="text-xs text-muted-foreground">Our own code, for the CBP test system only. Production refuses it.</p>
-              )}
             </div>
             <div className="space-y-1.5">
               <Label>Gateway</Label>

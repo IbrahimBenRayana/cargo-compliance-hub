@@ -10,10 +10,9 @@
  *     their service center.
  *   - Entry numbers must carry the client's filer code and a valid check
  *     digit; S7P or another org's code is refused.
- *   - A client org set up with S7P itself (testing on CERT) files only while
- *     this server is connected to CERT. The /admin form refuses S7P elsewhere;
- *     this check is the second guard, at send time, for a row that got into
- *     another database some other way.
+ *   - No client row can hold S7P: /admin and the database both refuse it. The
+ *     one demo org named in CERT_DEMO_ORG_ID files under S7P, and only while
+ *     this server is connected to CERT; the check at send time repeats that.
  */
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
@@ -135,11 +134,22 @@ export function checkEntryFiler(
   return { ok: true, filerCode: filer };
 }
 
+/** The org's setup, with S7P filled in for the demo org while connected to CERT. */
+export function withDemoFilerCode<T extends { filerCode: string | null }>(
+  orgId: string,
+  cfg: T,
+  connection: CbpConnection = cbpConnection(),
+): T {
+  const demo = !!env.CERT_DEMO_ORG_ID && orgId === env.CERT_DEMO_ORG_ID && sigmaCodeAllowedForClients(connection);
+  return demo && !cfg.filerCode ? { ...cfg, filerCode: SIGMA_FILER_CODE } : cfg;
+}
+
 export async function loadOrgCbpConfig(
   orgId: string,
 ): Promise<(OrgCbpConfigLike & { gateway: string; airAmsOriginator: string | null }) | null> {
-  return prisma.orgCbpConfig.findUnique({
+  const cfg = await prisma.orgCbpConfig.findUnique({
     where: { orgId },
     select: { filerCode: true, isfFilerModeDefault: true, serviceCenterApprovedAt: true, gateway: true, airAmsOriginator: true },
   });
+  return cfg && withDemoFilerCode(orgId, cfg);
 }

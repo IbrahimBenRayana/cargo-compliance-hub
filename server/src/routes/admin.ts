@@ -31,8 +31,7 @@ import { PILOT_DEFAULTS, checkIsfBands, isfBandsOf, parsePeriod } from '../servi
 import { previewMonth, createMonthlyInvoice, usageCsv, stripeDashboardUrl } from '../services/invoicing.js';
 import logger from '../config/logger.js';
 import { notifyLead } from '../services/leads.js';
-import { SIGMA_FILER_CODE, cbpConnection } from '../services/cbp/filerIdentity.js';
-import { sigmaCodeAllowedForClients } from '../services/cbp/environment.js';
+import { SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
 import { createEntryBlockFor, serializeEntryBlock } from './settings.js';
 
 const router = Router();
@@ -95,8 +94,6 @@ router.get('/organizations', async (_req: AuthRequest, res: Response): Promise<v
   });
 
   res.json({
-    // Test servers connected to CBP CERT may give a client org S7P.
-    sigmaFilerCodeAllowed: sigmaCodeAllowedForClients(cbpConnection()),
     organizations: orgs.map((o) => {
       const owner = o.users.find((u) => u.role === 'owner') ?? o.users[0] ?? null;
       return {
@@ -161,9 +158,8 @@ const cbpConfigSchema = z.object({
   filerCode: z
     .string().trim().toUpperCase()
     .regex(/^[A-Z0-9]{3}$/, 'Filer code must be 3 letters/digits')
-    // Allowed only while connected to CBP's certification system, for testing
-    // (services/cbp/environment.ts says why). Sending checks it again.
-    .refine((v) => v !== SIGMA_FILER_CODE || sigmaCodeAllowedForClients(cbpConnection()), 'S7P is Sigma\'s own filer code and cannot be assigned to a client')
+    // The database refuses it too (org_cbp_configs_filer_code_check).
+    .refine((v) => v !== SIGMA_FILER_CODE, 'S7P is Sigma\'s own filer code and cannot be assigned to a client')
     .nullable().optional(),
   isfFilerModeDefault: z.enum(['SIGMA', 'CLIENT']).optional(),
   /** CBP-assigned ACE Air Manifest originator (Type-B address): 7 letters/digits; null clears it. */

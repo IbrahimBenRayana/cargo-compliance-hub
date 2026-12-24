@@ -42,6 +42,11 @@ export const cbpEnvShape = {
   CBP_SENDER_ID: z.string().trim().default(''),
   CBP_SENDER_PASSWORD: z.string().default(''),
   /**
+   * Staging only: the one demo organization (UUID) that files under S7P on
+   * CBP's certification system. Ignored on any other system.
+   */
+  CERT_DEMO_ORG_ID: z.string().trim().default(''),
+  /**
    * ISO date-time from which every Add/Replace entry summary must carry the
    * 15-Record U.S. IOR declaration. Blank = CBP's own deployment date for
    * the environment (services/cbp/iorDeclaration.ts).
@@ -73,7 +78,7 @@ export function certTrafficAllowed(cfg: { transport: AbiTransportKind; environme
 }
 
 /**
- * May a client organization carry S7P, Sigma's own filer code?
+ * May the demo organization (CERT_DEMO_ORG_ID) file under S7P, Sigma's own code?
  *
  * Only for testing, on a server really connected to CBP's certification
  * system: CERT knows S7P but not a client's code, so test entries for a client

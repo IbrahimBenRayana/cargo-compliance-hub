@@ -15,7 +15,7 @@ import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { sendInvitationEmail } from '../services/email.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
-import { resolveIsfFiler, SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
+import { loadOrgCbpConfig, resolveIsfFiler, SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
 import { CTPAT_STATUSES } from '../services/cbp/ctpatRules.js';
 
 const router = Router();
@@ -428,7 +428,7 @@ router.post('/accept-invite', async (req: AuthRequest, res: Response): Promise<v
 // GET /api/v1/organization/cbp — the org's CBP identity, read-only for
 // members (set by MyCargoLens). Includes the environment this server files to.
 router.get('/cbp', async (req: AuthRequest, res: Response): Promise<void> => {
-  const cfg = await prisma.orgCbpConfig.findUnique({ where: { orgId: req.user!.orgId } });
+  const cfg = await loadOrgCbpConfig(req.user!.orgId);
   res.json({
     cbp: {
       filerCode: cfg?.filerCode ?? null,
@@ -473,7 +473,7 @@ router.patch('/cbp', requireRole('owner', 'admin'), async (req: AuthRequest, res
     return;
   }
   const orgId = req.user!.orgId;
-  const cfg = await prisma.orgCbpConfig.findUnique({ where: { orgId } });
+  const cfg = await loadOrgCbpConfig(orgId);
   if (parsed.data.isfFilerModeDefault === 'CLIENT') {
     const ready = resolveIsfFiler(cfg, 'CLIENT');
     if (!ready.ok) {

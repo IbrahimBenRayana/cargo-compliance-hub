@@ -1,4 +1,4 @@
-/** /admin CBP setup: S7P only on a CERT server, an explicit ISF filer choice, and entry number blocks. */
+/** /admin CBP setup: never S7P, an explicit ISF filer choice, and entry number blocks. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -11,11 +11,11 @@ const CBP = {
   gateway: 'NATIVE', filerCode: 'ABC', isfFilerModeDefault: 'SIGMA', airAmsOriginator: null,
   serviceCenterApprovedAt: '2026-12-01T00:00:00Z', serviceCenterApprovedBy: null, notes: null,
 };
-function open(cbp: object | null = {}, sigmaCodeAllowed = false) {
+function open(cbp: object | null = {}) {
   const org = { id: 'o1', name: 'Acme', cbp: cbp && { ...CBP, ...cbp } } as unknown as AdminOrganization;
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <CbpSetupDialog org={org} onClose={vi.fn()} sigmaCodeAllowed={sigmaCodeAllowed} />
+      <CbpSetupDialog org={org} onClose={vi.fn()} />
     </QueryClientProvider>,
   );
 }
@@ -53,16 +53,10 @@ describe('default ISF filer', () => {
 });
 
 describe('filer code S7P', () => {
-  it('is refused on a normal server', () => {
+  it('is refused', () => {
     open({ filerCode: 'S7P' });
     expect(screen.getByText("S7P is Sigma's own filer code")).toBeInTheDocument();
     expect(save()).toBeDisabled();
-  });
-
-  it('is allowed, and marked as test only, on a server connected to CERT', () => {
-    open({ filerCode: 'S7P' }, true);
-    expect(screen.getByText(/CBP test system only/)).toBeInTheDocument();
-    expect(save()).toBeEnabled();
   });
 });
 

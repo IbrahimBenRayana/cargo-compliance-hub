@@ -1288,7 +1288,7 @@ export const adminApi = {
   },
 
   organizations() {
-    return apiFetch<{ organizations: AdminOrganization[]; sigmaFilerCodeAllowed?: boolean }>('/api/v1/admin/organizations');
+    return apiFetch<{ organizations: AdminOrganization[] }>('/api/v1/admin/organizations');
   },
 
   provisionOrganization(body: {

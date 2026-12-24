@@ -178,6 +178,8 @@ services:
       # bridge on the other environment's queue manager.
       ABI_TRANSPORT:      ${ABI_TRANSPORT:-mock}
       CBP_ENVIRONMENT:    ${CBP_ENVIRONMENT:-}
+      # Staging only: the demo organization that files under S7P on CBP CERT.
+      CERT_DEMO_ORG_ID: ${CERT_DEMO_ORG_ID:-}
       # Our ABI transmitter identity for the batch A record (CBP-issued secrets).
       # Set only if CBP moves the Jan 5 2027 importer of record cutover (ISO date-time with offset).
       IOR_DECLARATION_FROM: ${IOR_DECLARATION_FROM:-}
