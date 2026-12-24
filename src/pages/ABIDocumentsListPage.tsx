@@ -206,13 +206,14 @@ export default function ABIDocumentsListPage() {
       <>
         <div className={cn('transition-opacity duration-150', busy && 'opacity-60')}>
           <table className="w-full table-fixed text-[13px]">
-            <thead className="max-sm:sr-only">
+            {/* On a phone the labels are for screen readers only; the cells stay, because they set the column widths. */}
+            <thead>
               <tr>
-                <th scope="col" className={cn(TH, 'pl-4')}>Entry</th>
+                <th scope="col" className={cn(TH, 'pl-4 max-sm:py-0')}><span className="max-sm:sr-only">Entry</span></th>
                 <th scope="col" className={cn(TH, 'hidden w-[22%] md:table-cell')}>Importer</th>
                 <th scope="col" className={cn(TH, 'hidden w-[150px] lg:table-cell')}>Master bill</th>
                 <th scope="col" className={cn(TH, 'hidden w-[18%] xl:table-cell')}>Port of entry</th>
-                <th scope="col" className={cn(TH, 'w-[108px]')}>Status</th>
+                <th scope="col" className={cn(TH, 'w-[108px] max-sm:py-0')}><span className="max-sm:sr-only">Status</span></th>
                 <th scope="col" className={cn(TH, 'hidden w-[96px] sm:table-cell')}>Created</th>
                 <th scope="col" className="w-12 pr-3"><span className="sr-only">Actions</span></th>
               </tr>
