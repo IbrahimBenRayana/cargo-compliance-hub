@@ -7,7 +7,8 @@
 export function billTypeOf(f: { masterBol?: string | null; houseBol?: string | null; scacCode?: string | null; houseBillScac?: string | null }): 'HOUSE' | 'REGULAR' {
   const clean = (v?: string | null) => (v ?? '').trim().toUpperCase();
   const house = clean(f.houseBol);
-  if (!house) return 'REGULAR';
   const issuer = clean(f.houseBillScac);
+  // A draft from a template can know who issues the house bill before it has any number.
+  if (!house) return issuer && !clean(f.masterBol) ? 'HOUSE' : 'REGULAR';
   return house !== clean(f.masterBol) || (issuer && issuer !== clean(f.scacCode)) ? 'HOUSE' : 'REGULAR';
 }
