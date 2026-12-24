@@ -28,7 +28,9 @@ function Issue({ issue, onFix }: { issue: EntryIssue; onFix?: (step: EntryStepId
       </p>
       {onFix && issue.step && (
         <Button size="sm" variant="outline" className="mt-2.5" onClick={() => onFix(issue.step!.id)}>
-          <span>Fix <span className="sr-only">error {issue.code} </span>in the {issue.step.label} step</span>
+          {issue.blocking
+            ? <span>Fix <span className="sr-only">error {issue.code} </span>in the {issue.step.label} step</span>
+            : <span>Open the {issue.step.label} step</span>}
           <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Button>
       )}
@@ -86,7 +88,7 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
   const shown = all ? errors : errors.slice(0, SHOWN);
 
   return (
-    <section aria-labelledby="rejection-title" className="overflow-hidden rounded-xl bg-urgent-tint">
+    <section aria-labelledby="rejection-title" className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
         <div className="min-w-0 flex-1 basis-64">
           <h2 id="rejection-title" className="text-[15px] font-semibold">{title}</h2>
@@ -100,17 +102,17 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
         )}
       </div>
       {errors.length > 0 && (
-        <ul className="divide-y divide-foreground/10 border-t border-foreground/10">
+        <ul className="divide-y divide-border/70 border-t border-border/70">
           {shown.map((issue, i) => <Issue key={i} issue={issue} onFix={fix} />)}
         </ul>
       )}
       {errors.length > shown.length && (
-        <div className="border-t border-foreground/10 px-5 py-3">
+        <div className="border-t border-border/70 px-5 py-3">
           <Button size="sm" variant="outline" onClick={() => setAll(true)}>Show all {errors.length} errors</Button>
         </div>
       )}
       {notices.length > 0 && (
-        <div className="border-t border-foreground/10">
+        <div className="border-t border-border/70">
           <p className="px-5 pt-4 text-[13px] font-medium">
             {errors.length > 0
               ? `CBP also sent ${notices.length} notice${notices.length === 1 ? '' : 's'}. ${notices.length === 1 ? 'It' : 'They'} did not cause the rejection.`
