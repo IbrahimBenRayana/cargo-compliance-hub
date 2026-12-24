@@ -123,13 +123,13 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
               error={errors['bill.issuerCode']}
             />
           )}
-          {house && (
+          {(house || (isVesselEntry(value) && bill.type === 'H')) && (
             <TextField
               label="House bill issuer (SCAC)"
-              required
+              required={!!house}
               value={bill.houseIssuerCode || ''}
               onChange={(v) => setManifest({ bill: { ...bill, houseIssuerCode: scac(v) } as typeof bill })}
-              placeholder={house.issuer}
+              placeholder={house?.issuer}
               maxLength={4}
               hint="The forwarder or NVOCC that issued the house bill."
               error={errors['bill.houseIssuerCode']}

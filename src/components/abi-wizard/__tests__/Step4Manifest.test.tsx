@@ -32,6 +32,23 @@ describe('Step 4 bills', () => {
   });
 });
 
+describe('a house bill with the master\'s number', () => {
+  const bill = (extra: object) => ({ modeOfTransport: '11', manifest: [{ bill: { mBOL: '123456789', hBOL: '123456789', ...extra }, carrier: { code: 'MAEU' } }] }) as unknown as ABIDocumentDraft;
+  it('keeps the issuer field on a house bill, and shows both bills', () => {
+    render(<Harness initial={bill({ type: 'H' })} />);
+    expect(screen.getByText('CBP will receive master bill MAEU 123456789.')).toBeTruthy();
+    type(/^House bill issuer/, 'ABCD');
+    expect(screen.getByText('CBP will receive master bill MAEU 123456789 and house bill ABCD 123456789.')).toBeTruthy();
+    type(/^House bill issuer/, 'MAEU');
+    expect(screen.getByText('CBP will receive master bill MAEU 123456789.')).toBeTruthy();
+    expect(screen.getByLabelText(/^House bill issuer/)).toBeTruthy();
+  });
+  it('asks nothing more of a plain master bill', () => {
+    render(<Harness initial={bill({ type: 'M' })} />);
+    expect(screen.queryByLabelText(/^House bill issuer/)).toBeNull();
+  });
+});
+
 describe('vessel name', () => {
   it('is asked for on a vessel entry, up to the 20 characters CBP takes', () => {
     render(<Harness initial={{ modeOfTransport: '11', manifest: [{ carrier: { code: 'MAEU' } }] } as unknown as ABIDocumentDraft} />);

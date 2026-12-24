@@ -63,6 +63,18 @@ describe('house bill issuer on a vessel entry', () => {
   });
 });
 
+describe('a house bill with the master\'s number', () => {
+  const MASTER = { type: 'M', issuerCode: 'MAEU', identifier: '123456789' };
+  it('is a second bill when another company issued it', () => {
+    expect(bills({ mBOL: '123456789', hBOL: '123456789', houseIssuerCode: 'ABCD' })).toEqual([MASTER, { type: 'H', issuerCode: 'ABCD', identifier: '123456789' }]);
+  });
+  it.each([
+    ['no issuer of its own', { hBOL: '123456789' }],
+    ['the master\'s issuer', { hBOL: '123456789', houseIssuerCode: 'MAEU' }],
+    ['the master\'s issuer in its number', { hBOL: 'MAEU123456789' }],
+  ])('is the master bill again with %s', (_l, bill) => expect(bills({ mBOL: '123456789', ...bill })).toEqual([MASTER]));
+});
+
 describe('other modes', () => {
   it('leaves an air waybill without an issuer', () => {
     expect(bills({ mBOL: '99912345675' }, 'BA', '40')).toEqual([{ type: 'M', identifier: '99912345675' }]);

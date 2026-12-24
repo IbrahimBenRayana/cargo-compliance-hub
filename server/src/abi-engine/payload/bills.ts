@@ -50,7 +50,12 @@ export function wireBills(m: Pick<AbiManifest, 'bill' | 'carrier'>, modeOfTransp
     return { type, ...(issuerCode && { issuerCode }), identifier };
   };
 
-  const bills = [read('M', m.bill.mBOL, m.bill.issuerCode)];
-  if (m.bill.hBOL && flat(m.bill.hBOL) !== flat(m.bill.mBOL)) bills.push(read('H', m.bill.hBOL, m.bill.houseIssuerCode));
-  return { bills, problems };
+  const master = read('M', m.bill.mBOL, m.bill.issuerCode);
+  // The master's number repeated with no issuer of its own is a straight bill;
+  // under another issuer it is another bill (as in isf/fromFiling.ts).
+  const repeated = flat(m.bill.hBOL) === flat(m.bill.mBOL) && !(vessel && flat(m.bill.houseIssuerCode));
+  if (!m.bill.hBOL || repeated) return { bills: [master], problems };
+  const house = read('H', m.bill.hBOL, m.bill.houseIssuerCode);
+  const same = house.identifier === master.identifier && house.issuerCode === master.issuerCode;
+  return { bills: same ? [master] : [master, house], problems };
 }

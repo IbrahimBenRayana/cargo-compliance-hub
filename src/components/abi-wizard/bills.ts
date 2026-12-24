@@ -46,10 +46,12 @@ export function readBills(d: ABIDocumentDraft): { master?: BillReading; house?: 
     return { ...(issuer && { issuer }), number: rest, ...(error && { error }) };
   };
 
-  const master = flat(m?.bill?.mBOL);
-  const house = flat(m?.bill?.hBOL);
-  return {
-    ...(master && { master: read(true, master, m?.bill?.issuerCode) }),
-    ...(house && house !== master && { house: read(false, house, m?.bill?.houseIssuerCode) }),
-  };
+  const mBOL = flat(m?.bill?.mBOL);
+  const hBOL = flat(m?.bill?.hBOL);
+  const master = mBOL ? read(true, mBOL, m?.bill?.issuerCode) : undefined;
+  // The same number is the same bill unless another company issued it.
+  const repeated = hBOL === mBOL && !flat(m?.bill?.houseIssuerCode);
+  const house = hBOL && !repeated ? read(false, hBOL, m?.bill?.houseIssuerCode) : undefined;
+  const same = !!house && house.number === master?.number && house.issuer === master?.issuer;
+  return { ...(master && { master }), ...(house && !same && { house }) };
 }
