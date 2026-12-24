@@ -1,0 +1,126 @@
+/**
+ * An org's own native CBP traffic, for the submission logs page: what was
+ * sent, about which filing, and what CBP answered. The raw message stays out
+ * (its envelope identifies our connection), and so do our own transport
+ * errors; every query is scoped to the org.
+ */
+import { prisma } from '../../config/database.js';
+import { NO_ANSWER_MINUTES, isOverdue } from './unanswered.js';
+import type { ResponseSummary } from './responses.js';
+
+/** Traffic a customer sent. Certification console messages are ours, not theirs. */
+const CUSTOMER_ENTITIES = ['filing', 'abi_document', 'inbond_filing', 'inbond_event', 'manifest_query', 'air_house_waybill'];
+
+export const transmissionLogWhere = (orgId: string, filingId?: string) => ({
+  orgId,
+  entityType: filingId ? 'filing' : { in: CUSTOMER_ENTITIES },
+  ...(filingId && { entityId: filingId }),
+});
+
+export interface CbpLogAnswer {
+  id: string;
+  receivedAt: Date;
+  verdict: string | null;
+  narrative: string | null;
+  conditions: Array<{ code: string; narrative: string; explanation: string | null; blocking: boolean }>;
+}
+
+export interface CbpLogRow {
+  what: string;
+  reference: string | null;
+  href: string | null;
+  filerCode: string;
+  /** CBP's test system or the live one. */
+  environment: string;
+  status: string;
+  overdue: boolean;
+  respondedAt: Date | null;
+  tookMs: number | null;
+  /** Why it did not go out, in our words; null when it did. */
+  problem: string | null;
+  answers: CbpLogAnswer[];
+}
+
+const SUBJECT: Record<string, string> = { SF: 'ISF', AE: 'Entry summary', HP: 'Cargo release', SE: 'Cargo release', QP: 'In-bond', WP: 'In-bond arrival or export', CQ: 'Manifest query' };
+const ACTION: Record<string, string> = { A: 'add', R: 'replace', D: 'delete' };
+
+function whatOf(t: { application: string; action: string | null; entityType: string | null }): string {
+  if (t.entityType === 'air_house_waybill') return 'Air manifest message';
+  const subject = SUBJECT[t.application] ?? `CBP message ${t.application}`;
+  // Only these carry add, replace and delete; other applications use the letters differently.
+  const action = t.application === 'SF' || t.application === 'AE' ? ACTION[t.action ?? ''] : undefined;
+  return action ? `${subject} ${action}` : subject;
+}
+
+function problemOf(status: string, overdue: boolean): string | null {
+  if (status === 'FAILED') return 'This could not be sent. Nothing reached CBP.';
+  if (status === 'UNKNOWN') return 'We could not confirm that CBP received this. Wait for an answer before sending it again.';
+  return overdue ? `CBP has not answered in more than ${NO_ANSWER_MINUTES} minutes. A late answer is still recorded here.` : null;
+}
+
+function answerOf(m: { id: string; receivedAt: Date; parsed: unknown }): CbpLogAnswer {
+  const p = (m.parsed ?? {}) as Partial<ResponseSummary>;
+  const conditions = Array.isArray(p.conditions) ? p.conditions : [];
+  const notices = Array.isArray(p.notices) ? p.notices : [];
+  return {
+    id: m.id,
+    receivedAt: m.receivedAt,
+    verdict: p.verdict ?? null,
+    narrative: p.narrative ?? null,
+    conditions: [
+      ...conditions.map((c) => ({ code: c.code, narrative: c.narrative, explanation: c.explanation ?? null, blocking: !!c.blocking })),
+      ...notices.map((n) => ({ code: n.code, narrative: n.narrative, explanation: null, blocking: false })),
+    ],
+  };
+}
+
+export async function loadTransmissionLog(orgId: string, ids: string[]): Promise<Map<string, CbpLogRow>> {
+  if (ids.length === 0) return new Map();
+  const rows = await prisma.cbpTransmission.findMany({
+    where: { orgId, id: { in: ids } },
+    select: {
+      id: true, environment: true, application: true, action: true, entityType: true, entityId: true, filerCode: true,
+      entryNumber: true, inbondNumber: true, reference: true, awbKey: true, status: true, sentAt: true, respondedAt: true, createdAt: true,
+      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, receivedAt: true, parsed: true } },
+    },
+  });
+  const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type && r.entityId).map((r) => r.entityId!))];
+  // A deleted draft leaves its transmissions behind, so a link needs the record to exist.
+  const [filings, entries, events] = await Promise.all([
+    prisma.filing.findMany({ where: { orgId, id: { in: idsOf('filing') } }, select: { id: true, houseBol: true, masterBol: true } }),
+    prisma.abiDocument.findMany({ where: { orgId, id: { in: idsOf('abi_document') } }, select: { id: true, entryNumber: true, mbolNumber: true } }),
+    prisma.inbondEvent.findMany({ where: { id: { in: idsOf('inbond_event') } }, select: { id: true, filingId: true } }),
+  ]);
+  const filingOf = new Map(filings.map((f) => [f.id, f]));
+  const entryOf = new Map(entries.map((e) => [e.id, e]));
+  const eventOf = new Map(events.map((e) => [e.id, e.filingId]));
+
+  const target = (t: (typeof rows)[number]): { reference: string | null; href: string | null } => {
+    const id = t.entityId ?? '';
+    switch (t.entityType) {
+      case 'filing': {
+        const f = filingOf.get(id);
+        return { reference: f?.houseBol || f?.masterBol || null, href: f ? `/shipments/${f.id}` : null };
+      }
+      case 'abi_document': {
+        const e = entryOf.get(id);
+        return { reference: e?.entryNumber || t.entryNumber || e?.mbolNumber || null, href: e ? `/abi-documents/${e.id}` : null };
+      }
+      case 'inbond_filing': return { reference: t.inbondNumber, href: `/inbond/${id}` };
+      case 'inbond_event': return { reference: t.inbondNumber, href: eventOf.has(id) ? `/inbond/${eventOf.get(id)}` : null };
+      case 'manifest_query': return { reference: t.reference, href: '/manifest-query' };
+      default: return { reference: t.awbKey ?? t.reference, href: null };
+    }
+  };
+
+  return new Map(rows.map((t) => {
+    const overdue = isOverdue(t);
+    // An answer can land before our send returns, so sentAt may be the later of the two.
+    const start = t.sentAt && t.respondedAt && t.sentAt > t.respondedAt ? t.createdAt : t.sentAt ?? t.createdAt;
+    return [t.id, {
+      what: whatOf(t), ...target(t), filerCode: t.filerCode, environment: t.environment, status: t.status, overdue,
+      respondedAt: t.respondedAt, tookMs: t.respondedAt ? t.respondedAt.getTime() - start.getTime() : null,
+      problem: problemOf(t.status, overdue), answers: t.inbound.map(answerOf),
+    }];
+  }));
+}

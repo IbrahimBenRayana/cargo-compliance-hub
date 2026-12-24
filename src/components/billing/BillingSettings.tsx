@@ -7,6 +7,7 @@ import { useSubscription, useCreatePortalSession } from '@/hooks/useBilling';
 import { useAuthStore } from '@/hooks/useAuth';
 import { CardCapture } from '@/components/billing/CardCapture';
 import { InvoicedBilling } from '@/components/billing/InvoicedBilling';
+import { FREE_PLAN_TEXT } from '@/components/billing/noCharge';
 import { money, pricingLines } from '@/lib/pricing';
 
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
@@ -43,6 +44,21 @@ export function BillingSettings() {
   const card = data?.card ?? null;
   const amountCharged = data?.usage.amountCents ?? null;
 
+  // A free account has nothing to pay, so no card, charge or price text. An
+  // unpaid charge or a saved card from before still needs the full page.
+  if (data?.noCharge && !data.delinquent && !data.cardOnFile) {
+    return (
+      <section aria-labelledby="billing-plan-title" className={PANEL}>
+        <h2 id="billing-plan-title" className="px-5 py-3.5 text-[14px] font-semibold">Plan</h2>
+        <div className="border-t border-border/70 px-5 py-4">
+          <p className="text-[12px] text-muted-foreground">Current plan</p>
+          <p className="mt-0.5 text-[14px] font-medium">{plan?.name}</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">{FREE_PLAN_TEXT}</p>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {data?.delinquent && (
@@ -60,7 +76,7 @@ export function BillingSettings() {
       <section aria-labelledby="billing-plan-title" className={PANEL}>
         <div className="px-5 py-3.5">
           <h2 id="billing-plan-title" className="text-[14px] font-semibold">Plan</h2>
-          <p className="text-[13px] text-muted-foreground">No subscription, no monthly fee. You're charged per shipment, only when CBP accepts it.</p>
+          <p className="text-[13px] text-muted-foreground">{data?.noCharge ? FREE_PLAN_TEXT : "No subscription, no monthly fee. You're charged per shipment, only when CBP accepts it."}</p>
         </div>
         <div className="border-t border-border/70 px-5 py-4">
           {plan ? (

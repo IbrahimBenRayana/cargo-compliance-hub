@@ -9,11 +9,15 @@ const NOW = Date.parse('2026-11-11T12:00:00.000Z');
 const HOUR = 3_600_000;
 
 const api = vi.hoisted(() => ({ list: vi.fn(), facets: vi.fn(), submit: vi.fn() }));
+const bulk = vi.hoisted(() => ({ submit: vi.fn(), delete: vi.fn() }));
+const org = vi.hoisted(() => ({ cbpIdentity: vi.fn() }));
 const auth = vi.hoisted(() => ({ role: 'operator' }));
 vi.mock('@/api/client', () => ({
   filingsApi: api,
   templatesApi: { list: vi.fn(async () => ({ data: [] })) },
-  bulkApi: { submit: vi.fn(), delete: vi.fn() },
+  bulkApi: bulk,
+  organizationApi: org,
+  billingApi: { subscription: vi.fn().mockResolvedValue({ noCharge: true }) },
   exportApi: {},
 }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role } }) }));
@@ -21,7 +25,7 @@ vi.mock('@/components/PlanLimitModal', () => ({ PlanLimitModal: () => null }));
 
 function filing(over: Partial<Filing> = {}): Filing {
   return {
-    id: 'f1', status: 'draft', houseBol: 'HBL001', masterBol: 'MAEU1001', importerName: 'Acme Imports',
+    id: 'f1', filingType: 'ISF-10', status: 'draft', houseBol: 'HBL001', masterBol: 'MAEU1001', importerName: 'Acme Imports',
     commodities: [{ htsCode: '8471.30', countryOfOrigin: 'CN', description: 'Laptops' }],
     estimatedDeparture: '2026-11-14T00:00:00.000Z', createdAt: new Date(NOW - 2 * 24 * HOUR).toISOString(),
     cutoff: { at: new Date(NOW + 10 * HOUR).toISOString(), basis: 'LADING' }, consolidationId: null, consolidationSize: null,
@@ -52,6 +56,9 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW);
   api.list.mockResolvedValue(page([filing()]));
   api.facets.mockResolvedValue(FACETS);
+  api.submit.mockResolvedValue({});
+  bulk.submit.mockResolvedValue({ submitted: 2, failed: 0, skipped: 0, results: [], skippedIds: [] });
+  org.cbpIdentity.mockResolvedValue({ cbp: { filerCode: null, isfFilerModeDefault: 'SIGMA', sigmaFilerCode: 'S7P', environment: 'CERT' } });
 });
 
 describe('ShipmentsHome', () => {
@@ -184,6 +191,57 @@ describe('ShipmentsHome', () => {
     show();
     expect(await screen.findByText('We could not load your shipments.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+describe('sending from the list', () => {
+  it('asks before one draft goes to CBP, naming what is sent and where', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send HBL001 to CBP' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(api.submit).not.toHaveBeenCalled();
+    expect(within(dialog).getByText('HBL001')).toBeInTheDocument();
+    expect(within(dialog).getByText('Acme Imports')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/S7P/)).toBeInTheDocument();
+    expect(within(dialog).getByText('CBP certification (test)')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
+    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1'));
+    expect(api.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the question is cancelled', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send HBL001 to CBP' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(api.submit).not.toHaveBeenCalled();
+  });
+
+  it('asks before a batch goes, with the count, every bill and how many are late', async () => {
+    api.list.mockResolvedValue(page([
+      filing(),
+      filing({ id: 'b', houseBol: 'HBL002', cutoff: { at: new Date(NOW - HOUR).toISOString(), basis: 'LADING' } }),
+    ]));
+    show();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select every shipment on this page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send 2 drafts' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Send 2 ISFs to CBP?' });
+    expect(bulk.submit).not.toHaveBeenCalled();
+    expect(within(dialog).getByText('HBL001')).toBeInTheDocument();
+    expect(within(dialog).getByText('HBL002')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 of these 2 ISFs is past its cutoff. CBP may assess liquidated damages.')).toBeInTheDocument();
+    await within(dialog).findByText(/S7P/);
+    expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
+    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith(['f1', 'b']));
+  });
+
+  it('never shows a raw id as a shipment name', async () => {
+    api.list.mockResolvedValue(page([filing({ id: '3975c5c8-aaaa', houseBol: '', masterBol: null })]));
+    show();
+    expect(await screen.findByRole('link', { name: 'No bill number yet' })).toBeInTheDocument();
+    expect(screen.queryByText(/3975c5c8/)).not.toBeInTheDocument();
   });
 });
 

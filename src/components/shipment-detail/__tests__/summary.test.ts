@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { relDay, stamp, summarize } from '../summary';
+import { cutoffStamp, relDay, stamp, summarize } from '../summary';
 import type { Filing } from '@/types/shipment';
 
 const HOUR = 3_600_000;
@@ -11,20 +11,20 @@ describe('summarize', () => {
   it('tells a draft how long it has, in the colour of how close the cutoff is', () => {
     const calm = summarize(filing({ cutoff: { at: at(200), basis: 'LADING' } }), NOW);
     expect(calm).toMatchObject({ tone: 'calm', title: 'Draft, not sent to CBP yet.' });
-    expect(calm.detail).toBe(`The ISF cutoff is ${stamp(at(200))}, 24 hours before lading.`);
+    expect(calm.detail).toBe(`The ISF cutoff is ${cutoffStamp(at(200))}, 24 hours before lading.`);
     expect(summarize(filing({ cutoff: { at: at(50), basis: 'LADING' } }), NOW).tone).toBe('soon');
     expect(summarize(filing({ cutoff: { at: at(5), basis: 'LADING' } }), NOW).tone).toBe('urgent');
   });
 
   it('says an estimated cutoff is an estimate', () => {
     expect(summarize(filing({ cutoff: { at: at(200), basis: 'ETD_ESTIMATE' } }), NOW).detail)
-      .toBe(`The ISF cutoff is about ${stamp(at(200))}, estimated from the sailing date.`);
+      .toBe(`The ISF cutoff is about ${cutoffStamp(at(200))}, estimated from the sailing date.`);
   });
 
   it('says plainly when a draft has missed its cutoff', () => {
     const s = summarize(filing({ cutoff: { at: at(-30), basis: 'LADING' } }), NOW);
     expect(s).toMatchObject({ tone: 'urgent', title: 'Draft. The ISF cutoff has passed.' });
-    expect(s.detail).toBe(`Not sent to CBP yet. The cutoff was ${stamp(at(-30))}.`);
+    expect(s.detail).toBe(`Not sent to CBP yet. The cutoff was ${cutoffStamp(at(-30))}.`);
   });
 
   it('asks a draft without dates for one', () => {
@@ -46,9 +46,24 @@ describe('summarize', () => {
       .toBe(`Accepted ${stamp(at(-48))}. A cancellation sent since is waiting for CBP's answer.`);
   });
 
-  it('says an amended ISF is accepted as amended', () => {
-    expect(summarize(filing({ status: 'amended', acceptedAt: at(-48), amendedAt: at(-2) }), NOW))
+  it('never calls an amendment accepted before CBP has answered it', () => {
+    // The status is "amended" from the moment the amendment is sent.
+    for (const pendingAction of ['REPLACE', null]) {
+      expect(summarize(filing({ status: 'amended', acceptedAt: at(-48), pendingAction }), NOW)).toEqual({
+        tone: 'info',
+        title: 'Amendment sent to CBP. Waiting for the answer.',
+        detail: `CBP still holds the version it accepted ${stamp(at(-48))}.`,
+      });
+    }
+  });
+
+  it('says an ISF is accepted as amended once CBP accepted the amendment', () => {
+    expect(summarize(filing({ status: 'accepted', acceptedAt: at(-48), amendedAt: at(-2) }), NOW))
       .toEqual({ tone: 'done', title: 'CBP accepted this ISF, as amended.', detail: `Amended ${stamp(at(-2))}.` });
+  });
+
+  it('names the time zone of a cutoff', () => {
+    expect(cutoffStamp(at(5))).toMatch(/, \d{1,2}:\d{2} [AP]M (GMT|UTC|[A-Z]{2,4})/);
   });
 
   it('leads a rejection with the reason and the way out', () => {

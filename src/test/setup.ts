@@ -13,3 +13,6 @@ Object.defineProperty(window, "matchMedia", {
     dispatchEvent: () => {},
   }),
 });
+
+// jsdom has no layout, so it does not implement this.
+Element.prototype.scrollIntoView = () => {};

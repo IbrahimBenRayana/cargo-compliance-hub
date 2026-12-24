@@ -38,6 +38,8 @@ test.describe('ISF full submission', () => {
     await expect(page).toHaveURL(/\/shipments\/[0-9a-f-]{36}$/);
 
     await page.getByRole('button', { name: /Start Submission/i }).click();
+    // Nothing goes out before this is answered.
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Send to CBP' }).click();
     // The pipeline runs validate -> CC create -> CC send. Accept either a
     // success toast or a surfaced CC error; assert it reaches a terminal state.
     await expect(

@@ -14,7 +14,9 @@ import type { AbiDocumentBody, AbiItem, AbiInvoice } from '../../services/abi/ty
 import { parseAbiPayloadV2, type AbiPayloadV2, type EntrySummaryV2, type LineV2 } from './schemaV2.js';
 import { deriveMid } from './mid.js';
 import { orderCh99 } from './ch99.js';
+import { wireBills } from './bills.js';
 import { iorDeclarationFrom } from './iorDeclaration.js';
+import { lineQuantities, type HtsUnitsMap, type LineQuantities } from '../refdata/htsUnits.js';
 
 function fail(field: string, message: string): never {
   const issue: CodecIssue = { record: 'PayloadV1', field, message };
@@ -30,22 +32,13 @@ export function splitV1EntryNumber(raw: string): { filerCode: string; entryNumbe
   return { filerCode: flat.slice(0, 3), entryNumber: flat.slice(3) };
 }
 
-/** Split an over-long v1 bill number into SCAC issuer + identifier when possible. */
-function splitBill(number: string): { issuerCode?: string; identifier: string } {
-  const flat = number.trim().toUpperCase();
-  if (flat.length > 12 && /^[A-Z]{4}/.test(flat) && flat.length <= 16) {
-    return { issuerCode: flat.slice(0, 4), identifier: flat.slice(4) };
-  }
-  if (flat.length > 12) fail('manifest.bill', `bill number '${number}' exceeds 12 chars and has no SCAC prefix`);
-  return { identifier: flat };
-}
-
-/** Parse a v1 free-form quantity string ("500", "500.5 NO") into hundredths + UOM. */
-function parseQuantity(raw: string | undefined): { hundredths?: number; uom?: string } {
-  if (!raw) return {};
-  const match = raw.trim().toUpperCase().match(/^(\d+(?:\.\d+)?)\s*([A-Z]{1,3})?$/);
-  if (!match) return {};
-  return { hundredths: Math.round(Number(match[1]) * 100), uom: match[2] };
+/** How strictly to migrate: pricing tolerates gaps a transmission must not have. */
+export interface MigrateOptions {
+  /** The tariff units for the document's HTS numbers (refdata/htsUnits.ts). */
+  units?: HtsUnitsMap;
+  /** For a transmission: every line reports exactly the units its tariff asks
+   *  for, and every vessel bill names its issuer. All problems come back at once. */
+  strict?: boolean;
 }
 
 function toKilograms(gross: string, uom: string): number | undefined {
@@ -54,8 +47,7 @@ function toKilograms(gross: string, uom: string): number | undefined {
   return uom === 'L' ? Math.round(value * 0.453592) : Math.round(value);
 }
 
-function migrateItem(item: AbiItem, invoice: AbiInvoice, foreignPortOfLading?: string): LineV2 {
-  const quantity = parseQuantity(item.quantity1);
+function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantities['quantities'], foreignPortOfLading?: string): LineV2 {
   const parties: LineV2['parties'] = [];
   for (const party of item.parties) {
     if (party.type === 'buyer' && party.taxId) parties.push({ type: 'S', identifier: party.taxId });
@@ -90,7 +82,7 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, foreignPortOfLading?: s
     grossWeightKg: toKilograms(item.weight.gross, item.weight.uom),
     descriptions: item.description ? [item.description.slice(0, 70)] : undefined,
     parties: parties.length > 0 ? parties : undefined,
-    tariffs: buildTariffs(item, quantity),
+    tariffs: buildTariffs(item, quantities),
   };
 }
 
@@ -129,26 +121,47 @@ function adCvdCase(c: NonNullable<AbiItem['adCvdCases']>[number], item: AbiItem)
  */
 function buildTariffs(
   item: AbiItem,
-  quantity: { hundredths?: number; uom?: string }
+  [first, second]: LineQuantities['quantities']
 ): LineV2['tariffs'] {
   const base = {
     htsNumber: item.htsNumber.replace(/\./g, ''),
     valueDollars: Math.round(item.values.totalValueOfGoods),
-    uomCode1: quantity.uom ?? 'NO',
-    quantity1Hundredths: quantity.hundredths,
+    uomCode1: first?.code,
+    quantity1Hundredths: first?.hundredths,
+    ...(second && { uomCode2: second.code, quantity2Hundredths: second.hundredths }),
   };
   const overlays = orderCh99(item.additionalHtsNumbers ?? []).map((htsNumber) => ({ htsNumber, valueDollars: 0 }));
   return [...overlays, base];
 }
 
+/** Every base HTS number on a document, for looking its units up. */
+export function htsNumbersOf(v1: AbiDocumentBody): string[] {
+  return v1.manifest.flatMap((m) => m.invoices.flatMap((inv) => inv.items.map((it) => it.htsNumber)));
+}
+
 /** Migrate a v1 CustomsCity-shaped payload to schema v2. Throws on unmappable data. */
-export function migrateV1ToV2(v1: AbiDocumentBody): AbiPayloadV2 {
+export function migrateV1ToV2(v1: AbiDocumentBody, options: MigrateOptions = {}): AbiPayloadV2 {
   const { filerCode, entryNumber } = splitV1EntryNumber(v1.entryNumber);
   const firstManifest = v1.manifest[0];
 
+  const problemsFound: CodecIssue[] = [];
+  let lineNumber = 0;
   const lines = v1.manifest.flatMap((m) =>
-    m.invoices.flatMap((inv) => inv.items.map((item) => migrateItem(item, inv, m.ports.foreignPortOfLading)))
+    m.invoices.flatMap((inv) =>
+      inv.items.map((item) => {
+        lineNumber += 1;
+        const { quantities, problems } = lineQuantities(item, options.units?.get(item.htsNumber.replace(/\D/g, '')) ?? null);
+        for (const p of problems) problemsFound.push({ record: 'Entry', field: `lines[${lineNumber - 1}].quantity`, message: `Line ${lineNumber}: ${p}` });
+        return migrateItem(item, inv, quantities, m.ports.foreignPortOfLading);
+      })
+    )
   );
+  const billsByManifest = v1.manifest.map((m) => {
+    const { bills, problems } = wireBills(m, v1.modeOfTransport);
+    for (const p of problems) problemsFound.push({ record: 'Entry', field: 'manifest.bill', message: p });
+    return bills;
+  });
+  if (options.strict && problemsFound.length > 0) throw new RecordCodecError(problemsFound);
   if (lines.length === 0) fail('manifest.invoices.items', 'v1 document has no line items to migrate');
 
   const bondType = v1.bond.type === '8' || v1.bond.type === '9' ? v1.bond.type : undefined;
@@ -196,18 +209,12 @@ export function migrateV1ToV2(v1: AbiDocumentBody): AbiPayloadV2 {
       districtPortOfUnlading: firstManifest?.ports.portOfUnlading || undefined,
       locationOfGoodsCode: v1.firms || undefined,
     },
-    manifests: v1.manifest.map((m) => {
+    manifests: v1.manifest.map((m, i) => {
       const quantity = Number(m.quantity);
       if (!Number.isInteger(quantity) || quantity <= 0) {
         fail('manifest.quantity', `unmappable manifested quantity '${m.quantity}'`);
       }
-      const bills: NonNullable<EntrySummaryV2['manifests']>[number]['bills'] = [];
-      const master = splitBill(m.bill.mBOL);
-      bills.push({ type: 'M', ...master });
-      if (m.bill.hBOL && m.bill.hBOL !== m.bill.mBOL) {
-        bills.push({ type: 'H', ...splitBill(m.bill.hBOL) });
-      }
-      return { manifestedQuantity: quantity, uomCode: m.quantityUOM || 'PCS', bills };
+      return { manifestedQuantity: quantity, uomCode: m.quantityUOM || 'PCS', bills: billsByManifest[i] };
     }),
     lines,
     // grandTotals / feeTotals deliberately absent — enrichment fills them.

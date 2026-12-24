@@ -25,6 +25,16 @@ describe('useChat', () => {
     expect(result.current.state).toMatchObject({ aiUnavailable: true, busy: false });
   });
 
+  it('brings the assistant back by itself once AI answers again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.getConfig.mockResolvedValueOnce({ enabled: true, aiEnabled: false });
+    const { result } = renderHook(() => useChat(true));
+    await waitFor(() => expect(result.current.state.config?.aiEnabled).toBe(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    expect(result.current.state.config?.aiEnabled).toBe(true);
+    vi.useRealTimers();
+  });
+
   it('keeps a reply that has text', async () => {
     api.sendMessage.mockImplementation(async function* () { yield { type: 'delta', text: '24 hours before loading.' }; });
     const { result } = renderHook(() => useChat(true));

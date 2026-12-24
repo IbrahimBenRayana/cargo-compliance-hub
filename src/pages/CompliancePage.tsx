@@ -18,7 +18,7 @@ import { RejectionCoachDrawer } from '@/components/compliance/RejectionCoachDraw
  *   • Overview      — score + 3-stat strip + action queue (this is the
  *                     "what needs my attention right now" surface)
  *   • Risk          — UFLPA scan + PGA lookup + 5106 self-check
- *   • Classification — placeholder for v2 (HTS, ADD/CVD, FTA preference)
+ *   • Classification — HTS classifier and FTA preference
  *   • Records       — liquidation tracker + protest deadlines
  *
  * The AI Coach drawer lives at the page level so any tab can trigger it.
@@ -32,8 +32,11 @@ export default function CompliancePage() {
   const { data: aiStatus } = useQuery({
     queryKey: ['compliance', 'ai-status'],
     queryFn: () => complianceApi.aiStatus(),
-    staleTime: 5 * 60_000,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
   });
+  // Unknown while loading: assume it works, as before.
+  const aiAvailable = aiStatus?.enabled !== false;
 
   // Cross-tab counter — total open items in the action queue.
   // Surfaced as a subtle badge next to the Overview tab label so users
@@ -73,7 +76,7 @@ export default function CompliancePage() {
         {aiStatus && (
           <p className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
             <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', aiStatus.enabled ? FILL.done : FILL.calm)} />
-            AI coach {aiStatus.enabled ? 'on' : 'off'}
+            {aiStatus.enabled ? 'AI coach on' : 'AI is unavailable right now'}
           </p>
         )}
       </header>
@@ -97,13 +100,13 @@ export default function CompliancePage() {
         </TabsList>
 
         <TabsContent value="overview" className="mt-0">
-          <OverviewTab onOpenAiCoach={openAiCoach} />
+          <OverviewTab onOpenAiCoach={openAiCoach} aiAvailable={aiAvailable} />
         </TabsContent>
         <TabsContent value="risk" className="mt-0">
           <RiskTab />
         </TabsContent>
         <TabsContent value="classification" className="mt-0">
-          <ClassificationTab />
+          <ClassificationTab aiAvailable={aiAvailable} />
         </TabsContent>
         <TabsContent value="records" className="mt-0">
           <RecordsTab />

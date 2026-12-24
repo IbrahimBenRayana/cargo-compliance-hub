@@ -31,6 +31,8 @@ export interface LineImportItem {
   origin: { country: string };
   values: { currency: string; exchangeRate: number; totalValueOfGoods: number };
   quantity1: string;
+  /** For a tariff with two reporting units (optional column). */
+  quantity2?: string;
   weight: { gross: string; uom: string };
   /** Chapter 99 numbers, 8 digits each (optional column). */
   additionalHtsNumbers?: string[];
@@ -78,13 +80,14 @@ const ALL_COLUMNS = [
   'buyer_tax_id',
   'chapter99_numbers',
   'spi_claim',
+  'quantity2',
 ] as const;
 
 /** Downloadable template: header + one example row. */
 export const LINE_IMPORT_TEMPLATE = [
   ALL_COLUMNS.join(','),
   // The CN battery stack CERT accepted: 301 review, NT52 CN, 232 auto parts.
-  'BAT-01,8507.60.0030,LITHIUM ION BATTERY PACKS,CN,10000,500 NO,2646,LB,USD,1,SHENZHEN BATTERY CO,,SHENZHEN,CN,26-164751100,9903.91.06 9903.05.31 9903.94.06,',
+  'BAT-01,8507.60.0030,LITHIUM ION BATTERY PACKS,CN,10000,500 NO,2646,LB,USD,1,SHENZHEN BATTERY CO,,SHENZHEN,CN,26-164751100,9903.91.06 9903.05.31 9903.94.06,,1150 KG',
 ].join('\n');
 
 // ─── CSV parsing (RFC-4180 quotes, CRLF-tolerant) ───────────────────
@@ -129,7 +132,8 @@ const importedItemSchema = z.object({
     exchangeRate: z.number().positive('Exchange rate must be > 0').max(8, 'Exchange rate cannot exceed 8'),
     totalValueOfGoods: z.number().nonnegative('Value must be ≥ 0'),
   }),
-  quantity1: z.string().min(1, 'Quantity is required'),
+  quantity1: z.string().min(1, 'Quantity is required').max(30, 'Quantity is too long'),
+  quantity2: z.string().max(30, 'Second quantity is too long').optional(),
   weight: z.object({
     gross: z.string().min(1, 'Gross weight is required'),
     uom: z.enum(['K', 'L'], { message: 'Weight unit must be KG or LB' }),
@@ -153,6 +157,7 @@ const FIELD_TO_COLUMN: Record<string, string> = {
   'values.exchangeRate': 'exchange_rate',
   'values.totalValueOfGoods': 'total_value',
   quantity1: 'quantity1',
+  quantity2: 'quantity2',
   'weight.gross': 'gross_weight',
   'weight.uom': 'weight_uom',
   parties: 'manufacturer_name',
@@ -252,6 +257,8 @@ export function parseLineImportCsv(text: string): LineImportResult {
     if (ch99.length > 0) candidate.additionalHtsNumbers = ch99;
     const spi = col('spi_claim', raw).toUpperCase();
     if (spi) candidate.spiClaimCode = spi;
+    const quantity2 = col('quantity2', raw);
+    if (quantity2) candidate.quantity2 = quantity2;
 
     const parsed = importedItemSchema.safeParse(candidate);
     if (!parsed.success) {

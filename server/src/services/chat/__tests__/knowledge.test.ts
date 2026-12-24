@@ -88,6 +88,10 @@ describe('buildSystemPrompt — product claims', () => {
         expectOnlyNegated(p, /\b270\b/);
       });
 
+      it('says a correction is filed in ACE, not in the app', () => {
+        expect(p).toMatch(/MyCargoLens tracks\s+the deadline but cannot file the correction: file it in ACE for now/);
+      });
+
       it('states the v2 public card: ISF $45, entries talk to us, volume on request', () => {
         expect(p).toMatch(/\$45 per accepted ISF/);
         expect(p).toMatch(/entries[^.]*talk to us/i);

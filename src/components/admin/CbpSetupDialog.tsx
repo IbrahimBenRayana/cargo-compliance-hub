@@ -12,17 +12,25 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { adminApi } from '@/api/client';
 import type { AdminOrganization } from '@/api/client';
+import { EntryBlocksSection } from './EntryBlocksSection';
 
 /**
  * Set a client's CBP identity (native go-live Phase 2). This is what makes
- * their filings legal to transmit: their own filer code (never S7P), and the
- * date their CBP client rep added our queue as their service center.
+ * their filings legal to transmit: their own filer code (S7P only on a test
+ * server connected to CBP CERT), and the date their CBP client rep added our
+ * queue as their service center.
  */
-export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null; onClose: () => void }) {
+export function CbpSetupDialog({ org, onClose, sigmaCodeAllowed = false }: {
+  org: AdminOrganization | null;
+  onClose: () => void;
+  sigmaCodeAllowed?: boolean;
+}) {
   const queryClient = useQueryClient();
   const [filerCode, setFilerCode] = useState('');
   const [gateway, setGateway] = useState<'NATIVE' | 'CC'>('NATIVE');
   const [isfDefault, setIsfDefault] = useState<'SIGMA' | 'CLIENT'>('SIGMA');
+  // S7P confirmed on purpose for a client who could file under their own code.
+  const [keepSigma, setKeepSigma] = useState(false);
   const [originator, setOriginator] = useState('');
   const [approvedAt, setApprovedAt] = useState('');
   const [approvedBy, setApprovedBy] = useState('');
@@ -33,6 +41,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
     setFilerCode(org.cbp?.filerCode ?? '');
     setGateway(org.cbp?.gateway ?? 'NATIVE');
     setIsfDefault(org.cbp?.isfFilerModeDefault ?? 'SIGMA');
+    setKeepSigma(false);
     setOriginator(org.cbp?.airAmsOriginator ?? '');
     setApprovedAt(org.cbp?.serviceCenterApprovedAt ? org.cbp.serviceCenterApprovedAt.slice(0, 10) : '');
     setApprovedBy(org.cbp?.serviceCenterApprovedBy ?? '');
@@ -42,10 +51,13 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
   const code = filerCode.trim().toUpperCase();
   const codeError =
     code && !/^[A-Z0-9]{3}$/.test(code) ? 'Three letters or digits'
-    : code === 'S7P' ? "S7P is Sigma's own filer code"
+    : code === 'S7P' && !sigmaCodeAllowed ? "S7P is Sigma's own filer code"
     : undefined;
   const orig = originator.trim().toUpperCase();
   const originatorError = orig && !/^[A-Z0-9]{7}$/.test(orig) ? 'Seven letters or digits' : undefined;
+  // The default is ours, so a client with their own approved code would file
+  // ISFs under S7P unless someone chooses.
+  const mustChooseFiler = isfDefault === 'SIGMA' && !keepSigma && !!code && code !== 'S7P' && !codeError && !!approvedAt;
   const clientModeBlocked = isfDefault === 'CLIENT' && (!code || !approvedAt);
 
   const save = useMutation({
@@ -69,7 +81,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
 
   return (
     <Dialog open={!!org} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>CBP setup: {org?.name}</DialogTitle>
           <DialogDescription>
@@ -92,6 +104,9 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
                 aria-invalid={codeError ? true : undefined}
               />
               {codeError && <p className="text-xs text-urgent">{codeError}</p>}
+              {code === 'S7P' && !codeError && (
+                <p className="text-xs text-muted-foreground">Our own code, for the CBP test system only. Production refuses it.</p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label>Gateway</Label>
@@ -139,14 +154,26 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
           </div>
 
           <div className="space-y-1.5 border-t border-border/70 pt-4">
-            <Label>Default ISF filer</Label>
-            <Select value={isfDefault} onValueChange={(v) => setIsfDefault(v as 'SIGMA' | 'CLIENT')}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+            <Label htmlFor="cbp-isf-default">Default ISF filer</Label>
+            <Select value={isfDefault} onValueChange={(v) => { setIsfDefault(v as 'SIGMA' | 'CLIENT'); setKeepSigma(v === 'SIGMA'); }}>
+              <SelectTrigger id="cbp-isf-default"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="SIGMA">Sigma files as ISF filer (S7P)</SelectItem>
                 <SelectItem value="CLIENT">Client files under their own code</SelectItem>
               </SelectContent>
             </Select>
+            {mustChooseFiler && (
+              <div role="status" className="space-y-2 rounded-lg bg-soon-tint px-4 py-3 text-[13px]">
+                <p>
+                  {code} is approved, but this client&apos;s ISFs still go out under S7P, with Sigma as the filer.
+                  Choose who files them.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => setIsfDefault('CLIENT')}>File under {code}</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setKeepSigma(true)}>Keep S7P</Button>
+                </div>
+              </div>
+            )}
             {clientModeBlocked && (
               <p className="rounded-lg bg-soon-tint px-4 py-3 text-[13px]">
                 Filing under the client&apos;s code needs a filer code and an approval date.
@@ -154,7 +181,16 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
             )}
           </div>
 
-          <div className="space-y-1.5">
+          {org && (
+            <EntryBlocksSection
+              key={org.id}
+              orgId={org.id}
+              savedCode={org.cbp?.filerCode ?? null}
+              codeEdited={code !== (org.cbp?.filerCode ?? '')}
+            />
+          )}
+
+          <div className="space-y-1.5 border-t border-border/70 pt-4">
             <Label htmlFor="cbp-notes">Notes</Label>
             <Textarea id="cbp-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="LOI sent, rep contact, anything worth keeping" />
           </div>
@@ -162,7 +198,7 @@ export function CbpSetupDialog({ org, onClose }: { org: AdminOrganization | null
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || !!codeError || !!originatorError || clientModeBlocked}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !!codeError || !!originatorError || clientModeBlocked || mustChooseFiler}>
             {save.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />}
             Save
           </Button>

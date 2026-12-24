@@ -61,10 +61,10 @@ export default function Step3Consignee({ value, onChange, errors = {} }: Props) 
           label="Tax ID"
           required
           value={c.taxId || ''}
-          onChange={(v) => set({ taxId: v })}
-          maxLength={50}
-          placeholder="12-3456789 / 123-45-6789 / ABCDEF-12345"
-          hint="EIN, SSN, or CBP-assigned format. No prefixes or trailing spaces."
+          onChange={(v) => set({ taxId: v.trim().toUpperCase() })}
+          maxLength={12}
+          placeholder="12-3456789"
+          hint="EIN (12-3456789, suffix optional), SSN (123-45-6789) or CBP-assigned number (261303-12345)"
           error={errors['entryConsignee.taxId']}
         />
       </div>

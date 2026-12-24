@@ -41,7 +41,8 @@ export function CbpPreflightCard({ docId }: { docId: string }) {
               <ul className="space-y-1.5">
                 {data.issues.map((i, k) => (
                   <li key={k} className="rounded-md border bg-muted/30 px-3 py-2">
-                    {i.field && <span className="font-mono text-xs text-muted-foreground mr-2">{i.field}</span>}
+                    {/* Entry issues already name the field in words. */}
+                    {i.field && i.record !== 'Entry' && <span className="font-mono text-xs text-muted-foreground mr-2">{i.field}</span>}
                     {i.message}
                   </li>
                 ))}

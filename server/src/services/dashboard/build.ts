@@ -4,8 +4,8 @@
  */
 import logger from '../../config/logger.js';
 import { isOverdue } from '../cbp/unanswered.js';
-import { classifyEntry, classifyFiling, compareActions, isfCutoff, stageOf } from './rules.js';
-import type { Classification, EntryFacts, FilingFacts, Lane, Stage, TransmissionFacts } from './rules.js';
+import { REJECTED_KINDS, classifyEntry, classifyFiling, compareActions, isfCutoff, stageOf } from './rules.js';
+import type { ActionKind, Classification, EntryFacts, FilingFacts, Lane, Stage, TransmissionFacts } from './rules.js';
 import { primaryFor, safeRejectionSummary, titleFor } from './present.js';
 import type { ActionFilter, ActionItem, ActionsPage, AwaitingItem, DashboardResponse } from './types.js';
 
@@ -53,6 +53,7 @@ export interface Loaded {
 /** One line in the queue before grouping, carrying what filters and sorting need. */
 export interface QueueRow {
   id: string;
+  kind: ActionKind;
   lane: Lane;
   due: Classification['due'];
   occurredAt: Date;
@@ -69,8 +70,8 @@ interface Shipment {
   row: QueueRow | null;
 }
 
-const refOfFiling = (f: FilingRow) => f.houseBol || f.masterBol || f.id.slice(0, 8);
-const refOfEntry = (e: EntryRow) => e.entryNumber || e.mbolNumber || e.id.slice(0, 8);
+const refOfFiling = (f: FilingRow) => f.houseBol || f.masterBol || 'No bill yet';
+const refOfEntry = (e: EntryRow) => e.entryNumber || e.mbolNumber || 'No entry number';
 // One shared formatter: building one per row took most of the request at 120,000 filings.
 const SHORT_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const shortDate = (d: Date) => SHORT_DATE.format(d);
@@ -92,7 +93,7 @@ function toRow(args: {
   const arrived = !!filing?.estimatedArrival && filing.estimatedArrival.getTime() <= now.getTime();
   const occurredAt = entry?.updatedAt ?? filing!.updatedAt;
   return {
-    id, lane: c.lane, due: c.due, occurredAt,
+    id, kind: c.kind, lane: c.lane, due: c.due, occurredAt,
     consolidationId: entry ? null : filing?.consolidationId ?? null,
     createdById: entry?.userId ?? filing!.createdById,
     importer: entry?.iorName ?? filing?.importerName ?? null,
@@ -159,7 +160,7 @@ function assemble(data: Loaded, opts: { abi: boolean; canAct: boolean; now: Date
     shipments.push({
       filing: null, entries: [], stage: null,
       row: {
-        id: `tracking:${h.id}`, lane: 'soon', due: null, occurredAt: h.updatedAt,
+        id: `tracking:${h.id}`, kind: c.kind, lane: 'soon', due: null, occurredAt: h.updatedAt,
         consolidationId: null, createdById: h.createdById, importer: filing?.importerName ?? null,
         item: {
           id: `tracking:${h.id}`, kind: c.kind, lane: c.lane, title: titleFor(c, null, false), ref: h.requestNumber,
@@ -176,16 +177,15 @@ function compareRows(a: QueueRow, b: QueueRow): number {
   return compareActions(a, b);
 }
 
-const REJECTED_KINDS = new Set(['isf_rejected', 'isf_change_rejected', 'entry_rejected', 'entry_change_rejected', 'entry_release_rejected']);
 const CBP_KINDS = new Set(['cbp_no_response', 'cbp_outcome_unknown', 'cbp_conditional']);
 
 export function matchesFilter(r: QueueRow, filter: ActionFilter, now: Date): boolean {
   const left = r.due ? r.due.at.getTime() - now.getTime() : null;
   switch (filter) {
     case 'all': return true;
-    case 'overdue': return left !== null && left < 0 && r.lane === 'now';
+    case 'overdue': return left !== null && left < 0;
     case 'due_today': return left !== null && left >= 0 && left <= 24 * HOUR;
-    case 'rejected': return REJECTED_KINDS.has(r.item.kind);
+    case 'rejected': return REJECTED_KINDS.has(r.kind);
     case 'no_response': return CBP_KINDS.has(r.item.kind);
   }
 }

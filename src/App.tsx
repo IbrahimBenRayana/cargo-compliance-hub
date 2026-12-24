@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -101,6 +101,7 @@ const App = () => (
               {/* Main app with sidebar layout */}
               <Route element={<AppLayout />}>
                 <Route path="/" element={<ErrorBoundary><Dashboard /></ErrorBoundary>} />
+                <Route path="/dashboard" element={<Navigate to="/" replace />} />
                 <Route path="/shipments" element={<ErrorBoundary><ShipmentsList /></ErrorBoundary>} />
                 <Route path="/shipments/new" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
                 <Route path="/shipments/:id" element={<ErrorBoundary><ShipmentDetails /></ErrorBoundary>} />
@@ -133,10 +134,10 @@ const App = () => (
                   <Route path="/air-manifest" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.AIR_MANIFEST}><AirManifestPage /></CapabilityGate></ErrorBoundary>} />
                   <Route path="/air-manifest/cert" element={<ErrorBoundary><AirCertConsolePage /></ErrorBoundary>} />
                 </Route>
+
+                <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
-
-            <Route path="*" element={<NotFound />} />
           </Routes>
           </Suspense>
         </BrowserRouter>

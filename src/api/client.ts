@@ -626,7 +626,7 @@ export const notificationsApi = {
 // ─── Integrations API ─────────────────────────────────────
 export const integrationsApi = {
   testConnection() {
-    return apiFetch<{ connected: boolean; environment: string; baseUrl: string }>('/api/v1/integrations/test', { method: 'POST' });
+    return apiFetch<{ connected: boolean; environment: string }>('/api/v1/integrations/test', { method: 'POST' });
   },
 
   classifyHTS(description: string) {
@@ -774,7 +774,7 @@ export const settingsApi = {
     return apiFetch<SettingsOrganization>('/api/v1/settings/organization');
   },
 
-  updateOrganization(data: { name?: string; iorNumber?: string; einNumber?: string; address?: OrgAddress; phone?: string }) {
+  updateOrganization(data: { name?: string; iorNumber?: string; einNumber?: string; address?: OrgAddress; phone?: string; website?: string }) {
     return apiFetch<SettingsOrganization>('/api/v1/settings/organization', {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -1073,6 +1073,8 @@ export const billingApi = {
       capabilities: string[];
       /** This org's prices by what was filed; entry prices null = entries not offered. */
       pricing: OrgPricing | null;
+      /** Nothing this org files costs money: show no card, charge or price text. */
+      noCharge?: boolean;
       /** May submit/file: a card is on file (or a $0 tier) and no unpaid charge. */
       canFile: boolean;
       status: string | null;
@@ -1286,7 +1288,7 @@ export const adminApi = {
   },
 
   organizations() {
-    return apiFetch<{ organizations: AdminOrganization[] }>('/api/v1/admin/organizations');
+    return apiFetch<{ organizations: AdminOrganization[]; sigmaFilerCodeAllowed?: boolean }>('/api/v1/admin/organizations');
   },
 
   provisionOrganization(body: {
@@ -1302,12 +1304,24 @@ export const adminApi = {
       organization: { id: string; name: string; iorNumber: string | null };
       owner: { id: string; email: string };
       plan: { id: string; name: string };
+      setupEmailSent?: boolean;
     }>('/api/v1/admin/organizations', { method: 'POST', body: JSON.stringify(body) });
   },
 
   setCbpSetup(orgId: string, body: Partial<Omit<OrgCbpSetup, 'serviceCenterApprovedAt'>> & { serviceCenterApprovedAt?: string | null }) {
     return apiFetch<{ cbp: OrgCbpSetup }>(`/api/v1/admin/organizations/${orgId}/cbp`, {
       method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listEntryBlocks(orgId: string) {
+    return apiFetch<{ data: EntryNumberBlock[] }>(`/api/v1/admin/organizations/${orgId}/entry-blocks`);
+  },
+
+  createEntryBlock(orgId: string, body: { filerCode: string; rangeStart: number; rangeEnd: number; label?: string }) {
+    return apiFetch<{ data: EntryNumberBlock }>(`/api/v1/admin/organizations/${orgId}/entry-blocks`, {
+      method: 'POST',
       body: JSON.stringify(body),
     });
   },
@@ -1864,7 +1878,7 @@ export interface DutyCalcSubheading {
   hts: string;
   name: string;
   duty: number;
-  /** 'section301', 'section301ForcedLabor', 'reciprocal', 'auto-parts', 'steel', etc. */
+  /** 'section301', 'section301ForcedLabor', 'auto-parts', 'steel', etc. */
   section?: string;
   /** The program in words, e.g. "Section 232 - Automobiles and Auto Parts". */
   program?: string;
@@ -1873,7 +1887,15 @@ export interface DutyCalcSubheading {
   kind?: string;
 }
 
+/** A note on how a line was priced. CLAIMABLE: setting `flag` on the line would lower the duty, if it is true of the goods. */
+export interface DutyCalcAdjustment {
+  type: string;
+  flag?: string;
+  saving?: number;
+}
+
 export interface DutyCalcItemResult {
+  tariffAdjustments?: DutyCalcAdjustment[];
   classification: { name: string; hts: string };
   description: string;
   quantity1: number | null;
@@ -2076,6 +2098,11 @@ export const organizationApi = {
     });
   },
 
+  /** Owner/admin: the link of an open invitation, to share by hand. */
+  invitationLink(invitationId: string) {
+    return apiFetch<{ inviteLink: string }>(`/api/v1/organization/invitations/${invitationId}/link`, { method: 'POST' });
+  },
+
   revokeInvitation(invitationId: string) {
     return apiFetch<SuccessResponse>(`/api/v1/organization/invitations/${invitationId}`, { method: 'DELETE' });
   },
@@ -2175,6 +2202,10 @@ export interface ABIBill {
   mBOL: string;
   hBOL: string;   // required by CC; auto-set to mBOL for master-only
   groupBOL: 'Y' | 'N';
+  /** SCAC of the company that issued the master bill, when it is not the carrier. */
+  issuerCode?: string;
+  /** SCAC of the company that issued the house bill. */
+  houseIssuerCode?: string;
 }
 
 export interface ABIParty {
@@ -2219,7 +2250,10 @@ export interface ABIItem {
     exchangeRate: number;
     totalValueOfGoods: number;
   };
+  /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
   quantity1: string;
+  /** For a tariff with two reporting units. */
+  quantity2?: string;
   weight: { gross: string; uom: string };
   aluminumPercentage?: number;
   steelPercentage?: number;
@@ -2416,6 +2450,14 @@ export type DutyEstimateResult =
     }
   | { estimable: false; issues: DutyEstimateIssue[] };
 
+/** A reporting unit the tariff asks for, e.g. { code: 'KG', name: 'kilograms' }. */
+export interface HtsUnit {
+  code: string;
+  name: string;
+}
+/** By 10-digit HTS number; null when the tariff's units are not known. */
+export type HtsUnitsByNumber = Record<string, HtsUnit[] | null>;
+
 /** Result of the native preflight: what CBP would make of this entry. */
 export interface EntryPreflight {
   ready: boolean;
@@ -2437,6 +2479,11 @@ export const importerProfilesApi = {
 
 export const abiDocumentsApi = {
   /** Full native build + CBP-rule validation, without sending anything. */
+  /** CBP's reporting units for 10-digit HTS numbers. */
+  htsUnits(htsNumbers: string[]) {
+    return apiFetch<{ data: HtsUnitsByNumber }>(`/api/v1/abi-documents/hts-units?hts=${htsNumbers.join(',')}`);
+  },
+
   preflight(id: string) {
     return apiFetch<EntryPreflight>(`/api/v1/abi-documents/${id}/preflight`, { method: 'POST' });
   },
@@ -2995,6 +3042,8 @@ export interface HealthNarrativeResponse {
 
 export interface UflpaScanResponse {
   scanned: number;
+  /** China-origin filings with nothing else to flag. */
+  chinaOrigin: number;
   counts: { high: number; elevated: number; low: number };
   flagged: Array<{
     filingId: string;
@@ -3046,7 +3095,8 @@ export interface ActionItem {
 
 export interface ActionQueueResponse {
   score: number | null;
-  stats: { awaitingCbp: number; withIssues: number; highRisk: number };
+  /** `sent`: filings CBP has been asked about, which the score is worked out from. */
+  stats: { sent: number; awaitingCbp: number; rejected: number; highRisk: number };
   actionQueue: ActionItem[];
   counts: { total: number; critical: number; high: number; medium: number };
 }

@@ -202,7 +202,14 @@ function validateDateLogic(filing: any): ValidationError[] {
   }
 
   if (deadline && deadline < now) {
-    errors.push({ field: 'filingDeadline', code: 'DEADLINE_PASSED', message: 'Filing deadline has already passed! Immediate action required', severity: 'critical' });
+    // CBP takes late ISFs, and late is better than never, so this never blocks.
+    // Without a lading date the cutoff is an early estimate (isfDeadline.ts).
+    errors.push({
+      field: 'filingDeadline',
+      code: 'DEADLINE_PASSED',
+      message: `This ISF ${filing.estimatedLading ? 'is' : 'may be'} late. CBP may assess liquidated damages. Send it as soon as you can.`,
+      severity: 'warning',
+    });
   } else if (deadline) {
     const hoursUntilDeadline = (deadline.getTime() - now.getTime()) / (1000 * 60 * 60);
     if (hoursUntilDeadline < 24) {

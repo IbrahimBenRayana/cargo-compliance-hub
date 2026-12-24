@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuditLog, useOrganization, useProfile, useUpdateOrganization, useUpdateProfile } from '@/hooks/useFilings';
 import { cn } from '@/lib/utils';
+import { auditWords } from '@/lib/auditWords';
 
 const PAGE = 'mx-auto flex max-w-[1360px] flex-col gap-5 -mx-2 sm:mx-auto pb-24 sm:pb-12';
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
@@ -291,7 +292,7 @@ export default function SettingsPage() {
                   {auditData.data.map((log: any) => (
                     <li key={log.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-5 py-2.5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto]">
                       <p className="flex min-w-0 items-center gap-2 text-[13px] font-medium">
-                        <span className="truncate">{formatAction(log.action)}</span>
+                        <span className="truncate">{auditWords(log.action)}</span>
                         {log.entityType && <span className={cn('shrink-0 rounded-md px-1.5 py-px font-mono text-[11.5px] font-normal', TINT[actionTone(log.action)])}>{log.entityType}</span>}
                       </p>
                       <p className="truncate text-[13px] text-muted-foreground max-sm:order-last max-sm:col-span-2">
@@ -308,10 +309,4 @@ export default function SettingsPage() {
       </div>
     </div>
   );
-}
-
-/** "filing.status_changed" reads as "Filing: status changed". */
-function formatAction(action: string): string {
-  const text = action.replace(/\./g, ': ').replace(/_/g, ' ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

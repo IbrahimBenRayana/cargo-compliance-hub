@@ -105,6 +105,8 @@ export function PricingDialog({ org, onClose }: { org: AdminOrganization | null;
   const error = badNumber
     ? 'Enter dollar amounts like 45 or 45.50, and a whole number of ISFs.'
     : halfEntry ? 'Set both entry prices, or clear both.'
+    : invoiced && minimumCents == null ? 'Enter the monthly minimum. Use 0 for no minimum.'
+    : invoiced && includedIsfs == null ? 'Enter how many ISFs are included each month. Use 0 for none.'
     : invoiced && halfBand ? 'Set both the band start and its price, or clear both.'
     : invoiced && bandTooLow ? 'The lower rate must start after the included ISFs.'
     : invoiced && bandOrder ? `The lower rate must start before the next band (ISF ${laterBands[0].fromIsf}).` : undefined;

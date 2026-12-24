@@ -41,8 +41,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
+import { answeredPayload, standingError, type EntryStepId } from '@/components/entries/cbpErrors';
+import { EntryMoney } from '@/components/entries/EntryMoney';
+import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
 import { entryStatusOf } from '@/components/entries/status';
+import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { summarizeEntry } from '@/components/entries/summary';
 import { CopyButton } from '@/components/shipment-detail/CopyButton';
 import { stamp } from '@/components/shipment-detail/summary';
@@ -345,7 +349,8 @@ export default function ABIDocumentDetailPage() {
       doc.status === 'REJECTED');
   const isCancelled = doc.status === 'CANCELLED';
   const canResend = isNativeResendable(doc);
-  const onFile = isNative && isOnFileAtCbp(doc);
+  // An entry CBP cancelled cannot be changed, though CBP once held it.
+  const onFile = isNative && !isCancelled && isOnFileAtCbp(doc);
 
   const handleCbpAction = async (acknowledgeWarnings = false) => {
     if (!cbpAction) return;
@@ -368,12 +373,12 @@ export default function ABIDocumentDetailPage() {
     }
   };
 
-  const handleReopenRejected = async () => {
+  const handleReopenRejected = async (step?: EntryStepId) => {
     setReopening(true);
     try {
       await abiDocumentsApi.reopenRejected(doc.id);
       await queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
-      navigate(`/abi-documents/${doc.id}/edit`);
+      navigate(editPath(step));
     } catch (err: any) {
       toast.error(err?.body?.error || err?.message || 'Could not reopen the rejected changes');
     } finally {
@@ -381,6 +386,11 @@ export default function ABIDocumentDetailPage() {
     }
   };
 
+  const editPath = (step?: EntryStepId) => `/abi-documents/${doc.id}/edit${step ? `?step=${step}` : ''}`;
+  // A rejected replacement waits outside the entry: put it back before fixing it.
+  const openStep = (step: EntryStepId) => (onFile && doc.rejectedPayload ? handleReopenRejected(step) : navigate(editPath(step)));
+
+  const entryNumber = formatEntryNumber(doc.entryNumber);
   const summary = summarizeEntry(doc);
   const { icon: StatusIcon } = entryStatusOf(doc.status);
   const typeLabel = lookupLabel(ENTRY_TYPES, doc.entryType);
@@ -394,8 +404,8 @@ export default function ABIDocumentDetailPage() {
       <div className="-mt-2 flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className={cn('break-all text-[24px] font-semibold leading-8 tracking-[-0.01em]', doc.entryNumber && 'font-mono')}>
-              {doc.entryNumber ?? 'Draft entry'}
+            <h1 className={cn('text-[24px] font-semibold leading-8 tracking-[-0.01em]', doc.entryNumber && 'font-mono')}>
+              {entryNumber || 'Draft entry'}
             </h1>
             <EntryStatusPill status={doc.status} />
           </div>
@@ -420,7 +430,7 @@ export default function ABIDocumentDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-destructive hover:text-destructive"
+                className="gap-1.5 text-urgent hover:text-urgent"
                 onClick={() => setShowDeleteConfirm(true)}
               >
                 <Trash2 className="h-4 w-4" />
@@ -505,7 +515,7 @@ export default function ABIDocumentDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-destructive hover:text-destructive"
+                className="gap-1.5 text-urgent hover:text-urgent"
                 onClick={() => setCbpAction('DELETE')}
               >
                 <Trash2 className="h-4 w-4" />
@@ -522,7 +532,7 @@ export default function ABIDocumentDetailPage() {
           )}
 
 
-          {/* 7501 PDF — available for every status except cancelled;
+          {/* 7501 data copy (PDF): for every status except cancelled;
               non-accepted copies come out watermarked. */}
           {!isCancelled && (
             <Button
@@ -537,7 +547,7 @@ export default function ABIDocumentDetailPage() {
               ) : (
                 <FileText className="h-4 w-4" />
               )}
-              7501 PDF
+              7501 data copy
             </Button>
           )}
         </div>
@@ -556,8 +566,8 @@ export default function ABIDocumentDetailPage() {
             <div className="sm:text-right">
               <p className="text-[12px] text-foreground/70">Entry number</p>
               <p className="flex items-center gap-1 sm:justify-end">
-                <span className="font-mono text-[15px] font-semibold">{doc.entryNumber}</span>
-                <CopyButton value={doc.entryNumber} label="entry number" />
+                <span className="whitespace-nowrap font-mono text-[15px] font-semibold">{entryNumber}</span>
+                <CopyButton value={entryNumber} label="entry number" />
               </p>
             </div>
           )}
@@ -578,31 +588,12 @@ export default function ABIDocumentDetailPage() {
         </p>
       )}
 
-      {doc.lastError && (
-        <div role="alert" className="rounded-xl bg-urgent-tint px-4 py-3">
-          <p className="flex items-center gap-2 text-[13.5px] font-semibold text-urgent"><AlertTriangle className="h-4 w-4" aria-hidden />Last error</p>
-          <p className="mt-1 whitespace-pre-wrap text-[13px] text-foreground">{doc.lastError}</p>
-        </div>
-      )}
-
-      {/* A rejected replace: the entry went back to what CBP holds; the edits wait here. */}
-      {onFile && doc.rejectedPayload && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-soon-tint px-4 py-3">
-          <div className="min-w-0 flex-1 basis-64">
-            <p className="flex items-center gap-2 text-[13.5px] font-semibold"><AlertTriangle className="h-4 w-4 text-soon" aria-hidden />CBP rejected your replacement</p>
-            <p className="mt-1 text-[13px] text-foreground">CBP still holds the version it accepted before. Reopen your changes to fix and resend them. This replaces any edits made since the rejection.</p>
-          </div>
-          <Button size="sm" variant="outline" disabled={reopening} onClick={handleReopenRejected}>
-            {reopening && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
-            Reopen rejected changes
-          </Button>
-        </div>
-      )}
+      <EntryRejection doc={doc} onFix={openStep} onReopen={() => handleReopenRejected()} reopening={reopening} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
-          {isNative && <EntryCbpTimeline entryId={doc.id} />}
+          {isNative && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(doc)?.kind === 'cbp'} />}
 
           {/* Entries sent before the native connection keep their stored answers. */}
           {!isDraft && !isNative && (
@@ -622,6 +613,8 @@ export default function ABIDocumentDetailPage() {
               </dl>
             </section>
           )}
+
+          {!isCancelled && <EntryMoney entryId={doc.id} />}
 
           <section aria-labelledby="filed-title" className={PANEL}>
             <div className="px-5 pt-4">
@@ -738,7 +731,7 @@ export default function ABIDocumentDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Transmit entry to CBP?</AlertDialogTitle>
             <AlertDialogDescription>
-              This filing will be submitted to CBP. This action cannot be undone.
+              The entry goes to CBP. You cannot change it until CBP answers. Once CBP accepts it, you can send a replacement, or ask CBP to delete it while CBP still allows that.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

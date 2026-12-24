@@ -15,8 +15,6 @@ const DAY = 24 * HOUR;
 export const FILING_STATUSES = ['draft', 'submitted', 'pending_cbp', 'accepted', 'rejected', 'on_hold', 'amended', 'cancelled'] as const;
 export const ENTRY_STATUSES = ['DRAFT', 'SENDING', 'SENT', 'ACCEPTED', 'REJECTED', 'CANCELLED'] as const;
 
-/** Overdue work stays in Now this long; after that it is a record to resolve, not a race. */
-const OVERDUE_NOW_DAYS = 7;
 const ACCEPTED_LOOKBACK_DAYS = 30;
 /** An entry filed in another system never appears here, so Ready for entry has to expire. */
 const ENTRY_NEEDED_MAX_DAYS_PAST_ARRIVAL = 15;
@@ -113,14 +111,14 @@ export function classifyFiling(
 
   const due = isfCutoff(f);
   const hoursLeft = due ? (due.at.getTime() - now.getTime()) / HOUR : null;
-  const aged = hoursLeft !== null && hoursLeft < -OVERDUE_NOW_DAYS * 24;
 
   switch (f.status) {
+    // Both stay in Now however old they get: CBP is still owed the ISF.
     case 'rejected':
-      return { kind: 'isf_rejected', lane: aged ? 'later' : 'now', due };
+      return { kind: 'isf_rejected', lane: 'now', due };
     case 'draft':
       if (hoursLeft === null) return { kind: 'isf_no_date', lane: 'soon', due: null };
-      if (hoursLeft < 0) return { kind: 'isf_overdue', lane: aged ? 'later' : 'now', due };
+      if (hoursLeft < 0) return { kind: 'isf_overdue', lane: 'now', due };
       if (hoursLeft <= 24) return { kind: 'isf_due', lane: 'now', due };
       if (hoursLeft <= 72) return { kind: 'isf_due', lane: 'soon', due };
       return { kind: 'isf_draft', lane: 'later', due };
@@ -181,12 +179,15 @@ export function stageOf(f: FilingFacts | null, entries: EntryFacts[], opts: { ab
 
 const LANE_RANK: Record<Lane, number> = { now: 0, soon: 1, later: 2 };
 
-/** Lane, then earliest due, then newest, then id so the order never wobbles. */
-export function compareActions(
-  a: { lane: Lane; due: Due | null; occurredAt: Date; id: string },
-  b: { lane: Lane; due: Due | null; occurredAt: Date; id: string },
-): number {
+export const REJECTED_KINDS: ReadonlySet<ActionKind> = new Set(['isf_rejected', 'isf_change_rejected', 'entry_rejected', 'entry_change_rejected', 'entry_release_rejected']);
+const pressing = (kind: ActionKind) => (kind === 'isf_overdue' || REJECTED_KINDS.has(kind) ? 0 : 1);
+
+interface Ranked { kind: ActionKind; lane: Lane; due: Due | null; occurredAt: Date; id: string }
+
+/** Lane, rejected and overdue first, earliest due, newest, then id so the order never wobbles. */
+export function compareActions(a: Ranked, b: Ranked): number {
   return LANE_RANK[a.lane] - LANE_RANK[b.lane]
+    || pressing(a.kind) - pressing(b.kind)
     || (a.due?.at.getTime() ?? Infinity) - (b.due?.at.getTime() ?? Infinity)
     || b.occurredAt.getTime() - a.occurredAt.getTime()
     || a.id.localeCompare(b.id);
