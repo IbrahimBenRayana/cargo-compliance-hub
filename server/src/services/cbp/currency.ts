@@ -80,10 +80,13 @@ export async function convertInvoiceValuesToUsd(body: AbiDocumentBody): Promise<
           );
         }
         if (!onDate) throw new CurrencyConversionError('An export or import date is needed to convert the invoice currency.');
-        const row = await prisma.cbpCurrencyRate.findFirst({
-          where: { currencyCode: currency, indicator: { in: ['D', 'Q'] }, rateDate: { lte: isoDate(onDate) } },
+        // The day's rate first, then the quarter's: an old daily rate must not hide it.
+        const latest = (indicator: string) => prisma.cbpCurrencyRate.findFirst({
+          where: { currencyCode: currency, indicator, rateDate: { lte: isoDate(onDate) } },
           orderBy: { rateDate: 'desc' },
         });
+        let row = await latest('D');
+        if (!row || !coversDate(row, isoDate(onDate))) row = await latest('Q');
         if (!row || !coversDate(row, isoDate(onDate))) {
           throw new CurrencyConversionError(`There is no ${currency} rate from CBP for ${isoDate(onDate).toISOString().slice(0, 10)}. Enter the values in US dollars, or try again once CBP publishes it.`);
         }

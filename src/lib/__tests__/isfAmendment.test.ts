@@ -37,6 +37,14 @@ describe('isfAmendment', () => {
     expect(hts.changes).toMatchObject([{ label: 'Commodities', toCbp: true, from: '847130 CN, Laptops', to: '847141 CN, Laptops' }]);
   });
 
+  it('sends a lone manufacturer with changed lines, so lines stored under it do not block them', () => {
+    const manufacturer = [{ ...seller, name: 'Maker' }];
+    const commodities = [{ htsCode: '847141', countryOfOrigin: 'CN' }];
+    const r = isfAmendment({ ...base, manufacturer }, { ...base, manufacturer, commodities });
+    expect(r.edits).toEqual({ commodities, manufacturer });
+    expect(r.changes.map((c) => c.label)).toEqual(['Commodities']);
+  });
+
   it('never changes the filing type or who files it: CBP holds the ISF under one filer code', () => {
     expect(isfAmendment(base, { ...base, filingType: 'ISF-5', isfFilerMode: 'CLIENT' }).edits).toEqual({});
   });

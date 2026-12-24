@@ -33,6 +33,10 @@ export function splitV1EntryNumber(raw: string): { filerCode: string; entryNumbe
 }
 
 /** How strictly to migrate: pricing tolerates gaps a transmission must not have. */
+/** Codes the wizard once offered as cartons, pallets, drums and sets. CBP reads
+ *  CTN as a content ton. The wizard's list (src/data/abiEnums.ts) dropped them. */
+const NOT_PACKAGES = new Set(['CTN', 'PLT', 'DRM', 'SET']);
+
 export interface MigrateOptions {
   /** The tariff units for the document's HTS numbers (refdata/htsUnits.ts). */
   units?: HtsUnitsMap;
@@ -166,6 +170,11 @@ export function migrateV1ToV2(v1: AbiDocumentBody, options: MigrateOptions = {})
   if (isVessel(v1.modeOfTransport) && !vesselName) {
     problemsFound.push({ record: 'Entry', field: 'manifest.carrier.vesselName', message: 'CBP needs the vessel name for a vessel entry. Fill it in on the Manifest step.' });
   }
+  v1.manifest.forEach((m) => {
+    if (NOT_PACKAGES.has(m.quantityUOM)) {
+      problemsFound.push({ record: 'Entry', field: 'manifest.quantityUOM', message: `${m.quantityUOM} is not one of CBP's packaging codes. Choose the packaging unit again on the Manifest step.` });
+    }
+  });
   if (options.strict && problemsFound.length > 0) throw new RecordCodecError(problemsFound);
   if (lines.length === 0) fail('manifest.invoices.items', 'v1 document has no line items to migrate');
 
