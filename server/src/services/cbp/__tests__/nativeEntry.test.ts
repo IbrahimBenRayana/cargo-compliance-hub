@@ -277,7 +277,7 @@ describe('transmitEntryNative', () => {
     prisma.htsRateLine.findMany.mockResolvedValueOnce([{ htsNumber: '8507600030', units: ['No.', 'kg'] }]);
     await transmitEntryNative(ARGS);
     const options = engine.migrateV1ToV2.mock.calls[0][1];
-    expect(options.requireUnits).toBe(true);
+    expect(options.strict).toBe(true);
     expect(options.units.get('8507600030').map((u: { code: string }) => u.code)).toEqual(['NO', 'KG']);
   });
 
@@ -285,7 +285,7 @@ describe('transmitEntryNative', () => {
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
     expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
     expect(engine.enrichWithDuty).not.toHaveBeenCalled();
-    expect(engine.migrateV1ToV2.mock.calls[0][1]?.requireUnits).toBeFalsy();
+    expect(engine.migrateV1ToV2.mock.calls[0][1]?.strict).toBeFalsy();
   });
 
   it('refuses a single transaction bond without its amount', async () => {

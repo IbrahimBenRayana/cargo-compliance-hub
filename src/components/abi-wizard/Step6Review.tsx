@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { CbpPreflightCard } from './CbpPreflightCard';
 import { isPartyNumber, needsForeignPortOfLading } from './validators';
+import { readBills } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
 
@@ -99,6 +100,9 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     if (!m.bill?.type) missing.push('Bill Type');
     if (!m.bill?.mBOL) missing.push('Master BOL');
     if (!m.bill?.hBOL) missing.push('House BOL (use Master BOL value if no separate house bill)');
+    const { master, house } = readBills(draft);
+    if (master?.error) missing.push('Master bill issuer (SCAC)');
+    if (house?.error) missing.push('House bill issuer (SCAC)');
     if (!m.carrier?.code) missing.push('Carrier SCAC');
     if (!m.ports?.portOfUnlading) missing.push('Port of Unlading');
     if (!m.ports?.foreignPortOfLading && needsForeignPortOfLading(draft)) missing.push('Foreign Port of Lading');

@@ -72,6 +72,10 @@ export interface AbiBill {
   mBOL: string;
   hBOL: string;           // required by CC; for master-only set hBOL = mBOL
   groupBOL: 'Y' | 'N';
+  /** SCAC of the company that issued the master bill, when it is not the carrier. Native engine only. */
+  issuerCode?: string;
+  /** SCAC of the company that issued the house bill. Native engine only. */
+  houseIssuerCode?: string;
 }
 
 export interface AbiCarrier {

@@ -14,6 +14,7 @@ import type { AbiDocumentBody, AbiItem, AbiInvoice } from '../../services/abi/ty
 import { parseAbiPayloadV2, type AbiPayloadV2, type EntrySummaryV2, type LineV2 } from './schemaV2.js';
 import { deriveMid } from './mid.js';
 import { orderCh99 } from './ch99.js';
+import { wireBills } from './bills.js';
 import { iorDeclarationFrom } from './iorDeclaration.js';
 import { lineQuantities, type HtsUnitsMap, type LineQuantities } from '../refdata/htsUnits.js';
 
@@ -31,22 +32,13 @@ export function splitV1EntryNumber(raw: string): { filerCode: string; entryNumbe
   return { filerCode: flat.slice(0, 3), entryNumber: flat.slice(3) };
 }
 
-/** Split an over-long v1 bill number into SCAC issuer + identifier when possible. */
-function splitBill(number: string): { issuerCode?: string; identifier: string } {
-  const flat = number.trim().toUpperCase();
-  if (flat.length > 12 && /^[A-Z]{4}/.test(flat) && flat.length <= 16) {
-    return { issuerCode: flat.slice(0, 4), identifier: flat.slice(4) };
-  }
-  if (flat.length > 12) fail('manifest.bill', `bill number '${number}' exceeds 12 chars and has no SCAC prefix`);
-  return { identifier: flat };
-}
-
-/** How a migration treats reporting units. */
+/** How strictly to migrate: pricing tolerates gaps a transmission must not have. */
 export interface MigrateOptions {
   /** The tariff units for the document's HTS numbers (refdata/htsUnits.ts). */
   units?: HtsUnitsMap;
-  /** For a transmission: every line must report exactly the units its tariff asks for. */
-  requireUnits?: boolean;
+  /** For a transmission: every line reports exactly the units its tariff asks
+   *  for, and every vessel bill names its issuer. All problems come back at once. */
+  strict?: boolean;
 }
 
 function toKilograms(gross: string, uom: string): number | undefined {
@@ -152,19 +144,24 @@ export function migrateV1ToV2(v1: AbiDocumentBody, options: MigrateOptions = {})
   const { filerCode, entryNumber } = splitV1EntryNumber(v1.entryNumber);
   const firstManifest = v1.manifest[0];
 
-  const unitIssues: CodecIssue[] = [];
+  const problemsFound: CodecIssue[] = [];
   let lineNumber = 0;
   const lines = v1.manifest.flatMap((m) =>
     m.invoices.flatMap((inv) =>
       inv.items.map((item) => {
         lineNumber += 1;
         const { quantities, problems } = lineQuantities(item, options.units?.get(item.htsNumber.replace(/\D/g, '')) ?? null);
-        for (const p of problems) unitIssues.push({ record: 'Entry', field: `lines[${lineNumber - 1}].quantity`, message: `Line ${lineNumber}: ${p}` });
+        for (const p of problems) problemsFound.push({ record: 'Entry', field: `lines[${lineNumber - 1}].quantity`, message: `Line ${lineNumber}: ${p}` });
         return migrateItem(item, inv, quantities, m.ports.foreignPortOfLading);
       })
     )
   );
-  if (options.requireUnits && unitIssues.length > 0) throw new RecordCodecError(unitIssues);
+  const billsByManifest = v1.manifest.map((m) => {
+    const { bills, problems } = wireBills(m, v1.modeOfTransport);
+    for (const p of problems) problemsFound.push({ record: 'Entry', field: 'manifest.bill', message: p });
+    return bills;
+  });
+  if (options.strict && problemsFound.length > 0) throw new RecordCodecError(problemsFound);
   if (lines.length === 0) fail('manifest.invoices.items', 'v1 document has no line items to migrate');
 
   const bondType = v1.bond.type === '8' || v1.bond.type === '9' ? v1.bond.type : undefined;
@@ -212,18 +209,12 @@ export function migrateV1ToV2(v1: AbiDocumentBody, options: MigrateOptions = {})
       districtPortOfUnlading: firstManifest?.ports.portOfUnlading || undefined,
       locationOfGoodsCode: v1.firms || undefined,
     },
-    manifests: v1.manifest.map((m) => {
+    manifests: v1.manifest.map((m, i) => {
       const quantity = Number(m.quantity);
       if (!Number.isInteger(quantity) || quantity <= 0) {
         fail('manifest.quantity', `unmappable manifested quantity '${m.quantity}'`);
       }
-      const bills: NonNullable<EntrySummaryV2['manifests']>[number]['bills'] = [];
-      const master = splitBill(m.bill.mBOL);
-      bills.push({ type: 'M', ...master });
-      if (m.bill.hBOL && m.bill.hBOL !== m.bill.mBOL) {
-        bills.push({ type: 'H', ...splitBill(m.bill.hBOL) });
-      }
-      return { manifestedQuantity: quantity, uomCode: m.quantityUOM || 'PCS', bills };
+      return { manifestedQuantity: quantity, uomCode: m.quantityUOM || 'PCS', bills: billsByManifest[i] };
     }),
     lines,
     // grandTotals / feeTotals deliberately absent — enrichment fills them.

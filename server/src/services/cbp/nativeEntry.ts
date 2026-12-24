@@ -213,7 +213,7 @@ export async function buildNativeEntry(opts: {
     const priced = opts.action === 'DELETE'
       ? migrateV1ToV2(usdBody)
       : await enrichWithDuty(
-          migrateV1ToV2(usdBody, { units: await loadHtsUnits(prisma.htsRateLine, htsNumbersOf(usdBody)), requireUnits: true }),
+          migrateV1ToV2(usdBody, { units: await loadHtsUnits(prisma.htsRateLine, htsNumbersOf(usdBody)), strict: true }),
           new DbHtsRateSource(prisma.htsRateLine),
           { applicabilityDate },
         );

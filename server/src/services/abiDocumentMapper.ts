@@ -59,8 +59,9 @@ export function mapABIDocumentToCC(
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
     ...parsed,
-    manifest: parsed.manifest.map((m) => ({
+    manifest: parsed.manifest.map(({ bill: { issuerCode: _issuer, houseIssuerCode: _houseIssuer, ...bill }, ...m }) => ({
       ...m,
+      bill,
       invoices: m.invoices.map((inv) => ({
         ...inv,
         items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => item),

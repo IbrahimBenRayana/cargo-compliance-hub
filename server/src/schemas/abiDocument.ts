@@ -94,6 +94,9 @@ const abiBillSchema = z.object({
   // schema enforces non-empty so we never ship a value CC will reject.
   hBOL: z.string().min(1).max(100),
   groupBOL: z.enum(['Y', 'N']).default('N'),
+  /** Who issued the bills, as SCACs (abi-engine/payload/bills.ts). */
+  issuerCode: z.string().regex(/^[A-Z]{4}$/, 'SCACs are 4 letters').optional(),
+  houseIssuerCode: z.string().regex(/^[A-Z]{4}$/, 'SCACs are 4 letters').optional(),
 });
 
 const abiCarrierSchema = z.object({
@@ -340,7 +343,7 @@ const FIELD_WORDS: Record<string, string> = {
   entryDate: 'Entry date', importDate: 'Import date', arrivalDate: 'Arrival date', portOfEntry: 'Port of entry',
   destinationStateUS: 'Destination state', taxId: 'Tax ID', suretyCode: 'Surety code', stbAmount: 'Bond amount', typeCode: 'Payment type',
   preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', postalCode: 'Postal code',
-  mBOL: 'Master bill', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
+  mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
   quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
   quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',

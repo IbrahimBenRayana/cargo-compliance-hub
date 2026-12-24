@@ -2175,6 +2175,10 @@ export interface ABIBill {
   mBOL: string;
   hBOL: string;   // required by CC; auto-set to mBOL for master-only
   groupBOL: 'Y' | 'N';
+  /** SCAC of the company that issued the master bill, when it is not the carrier. */
+  issuerCode?: string;
+  /** SCAC of the company that issued the house bill. */
+  houseIssuerCode?: string;
 }
 
 export interface ABIParty {

@@ -20,6 +20,7 @@
  * before they hit Transmit.
  */
 import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
+import { readBills } from './bills';
 import { quantityErrors } from './quantities';
 
 export type FieldErrors = Record<string, string>;
@@ -193,6 +194,10 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   if (!m?.bill?.mBOL) e['bill.mBOL'] = 'Required';
   else if (air && !MASTER_AWB.test(m.bill.mBOL)) e['bill.mBOL'] = 'Use the 11-character master AWB: 3-character airline prefix and 8-digit serial';
   if (!m?.bill?.hBOL) e['bill.hBOL'] = air ? 'Required (use the master AWB if there is no house AWB)' : 'Required (use Master BOL if no separate house bill)';
+  // Until the carrier is typed, its own error is the one to fix.
+  const { master, house } = readBills(d);
+  if (master?.error && (m?.carrier?.code || m?.bill?.issuerCode)) e['bill.issuerCode'] = master.error;
+  if (house?.error) e['bill.houseIssuerCode'] = house.error;
   if (!m?.carrier?.code) e['carrier.code'] = 'Required';
   else if (air && !AIR_CARRIER.test(m.carrier.code)) e['carrier.code'] = 'Use the 2-character IATA airline code';
   if (!m?.ports?.portOfUnlading) e['ports.portOfUnlading'] = 'Required';

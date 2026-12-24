@@ -70,7 +70,7 @@ describe('the 50-record', () => {
     if (quantity2) b.manifest[0].invoices[0].items[0].quantity2 = quantity2;
     return b;
   };
-  const strict = (units: HtsUnits | null) => ({ units: new Map([['8507600030', units]]), requireUnits: true });
+  const strict = (units: HtsUnits | null) => ({ units: new Map([['8507600030', units]]), strict: true });
 
   it('carries both quantities with the tariff units, at their columns', async () => {
     const priced = await enrichWithDuty(migrateV1ToV2(body('500', '1200.25'), strict([NO, KG])), new StaticRateSource({ '8507600030': '3.4%' }), { applicabilityDate: '20260820' });
