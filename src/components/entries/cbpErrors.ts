@@ -341,3 +341,12 @@ export function parseEntryError(raw: string | null | undefined): EntryError | nu
   } catch { /* not JSON we wrote */ }
   return { kind: 'text', text: 'CBP rejected this entry without giving a reason we can read.' };
 }
+
+/** The stored error while it still stands: not once CBP cancelled the entry, or accepted the release it had refused. */
+export function standingError(doc: Pick<AbiDocument, 'status' | 'lastError' | 'cargoReleaseStatus'>): EntryError | null {
+  if (doc.status === 'CANCELLED') return null;
+  const error = parseEntryError(doc.lastError);
+  const staleRelease = error?.kind === 'cbp' && error.conditions.length > 0
+    && error.conditions.every((c) => c.source === 'cargo-release') && doc.cargoReleaseStatus === 'ACCEPTED';
+  return staleRelease ? null : error;
+}

@@ -7,7 +7,7 @@ import { ArrowRight, Loader2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import type { AbiDocument } from '@/api/client';
 import { isEntryEditable } from '@/lib/entryLifecycle';
-import { answeredPayload, explainCondition, parseEntryError, type EntryIssue, type EntryStepId } from './cbpErrors';
+import { answeredPayload, explainCondition, standingError, type EntryIssue, type EntryStepId } from './cbpErrors';
 
 const SHOWN = 8;
 /** Transport internals say nothing to a filer. */
@@ -49,13 +49,11 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
 
   const held = doc.cbpState === 'ON_FILE';
   const waiting = held && !!doc.rejectedPayload;
-  const error = parseEntryError(doc.lastError);
+  const error = standingError(doc);
   if (!error && !waiting) return null;
 
   const conditions = error?.kind === 'cbp' ? error.conditions : [];
   const fromRelease = conditions.length > 0 && conditions.every((c) => c.source === 'cargo-release');
-  // CBP accepted the release after rejecting it: the old reasons no longer stand.
-  if (fromRelease && doc.cargoReleaseStatus === 'ACCEPTED' && !waiting) return null;
 
   const payload = answeredPayload(doc);
   const issues = conditions.map((c) => explainCondition(c, payload));

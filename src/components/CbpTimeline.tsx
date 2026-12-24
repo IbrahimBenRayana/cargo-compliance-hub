@@ -200,7 +200,7 @@ function CbpActivityCard({
                 {conditions.length > 0 && (
                   <ul className="mt-3 space-y-2">
                     {conditions.map((row, k) => (
-                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking} />
+                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && row.c.source !== 'cargo-release-status'} />
                     ))}
                   </ul>
                 )}
