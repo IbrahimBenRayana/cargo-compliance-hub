@@ -23,7 +23,7 @@ import { translateValidationErrors, translateCBPRejection, sanitizeErrorMessage 
 import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { addressSchema, commoditySchema, containerSchema, createFilingSchema } from '../schemas/filing.js';
+import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
@@ -74,7 +74,7 @@ const perHblOverrideSchema = z
     seller: addressSchema.optional(),
     shipToParty: addressSchema.optional(),
     // Manufacturer — wizard sends a single address; mirror standard create.
-    manufacturer: addressSchema.or(z.array(addressSchema)).optional(),
+    manufacturer: manufacturerSchema.or(z.array(manufacturerSchema)).optional(),
     // Cargo — already supported in PR 2.
     commodities: z.array(commoditySchema).optional(),
     containers: z.array(containerSchema).optional(),
@@ -565,6 +565,13 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
   try {
     // Apply any updated fields from the request body
     const updates = createFilingSchema.partial().parse(req.body);
+
+    // Nothing says which manufacturer made a line: refuse before the filing changes or anything is sent.
+    const unassigned = validateFiling({ ...filing, ...updates }).errors.filter((e) => e.code === 'MANUFACTURER_LINES');
+    if (unassigned.length > 0) {
+      res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
+      return;
+    }
 
     // Recalculate deadline if departure or lading changed
     let filingDeadline = filing.filingDeadline;

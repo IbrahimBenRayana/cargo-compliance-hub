@@ -12,6 +12,8 @@
  * - Bill of Lading format validation
  */
 
+import { manufacturerLines } from '../abi-engine/isf/manufacturerLines.js';
+
 // ─── Types ─────────────────────────────────────────────────
 
 export interface ValidationError {
@@ -379,6 +381,14 @@ export function validateFiling(filing: any): ValidationResult {
         errors.push(...validateWeightUnit(c.weight.unit, `${prefix}.weight.unit`, i));
       }
     });
+  }
+
+  // Several manufacturers: CBP reads each line under the one that made it.
+  if (isISF10 && commodities.length > 0 && filing.manufacturer) {
+    const makers = Array.isArray(filing.manufacturer) ? filing.manufacturer : [filing.manufacturer];
+    for (const issue of manufacturerLines(makers, commodities).issues) {
+      errors.push({ ...issue, code: 'MANUFACTURER_LINES', severity: 'critical' });
+    }
   }
 
   // ── Containers ──────────────────────────────────────────

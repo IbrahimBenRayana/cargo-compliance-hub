@@ -80,6 +80,43 @@ describe('required fields', () => {
   });
 });
 
+describe('several manufacturers', () => {
+  const LINES = [{ htsCode: '847130', countryOfOrigin: 'CN', description: 'Laptops' }, { htsCode: '610910', countryOfOrigin: 'CN', description: 'Shirts' }];
+  const draft = (over: Record<string, unknown>) => stored({ status: 'draft', cbpState: 'NOT_ON_FILE', manufacturer: [party('Maker Co'), party('Second Maker')], commodities: LINES, ...over });
+
+  it('asks who made a line instead of giving it to the first manufacturer', async () => {
+    show(draft({}), '?step=4');
+    await screen.findByDisplayValue('Laptops');
+    fireEvent.click(await button('Next'));
+    expect(await screen.findAllByText('Choose which manufacturer made this line')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Cargo' })).toBeInTheDocument();
+  });
+
+  it('stops when a manufacturer made nothing', async () => {
+    show(draft({ commodities: LINES.map((l) => ({ ...l, manufacturerIndex: 0 })) }), '?step=4');
+    await screen.findByDisplayValue('Laptops');
+    fireEvent.click(await button('Next'));
+    expect(await screen.findByText(/Second Maker has no line/)).toBeInTheDocument();
+  });
+
+  it('leaves the lines of a removed manufacturer to be chosen again', async () => {
+    show(draft({ manufacturer: ['A', 'B', 'C'].map((n) => party(`Maker ${n}`)), commodities: LINES.map((l, i) => ({ ...l, manufacturerIndex: i })) }), '?step=2');
+    await screen.findByDisplayValue('Maker B');
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Remove' }))[0]);
+    await waitFor(() => expect(m.update).toHaveBeenCalled(), { timeout: 3000 });
+    const data = m.update.mock.calls.at(-1)![1];
+    expect(data.commodities.map((c: { manufacturerIndex?: number }) => c.manufacturerIndex)).toEqual([0, undefined]);
+    expect(data.manufacturer.map((x: { items: unknown[] }) => x.items.length)).toEqual([1, 0]);
+  });
+
+  it('saves nothing just because the draft was opened', async () => {
+    show(draft({}), '?step=4');
+    await screen.findByDisplayValue('Laptops');
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(m.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('amending an ISF CBP accepted', () => {
   it('starts from what CBP holds and saves nothing while typing', async () => {
     show(stored(), '?amend=1&step=2');

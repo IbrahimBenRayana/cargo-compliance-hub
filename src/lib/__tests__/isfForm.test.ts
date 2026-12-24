@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toCommodityForms, toContainerForms, toCommodityForm, normalizeContainerType } from '../isfForm';
+import { toCommodityForms, toContainerForms, toCommodityForm, normalizeContainerType, withManufacturers, manufacturerLineErrors } from '../isfForm';
 
 const emptyC = () => ({ htsCode: '', description: '', countryOfOrigin: '', quantity: '', quantityUOM: 'PKG', weight: '', weightUOM: 'K' });
 const emptyK = () => ({ number: '', type: 'CN' });
@@ -62,5 +62,33 @@ describe('manufacturer link (audit UFF-M2)', () => {
   it('keeps which manufacturer each line belongs to', () => {
     expect(toCommodityForm({ htsCode: '850650', manufacturerIndex: 1 }).manufacturerIndex).toBe(1);
     expect(toCommodityForm({ htsCode: '850650' }).manufacturerIndex).toBeUndefined();
+  });
+});
+
+describe('which manufacturer made each line', () => {
+  const line = (htsCode: string, manufacturerIndex?: number) => ({ ...emptyC(), htsCode, countryOfOrigin: 'CN', ...(manufacturerIndex !== undefined && { manufacturerIndex }) });
+  const maker = (name: string, ...hts: string[]) => ({ name, items: hts.map((htsCode) => ({ htsCode, countryOfOrigin: 'CN' })) });
+  const indexes = (lines: { manufacturerIndex?: number }[]) => lines.map((l) => l.manufacturerIndex);
+
+  it('is read from the manufacturers when the lines do not say', () => {
+    expect(indexes(withManufacturers([line('847130'), line('610910')], [maker('A', '847130'), maker('B', '610910')]))).toEqual([0, 1]);
+  });
+  it('keeps what a line says', () => {
+    expect(indexes(withManufacturers([line('847130', 1)], [maker('A', '847130'), maker('B')]))).toEqual([1]);
+  });
+  it('is left open when nothing says it, or two manufacturers list the line', () => {
+    expect(indexes(withManufacturers([line('847130'), line('610910')], [maker('A', '847130'), maker('B', '847130')]))).toEqual([undefined, undefined]);
+  });
+  it('is not needed with one manufacturer', () => {
+    expect(indexes(withManufacturers([line('847130')], [maker('A', '847130')]))).toEqual([undefined]);
+    expect(manufacturerLineErrors([line('847130')], ['A'])).toEqual({});
+  });
+  it('must be chosen for every line, and every manufacturer needs one', () => {
+    expect(manufacturerLineErrors([line('847130', 0), line('610910')], ['A', 'B'])).toEqual({
+      'commodities.1.manufacturerIndex': 'Choose which manufacturer made this line',
+    });
+    expect(manufacturerLineErrors([line('847130', 0), line('610910', 0)], ['A', ''])).toEqual({
+      'manufacturers.1': 'Manufacturer 2 has no line. Choose the lines it made, or remove it on the Trade parties step.',
+    });
   });
 });

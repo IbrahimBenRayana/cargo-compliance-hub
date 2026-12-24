@@ -23,8 +23,8 @@
  *   seller / buyer / shipToParty /
  *   containerStuffingLocation /
  *   consolidator                     → SE / BY / ST / LG / CS SF30+SF35+SF36
- *   manufacturer[]                   → MF loops; tariffs from each mfr's own
- *                                      items[] else filing.commodities[]
+ *   manufacturer[]                   → MF loops, each with the lines it made
+ *                                      (manufacturerLines.ts)
  *   commodities[].htsCode /
  *   countryOfOrigin                  → SF40 (digits-only HTS, 6-10)
  *   isf5Data.bookingParty* /
@@ -40,6 +40,7 @@
  * legacy-parity choices.
  */
 import { RecordCodecError, type CodecIssue } from '../records/codec.js';
+import { manufacturerLines } from './manufacturerLines.js';
 import type {
   IsfBill,
   IsfBond,
@@ -453,23 +454,17 @@ function nameAddressEntity(
   return { code, ...nameAddressBase(party, label, fallback) };
 }
 
-/** SF40 tariffs for one manufacturer: its own items[] when present, else filing.commodities. */
-function manufacturerTariffs(mfr: unknown, mfrIndex: number, commodities: unknown[]): IsfTariff[] {
-  const items = asArray((mfr as Record<string, unknown> | null)?.items);
-  const source = items.length > 0 ? items : commodities;
-  const sourceLabel = items.length > 0 ? `manufacturer[${mfrIndex}].items` : 'commodities';
-  if (source.length === 0) {
-    fail('commodities', 'at least one commodity (HTS) line is required to file an ISF (SF40, ISF-8)');
-  }
-  return source.map((c, i) => {
-    const rec = (c ?? {}) as Record<string, unknown>;
+/** SF40 tariffs for one manufacturer: the filing's lines at these positions. */
+function manufacturerTariffs(mfr: unknown, commodities: unknown[], positions: number[]): IsfTariff[] {
+  return positions.map((j) => {
+    const rec = (commodities[j] ?? {}) as Record<string, unknown>;
     const htsRaw = str(rec.htsCode) || str(rec.htsNumber) || str(rec['commodityHTS-6Number']);
-    const htsNumber = htsDigits(htsRaw, `${sourceLabel}[${i}].htsCode`);
+    const htsNumber = htsDigits(htsRaw, `commodities[${j}].htsCode`);
     // Country of origin is a mandatory ISF-10 element (ISF-36); fall back to
     // the manufacturer's own country before giving up — never fabricate one.
     const origin = iso2(str(rec.countryOfOrigin)) ?? iso2(partyField(mfr, 'country'));
     if (!origin) {
-      fail(`${sourceLabel}[${i}].countryOfOrigin`, 'country of origin is mandatory on ISF-10 tariff lines (SF40, ISF-36)');
+      fail(`commodities[${j}].countryOfOrigin`, 'country of origin is mandatory on ISF-10 tariff lines (SF40, ISF-36)');
     }
     return { htsNumber, countryOfOrigin: origin };
   });
@@ -640,9 +635,14 @@ export function mapFilingToIsfInput(filing: PlatformIsfFiling, options: MapFilin
     // manufacturer is a mandatory ISF-10 party (ISF-15), so we throw instead.
     fail('manufacturer', 'ISF-10 requires at least one manufacturer/supplier (SF10 Note 1, ISF-15)');
   }
+  if (commodities.length === 0) {
+    fail('commodities', 'at least one commodity (HTS) line is required to file an ISF (SF40, ISF-8)');
+  }
+  const { lines, issues } = manufacturerLines(rawManufacturers, commodities);
+  if (issues.length > 0) throw new RecordCodecError(issues.map((i) => ({ record: 'PlatformIsfFiling', ...i })));
   const manufacturers: IsfManufacturer[] = rawManufacturers.map((m, i) => ({
     ...nameAddressBase(m, `manufacturer[${i}]`),
-    tariffs: manufacturerTariffs(m, i, commodities),
+    tariffs: manufacturerTariffs(m, commodities, lines[i]),
   }));
 
   return {

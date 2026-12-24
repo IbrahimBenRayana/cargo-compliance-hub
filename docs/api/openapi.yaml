@@ -141,6 +141,27 @@ paths:
                 filingType: { type: string, enum: [ISF-10, ISF-5], default: ISF-10 }
                 masterBol: { type: string }
                 houseBol: { type: string }
+                manufacturer:
+                  description: >
+                    One manufacturer, or a list. With more than one, every HTS
+                    line must say who made it: either list the lines in each
+                    manufacturer's `items`, or set `manufacturerIndex` on the
+                    commodity (0 is the first manufacturer). Each item must match
+                    a commodity's HTS code and origin. Submitting is refused (400)
+                    until every line is assigned.
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name: { type: string, maxLength: 35 }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [htsCode, countryOfOrigin]
+                          properties:
+                            htsCode: { type: string }
+                            countryOfOrigin: { type: string, minLength: 2, maxLength: 2 }
                 commodities: { type: array, items: { type: object } }
                 containers: { type: array, items: { type: object } }
               description: "Full schema in server/src/schemas/filing.ts (createFilingSchema)."

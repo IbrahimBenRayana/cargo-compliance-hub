@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, memo, useId, useRef } from 'react';
 import { billTypeOf } from '@/lib/isfBillType';
 import { partyFieldErrors, perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
-import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifier } from '@/lib/isfForm';
+import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifier, manufacturerLineErrors, withManufacturers } from '@/lib/isfForm';
 import { QUANTITY_UOMS, WEIGHT_UOMS } from '@/lib/isfUnits';
 import { isfAmendment, type IsfAmendment } from '@/lib/isfAmendment';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
@@ -89,7 +89,7 @@ interface PartyFormData {
 }
 
 interface CommodityFormData {
-  /** Which manufacturer produced this line: 0 = the main one, n = additional n-1. */
+  /** Which manufacturer produced this line: 0 = the main one, n = additional n-1; absent until chosen. */
   manufacturerIndex?: number;
   htsCode: string;
   description: string;
@@ -321,7 +321,7 @@ function formFromFiling(filing: Filing): ISFFormState {
     estimatedDeparture: filing.estimatedDeparture ? filing.estimatedDeparture.split('T')[0] : '',
     estimatedLading: filing.estimatedLading ? filing.estimatedLading.split('T')[0] : '',
     estimatedArrival: filing.estimatedArrival ? filing.estimatedArrival.split('T')[0] : '',
-    commodities: toCommodityForms(filing.commodities, emptyCommodity),
+    commodities: withManufacturers(toCommodityForms(filing.commodities, emptyCommodity), filing.manufacturer),
     containers: toContainerForms(filing.containers, emptyContainer),
     isf5: filing.isf5Data ? {
       bookingPartyName: filing.isf5Data.bookingPartyName || '',
@@ -623,6 +623,8 @@ export default function ShipmentWizard() {
   const hydratedIdRef = useRef<string | null>(null);
   /** The filing the form was filled from: for an amendment, the version CBP holds. */
   const baseRef = useRef<Filing | null>(null);
+  /** The form exactly as loaded, before any edit. */
+  const loadedRef = useRef<ISFFormState | null>(null);
   // `?amend=1` edits an ISF CBP has accepted. Nothing is saved while typing: the
   // stored filing stays the version CBP holds until CBP accepts the amendment.
   const amending = isEdit && searchParams.get('amend') === '1' && !!existing && existing.status !== 'draft' && existing.status !== 'rejected';
@@ -734,7 +736,7 @@ export default function ShipmentWizard() {
       scacCode: sourceFiling.scacCode || '',
       vesselName: sourceFiling.vesselName || '',
       foreignPortOfUnlading: sourceFiling.foreignPortOfUnlading || '',
-      commodities: toCommodityForms(sourceFiling.commodities, emptyCommodity),
+      commodities: withManufacturers(toCommodityForms(sourceFiling.commodities, emptyCommodity), sourceFiling.manufacturer),
       // Containers blanked — different per shipment.
       containers: [emptyContainer()],
       isf5: sourceFiling.isf5Data ? {
@@ -811,7 +813,9 @@ export default function ShipmentWizard() {
   useEffect(() => {
     if (!existing) return;
     if (hydratedIdRef.current === existing.id || blocked) return;
-    setForm(formFromFiling(existing));
+    const loaded = formFromFiling(existing);
+    loadedRef.current = loaded;
+    setForm(loaded);
     baseRef.current = existing;
     // Flag the form as hydrated AFTER setForm so the autosave effect below
     // doesn't fire on the first existing-row hydration cycle.
@@ -824,7 +828,8 @@ export default function ShipmentWizard() {
   // Skip until hydration completes so we don't PATCH with the just-loaded
   // server state right after it lands.
   useEffect(() => {
-    if (!isEdit || !id || !hydratedRef.current || amending) return;
+    // Opening a draft is not an edit: what the form cannot show must not be rewritten.
+    if (!isEdit || !id || !hydratedRef.current || amending || form === loadedRef.current) return;
     autosave.save(buildPayload());
     // buildPayload is new on every render; listing it would cause infinite re-saves. We watch `form` only and trust the
     // hook's debounce + dedup to coalesce.
@@ -1024,6 +1029,9 @@ export default function ShipmentWizard() {
         }
         if (!c.countryOfOrigin) e[`commodities.${i}.countryOfOrigin`] = 'Country of origin required';
       });
+      if (form.filingType === 'ISF-10') {
+        Object.assign(e, manufacturerLineErrors(form.commodities, [form.manufacturer, ...form.additionalManufacturers].map((m) => m.name)));
+      }
     }
 
     // ISF-5 parties step: Ship-To & Manufacturer
@@ -1089,7 +1097,7 @@ export default function ShipmentWizard() {
     return all.map((m, idx) => ({
       ...partyObj(m),
       items: form.commodities
-        .filter((c) => c.htsCode.trim() && (c.manufacturerIndex ?? 0) === idx)
+        .filter((c) => c.htsCode.trim() && c.manufacturerIndex === idx)
         .map((c) => ({ htsCode: c.htsCode.replace(/[\.\-\s]/g, ''), countryOfOrigin: c.countryOfOrigin })),
     }));
   };
@@ -1104,7 +1112,7 @@ export default function ShipmentWizard() {
         // 10-digit code is preserved in our DB and is available for the
         // duty calculator's filing-prefill flow.
         htsCode: c.htsCode.replace(/[\.\-\s]/g, ''),
-        manufacturerIndex: form.additionalManufacturers.length > 0 ? (c.manufacturerIndex ?? 0) : undefined,
+        manufacturerIndex: form.additionalManufacturers.length > 0 ? c.manufacturerIndex : undefined,
         description: c.description || undefined,
         countryOfOrigin: c.countryOfOrigin,
         quantity: c.quantity ? Number(c.quantity) : undefined,
@@ -1274,6 +1282,7 @@ export default function ShipmentWizard() {
               .filter(c => c.htsCode.trim() && c.countryOfOrigin.trim())
               .map(c => ({
                 htsCode: c.htsCode.replace(/[\.\-\s]/g, ''),
+                manufacturerIndex: form.additionalManufacturers.length > 0 ? c.manufacturerIndex : undefined,
                 description: c.description || undefined,
                 countryOfOrigin: c.countryOfOrigin,
                 quantity: c.quantity ? Number(c.quantity) : undefined,
@@ -1825,10 +1834,10 @@ export default function ShipmentWizard() {
               onClick={() => setForm((prev) => ({
                 ...prev,
                 additionalManufacturers: prev.additionalManufacturers.filter((_, k) => k !== i),
-                // Lines that pointed at the removed manufacturer go back to the first; later ones shift down.
+                // Lines of the removed manufacturer have to be chosen again; later ones shift down.
                 commodities: prev.commodities.map((c) => {
-                  const idx = c.manufacturerIndex ?? 0;
-                  return { ...c, manufacturerIndex: idx === i + 1 ? 0 : idx > i + 1 ? idx - 1 : idx };
+                  const idx = c.manufacturerIndex;
+                  return { ...c, manufacturerIndex: idx === undefined || idx === i + 1 ? undefined : idx > i + 1 ? idx - 1 : idx };
                 }),
               }))}
             >
@@ -1839,7 +1848,13 @@ export default function ShipmentWizard() {
         {!isConsolidation && form.filingType === 'ISF-10' && (
           <div className="md:col-span-2">
             <Button type="button" variant="outline" size="sm" className="gap-1.5"
-              onClick={() => setForm((prev) => ({ ...prev, additionalManufacturers: [...prev.additionalManufacturers, emptyParty()] }))}
+              onClick={() => setForm((prev) => ({
+                ...prev,
+                additionalManufacturers: [...prev.additionalManufacturers, emptyParty()],
+                // Lines entered while there was one manufacturer are that one's.
+                commodities: prev.additionalManufacturers.length > 0 ? prev.commodities
+                  : prev.commodities.map((c) => (c.htsCode.trim() ? { ...c, manufacturerIndex: 0 } : c)),
+              }))}
               disabled={form.additionalManufacturers.length >= 9}>
               <Plus className="h-3.5 w-3.5" /> Add another manufacturer
             </Button>
@@ -2010,6 +2025,9 @@ export default function ShipmentWizard() {
       errorPrefix: string,
     ) => (
       <div className="space-y-4">
+        {errorPrefix === 'commodities' && Object.entries(errors).filter(([k]) => k.startsWith('manufacturers.')).map(([k, message]) => (
+          <p key={k} className="flex items-center gap-1 text-[12px] text-urgent"><AlertCircle className="h-3 w-3 shrink-0" />{message}</p>
+        ))}
         {commodities.map((c, i) => {
           // Only the filing's own lines are filled from documents; a per-HBL override never is.
           const at = (key: string) => (errorPrefix === 'commodities' ? `commodities[${i}].${key}` : undefined);
@@ -2029,13 +2047,18 @@ export default function ShipmentWizard() {
                   </Button>
                 )}
               </div>
-              {errorPrefix === 'commodities' && form.additionalManufacturers.length > 0 && (
+              {errorPrefix === 'commodities' && form.filingType === 'ISF-10' && form.additionalManufacturers.length > 0 && (
                 <div className="max-w-sm">
                   <SelectField
                     label="Manufacturer"
                     required
-                    value={String(c.manufacturerIndex ?? 0)}
-                    onChange={(v) => onChange(commodities.map((x, idx) => (idx === i ? { ...x, manufacturerIndex: Number(v) } : x)))}
+                    value={c.manufacturerIndex === undefined ? '' : String(c.manufacturerIndex)}
+                    placeholder="Choose who made it"
+                    error={errors[`commodities.${i}.manufacturerIndex`]}
+                    onChange={(v) => {
+                      onChange(commodities.map((x, idx) => (idx === i ? { ...x, manufacturerIndex: Number(v) } : x)));
+                      setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== `commodities.${i}.manufacturerIndex` && !k.startsWith('manufacturers.'))));
+                    }}
                     options={[form.manufacturer, ...form.additionalManufacturers].map((m, k) => ({
                       value: String(k),
                       label: m.name.trim() || `Manufacturer ${k + 1}`,
@@ -2480,6 +2503,9 @@ export default function ShipmentWizard() {
           {form.commodities.filter(c => c.htsCode).map((c, i) => (
             <div key={i} className="rounded-lg border p-3 flex flex-wrap gap-x-6 gap-y-1 text-sm mb-2">
               <Item label="HTS" value={c.htsCode} /><Item label="Description" value={c.description} />
+              {form.filingType === 'ISF-10' && form.additionalManufacturers.length > 0 && (
+                <Item label="Manufacturer" value={c.manufacturerIndex === undefined ? 'Not chosen' : [form.manufacturer, ...form.additionalManufacturers][c.manufacturerIndex]?.name || `Manufacturer ${c.manufacturerIndex + 1}`} />
+              )}
               <Item label="Origin" value={c.countryOfOrigin} /><Item label="Qty" value={c.quantity ? `${c.quantity} ${c.quantityUOM}` : undefined} />
               <Item label="Weight" value={c.weight ? `${c.weight} ${c.weightUOM}` : undefined} />
             </div>
