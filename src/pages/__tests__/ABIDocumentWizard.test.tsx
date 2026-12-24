@@ -23,7 +23,7 @@ const COMPLETE = {
   bond: { type: '8', taxId: '12-3456789', suretyCode: '001' }, payment: { typeCode: 1 },
   entryConsignee: { name: 'Example Imports', taxId: '12-3456789', address: '1 Main St', city: 'Los Angeles', state: 'CA', postalCode: '90001', country: 'US' },
   manifest: [{
-    bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD' },
+    bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD', vesselName: 'EXAMPLE STAR' },
     ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CTN',
     invoices: [{
       purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,

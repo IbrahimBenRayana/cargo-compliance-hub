@@ -101,6 +101,8 @@ const abiBillSchema = z.object({
 
 const abiCarrierSchema = z.object({
   code: z.string().min(1).max(10), // SCAC
+  /** 20-record conveyance name; required for vessel entries (abi-engine/payload/migrateV1.ts). */
+  vesselName: z.string().max(20, 'At most 20 characters').optional(),
 });
 
 const abiPortsSchema = z.object({
@@ -345,7 +347,7 @@ const FIELD_WORDS: Record<string, string> = {
   destinationStateUS: 'Destination state', taxId: 'Tax ID', suretyCode: 'Surety code', stbAmount: 'Bond amount', typeCode: 'Payment type',
   preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', postalCode: 'Postal code',
   mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
-  quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date', relatedParties: 'Related parties',
+  quantityUOM: 'Quantity unit', vesselName: 'Vessel name', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date', relatedParties: 'Related parties',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
   quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
 };

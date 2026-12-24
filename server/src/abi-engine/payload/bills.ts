@@ -16,13 +16,13 @@ export interface WireBill {
   identifier: string;
 }
 
-const VESSEL = new Set(['10', '11']);
+export const isVessel = (modeOfTransport: string | undefined) => modeOfTransport === '10' || modeOfTransport === '11';
 const SCAC = /^[A-Z]{4}$/;
 const flat = (v: string | undefined) => (v ?? '').trim().toUpperCase();
 
 export function wireBills(m: Pick<AbiManifest, 'bill' | 'carrier'>, modeOfTransport: string | undefined): { bills: WireBill[]; problems: string[] } {
   const problems: string[] = [];
-  const vessel = VESSEL.has(modeOfTransport ?? '');
+  const vessel = isVessel(modeOfTransport);
   const carrier = flat(m.carrier?.code);
 
   const read = (type: 'M' | 'H', raw: string, typedIssuer: string | undefined): WireBill => {

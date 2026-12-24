@@ -21,7 +21,7 @@ import { InvoiceSummary, declaredTotal } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
 import { currencyDiffers, isPartyNumber, needsForeignPortOfLading } from './validators';
 import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName } from './codeNames';
-import { readBills } from './bills';
+import { readBills, vesselNameError } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
 
@@ -107,6 +107,8 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     if (master?.error) missing.push('Master bill issuer (SCAC)');
     if (house?.error) missing.push('House bill issuer (SCAC)');
     if (!m.carrier?.code) missing.push('Carrier SCAC');
+    const vessel = vesselNameError(draft);
+    if (vessel) missing.push(vessel === 'long' ? 'Vessel name (20 characters at most)' : 'Vessel name');
     if (!m.ports?.portOfUnlading) missing.push('Port of Unlading');
     if (!m.ports?.foreignPortOfLading && needsForeignPortOfLading(draft)) missing.push('Foreign Port of Lading');
     if (!m.quantity) missing.push('Manifest Quantity');

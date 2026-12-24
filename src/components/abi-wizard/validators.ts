@@ -20,7 +20,7 @@
  * before they hit Transmit.
  */
 import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
-import { readBills } from './bills';
+import { readBills, vesselNameError } from './bills';
 import { quantityErrors } from './quantities';
 
 export type FieldErrors = Record<string, string>;
@@ -201,6 +201,8 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   if (house?.error) e['bill.houseIssuerCode'] = house.error;
   if (!m?.carrier?.code) e['carrier.code'] = 'Required';
   else if (air && !AIR_CARRIER.test(m.carrier.code)) e['carrier.code'] = 'Use the 2-character IATA airline code';
+  const vessel = vesselNameError(d);
+  if (vessel) e['carrier.vesselName'] = vessel === 'long' ? 'CBP takes 20 characters. Shorten the name.' : 'Required for vessel entries';
   if (!m?.ports?.portOfUnlading) e['ports.portOfUnlading'] = 'Required';
   const lading = m?.ports?.foreignPortOfLading;
   if (lading && !/^\d{5}$/.test(lading)) e['ports.foreignPortOfLading'] = 'Use the 5-digit Schedule K code';

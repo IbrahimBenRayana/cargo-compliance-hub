@@ -64,9 +64,10 @@ export function mapABIDocumentToCC(
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
     ...parsed,
-    manifest: parsed.manifest.map(({ bill: { issuerCode: _issuer, houseIssuerCode: _houseIssuer, ...bill }, ...m }) => ({
+    manifest: parsed.manifest.map(({ bill: { issuerCode: _issuer, houseIssuerCode: _houseIssuer, ...bill }, carrier: { vesselName: _vessel, ...carrier }, ...m }) => ({
       ...m,
       bill,
+      carrier,
       invoices: m.invoices.map((inv) => ({
         ...inv,
         exchangeRate: inv.exchangeRate ?? 1,
@@ -185,7 +186,7 @@ const partyNumber = (raw: string | null | undefined) => canonicalImporterNumber(
 
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
- * consignee, master/house BOL and its issuer, carrier (SCAC), bond type,
+ * consignee, master/house BOL and its issuer, carrier (SCAC), vessel, bond type,
  * estimated arrival date, and one invoice line per ISF commodity (HTS,
  * country, description, manufacturer, seller, buyer). Bond type is translated from the ISF enum
  * ("continuous" | "single") to the ABI enum ("8" | "9"). Fields the user
@@ -234,8 +235,11 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
       ...(filing.houseBol && /^[A-Z]{4}$/.test(filing.houseBillScac ?? '') && { houseIssuerCode: filing.houseBillScac }),
     };
   }
-  if (filing.scacCode) {
-    manifestEntry.carrier = { code: filing.scacCode };
+  if (filing.scacCode || filing.vesselName) {
+    manifestEntry.carrier = {
+      ...(filing.scacCode && { code: filing.scacCode }),
+      ...(filing.vesselName && { vesselName: filing.vesselName }),
+    };
   }
   const invoices = invoicesFromFiling(filing);
   if (invoices) manifestEntry.invoices = invoices;

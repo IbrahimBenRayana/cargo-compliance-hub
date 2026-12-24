@@ -14,8 +14,17 @@ export interface BillReading {
 
 const flat = (v: string | undefined) => (v ?? '').trim().toUpperCase();
 
+export const isVesselEntry = (d: ABIDocumentDraft) => d.modeOfTransport === '10' || d.modeOfTransport === '11';
+
+/** CBP takes 20 characters (20-record conveyance name), and needs it for every vessel entry. */
+export function vesselNameError(d: ABIDocumentDraft): 'missing' | 'long' | undefined {
+  if (!isVesselEntry(d)) return undefined;
+  const name = d.manifest?.[0]?.carrier?.vesselName?.trim() ?? '';
+  return !name ? 'missing' : name.length > 20 ? 'long' : undefined;
+}
+
 export function readBills(d: ABIDocumentDraft): { master?: BillReading; house?: BillReading } {
-  if (d.modeOfTransport !== '10' && d.modeOfTransport !== '11') return {};
+  if (!isVesselEntry(d)) return {};
   const m = d.manifest?.[0];
   const carrier = flat(m?.carrier?.code);
 

@@ -80,6 +80,8 @@ export interface AbiBill {
 
 export interface AbiCarrier {
   code: string;           // SCAC
+  /** Conveyance name, vessel entries. Native engine only. */
+  vesselName?: string;
 }
 
 export interface AbiPorts {

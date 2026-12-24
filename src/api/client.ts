@@ -2256,7 +2256,7 @@ export interface ABIInvoice {
 
 export interface ABIManifest {
   bill: ABIBill;
-  carrier: { code: string };
+  carrier: { code: string; /** Vessel entries. */ vesselName?: string };
   /** Foreign port of lading: 5-digit Schedule K, required for vessel entries. */
   ports: { portOfUnlading: string; foreignPortOfLading?: string };
   quantity: string;

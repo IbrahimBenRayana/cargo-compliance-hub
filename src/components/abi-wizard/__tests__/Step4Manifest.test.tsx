@@ -3,6 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import type { ABIDocumentDraft } from '@/api/client';
 import Step4Manifest from '../Step4Manifest';
+import { validateAbiDraft } from '../Step6Review';
+import { validateStep4 } from '../validators';
 
 let latest: ABIDocumentDraft;
 function Harness({ initial }: { initial: ABIDocumentDraft }) {
@@ -27,5 +29,26 @@ describe('Step 4 bills', () => {
     expect(screen.getByText('CBP will receive master bill MAEU 123456789.')).toBeTruthy();
     type(/^House bill issuer/, 'dmal');
     expect(screen.getByText('CBP will receive master bill MAEU 123456789 and house bill DMAL LEH260068.')).toBeTruthy();
+  });
+});
+
+describe('vessel name', () => {
+  it('is asked for on a vessel entry, up to the 20 characters CBP takes', () => {
+    render(<Harness initial={{ modeOfTransport: '11', manifest: [{ carrier: { code: 'MAEU' } }] } as unknown as ABIDocumentDraft} />);
+    expect(validateStep4(latest)['carrier.vesselName']).toBe('Required for vessel entries');
+    expect(validateAbiDraft(latest).missing).toContain('Vessel name');
+    type(/^Vessel name/, 'Example Star');
+    expect(latest.manifest?.[0].carrier).toEqual({ code: 'MAEU', vesselName: 'EXAMPLE STAR' });
+    expect(validateStep4(latest)['carrier.vesselName']).toBeUndefined();
+  });
+  it('stops on a longer one carried from an ISF', () => {
+    const d = { modeOfTransport: '11', manifest: [{ carrier: { code: 'MAEU', vesselName: 'EXAMPLE STAR OF THE PACIFIC' } }] } as unknown as ABIDocumentDraft;
+    expect(validateStep4(d)['carrier.vesselName']).toBe('CBP takes 20 characters. Shorten the name.');
+    expect(validateAbiDraft(d).missing).toContain('Vessel name (20 characters at most)');
+  });
+  it('is not asked for by air', () => {
+    render(<Harness initial={{ modeOfTransport: '40' }} />);
+    expect(screen.queryByLabelText(/^Vessel name/)).toBeNull();
+    expect(validateStep4(latest)['carrier.vesselName']).toBeUndefined();
   });
 });

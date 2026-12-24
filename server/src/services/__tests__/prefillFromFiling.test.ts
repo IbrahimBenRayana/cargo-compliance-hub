@@ -1,7 +1,7 @@
 /** An entry started from an ISF carries what the ISF already says; values and quantities stay for the filer. */
 import { describe, it, expect } from 'vitest';
 import { prefillFromFiling } from '../abiDocumentMapper.js';
-import { saveABIDocumentSchema } from '../../schemas/abiDocument.js';
+import { entryDataIssues, saveABIDocumentSchema } from '../../schemas/abiDocument.js';
 
 const WORKS = { name: 'Example Works', address1: '88 Mill Road', address2: 'Building 4', city: 'Shenzhen', zip: '518057', country: 'CN' };
 const OTHER = { name: 'Second Works', address1: '9 Quay St', city: 'Hanoi', country: 'VN' };
@@ -60,6 +60,13 @@ describe('prefillFromFiling', () => {
     const [a, b, d] = lines(filing({ manufacturer: [WORKS, OTHER], commodities: [{ ...c, manufacturerIndex: 0 }, { ...c, manufacturerIndex: 1 }, c] }));
     const maker = (l: any) => l.parties.find((p: any) => p.type === 'manufacturer')?.name;
     expect([maker(a), maker(b), maker(d)]).toEqual(['Example Works', 'Second Works', undefined]);
+  });
+
+  it('carries the vessel name in full, for the filer to shorten if CBP\'s 20 characters are too few', () => {
+    const long = 'EXAMPLE STAR OF THE PACIFIC';
+    const p = prefillFromFiling(filing({ vesselName: long })) as any;
+    expect(p.manifest[0].carrier).toEqual({ code: 'ABCD', vesselName: long });
+    expect(entryDataIssues(p).map((i) => i.message)).toContain('Carrier, vessel name: At most 20 characters');
   });
 
   it('carries who issued the house bill', () => {
