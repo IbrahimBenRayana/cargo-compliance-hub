@@ -532,7 +532,7 @@ export default function ABIDocumentDetailPage() {
           )}
 
 
-          {/* 7501 PDF — available for every status except cancelled;
+          {/* 7501 data copy (PDF): for every status except cancelled;
               non-accepted copies come out watermarked. */}
           {!isCancelled && (
             <Button
@@ -547,7 +547,7 @@ export default function ABIDocumentDetailPage() {
               ) : (
                 <FileText className="h-4 w-4" />
               )}
-              7501 PDF
+              7501 data copy
             </Button>
           )}
         </div>
