@@ -69,6 +69,7 @@ export function TransmitConfirmDialog({
   const one = filings.length === 1 ? filings[0] : null;
   const late = changes ? null : lateNotice(filings, Date.now());
   const filers = cbp ? [...new Set(filings.map((f) => filerOf(f, cbp)))] : [];
+  const toCbp = changes?.some((c) => c.toCbp) ?? false;
   const importers = [...new Set(filings.map((f) => f.importerName || 'No importer yet'))];
 
   return (
@@ -108,11 +109,13 @@ export function TransmitConfirmDialog({
                         <dt className="font-medium text-foreground">{c.label}</dt>
                         <dd className="break-words"><span className="text-muted-foreground">Was </span><span>{c.from || 'Empty'}</span></dd>
                         <dd className="break-words"><span className="text-muted-foreground">Now </span><span className="text-foreground">{c.to || 'Removed'}</span></dd>
+                        {!c.toCbp && toCbp && <dd className="text-xs text-muted-foreground">Kept on this shipment. An ISF does not carry it.</dd>}
                       </div>
                     ))}
                   </dl>
                 </section>
               )}
+              {changes && !toCbp && <p className="font-medium text-foreground">An ISF does not carry any of these fields, so CBP would receive the same ISF again.</p>}
               {late && (
                 <div className={cn('space-y-2.5 rounded-md p-3', TINT.urgent)}>
                   <p className="flex items-start gap-2 font-medium">

@@ -50,6 +50,10 @@ export function tabsWithCounts(byStatus: Record<string, number> | undefined): Fi
   }));
 }
 
+/** CBP holds this ISF and nothing sent about it is still unanswered. */
+export const canAmend = (f: Pick<Filing, 'status' | 'cbpState' | 'pendingAction' | 'ccFilingId'>) =>
+  f.status === 'accepted' && !f.pendingAction && (f.cbpState === 'ON_FILE' || !!f.ccFilingId);
+
 export const NO_BILL = 'No bill number yet';
 
 /** The shipment's own heading everywhere in the app: house bill, then master bill. */

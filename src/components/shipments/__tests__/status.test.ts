@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lateness, refOf, statusOf } from '../status';
+import { canAmend, lateness, refOf, statusOf } from '../status';
 
 describe('statusOf', () => {
   it('shows an amendment CBP has not answered as sent, not as done', () => {
@@ -23,5 +23,14 @@ describe('lateness', () => {
     expect(lateness(f({ status: 'draft', cutoff: { at: '2026-11-11T11:00:00.000Z', basis: 'ETD_ESTIMATE' } }), NOW)).toBe('maybe');
     expect(lateness(f({ status: 'accepted' }), NOW)).toBeNull();
     expect(lateness(f({ cutoff: { at: '2026-11-11T13:00:00.000Z', basis: 'LADING' } }), NOW)).toBeNull();
+  });
+});
+
+describe('canAmend', () => {
+  it('is only for an ISF CBP holds with nothing still unanswered', () => {
+    expect(canAmend({ status: 'accepted', cbpState: 'ON_FILE', pendingAction: null })).toBe(true);
+    expect(canAmend({ status: 'accepted', cbpState: 'ON_FILE', pendingAction: 'DELETE' })).toBe(false);
+    expect(canAmend({ status: 'amended', cbpState: 'ON_FILE', pendingAction: 'REPLACE' })).toBe(false);
+    expect(canAmend({ status: 'accepted', cbpState: 'NOT_ON_FILE', pendingAction: null })).toBe(false);
   });
 });

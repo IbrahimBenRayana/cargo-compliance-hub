@@ -99,7 +99,7 @@ describe('TransmitConfirmDialog', () => {
   it('lists what an amendment changes, and does not say it is charged', async () => {
     show({
       filings: [isf({ status: 'accepted', isfFilerCode: 'S7P' })], actionLabel: 'Send this amendment to CBP',
-      changes: [{ label: 'Seller name', from: 'Old Co', to: 'New Co' }, { label: 'Voyage', from: '12E', to: '' }],
+      changes: [{ label: 'Seller name', from: 'Old Co', to: 'New Co', toCbp: true }, { label: 'Voyage', from: '12E', to: '', toCbp: false }],
     });
     await waitFor(() => expect(send()).toBeEnabled());
     expect(screen.getByText('Seller name')).toBeInTheDocument();
@@ -108,5 +108,11 @@ describe('TransmitConfirmDialog', () => {
     expect(screen.getByText('Removed')).toBeInTheDocument();
     expect(screen.queryByText(/charged under your plan/)).not.toBeInTheDocument();
     expect(screen.getByText(/keeps the version it accepted/)).toBeInTheDocument();
+    expect(screen.getByText('Kept on this shipment. An ISF does not carry it.')).toBeInTheDocument();
+  });
+
+  it('says when no change is one CBP would see', async () => {
+    show({ filings: [isf({ status: 'accepted', isfFilerCode: 'S7P' })], changes: [{ label: 'Voyage', from: '12E', to: '13E', toCbp: false }] });
+    expect(await screen.findByText('An ISF does not carry any of these fields, so CBP would receive the same ISF again.')).toBeInTheDocument();
   });
 });
