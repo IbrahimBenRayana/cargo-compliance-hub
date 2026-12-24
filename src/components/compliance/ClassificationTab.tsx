@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Loader2, Sparkles } from '@/components/icons';
 import {
   complianceApi,
@@ -28,12 +28,12 @@ import { formatHtsCode } from '@/lib/htsFormat';
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
 const PILL = 'rounded-full px-2 py-px text-[11.5px] font-medium';
 
-export function ClassificationTab() {
+export function ClassificationTab({ aiAvailable = true }: { aiAvailable?: boolean }) {
   // The HTS Classifier is on every plan for now (native classifier, 2026-10-21).
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="lg:col-span-2">
-        <HtsClassifierCard />
+        <HtsClassifierCard aiAvailable={aiAvailable} />
       </div>
       <AddCvdLookupCard />
       <FtaPreferenceCard />
@@ -43,10 +43,13 @@ export function ClassificationTab() {
 
 // ─── HTS Classifier ─────────────────────────────────────────────────
 
-function HtsClassifierCard() {
+function HtsClassifierCard({ aiAvailable }: { aiAvailable: boolean }) {
+  const queryClient = useQueryClient();
   const [description, setDescription] = useState('');
   const classify = useMutation({
     mutationFn: (d: string) => complianceApi.classifyHts(d),
+    // Word matches mean AI did not answer: let the page say so too.
+    onSuccess: (r) => { if (r.status === 'keyword_only') void queryClient.invalidateQueries({ queryKey: ['compliance', 'ai-status'] }); },
   });
 
   function submit(e?: React.FormEvent) {
@@ -79,6 +82,11 @@ function HtsClassifierCard() {
       </div>
 
       <div className="border-t border-border/70 p-5">
+        {!aiAvailable && (
+          <p className="mb-3 rounded-lg bg-soon-tint px-3.5 py-2.5 text-[12.5px] text-soon">
+            AI is unavailable right now. Until it is back you get keyword matches, not a classification.
+          </p>
+        )}
         <form onSubmit={submit} className="space-y-2">
           <Textarea
             value={description}
@@ -91,7 +99,7 @@ function HtsClassifierCard() {
           />
           <div className="flex items-center justify-between gap-3">
             <span className="text-[12px] tabular-nums text-muted-foreground">
-              {description.length}/500, suggestions are AI-generated
+              {description.length}/500{aiAvailable && ', suggestions are AI-generated'}
             </span>
             <Button
               type="submit"

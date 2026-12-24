@@ -34,6 +34,15 @@ describe('HtsSuggestions', () => {
     expect(screen.getByText(/Not a binding classification/)).toBeInTheDocument();
   });
 
+  it('never lets a word match look like an AI answer', () => {
+    render(<HtsSuggestions onRetry={vi.fn()} result={{
+      status: 'keyword_only', message: 'AI suggestions are unavailable right now.',
+      suggestions: [{ code: '8533100000', description: 'Resistors > Fixed carbon resistors', confidence: null, score: null, generalRate: 'Free', units: ['No.'] }], ...base,
+    }} />);
+    expect(screen.getByRole('heading', { name: 'Keyword matches, not a classification' })).toBeInTheDocument();
+    expect(screen.queryByText('Alternative')).not.toBeInTheDocument();
+  });
+
   it('hands the chosen code back', () => {
     const onPick = vi.fn();
     render(<HtsSuggestions result={OK} onPick={onPick} pickLabel="Use" onRetry={vi.fn()} />);

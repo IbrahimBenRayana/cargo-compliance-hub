@@ -133,6 +133,10 @@ export function HtsSuggestions({
         </p>
       )}
 
+      {result.status === 'keyword_only' && (
+        <h3 className="text-[13px] font-semibold text-foreground">Keyword matches, not a classification</h3>
+      )}
+
       {result.suggestions.length > 0 && (
         <ul className="space-y-2">
           {result.suggestions.map((s, i) => <SuggestionRow key={s.code} s={s} rank={i} onPick={onPick} pickLabel={pickLabel} />)}

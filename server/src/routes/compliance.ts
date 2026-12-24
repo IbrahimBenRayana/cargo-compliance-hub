@@ -54,6 +54,15 @@ function partyNames(p: unknown): string {
   return String((p as { name?: unknown }).name ?? '');
 }
 
+/** What a coach stream tells the drawer when the AI part could not finish. */
+function aiErrorEvent(err: any): Record<string, unknown> {
+  if (err?.code === 'ai_rate_limited') {
+    return { error: err.message, code: err.code, callsToday: err.callsToday, dailyLimit: err.dailyLimit };
+  }
+  if (err?.code === 'ai_unavailable') return { error: 'AI is unavailable right now.', code: err.code };
+  return { error: 'AI request failed. Please try again in a moment.', code: 'ai_error' };
+}
+
 const router = Router();
 router.use(authMiddleware);
 
@@ -690,7 +699,7 @@ router.post('/rejection-coach', authLimiter, async (req: AuthRequest, res: Respo
   }
 
   if (!ai.isConfigured()) {
-    res.status(503).json({ error: 'AI features are not configured.', code: 'ai_unavailable' });
+    res.status(503).json({ error: 'AI is unavailable right now.', code: 'ai_unavailable' });
     return;
   }
 
@@ -755,19 +764,7 @@ Do NOT include any preamble ("Sure, I can help!"), AI disclaimer, or fluff. Star
     res.write('event: done\ndata: {}\n\n');
   } catch (err: any) {
     logger.error({ err: err.message }, '[Compliance] rejection-coach stream failed');
-    if (err?.code === 'ai_rate_limited') {
-      res.write(`event: error\ndata: ${JSON.stringify({
-        error: err.message,
-        code: 'ai_rate_limited',
-        callsToday: err.callsToday,
-        dailyLimit: err.dailyLimit,
-      })}\n\n`);
-    } else {
-      res.write(`event: error\ndata: ${JSON.stringify({
-        error: 'AI request failed. Please try again in a moment.',
-        code: 'ai_error',
-      })}\n\n`);
-    }
+    res.write(`event: error\ndata: ${JSON.stringify(aiErrorEvent(err))}\n\n`);
   } finally {
     res.end();
   }
@@ -806,7 +803,7 @@ router.post('/draft-review', authLimiter, async (req: AuthRequest, res: Response
   }
 
   if (!ai.isConfigured()) {
-    res.status(503).json({ error: 'AI features are not configured.', code: 'ai_unavailable' });
+    res.status(503).json({ error: 'AI is unavailable right now.', code: 'ai_unavailable' });
     return;
   }
 
@@ -848,19 +845,7 @@ router.post('/draft-review', authLimiter, async (req: AuthRequest, res: Response
     res.write('event: done\ndata: {}\n\n');
   } catch (err: any) {
     logger.error({ err: err.message, filingId: filing.id }, '[Compliance] draft-review stream failed');
-    if (err?.code === 'ai_rate_limited') {
-      res.write(`event: error\ndata: ${JSON.stringify({
-        error: err.message,
-        code: 'ai_rate_limited',
-        callsToday: err.callsToday,
-        dailyLimit: err.dailyLimit,
-      })}\n\n`);
-    } else {
-      res.write(`event: error\ndata: ${JSON.stringify({
-        error: 'AI request failed. Please try again in a moment.',
-        code: 'ai_error',
-      })}\n\n`);
-    }
+    res.write(`event: error\ndata: ${JSON.stringify(aiErrorEvent(err))}\n\n`);
   } finally {
     res.end();
   }

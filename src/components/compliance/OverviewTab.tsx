@@ -51,9 +51,11 @@ interface OverviewTabProps {
   /** Opens the AI Coach drawer for the given filing. Provided by parent so
    *  one drawer instance lives at page level — no nested mounts. */
   onOpenAiCoach: (filingId: string, mode: 'rejection' | 'draft-review') => void;
+  /** False while AI is down: the coach buttons are left out. */
+  aiAvailable: boolean;
 }
 
-export function OverviewTab({ onOpenAiCoach }: OverviewTabProps) {
+export function OverviewTab({ onOpenAiCoach, aiAvailable }: OverviewTabProps) {
   const { data, isLoading } = useQuery({
     queryKey: ['compliance', 'action-queue'],
     queryFn: () => complianceApi.actionQueue(),
@@ -105,7 +107,7 @@ export function OverviewTab({ onOpenAiCoach }: OverviewTabProps) {
     <div className="flex flex-col gap-5">
       <HealthBrief />
       <ScoreHero data={data} />
-      <ActionQueue items={visible} focusId={focusId} onSnooze={snooze} onOpenAiCoach={onOpenAiCoach} />
+      <ActionQueue items={visible} focusId={focusId} onSnooze={snooze} onOpenAiCoach={aiAvailable ? onOpenAiCoach : null} />
       {snoozedItems.length > 0 && (
         <SnoozedPanel count={snoozedItems.length} onUnsnoozeAll={unsnoozeAll} />
       )}
@@ -122,6 +124,11 @@ function HealthBrief() {
     queryFn: () => complianceApi.healthNarrative(),
     staleTime: 5 * 60_000,
   });
+  // A brief without AI may mean AI just stopped answering: have the page check.
+  const withoutAi = data?.model === null;
+  useEffect(() => {
+    if (withoutAi) void qc.invalidateQueries({ queryKey: ['compliance', 'ai-status'] });
+  }, [withoutAi, qc]);
   if (isLoading) return <Skeleton className="h-[58px] rounded-xl" />;
   if (!data) return null;
   return <Brief data={data} refreshing={isFetching} onRefresh={() => qc.invalidateQueries({ queryKey: ['compliance', 'health-narrative'] })} />;
@@ -194,7 +201,7 @@ function ActionQueue({ items, focusId, onSnooze, onOpenAiCoach }: {
   items: ActionItem[];
   focusId: string | null;
   onSnooze: (id: string) => void;
-  onOpenAiCoach: (filingId: string, mode: 'rejection' | 'draft-review') => void;
+  onOpenAiCoach: OverviewTabProps['onOpenAiCoach'] | null;
 }) {
   if (items.length === 0) return <EmptyActionQueue />;
   return (
@@ -218,7 +225,7 @@ function ActionCard({ item, isFocused, onSnooze, onOpenAiCoach }: {
   item: ActionItem;
   isFocused: boolean;
   onSnooze: (id: string) => void;
-  onOpenAiCoach: (filingId: string, mode: 'rejection' | 'draft-review') => void;
+  onOpenAiCoach: OverviewTabProps['onOpenAiCoach'] | null;
 }) {
   const cardRef = useRef<HTMLLIElement>(null);
 
@@ -273,7 +280,7 @@ function ActionCard({ item, isFocused, onSnooze, onOpenAiCoach }: {
           if (a.kind === 'open' && a.href) {
             return <Button key={i} asChild size="sm" variant="outline" className="h-8"><Link to={a.href}>{a.label}<ArrowRight aria-hidden /></Link></Button>;
           }
-          if (a.kind === 'coach' && item.filingId) {
+          if (a.kind === 'coach' && item.filingId && onOpenAiCoach) {
             return (
               <Button key={i} type="button" size="sm" variant="outline" className="h-8" onClick={() => onOpenAiCoach(item.filingId!, coachMode)}>
                 <Sparkles aria-hidden />{a.label}
