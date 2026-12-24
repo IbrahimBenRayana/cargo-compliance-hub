@@ -13,6 +13,7 @@ import { FilterTabs } from '@/components/dashboard/FilterTabs';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { TINT } from '@/components/dashboard/tones';
 import { EntryStatusPill, EntryStatusTile } from '@/components/entries/EntryStatus';
+import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { ENTRY_TABS, entryTabsWithCounts, isEntryTab } from '@/components/entries/status';
 import { usePortName } from '@/components/shipment-detail/usePortName';
 import {
@@ -144,7 +145,8 @@ export default function ABIDocumentsListPage() {
     setParams(next, { replace: true });
   };
 
-  const search = { mbolNumber: mbol || undefined, entryNumber: entry || undefined };
+  // Entry numbers are stored without hyphens; people type them with.
+  const search = { mbolNumber: mbol || undefined, entryNumber: entry.replace(/[\s-]/g, '') || undefined };
   const statuses = ENTRY_TABS.find((t) => t.key === tab)!.statuses;
   const list = useAbiDocumentsPage({ ...search, status: statuses.join(',') || undefined, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE });
   const facets = useAbiDocumentFacets(search);
@@ -222,8 +224,8 @@ export default function ABIDocumentsListPage() {
                     <div className="flex min-w-0 items-center gap-3">
                       <EntryStatusTile status={doc.status} />
                       <div className="min-w-0 flex-1">
-                        <Link to={`/abi-documents/${doc.id}`} className={cn(LINK, 'block truncate', !doc.entryNumber && 'font-sans')}>
-                          {doc.entryNumber ?? 'No entry number yet'}
+                        <Link to={`/abi-documents/${doc.id}`} className={cn(LINK, 'block', !doc.entryNumber && 'font-sans')}>
+                          {formatEntryNumber(doc.entryNumber) || 'No entry number yet'}
                         </Link>
                         <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
                           <span className="max-md:hidden">{TYPE_LABEL[doc.entryType] ?? (doc.entryType ? `Type ${doc.entryType}` : 'No entry type')}</span>
@@ -243,7 +245,7 @@ export default function ABIDocumentsListPage() {
                     {doc.status === 'DRAFT' && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="relative z-10 h-7 w-7" aria-label={`Actions for ${doc.entryNumber ?? 'draft entry'}`}>
+                          <Button variant="ghost" size="icon" className="relative z-10 h-7 w-7" aria-label={`Actions for ${formatEntryNumber(doc.entryNumber) || 'draft entry'}`}>
                             <MoreHorizontal className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -305,7 +307,7 @@ export default function ABIDocumentsListPage() {
             <AlertDialogHeader>
               <AlertDialogTitle>Delete this draft entry?</AlertDialogTitle>
               <AlertDialogDescription>
-                {pendingDelete?.entryNumber ? `Entry ${pendingDelete.entryNumber} and everything entered on it` : 'This draft and everything entered on it'} will be permanently removed. This cannot be undone.
+                {pendingDelete?.entryNumber ? `Entry ${formatEntryNumber(pendingDelete.entryNumber)} and everything entered on it` : 'This draft and everything entered on it'} will be permanently removed. This cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
