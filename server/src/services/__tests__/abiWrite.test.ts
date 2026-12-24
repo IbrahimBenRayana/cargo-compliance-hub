@@ -28,6 +28,7 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
   },
   schema: {
     abiDocumentBodySchema: { safeParse: vi.fn() },
+    entryDataIssues: vi.fn(() => [{ path: ['firms'], message: 'FIRMS code: Required' }]),
     createABIDocumentSchema: { safeParse: vi.fn() },
   },
   billing: { billShipment: vi.fn() },
@@ -110,10 +111,10 @@ describe('sendAbiDocumentToCBP', () => {
     expect(abiGateway.createABIDocument).not.toHaveBeenCalled();
   });
 
-  it('400 when payload fails deep validation', async () => {
-    schema.abiDocumentBodySchema.safeParse.mockReturnValue({ success: false, error: { flatten: () => ({}) } });
+  it('422 with the reasons when payload fails deep validation', async () => {
+    schema.abiDocumentBodySchema.safeParse.mockReturnValue({ success: false });
     const out = await sendAbiDocumentToCBP(ARGS);
-    expect(out.httpStatus).toBe(400);
+    expect(out).toMatchObject({ httpStatus: 422, body: { error: 'FIRMS code: Required', issues: [{ field: 'firms' }] } });
   });
 
   it('400 when MBOL is missing', async () => {

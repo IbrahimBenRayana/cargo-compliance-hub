@@ -25,12 +25,13 @@ import { iorDeclarationFrom } from '../../abi-engine/payload/iorDeclaration.js';
 import { enrichWithDuty } from '../../abi-engine/duty/engine.js';
 import { loadHtsUnits } from '../../abi-engine/refdata/htsUnits.js';
 import { DbHtsRateSource } from '../../abi-engine/refdata/dbRateSource.js';
+import { dataIncomplete, entryIncomplete } from './entryIncomplete.js';
 import { entryDeleteInput } from '../../abi-engine/payload/deleteInput.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
 import { validateEntrySummary } from '../../abi-engine/validate/entrySummary.js';
 import { buildEntrySummary, type AeCargoEntity } from '../../abi-engine/ae/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
-import { RecordCodecError, type CodecIssue } from '../../abi-engine/records/codec.js';
+import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
 import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
@@ -149,12 +150,6 @@ function wordIorIssue<T extends { field: string; message: string }>(issue: T): T
   return worded ? { ...issue, ...worded } : issue;
 }
 
-/** One reason is said outright; several are listed under a heading. */
-function incomplete(issues: CodecIssue[]) {
-  const error = issues.length === 1 ? issues[0].message : 'This entry is missing required information.';
-  return { ok: false as const, httpStatus: 422, body: { error, code: 'ENTRY_DATA_INCOMPLETE', issues } };
-}
-
 export async function buildNativeEntry(opts: {
   docId: string;
   orgId: string;
@@ -187,7 +182,7 @@ export async function buildNativeEntry(opts: {
       const input = entryDeleteInput(body);
       return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, conversions: [], warnings: [] };
     } catch (err) {
-      if (err instanceof RecordCodecError) return incomplete(err.issues);
+      if (err instanceof RecordCodecError) return { ok: false, ...entryIncomplete(err.issues) };
       throw err;
     }
   }
@@ -196,7 +191,7 @@ export async function buildNativeEntry(opts: {
   // port, bond amount, statement payment, AD/CVD vs type 03), is checked here.
   const ruleIssues = entryDataIssues(body);
   if (ruleIssues.length > 0) {
-    return incomplete(ruleIssues.map((i) => ({ record: 'Entry', field: i.path.join('.'), message: i.message })));
+    return { ok: false, ...dataIncomplete(ruleIssues) };
   }
 
   const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType);
@@ -291,7 +286,7 @@ export async function buildNativeEntry(opts: {
     lines = buildEntrySummary(input);
   } catch (err) {
     if (err instanceof RecordCodecError) {
-      return incomplete(err.issues);
+      return { ok: false, ...entryIncomplete(err.issues) };
     }
     throw err;
   }
