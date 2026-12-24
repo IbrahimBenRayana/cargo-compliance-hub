@@ -18,6 +18,7 @@ import { enrichWithDuty, type HtsRateSource } from '../abi-engine/duty/engine.js
 import type { HtsUnitsMap } from '../abi-engine/refdata/htsUnits.js';
 import { abiDocumentBodyBaseSchema } from '../schemas/abiDocument.js';
 import type { AbiDocumentBody } from './abi/types.js';
+import type { CurrencyConversion } from './cbp/currency.js';
 import logger from '../config/logger.js';
 
 // ─── Result types ───────────────────────────────────────────────────
@@ -50,6 +51,8 @@ export interface DutyEstimateLine {
 }
 
 export interface DutyEstimateTotals {
+  /** Entered value in whole dollars, as the 50-records carry it. */
+  valueDollars: number;
   dutyCents: number;
   /** 499 total after the fiscal-year min/max clamp. */
   mpfCents: number;
@@ -68,6 +71,8 @@ export type DutyEstimateResult =
       applicabilityDate: string;
       totals: DutyEstimateTotals;
       lines: DutyEstimateLine[];
+      /** CBP rates applied to foreign invoice values. */
+      conversions: CurrencyConversion[];
     }
   | { estimable: false; issues: DutyEstimateIssue[] };
 
@@ -106,7 +111,7 @@ export interface DutyEstimateOptions {
   /** Turns foreign invoice values into USD before pricing — pass the send
    *  path's converter (convertInvoiceValuesToUsd) so the estimate prices the
    *  same dollars CBP gets. Its refusals come back as issues. */
-  convertToUsd?: (body: AbiDocumentBody) => Promise<{ body: AbiDocumentBody }>;
+  convertToUsd?: (body: AbiDocumentBody) => Promise<{ body: AbiDocumentBody; conversions: CurrencyConversion[] }>;
   /** The tariff's reporting units, so a per-kg rate multiplies the kilograms.
    *  A line with a unit problem is still priced when its rate allows it. */
   loadUnits?: (htsNumbers: string[]) => Promise<HtsUnitsMap>;
@@ -143,9 +148,10 @@ export async function estimateDutyForBody(
   //    as issues.
   try {
     let v1 = parsed.data as AbiDocumentBody;
+    let conversions: CurrencyConversion[] = [];
     if (options.convertToUsd) {
       try {
-        ({ body: v1 } = await options.convertToUsd(v1));
+        ({ body: v1, conversions } = await options.convertToUsd(v1));
       } catch (err) {
         return { estimable: false, issues: [{ field: 'values.currency', message: err instanceof Error ? err.message : String(err) }] };
       }
@@ -185,11 +191,14 @@ export async function estimateDutyForBody(
 
     // schemaV2 marks the non-duty grand-total fields optional; the engine
     // always writes them, but default to 0 so the type is honest either way.
-    const adCvdCents = (grand.adDutyCents ?? 0) + (grand.cvDutyCents ?? 0);
+    // Bonded AD/CVD is secured by the bond, not deposited, so Form 7501 leaves it out of the total.
+    const adCvdCents = (es.adCvdTotals?.cashAdCents ?? 0) + (es.adCvdTotals?.cashCvCents ?? 0);
     return {
       estimable: true,
       applicabilityDate,
+      conversions,
       totals: {
+        valueDollars: lines.reduce((sum, l) => sum + l.valueDollars, 0),
         dutyCents: grand.dutyCents,
         mpfCents: feeCents('499'),
         hmfCents: feeCents('501'),

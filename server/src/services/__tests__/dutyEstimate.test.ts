@@ -212,12 +212,15 @@ describe('estimateDutyForBody — incomplete or unpriceable drafts', () => {
     const toUsd = async (b: AbiDocumentBody) => {
       const copy = structuredClone(b);
       copy.manifest[0].invoices[0].items[0].values = { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 11592 };
-      return { body: copy };
+      return { body: copy, conversions: [{ currency: 'EUR', amount: 10000, usd: 11592, rate: 1.1592, rateDate: '2026-10-09', indicator: 'D' }] };
     };
     const result = await estimateDutyForBody(body, RATES, { convertToUsd: toUsd });
     expect(result.estimable).toBe(true);
     if (!result.estimable) return;
     expect(result.lines[0].valueDollars).toBe(11592);
+    // Review shows these: the dollars CBP receives and the rate behind them.
+    expect(result.totals.valueDollars).toBe(11592);
+    expect(result.conversions).toEqual([expect.objectContaining({ currency: 'EUR', amount: 10000, rate: 1.1592 })]);
   });
 
   it('reports a currency that cannot be converted as an issue', async () => {
@@ -234,11 +237,25 @@ describe('estimateDutyForBody — incomplete or unpriceable drafts', () => {
 describe('estimate of a per-unit rate', () => {
   it("multiplies the quantity in the rate's unit when the tariff units are known", async () => {
     const body = completeBody();
-    Object.assign(body.manifest[0].invoices[0].items[0], { quantity1: '10', quantity2: '50' });
+    Object.assign(body.manifest[0].invoices[0].items[0], { quantity1: '10 DOZ', quantity2: '50 KG' });
     const units = [{ code: 'DOZ', name: 'dozens' }, { code: 'KG', name: 'kilograms' }];
     const result = await estimateDutyForBody(body, new StaticRateSource({ '8507600020': '10\u00a2/kg' }), {
       loadUnits: async () => new Map([['8507600020', units]]),
     });
     expect(result.estimable && result.totals.dutyCents).toBe(500);
+  });
+});
+
+describe('AD/CVD in the total', () => {
+  it.each([['C', 100000], ['B', 0]] as const)('case secured by %s adds %i cents', async (bondOrCash, added) => {
+    const plain = await estimateDutyForBody(completeBody(), RATES);
+    const body = completeBody();
+    body.entryType = '03';
+    body.manifest[0].invoices[0].items[0].adCvdCases = [{ caseNumber: 'A570001002', bondOrCash, rate: 10, rateType: 'A' }] as never;
+    const cased = await estimateDutyForBody(body, RATES);
+    if (!plain.estimable || !cased.estimable) throw new Error(JSON.stringify([plain, cased]));
+    expect(cased.lines[0].adCvdCents).toBe(100000);
+    expect(cased.totals.adCvdCents).toBe(added);
+    expect(cased.totals.totalCents).toBe(plain.totals.totalCents + added);
   });
 });

@@ -112,12 +112,16 @@ export function lineQuantities(item: { htsNumber: string; quantity1?: string; qu
       problems.push(`HTS ${item.htsNumber} asks for the quantity in ${say(unit)}, not ${parsed.code}.`);
       return;
     }
+    if (unit && !parsed.code) {
+      // It may have been typed for another unit, so it is never relabelled.
+      problems.push(`the quantity "${raw}" has no unit. HTS ${item.htsNumber} is reported in ${say(unit)}. If it is in ${unit.name}, write "${raw} ${unit.code}".`);
+    }
     if (!unit && !parsed.code) {
       problems.push(`we have no reporting unit for HTS ${item.htsNumber}. Type CBP's unit code after the quantity, for example 500 KG.`);
     }
     // Without a readable first quantity the second must not take its place.
     if (i === 1 && quantities.length === 0) return;
-    quantities.push({ hundredths: parsed.hundredths, ...((unit?.code ?? parsed.code) && { code: unit?.code ?? parsed.code }) });
+    quantities.push({ hundredths: parsed.hundredths, ...(parsed.code && { code: parsed.code }) });
   });
   return { quantities, problems };
 }

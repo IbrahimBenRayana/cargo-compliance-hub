@@ -17,6 +17,26 @@ export function quantityLabel(units: Units, index: 0 | 1): string {
   return units === null ? `${base} and CBP unit code` : base;
 }
 
+/** Typed beside a visible unit: the number is stored with that unit. */
+export function storedQuantity(typed: string, units: Units, index: 0 | 1): string {
+  const unit = units?.[index];
+  const match = QUANTITY.exec(typed.trim().toUpperCase());
+  return unit && match && !match[1] ? `${typed.trim()} ${unit.code}` : typed;
+}
+
+/** What the field shows: the label already names the tariff's own unit. */
+export function shownQuantity(stored: string, units: Units, index: 0 | 1): string {
+  const unit = units?.[index];
+  const match = QUANTITY.exec(stored.trim().toUpperCase());
+  return unit && match?.[1] === unit.code ? stored.trim().slice(0, -unit.code.length).trimEnd() : stored;
+}
+
+/** The tariff's unit, when a saved number has none: the filer must confirm it. */
+export function unconfirmedUnit(stored: string, units: Units, index: 0 | 1): HtsUnit | undefined {
+  const match = QUANTITY.exec(stored.trim().toUpperCase());
+  return match && !match[1] ? units?.[index] : undefined;
+}
+
 function problem(raw: string, units: Units, index: 0 | 1): string | undefined {
   const unit = units?.[index];
   const text = raw.trim().toUpperCase();
@@ -28,6 +48,7 @@ function problem(raw: string, units: Units, index: 0 | 1): string | undefined {
   const match = QUANTITY.exec(text);
   if (!match) return 'Type a number, for example 500';
   if (unit && match[1] && match[1] !== unit.code) return `This tariff is reported in ${unit.name} (${unit.code})`;
+  if (unit && !match[1]) return `Confirm the unit: ${unit.name} (${unit.code})`;
   if (units === null && !match[1]) return 'Add the CBP unit code, for example 500 KG';
   return undefined;
 }

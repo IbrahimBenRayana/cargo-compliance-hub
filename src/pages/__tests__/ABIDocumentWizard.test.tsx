@@ -23,8 +23,8 @@ const COMPLETE = {
   bond: { type: '8', taxId: '12-3456789', suretyCode: '001' }, payment: { typeCode: 1 },
   entryConsignee: { name: 'Example Imports', taxId: '12-3456789', address: '1 Main St', city: 'Los Angeles', state: 'CA', postalCode: '90001', country: 'US' },
   manifest: [{
-    bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD' },
-    ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CTN',
+    bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD', vesselName: 'EXAMPLE STAR' },
+    ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CT',
     invoices: [{
       purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,
       items: [{
@@ -109,9 +109,23 @@ describe('Review', () => {
     try {
       open('/abi-documents/e1/edit?step=review');
       const told = /After CBP accepts it, you can still replace or delete it at CBP while CBP allows it/;
+      expect(screen.getByText('10 CT Carton')).toBeInTheDocument();
       expect(screen.getByText('Ready to transmit').parentElement?.textContent).toMatch(told);
       fireEvent.click(screen.getByRole('button', { name: 'Transmit to CBP' }));
       expect(screen.getByRole('alertdialog').textContent).toMatch(told);
+    } finally {
+      doc.payload = partial;
+    }
+  });
+
+  it('shows the related-party answer for each invoice, or that there is none', () => {
+    const partial = doc.payload;
+    const [first] = COMPLETE.manifest[0].invoices;
+    doc.payload = { ...COMPLETE, manifest: [{ ...COMPLETE.manifest[0], invoices: [first, { ...first, invoiceNumber: 'INV2', relatedParties: undefined }] }] } as unknown as typeof doc.payload;
+    try {
+      open('/abi-documents/e1/edit?step=review');
+      expect(screen.getByRole('row', { name: /INV1.*No/ })).toBeInTheDocument();
+      expect(screen.getByRole('row', { name: /INV2.*Not answered/ })).toBeInTheDocument();
     } finally {
       doc.payload = partial;
     }

@@ -80,6 +80,8 @@ export interface AbiBill {
 
 export interface AbiCarrier {
   code: string;           // SCAC
+  /** Conveyance name, vessel entries. Native engine only. */
+  vesselName?: string;
 }
 
 export interface AbiPorts {
@@ -105,7 +107,8 @@ export interface AbiParty {
 
 export interface AbiItemValues {
   currency: string;
-  exchangeRate: number;
+  /** Not used for CBP; see services/cbp/currency.ts. */
+  exchangeRate?: number;
   totalValueOfGoods: number;
 }
 
@@ -166,7 +169,8 @@ export interface AbiInvoice {
   relatedParties: 'Y' | 'N';
   countryOfExport: string;
   currency: string;
-  exchangeRate: number;
+  /** Not used for CBP; see services/cbp/currency.ts. */
+  exchangeRate?: number;
   items: AbiItem[];
 }
 

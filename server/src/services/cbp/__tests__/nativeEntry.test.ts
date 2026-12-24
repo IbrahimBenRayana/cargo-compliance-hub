@@ -22,7 +22,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../filerIdentity.js', () => filer);
-vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
+vi.mock('../../../abi-engine/payload/migrateV1.js', async (orig) => ({ ...(await orig<object>()), migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
 vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: engine.enrichWithDuty }));
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: engine.toAeEntrySummaryInput }));
@@ -39,6 +39,7 @@ vi.mock('../currency.js', async (orig) => ({
 }));
 
 import { transmitEntryNative } from '../nativeEntry.js';
+import { convertInvoiceValuesToUsd } from '../currency.js';
 import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
@@ -281,11 +282,30 @@ describe('transmitEntryNative', () => {
     expect(options.units.get('8507600030').map((u: { code: string }) => u.code)).toEqual(['NO', 'KG']);
   });
 
-  it('deletes an entry without pricing it or checking its units', async () => {
+  it('deletes an entry without pricing it, checking its units or needing a currency rate', async () => {
+    vi.mocked(convertInvoiceValuesToUsd).mockClear();
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
     expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
     expect(engine.enrichWithDuty).not.toHaveBeenCalled();
-    expect(engine.migrateV1ToV2.mock.calls[0][1]?.strict).toBeFalsy();
+    expect(engine.migrateV1ToV2).not.toHaveBeenCalled();
+    expect(convertInvoiceValuesToUsd).not.toHaveBeenCalled();
+  });
+
+  it('deletes what CBP accepted, whatever was typed into the entry since', async () => {
+    const typed = { ...PAYLOAD, entryNumber: 'ABC-99', location: {}, entryType: '', manifest: [{ quantity: '' }], payment: {} };
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', payload: typed, acceptedVersion: { payload: PAYLOAD } });
+    expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
+    expect(engine.buildEntrySummary.mock.calls[0][0]).toEqual({
+      action: 'D', filerCode: 'ABC', entryNumber: '12345676', districtPortOfEntry: PAYLOAD.location.portOfEntry, entryTypeCode: '01',
+    });
+    expect(filer.checkEntryFiler).toHaveBeenCalledWith(undefined, 'ABC-1234567-6');
+    expect(transmit.transmitNative).toHaveBeenCalledWith(expect.objectContaining({ action: 'D', entryNumber: 'ABC12345676' }));
+  });
+
+  it('says what is missing when an entry with no accepted version on record cannot be identified', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', payload: { ...PAYLOAD, entryNumber: 'ABC-99' } });
+    expect(await transmitEntryNative({ ...ARGS, action: 'DELETE' })).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
   });
 
   it('refuses a single transaction bond without its amount', async () => {

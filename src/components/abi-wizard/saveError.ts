@@ -6,3 +6,13 @@ export function saveErrorText(err: unknown): string {
   if (err instanceof TypeError || !message) return 'Not saved. Check your connection and try again.';
   return `Not saved. ${message}`;
 }
+
+/** Why a send was refused: the server's heading, then its first reasons. */
+export function sendErrorText(err: unknown): string {
+  const { message, body } = (err ?? {}) as { message?: string; body?: { issues?: { message: string }[] } };
+  if (!message) return 'The entry was not sent. Try again in a moment.';
+  const reasons = (body?.issues ?? []).map((i) => i.message).filter((m) => m !== message);
+  const shown = reasons.slice(0, 3).map((m) => (/[.?!]$/.test(m) ? m : `${m}.`));
+  const more = reasons.length > 3 ? [`And ${reasons.length - 3} more, listed on Review.`] : [];
+  return [message, ...shown, ...more].join(' ');
+}

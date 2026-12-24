@@ -101,6 +101,7 @@ export const HintLabel = memo(function HintLabel({
 export const TextField = memo(function TextField({
   label,
   hint,
+  note,
   required,
   placeholder,
   value,
@@ -114,6 +115,8 @@ export const TextField = memo(function TextField({
 }: {
   label: string;
   hint?: string;
+  /** A line under the field about what is in it. */
+  note?: string;
   required?: boolean;
   placeholder?: string;
   value: string;
@@ -127,13 +130,14 @@ export const TextField = memo(function TextField({
 }) {
   const fieldId = useId();
   const errorId = `${fieldId}-error`;
+  const noteId = `${fieldId}-note`;
   return (
     <div className={cn('space-y-1.5', cls)}>
       <HintLabel label={label} hint={hint} required={required} labelExtra={labelExtra} htmlFor={fieldId} />
       <Input
         id={fieldId}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={error ? errorId : note ? noteId : undefined}
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -142,6 +146,7 @@ export const TextField = memo(function TextField({
         disabled={disabled}
         className={cn(error && 'border-urgent focus-visible:ring-red-500')}
       />
+      {note && !error && <p id={noteId} className="text-xs text-muted-foreground">{note}</p>}
       {error && (
         <p id={errorId} className="text-xs text-urgent flex items-center gap-1">
           <AlertCircle className="h-3 w-3" />
@@ -160,6 +165,7 @@ const NONE_VALUE = '__none__';
 export const SelectField = memo(function SelectField({
   label,
   hint,
+  note,
   required,
   value,
   onChange,
@@ -173,6 +179,8 @@ export const SelectField = memo(function SelectField({
 }: {
   label: string;
   hint?: string;
+  /** A line under the field about what is in it. */
+  note?: string;
   required?: boolean;
   value: string;
   onChange: (v: string) => void;
@@ -186,6 +194,7 @@ export const SelectField = memo(function SelectField({
 }) {
   const fieldId = useId();
   const errorId = `${fieldId}-error`;
+  const noteId = `${fieldId}-note`;
   return (
     <div className={cn('space-y-1.5', cls)}>
       <HintLabel label={label} hint={hint} required={required} labelExtra={labelExtra} htmlFor={fieldId} />
@@ -197,7 +206,7 @@ export const SelectField = memo(function SelectField({
         <SelectTrigger
           id={fieldId}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={error ? errorId : note ? noteId : undefined}
           className={cn(error && 'border-urgent')}
         >
           <SelectValue placeholder={placeholder || 'Select...'} />
@@ -214,6 +223,7 @@ export const SelectField = memo(function SelectField({
           ))}
         </SelectContent>
       </Select>
+      {note && !error && <p id={noteId} className="text-xs text-muted-foreground">{note}</p>}
       {error && (
         <p id={errorId} className="text-xs text-urgent flex items-center gap-1">
           <AlertCircle className="h-3 w-3" />

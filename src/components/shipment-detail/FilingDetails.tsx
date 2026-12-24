@@ -4,6 +4,7 @@
  * a filer checks a filing against their paperwork without hunting.
  */
 import { countryName } from '@/components/shipments/countries';
+import { formatDay } from '@/lib/calendarDay';
 import { cn } from '@/lib/utils';
 import type { Filing, PartyInfo } from '@/types/shipment';
 import { CopyButton } from './CopyButton';
@@ -12,7 +13,6 @@ import { usePortName } from './usePortName';
 const H3 = 'text-[13px] font-semibold';
 const LABEL = 'text-[12px] text-muted-foreground';
 const EMPTY = <span className="font-sans text-[13.5px] font-normal text-muted-foreground">Not provided</span>;
-const longDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 type PartyValue = PartyInfo | PartyInfo[] | string | null | undefined;
 
@@ -124,9 +124,9 @@ export function FilingDetails({ filing }: { filing: Filing }) {
               <Port label="Place of delivery" code={filing.placeOfDelivery} />
             </>
           )}
-          {!isf5 && <Fact label="Est. departure">{filing.estimatedDeparture && longDate(filing.estimatedDeparture)}</Fact>}
-          {!isf5 && filing.estimatedLading && <Fact label="Est. lading">{longDate(filing.estimatedLading)}</Fact>}
-          <Fact label="Est. arrival">{filing.estimatedArrival && longDate(filing.estimatedArrival)}</Fact>
+          {!isf5 && <Fact label="Est. departure">{filing.estimatedDeparture && formatDay(filing.estimatedDeparture)}</Fact>}
+          {!isf5 && filing.estimatedLading && <Fact label="Est. lading">{formatDay(filing.estimatedLading)}</Fact>}
+          <Fact label="Est. arrival">{filing.estimatedArrival && formatDay(filing.estimatedArrival)}</Fact>
         </dl>
       </div>
 

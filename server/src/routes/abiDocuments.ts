@@ -1,5 +1,6 @@
 import { Router, type Response } from 'express';
 import { isOverdue } from '../services/cbp/unanswered.js';
+import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
 import { ch99Semantics } from '../abi-engine/duty/rateExpression.js';
 import { ch99SearchWhere, rankCh99Results } from '../abi-engine/payload/ch99.js';
@@ -497,7 +498,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
 
   const doc = await prisma.abiDocument.findFirst({
     where: { id, orgId: req.user!.orgId },
-    include: { organization: { select: { name: true, address: true, phone: true, cbpConfig: { select: { filerCode: true } } } } },
+    include: { organization: { select: { name: true, address: true, phone: true } } },
   });
   if (!doc) {
     res.status(404).json({ error: 'ABI document not found' });
@@ -532,12 +533,8 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
       body: pdfBody,
       estimate,
       rateText,
-      units: await loadUnits(
-        ((pdfBody as Partial<AbiDocumentBody>).manifest ?? [])
-          .flatMap((m) => m.invoices ?? []).flatMap((i) => i.items ?? []).map((i) => i.htsNumber ?? ''),
-      ),
       orgName: doc.organization.name,
-      filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: doc.organization.cbpConfig?.filerCode ?? null },
+      filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: (await loadOrgCbpConfig(doc.orgId))?.filerCode ?? null },
     });
 
     const filename = `7501-${(doc.entryNumber ?? doc.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;

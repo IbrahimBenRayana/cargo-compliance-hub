@@ -5,22 +5,17 @@
  */
 import { BAND, FILL, type Tone } from '@/components/dashboard/tones';
 import { cutoffMatters, statusOf } from '@/components/shipments/status';
+import { daysAway, formatDay } from '@/lib/calendarDay';
 import { formatDuration } from '@/lib/countdown';
 import { cn } from '@/lib/utils';
 import type { Filing } from '@/types/shipment';
 import { CopyButton } from './CopyButton';
-import { cutoffStamp, relDay, type Summary } from './summary';
+import { cutoffStamp, type Summary } from './summary';
 import { isUsPort, usePortName } from './usePortName';
 
 const TEXT: Record<Tone, string> = {
   urgent: 'text-urgent', soon: 'text-soon', info: 'text-info', entry: 'text-entry', done: 'text-done', calm: 'text-foreground',
 };
-
-function day(iso: string) {
-  const d = new Date(iso);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
-}
 
 function Fact({ label, sub, mono, wrap, children }: { label: string; sub?: React.ReactNode; mono?: boolean; /** Show it whole on a narrow screen instead of cutting it short. */ wrap?: boolean; children: React.ReactNode }) {
   return (
@@ -82,8 +77,8 @@ export function SummaryCard({ filing, summary, now }: { filing: Filing; summary:
         <Aside filing={filing} now={now} tone={summary.tone} />
       </div>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-3 lg:grid-cols-5">
-        <Fact label="Est. departure" sub={etd ? relDay(etd, now) ?? undefined : undefined}>{etd && day(etd)}</Fact>
-        <Fact label="Est. arrival" sub={eta ? relDay(eta, now) ?? undefined : undefined}>{eta && day(eta)}</Fact>
+        <Fact label="Est. departure" sub={etd ? daysAway(etd, now) ?? undefined : undefined}>{etd && formatDay(etd, now)}</Fact>
+        <Fact label="Est. arrival" sub={eta ? daysAway(eta, now) ?? undefined : undefined}>{eta && formatDay(eta, now)}</Fact>
         <Fact label="ISF cutoff" wrap sub={cutoff ? (cutoff.basis === 'ETD_ESTIMATE' ? 'Estimated from the sailing date' : '24 hours before lading') : undefined}>
           {cutoff && <time dateTime={cutoff.at}>{cutoffStamp(cutoff.at)}</time>}
         </Fact>

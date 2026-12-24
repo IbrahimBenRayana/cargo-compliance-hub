@@ -25,6 +25,20 @@ export class CurrencyConversionError extends Error {
   readonly code = 'CURRENCY_NOT_CONVERTIBLE';
 }
 
+/**
+ * Is this row CBP's rate for the date? A weekend or holiday takes the last
+ * business day's daily rate, and a quarterly rate covers its own quarter. An
+ * older row means broadcasts are missing, not that the rate still holds.
+ */
+const DAILY_GAP_DAYS = 7;
+function coversDate(row: { rateDate: Date; indicator: string }, date: Date): boolean {
+  if (row.indicator === 'Q') {
+    const quarter = (d: Date) => d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3);
+    return quarter(row.rateDate) === quarter(date);
+  }
+  return date.getTime() - row.rateDate.getTime() <= DAILY_GAP_DAYS * 86_400_000;
+}
+
 export interface CurrencyConversion {
   currency: string;
   amount: number;
@@ -39,16 +53,26 @@ const isoDate = (yyyymmdd: string) => new Date(`${yyyymmdd.slice(0, 4)}-${yyyymm
 /**
  * A copy of the entry with every foreign line value converted to USD, plus
  * the conversions applied (for the audit trail). Throws when a currency is
- * not convertible or CBP has published no usable rate on or before the date.
+ * not convertible, CBP has published no rate for the date, or a line's
+ * currency is not its invoice's (euros would go out as dollars). The
+ * exchangeRate stored on a draft is never used.
  */
 export async function convertInvoiceValuesToUsd(body: AbiDocumentBody): Promise<{ body: AbiDocumentBody; conversions: CurrencyConversion[] }> {
   const copy = JSON.parse(JSON.stringify(body)) as AbiDocumentBody;
   const conversions: CurrencyConversion[] = [];
+  let invoiceNumber = 0;
   for (const manifest of copy.manifest ?? []) {
     for (const invoice of manifest.invoices ?? []) {
+      invoiceNumber += 1;
       const onDate = (invoice as { exportDate?: string }).exportDate || copy.dates?.importDate;
-      for (const item of invoice.items ?? []) {
+      for (const [i, item] of (invoice.items ?? []).entries()) {
         const currency = (item.values?.currency || 'USD').toUpperCase();
+        const invoiceCurrency = (invoice.currency || currency).toUpperCase();
+        if (invoiceCurrency !== currency) {
+          throw new CurrencyConversionError(
+            `Invoice ${invoiceNumber} is in ${invoiceCurrency} but its line ${i + 1} is in ${currency}. Use one currency for the invoice and its lines.`,
+          );
+        }
         if (currency === 'USD') continue;
         if (!MULTIPLY_VERIFIED.has(currency)) {
           throw new CurrencyConversionError(
@@ -60,8 +84,8 @@ export async function convertInvoiceValuesToUsd(body: AbiDocumentBody): Promise<
           where: { currencyCode: currency, indicator: { in: ['D', 'Q'] }, rateDate: { lte: isoDate(onDate) } },
           orderBy: { rateDate: 'desc' },
         });
-        if (!row) {
-          throw new CurrencyConversionError(`CBP has not published a ${currency} rate on or before ${onDate} yet.`);
+        if (!row || !coversDate(row, isoDate(onDate))) {
+          throw new CurrencyConversionError(`There is no ${currency} rate from CBP for ${isoDate(onDate).toISOString().slice(0, 10)}. Enter the values in US dollars, or try again once CBP publishes it.`);
         }
         const rate = Number(row.rate);
         const amount = item.values.totalValueOfGoods;

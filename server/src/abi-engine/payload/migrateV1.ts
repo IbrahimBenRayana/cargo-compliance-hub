@@ -14,7 +14,7 @@ import type { AbiDocumentBody, AbiItem, AbiInvoice } from '../../services/abi/ty
 import { parseAbiPayloadV2, type AbiPayloadV2, type EntrySummaryV2, type LineV2 } from './schemaV2.js';
 import { deriveMid } from './mid.js';
 import { orderCh99 } from './ch99.js';
-import { wireBills } from './bills.js';
+import { isVessel, wireBills } from './bills.js';
 import { iorDeclarationFrom } from './iorDeclaration.js';
 import { lineQuantities, type HtsUnitsMap, type LineQuantities } from '../refdata/htsUnits.js';
 
@@ -37,7 +37,7 @@ export interface MigrateOptions {
   /** The tariff units for the document's HTS numbers (refdata/htsUnits.ts). */
   units?: HtsUnitsMap;
   /** For a transmission: every line reports exactly the units its tariff asks
-   *  for, and every vessel bill names its issuer. All problems come back at once. */
+   *  for, and a vessel entry names its vessel and each bill's issuer. All problems come back at once. */
   strict?: boolean;
 }
 
@@ -161,6 +161,11 @@ export function migrateV1ToV2(v1: AbiDocumentBody, options: MigrateOptions = {})
     for (const p of problems) problemsFound.push({ record: 'Entry', field: 'manifest.bill', message: p });
     return bills;
   });
+  // Mandatory for vessel shipments, "supplied by the Carrier" (ESF-148).
+  const vesselName = isVessel(v1.modeOfTransport) ? firstManifest?.carrier.vesselName?.trim() || undefined : undefined;
+  if (isVessel(v1.modeOfTransport) && !vesselName) {
+    problemsFound.push({ record: 'Entry', field: 'manifest.carrier.vesselName', message: 'CBP needs the vessel name for a vessel entry. Fill it in on the Manifest step.' });
+  }
   if (options.strict && problemsFound.length > 0) throw new RecordCodecError(problemsFound);
   if (lines.length === 0) fail('manifest.invoices.items', 'v1 document has no line items to migrate');
 
@@ -206,6 +211,7 @@ export function migrateV1ToV2(v1: AbiDocumentBody, options: MigrateOptions = {})
     },
     cargo: {
       carrierCode: firstManifest?.carrier.code || undefined,
+      conveyanceName: vesselName,
       districtPortOfUnlading: firstManifest?.ports.portOfUnlading || undefined,
       locationOfGoodsCode: v1.firms || undefined,
     },

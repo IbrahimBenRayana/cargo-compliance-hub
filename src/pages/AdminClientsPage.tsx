@@ -538,7 +538,7 @@ export function AdminClientsPage() {
                           <Pill tone={org.cbp.serviceCenterApprovedAt ? 'done' : 'soon'}>
                             {org.cbp.serviceCenterApprovedAt ? 'Queue approved' : 'Awaiting rep'}
                           </Pill>
-                          {org.cbp.serviceCenterApprovedAt && org.cbp.isfFilerModeDefault === 'SIGMA' && org.cbp.filerCode !== 'S7P' && (
+                          {org.cbp.serviceCenterApprovedAt && org.cbp.isfFilerModeDefault === 'SIGMA' && (
                             <p className="whitespace-nowrap text-[12px] text-soon">ISFs default to S7P</p>
                           )}
                         </div>
@@ -600,7 +600,6 @@ export function AdminClientsPage() {
       <CbpSetupDialog
         org={cbpDialogOrg}
         onClose={() => setCbpDialogOrg(null)}
-        sigmaCodeAllowed={orgsData?.sigmaFilerCodeAllowed}
       />
       <PricingDialog org={pricingDialogOrg} onClose={() => setPricingDialogOrg(null)} />
       <UsageInvoicesDialog org={usageDialogOrg} onClose={() => setUsageDialogOrg(null)} />

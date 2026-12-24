@@ -51,25 +51,12 @@ beforeEach(() => {
 describe('filer code S7P on a client org', () => {
   const save = () => call('put', '/organizations/:id/cbp', { filerCode: 's7p' });
 
-  it('can be saved when this server is connected to CBP CERT', async () => {
-    connect('mqipt', 'CERT');
-    const res = await save();
-    expect(res.statusCode).toBe(200);
-    expect(prisma.orgCbpConfig.upsert.mock.calls[0][0].update).toMatchObject({ filerCode: 'S7P' });
-  });
-
-  it.each([['mqipt', 'PROD'], ['mqipt', 'NONE'], ['mock', 'NONE'], ['mock', 'CERT']])('is refused on %s / %s', async (transport, environment) => {
+  it.each([['mqipt', 'CERT'], ['mqipt', 'PROD'], ['mqipt', 'NONE'], ['mock', 'NONE'], ['mock', 'CERT']])('is refused on %s / %s', async (transport, environment) => {
     connect(transport, environment);
     const res = await save();
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain('cannot be assigned to a client');
     expect(prisma.orgCbpConfig.upsert).not.toHaveBeenCalled();
-  });
-
-  it('goes to one client at a time, like any other code', async () => {
-    connect('mqipt', 'CERT');
-    prisma.orgCbpConfig.findFirst.mockResolvedValue({ orgId: 'o2' });
-    expect((await save()).statusCode).toBe(409);
   });
 });
 

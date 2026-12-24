@@ -4,6 +4,7 @@
  */
 import { prisma } from '../../config/database.js';
 import { CAPABILITIES } from '../../config/plans.js';
+import { loadOrgCbpConfig } from '../cbp/filerIdentity.js';
 import { getOrgEntitlements } from '../entitlements.js';
 import { computeBlockers, computeSetup } from './blockers.js';
 import type { FilingRow, EntryRow, Loaded } from './build.js';
@@ -140,7 +141,7 @@ export async function loadDashboard({ orgId, role, now }: Viewer): Promise<Dashb
   const [data, metricRows, cfg, anyFiling, anyEntry] = await Promise.all([
     loadLive(orgId, { abi, tracking, now }),
     loadMetricRows(orgId, abi, now),
-    prisma.orgCbpConfig.findUnique({ where: { orgId }, select: { filerCode: true, isfFilerModeDefault: true, serviceCenterApprovedAt: true } }),
+    loadOrgCbpConfig(orgId),
     prisma.filing.findFirst({ where: { orgId }, select: { id: true } }),
     abi ? prisma.abiDocument.findFirst({ where: { orgId }, select: { id: true } }) : null,
   ]);

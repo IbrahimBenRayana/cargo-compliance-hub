@@ -141,6 +141,27 @@ paths:
                 filingType: { type: string, enum: [ISF-10, ISF-5], default: ISF-10 }
                 masterBol: { type: string }
                 houseBol: { type: string }
+                manufacturer:
+                  description: >
+                    One manufacturer, or a list. With more than one, every HTS
+                    line must say who made it: either list the lines in each
+                    manufacturer's `items`, or set `manufacturerIndex` on the
+                    commodity (0 is the first manufacturer). Each item must match
+                    a commodity's HTS code and origin. Submitting is refused (400)
+                    until every line is assigned.
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name: { type: string, maxLength: 35 }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [htsCode, countryOfOrigin]
+                          properties:
+                            htsCode: { type: string }
+                            countryOfOrigin: { type: string, minLength: 2, maxLength: 2 }
                 commodities: { type: array, items: { type: object } }
                 containers: { type: array, items: { type: object } }
               description: "Full schema in server/src/schemas/filing.ts (createFilingSchema)."
@@ -202,9 +223,12 @@ paths:
       description: >
         Requires scope `filings:write` and an active plan (the ISF_FILING
         capability). Bills one charge per shipment on success (idempotent). The
-        response mirrors the app: 200 with the updated filing on success, 422 on
-        CBP validation errors, 400 on a CBP system error or invalid state, 402
-        if no active plan.
+        response mirrors the app: 200 with the updated filing on success, 422
+        when required ISF information is missing or CBP validation fails, 400 on
+        failed validation, a CBP system error or invalid state, 402 if no active
+        plan. An ISF past its cutoff is sent and the 200 response lists
+        `warnings`. Earlier versions refused it with a 400, so do not rely on a
+        400 to catch a late ISF: read `warnings`.
       parameters:
         - name: id
           in: path
@@ -220,6 +244,16 @@ paths:
                 properties:
                   filing: { $ref: "#/components/schemas/Shipment" }
                   ccFilingId: { type: string, nullable: true }
+                  warnings:
+                    description: Present only when the ISF was sent after its cutoff. CBP may assess liquidated damages on a late ISF.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        field: { type: string, example: filingDeadline }
+                        code: { type: string, enum: [DEADLINE_PASSED] }
+                        message: { type: string }
+                        severity: { type: string, enum: [warning] }
         "402": { description: No active plan (code subscription_required) }
         "422": { description: CBP validation errors }
   /entries:
@@ -296,8 +330,8 @@ paths:
         Requires scope `entries:write` and the ABI_ENTRY capability. Two-step CC
         flow (create document → send) with duplicate cleanup-and-retry; bills the
         shipment on success (anchored to the linked ISF filing when present, so a
-        linked ISF+Entry bills once). 200 on success/idempotent, 400 on
-        incomplete payload or bad state, 502 on a CBP transmission error
+        linked ISF+Entry bills once). 200 on success/idempotent, 422 on
+        an incomplete payload, 400 on a bad state, 502 on a CBP transmission error
         (document rolls back to DRAFT for retry).
 
 
@@ -309,6 +343,29 @@ paths:
         or reject the entry over CTPAT, the call returns 409
         CBP_WARNINGS_UNACKNOWLEDGED with the warnings and sends nothing; repeat
         it with `acknowledgeWarnings: true` to send anyway.
+
+
+        What CBP needs that a send now checks. Each of these returns 422
+        ENTRY_DATA_INCOMPLETE and sends nothing:
+
+
+        - Vessel entries (mode of transport 10 or 11): `manifest[].bill.houseIssuerCode`,
+        the 4-letter SCAC of whoever issued the house bill, unless the bill
+        number carries it in front and is longer than 12 characters. It is never
+        taken from the carrier. The same number under two issuers is two bills.
+        `manifest[].carrier.vesselName` (20 characters at most) is required too.
+
+
+        - Quantities: `quantity1` carries its unit, for example `"500 KG"`, and
+        the unit must be the one the HTS number is reported in. A number without
+        a unit is refused, with the unit the tariff needs in the message. A
+        tariff with two units needs `quantity2` as well, for example `"80 KG"`.
+
+
+        - `ior.number` is written with CBP's hyphens, `relatedParties` is `Y` or
+        `N` with no default, and an invoice and its lines share one currency
+        (422 CURRENCY_NOT_CONVERTIBLE otherwise). Foreign values are converted at CBP's certified rate; `exchangeRate` is
+        optional and is not used.
       parameters:
         - name: id
           in: path
@@ -330,10 +387,10 @@ paths:
               schema:
                 type: object
                 properties: { data: { $ref: "#/components/schemas/Entry" } }
-        "400": { description: Incomplete payload or invalid state }
+        "400": { description: Invalid state }
         "403": { description: Missing scope or ABI Entry not in plan }
         "409": { description: "CBP_WARNINGS_UNACKNOWLEDGED: `warnings` lists each `code` and `message`. Nothing was sent." }
-        "422": { description: "ENTRY_DATA_INCOMPLETE: `issues` lists each `field` and `message` (for example `ior.usImporterOfRecord`)." }
+        "422": { description: "ENTRY_DATA_INCOMPLETE: `issues` lists each `field` and `message` (for example `ior.usImporterOfRecord`); `error` is the message itself when there is only one." }
         "502": { description: CBP transmission error (rolled back to DRAFT) }
 # ── Coming next release ──────────────────────────────────────────────
 # Phase 1 of the public API is complete (read + ISF/Entry write + XML + webhooks).

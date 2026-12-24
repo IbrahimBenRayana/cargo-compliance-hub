@@ -25,8 +25,16 @@ const abiLocationSchema = z.object({
   destinationStateUS: USState,
 });
 
+// Number formats CBP takes for the importer and the consignee on the 11-Record (Entry Summary
+// Create/Update usage note f, ESF-144): IRS number with an optional
+// 2-character suffix, SSN, or CBP-assigned (YYDDPP-NNNNN). Kept as typed: the
+// codec space-fills the 12-character field.
+const PARTY_NUMBER_PATTERN = /^(?:\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{3}-\d{2}-\d{4}|\d{6}-\d{5})$/;
+const PARTY_NUMBER_MESSAGE =
+  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
+
 const abiIORSchema = z.object({
-  number: z.string().min(1).max(50),
+  number: z.string().min(1).max(50).regex(PARTY_NUMBER_PATTERN, PARTY_NUMBER_MESSAGE),
   name: z.string().min(1).max(255),
   // 19 CFR 141.22 declaration (15-Record). Optional here: required at
   // transmission from CBP's cutover date (services/cbp/iorDeclaration.ts).
@@ -40,14 +48,6 @@ const abiIORSchema = z.object({
   // drives pre-send warnings only (services/cbp/ctpatRules.ts).
   ctpatStatus: z.enum(CTPAT_STATUSES).optional(),
 });
-
-// Consignee number formats CBP takes on the 11-Record (Entry Summary
-// Create/Update usage note f, ESF-144): IRS number with an optional
-// 2-character suffix, SSN, or CBP-assigned (YYDDPP-NNNNN). Kept as typed: the
-// codec space-fills the 12-character field.
-const CONSIGNEE_NUMBER_PATTERN = /^(?:\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{3}-\d{2}-\d{4}|\d{6}-\d{5})$/;
-const CONSIGNEE_NUMBER_MESSAGE =
-  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
 
 const abiBondSchema = z.object({
   type: z.enum(['8', '9']), // CC: only "8" continuous or "9" single-transaction
@@ -75,8 +75,8 @@ const abiConsigneeSchema = z.object({
     .min(1)
     .max(50)
     .regex(
-      CONSIGNEE_NUMBER_PATTERN,
-      CONSIGNEE_NUMBER_MESSAGE,
+      PARTY_NUMBER_PATTERN,
+      PARTY_NUMBER_MESSAGE,
     ),
   address: z.string().min(1).max(255),
   city: z.string().min(1).max(100),
@@ -101,6 +101,8 @@ const abiBillSchema = z.object({
 
 const abiCarrierSchema = z.object({
   code: z.string().min(1).max(10), // SCAC
+  /** 20-record conveyance name; required for vessel entries (abi-engine/payload/migrateV1.ts). */
+  vesselName: z.string().max(20, 'At most 20 characters').optional(),
 });
 
 const abiPortsSchema = z.object({
@@ -159,9 +161,9 @@ const abiItemSchema = z.object({
   origin: z.object({ country: CountryCode }),
   values: z.object({
     currency: z.string().length(3),
-    // CC caps at 8.0 — convention is "1 unit of foreign = X USD" so almost
-    // every real exchange rate fits comfortably (CNY ~0.14, EUR ~1.08, etc.)
-    exchangeRate: z.number().positive().max(8),
+    // Not used for CBP: foreign values convert at CBP's certified rate
+    // (services/cbp/currency.ts). Kept for entries saved with one.
+    exchangeRate: z.number().optional(),
     totalValueOfGoods: z.number().nonnegative(),
   }),
   /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
@@ -200,10 +202,11 @@ const abiInvoiceSchema = z.object({
   // (the native engine writes it to AE 40-record column 56 and nothing else
   // changes). Transaction value must still be arm's-length-defensible, which
   // is the filer's determination to make, not ours to block.
-  relatedParties: z.enum(['Y', 'N']).default('N'),
+  // It is a declaration, so no answer is never read as 'N'.
+  relatedParties: z.enum(['Y', 'N']),
   countryOfExport: CountryCode,
   currency: z.string().length(3),
-  exchangeRate: z.number().positive().max(8), // CC max 8 (see item.values)
+  exchangeRate: z.number().optional(), // unused, see item.values
   items: z.array(abiItemSchema).min(1),
 });
 
@@ -212,7 +215,7 @@ const abiManifestSchema = z.object({
   carrier: abiCarrierSchema,
   ports: abiPortsSchema,
   quantity: z.string().min(1),
-  quantityUOM: z.string().min(3).max(5), // CC: must be at least 3 characters
+  quantityUOM: z.string().min(1).max(5), // Appendix B, e.g. CT (carton)
   invoices: z.array(abiInvoiceSchema).min(1),
 });
 
@@ -344,7 +347,7 @@ const FIELD_WORDS: Record<string, string> = {
   destinationStateUS: 'Destination state', taxId: 'Tax ID', suretyCode: 'Surety code', stbAmount: 'Bond amount', typeCode: 'Payment type',
   preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', postalCode: 'Postal code',
   mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
-  quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date',
+  quantityUOM: 'Quantity unit', vesselName: 'Vessel name', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date', relatedParties: 'Related parties',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
   quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
 };

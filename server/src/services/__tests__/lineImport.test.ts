@@ -38,6 +38,12 @@ describe('parseLineImportCsv', () => {
     ]);
   });
 
+  it.each(['', 'n/a'])('refuses a line whose value is "%s" instead of reading it as $0', (typed) => {
+    const result = parseLineImportCsv(`${HEADER}\n${GOOD_ROW.replace(',10000,', `,${typed},`)}`);
+    expect(result.items).toEqual([]);
+    expect(result.errors).toEqual([{ row: 2, field: 'total_value', message: 'Type the value of the goods (0 only if it is zero)' }]);
+  });
+
   it('round-trips its own template', () => {
     const result = parseLineImportCsv(LINE_IMPORT_TEMPLATE);
     expect(result.errors).toEqual([]);

@@ -42,11 +42,16 @@ export function canonicaliseEntryNumber(s: string): string {
 }
 
 /** True when any line carries data only the native engine can file:
- *  Chapter 99 numbers, a trade program claim, AD/CVD cases or a second quantity. */
+ *  Chapter 99 numbers, a trade program claim, AD/CVD cases, a second quantity,
+ *  a foreign currency, or a unit code shorter than the gateway's 3 letters. */
 export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
+  // A foreign currency needs CBP's certified rate, which only the native path applies.
+  const foreign = (currency: string) => currency.toUpperCase() !== 'USD';
   return body.manifest.some((m) =>
+    m.quantityUOM.length < 3 ||
     m.invoices.some((inv) =>
-      inv.items.some((it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
+      foreign(inv.currency) ||
+      inv.items.some((it) => foreign(it.values.currency) || (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
     )
   );
 }
@@ -56,17 +61,22 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, or a second quantity.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, a foreign currency or a two-letter unit code.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
     ...parsed,
-    manifest: parsed.manifest.map(({ bill: { issuerCode: _issuer, houseIssuerCode: _houseIssuer, ...bill }, ...m }) => ({
+    manifest: parsed.manifest.map(({ bill: { issuerCode: _issuer, houseIssuerCode: _houseIssuer, ...bill }, carrier: { vesselName: _vessel, ...carrier }, ...m }) => ({
       ...m,
       bill,
+      carrier,
       invoices: m.invoices.map((inv) => ({
         ...inv,
-        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => item),
+        exchangeRate: inv.exchangeRate ?? 1,
+        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => ({
+          ...item,
+          values: { ...item.values, exchangeRate: item.values.exchangeRate ?? 1 },
+        })),
       })),
     })),
   };
@@ -166,16 +176,19 @@ function invoicesFromFiling(filing: any): unknown[] | undefined {
       htsNumber: String(c?.htsCode ?? '').replace(/\D/g, ''),
       description: c?.description ?? '',
       origin: { country: String(c?.countryOfOrigin ?? '').toUpperCase() },
-      values: { currency: 'USD', exchangeRate: 1 },
+      values: { currency: 'USD' },
       parties: [lineParty('manufacturer', maker), lineParty('seller', filing.seller), lineParty('buyer', filing.buyer)].filter((p) => p !== null),
     };
   });
-  return [{ currency: 'USD', exchangeRate: 1, items }];
+  return [{ currency: 'USD', items }];
 }
+
+/** With CBP's hyphens when it is a number CBP knows, else as typed. */
+const partyNumber = (raw: string | null | undefined) => canonicalImporterNumber(raw ?? '')?.number ?? raw ?? '';
 
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
- * consignee, master/house BOL and its issuer, carrier (SCAC), bond type,
+ * consignee, master/house BOL and its issuer, carrier (SCAC), vessel, bond type,
  * estimated arrival date, and one invoice line per ISF commodity (HTS,
  * country, description, manufacturer, seller, buyer). Bond type is translated from the ISF enum
  * ("continuous" | "single") to the ABI enum ("8" | "9"). Fields the user
@@ -190,7 +203,7 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
 
   if (filing.importerName || filing.importerNumber) {
     prefill.ior = {
-      number: filing.importerNumber ?? '',
+      number: partyNumber(filing.importerNumber),
       name: filing.importerName ?? '',
     };
   }
@@ -201,7 +214,7 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
   if (filing.consigneeName || ca) {
     prefill.entryConsignee = {
       name: filing.consigneeName ?? '',
-      taxId: canonicalImporterNumber(filing.consigneeNumber ?? '')?.number ?? filing.consigneeNumber ?? '',
+      taxId: partyNumber(filing.consigneeNumber),
       address: [partyField(ca, 'address1'), partyField(ca, 'address2')].filter(Boolean).join(', '),
       city: ca?.city ?? '',
       state: ca?.state ?? '',
@@ -224,8 +237,11 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
       ...(filing.houseBol && /^[A-Z]{4}$/.test(filing.houseBillScac ?? '') && { houseIssuerCode: filing.houseBillScac }),
     };
   }
-  if (filing.scacCode) {
-    manifestEntry.carrier = { code: filing.scacCode };
+  if (filing.scacCode || filing.vesselName) {
+    manifestEntry.carrier = {
+      ...(filing.scacCode && { code: filing.scacCode }),
+      ...(filing.vesselName && { vesselName: filing.vesselName }),
+    };
   }
   const invoices = invoicesFromFiling(filing);
   if (invoices) manifestEntry.invoices = invoices;
@@ -235,9 +251,9 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
 
   // ISF bondType uses words; ABI uses CBP codes.
   if (filing.bondType === 'continuous') {
-    prefill.bond = { type: '8', taxId: filing.importerNumber ?? '' } as any;
+    prefill.bond = { type: '8', taxId: partyNumber(filing.importerNumber) } as any;
   } else if (filing.bondType === 'single') {
-    prefill.bond = { type: '9', taxId: filing.importerNumber ?? '' } as any;
+    prefill.bond = { type: '9', taxId: partyNumber(filing.importerNumber) } as any;
   }
 
   if (filing.estimatedArrival) {

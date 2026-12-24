@@ -78,7 +78,7 @@ import Step3Consignee from '@/components/abi-wizard/Step3Consignee';
 import Step4Manifest from '@/components/abi-wizard/Step4Manifest';
 import Step5Invoices from '@/components/abi-wizard/Step5Invoices';
 import Step6Review, { validateAbiDraft } from '@/components/abi-wizard/Step6Review';
-import { saveErrorText } from '@/components/abi-wizard/saveError';
+import { saveErrorText, sendErrorText } from '@/components/abi-wizard/saveError';
 import { STEP_VALIDATORS } from '@/components/abi-wizard/validators';
 import { isEntryEditable, isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 
@@ -298,8 +298,7 @@ export default function ABIDocumentWizard() {
         setSendWarnings(warnings);
         return;
       }
-      const msg = err?.message ?? 'Failed to transmit filing';
-      toast.error(msg);
+      toast.error(sendErrorText(err));
     } finally {
       setReplacePending(false);
       setTransmitOpen(false);

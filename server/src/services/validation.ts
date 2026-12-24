@@ -12,6 +12,8 @@
  * - Bill of Lading format validation
  */
 
+import { manufacturerLines } from '../abi-engine/isf/manufacturerLines.js';
+
 // ─── Types ─────────────────────────────────────────────────
 
 export interface ValidationError {
@@ -319,11 +321,14 @@ export function validateFiling(filing: any): ValidationResult {
       errors.push({ field: 'isf5Data.bookingPartyName', code: 'MISSING_FIELD', message: 'Booking Party name is required for ISF-5', severity: 'critical' });
     }
     if (!isf5.bookingPartyCountry) {
-      errors.push({ field: 'isf5Data.bookingPartyCountry', code: 'MISSING_FIELD', message: 'Booking Party country is required for ISF-5', severity: 'warning' });
+      errors.push({ field: 'isf5Data.bookingPartyCountry', code: 'MISSING_FIELD', message: 'Booking Party country is required for ISF-5', severity: 'critical' });
     }
-    // The engine refuses a booking party without a street (SF35); say so up front.
+    // The engine refuses a booking party without a street (SF35), city or country (SF36); say so up front.
     if (!isf5.bookingPartyAddress1) {
       errors.push({ field: 'isf5Data.bookingPartyAddress1', code: 'MISSING_FIELD', message: 'Booking Party street address is required for ISF-5', severity: 'critical' });
+    }
+    if (!isf5.bookingPartyCity) {
+      errors.push({ field: 'isf5Data.bookingPartyCity', code: 'MISSING_FIELD', message: 'Booking Party city is required for ISF-5', severity: 'critical' });
     }
 
     // ISF Filer is required for ISF-5 (carrier/NVOCC)
@@ -379,6 +384,14 @@ export function validateFiling(filing: any): ValidationResult {
         errors.push(...validateWeightUnit(c.weight.unit, `${prefix}.weight.unit`, i));
       }
     });
+  }
+
+  // Several manufacturers: CBP reads each line under the one that made it.
+  if (isISF10 && commodities.length > 0 && filing.manufacturer) {
+    const makers = Array.isArray(filing.manufacturer) ? filing.manufacturer : [filing.manufacturer];
+    for (const issue of manufacturerLines(makers, commodities).issues) {
+      errors.push({ ...issue, code: 'MANUFACTURER_LINES', severity: 'critical' });
+    }
   }
 
   // ── Containers ──────────────────────────────────────────
