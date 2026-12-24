@@ -13,6 +13,7 @@ const errors = [
 const stored = (over: object = {}) => JSON.stringify({ summary: 'TRANSACTION DATA REJECTED', errors, ...over });
 const doc = (over: Partial<AbiDocument> = {}) => ({
   id: 'e1', status: 'REJECTED', cbpState: 'NOT_ON_FILE', lastTransmissionId: 't1', pendingAction: null, lastError: stored(),
+  respondedAt: '2026-11-10T15:00:00.000Z', updatedAt: '2026-11-10T15:00:00.020Z',
   payload: { manifest: [{ invoices: [{ invoiceNumber: 'INV-1', items: [{ sku: 'BAT-01', htsNumber: '8507600020' }] }] }] },
   ...over,
 }) as unknown as AbiDocument;
@@ -45,6 +46,17 @@ describe('EntryRejection', () => {
     const rejectedPayload = { manifest: [{ invoices: [{ invoiceNumber: 'INV-9', items: [{ sku: 'NEW', htsNumber: '8507600020' }] }] }] };
     render(<EntryRejection doc={doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', rejectedPayload, lastError: stored({ action: 'REPLACE' }) })} onFix={() => {}} />);
     expect(screen.getByText(/invoice INV-9, item 1, NEW/)).toBeInTheDocument();
+  });
+
+  it('does not name the item once the entry was edited: its line may have moved', () => {
+    render(<EntryRejection doc={doc({ updatedAt: '2026-11-10T15:09:00.000Z' })} onFix={() => {}} />);
+    expect(screen.getByText('Line 1, tariff 8507.60.0020')).toBeInTheDocument();
+  });
+
+  it('drops release errors once CBP accepted the release', () => {
+    const release = stored({ errors: [{ source: 'cargo-release', code: '141', narrative: 'X', blocking: true, audience: 'filer' }] });
+    const { container } = render(<EntryRejection doc={doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', cargoReleaseStatus: 'ACCEPTED', lastError: release })} onFix={() => {}} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('offers no fix button while the entry cannot be edited', () => {

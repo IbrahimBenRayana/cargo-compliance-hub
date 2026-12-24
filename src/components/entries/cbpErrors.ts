@@ -7,7 +7,7 @@
  * CATAIR Error Dictionary v58). A code that is not listed shows CBP's text as
  * CBP sent it, and nothing else: never guess what a code means.
  */
-import type { ABIDocumentDraft, CbpConditionView } from '@/api/client';
+import type { ABIDocumentDraft, AbiDocument, CbpConditionView } from '@/api/client';
 
 export type EntryStepId = 'entry' | 'importer' | 'consignee' | 'manifest' | 'invoices';
 export interface EntryStep { id: EntryStepId; label: string }
@@ -280,6 +280,18 @@ function locate(pointers: CbpConditionView['pointers'], payload?: ABIDocumentDra
     where: text ? text.charAt(0).toUpperCase() + text.slice(1) : null,
     step: lineRef ? 'invoices' : parts.find((p) => p.step)?.step,
   };
+}
+
+/**
+ * The entry data CBP answered, or undefined when it was edited since: line
+ * numbers may have moved, and naming the wrong item is worse than naming none.
+ */
+export function answeredPayload(doc: Pick<AbiDocument, 'payload' | 'rejectedPayload' | 'respondedAt' | 'updatedAt'>): ABIDocumentDraft | undefined {
+  if (doc.rejectedPayload) return doc.rejectedPayload as ABIDocumentDraft;
+  if (!doc.respondedAt || !doc.updatedAt) return undefined;
+  // The answer itself is saved a moment after respondedAt is taken.
+  const editedSince = Date.parse(doc.updatedAt) - Date.parse(doc.respondedAt) > 5_000;
+  return editedSince ? undefined : (doc.payload as ABIDocumentDraft);
 }
 
 // ── What and what next ──────────────────────────────────────────────

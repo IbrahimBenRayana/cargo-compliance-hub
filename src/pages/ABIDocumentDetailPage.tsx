@@ -41,7 +41,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
-import type { EntryStepId } from '@/components/entries/cbpErrors';
+import { answeredPayload, type EntryStepId } from '@/components/entries/cbpErrors';
 import { EntryMoney } from '@/components/entries/EntryMoney';
 import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
@@ -590,7 +590,7 @@ export default function ABIDocumentDetailPage() {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
-          {isNative && <EntryCbpTimeline entryId={doc.id} />}
+          {isNative && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={!!doc.lastError} />}
 
           {/* Entries sent before the native connection keep their stored answers. */}
           {!isDraft && !isNative && (

@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, XCircle, Clock, Loader2, Send, AlertTriangle, Info } from '@/components/icons';
 import { TINT, type Tone } from '@/components/dashboard/tones';
 import { abiDocumentsApi, filingsApi } from '@/api/client';
-import type { CbpConditionView, CbpTransmissionView, EntryCbpActivity, FilingCbpActivity } from '@/api/client';
+import type { ABIDocumentDraft, CbpConditionView, CbpResponseSummary, CbpTransmissionView, EntryCbpActivity, FilingCbpActivity } from '@/api/client';
+import { explainCondition } from '@/components/entries/cbpErrors';
 import { cn } from '@/lib/utils';
 
 /**
@@ -39,27 +40,86 @@ const STATUS_TEXT: Record<string, string> = {
 
 const PILL = 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium';
 
-function Condition({ c }: { c: CbpConditionView }) {
+/** A status notice carries CBP's own date and time (MMDDYY, HHMM). */
+type StatusNotice = { code: string; date: string; time: string };
+interface DatedCondition { c: CbpConditionView; when: string; iso: string }
+
+const DAY = 86_400_000;
+
+/** CBP's answers newest first: a notice by the date CBP put on it, anything else by when it reached us. */
+function datedConditions(t: CbpTransmissionView): DatedCondition[] {
+  const rows = t.inbound.flatMap((m, message) => {
+    const received = Date.parse(m.receivedAt);
+    const notices = (m.parsed as (CbpResponseSummary & { notices?: StatusNotice[] }) | null)?.notices;
+    return (m.parsed?.conditions ?? []).map((c, i) => {
+      const n = notices?.[i];
+      const d = /^(\d{2})(\d{2})(\d{2})$/.exec(n?.date.trim() ?? '');
+      if (!n || !d) return { c, when: fmt(m.receivedAt), iso: m.receivedAt, at: received, message, notice: false };
+      const [hh, mm] = /^\d{4}$/.test(n.time) ? [n.time.slice(0, 2), n.time.slice(2)] : ['00', '00'];
+      const day = Date.UTC(2000 + Number(d[3]), Number(d[1]) - 1, Number(d[2]));
+      const date = new Date(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+      return {
+        // The date stands beside the notice, so it does not need repeating in its text.
+        c: { ...c, explanation: c.explanation?.replace(/(?:^|\. )From CBP, \w{3} \d{1,2}, \d{4}$/, '') || undefined },
+        when: hh + mm === '0000' ? date : `${date}, ${hh}:${mm}`,
+        iso: new Date(day).toISOString().slice(0, 10),
+        at: received >= day && received < day + DAY ? received : day + (Number(hh) * 60 + Number(mm)) * 60_000,
+        message,
+        notice: true,
+      };
+    });
+  });
+  // Errors of one answer keep CBP's order. Notices are events: CBP lists the reason before the result.
+  return rows.map((r, i) => ({ ...r, i })).sort((x, y) => y.at - x.at || (x.message === y.message && !x.notice ? x.i - y.i : y.i - x.i));
+}
+
+function Condition({ row, entry, payload, brief }: {
+  row: DatedCondition;
+  /** Entries explain the code in plain words; the ISF keeps CBP's explanation. */
+  entry: boolean;
+  payload?: ABIDocumentDraft;
+  /** Explained in full at the top of the page. */
+  brief: boolean;
+}) {
+  const { c } = row;
   const tone: Tone = c.blocking ? 'urgent' : 'info';
   const Icon = c.blocking ? XCircle : Info;
+  const x = entry ? explainCondition(c, payload) : null;
+  const explanation = !x ? c.explanation : x.what ? null : x.cbpExplanation;
+  const meaning = x ? [x.what, x.next].filter(Boolean).join(' ') : c.guidance;
   return (
     <li className={cn('rounded-lg p-3 text-[13px]', c.blocking ? 'bg-urgent-tint' : 'bg-info-tint')}>
       <div className="flex items-start gap-2.5">
         <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', c.blocking ? 'text-urgent' : 'text-info')} aria-hidden />
-        <div className="min-w-0">
-          <p className="font-medium text-foreground">
-            <span className={cn('mr-1.5 rounded px-1 py-px font-mono text-[11.5px]', TINT[tone])}>{c.code}</span>
+        <div className="min-w-0 flex-1">
+          <p className="break-words font-medium text-foreground">
+            <span data-code className={cn('mr-1.5 rounded px-1 py-px font-mono text-[11.5px]', TINT[tone])}>{c.code}</span>
             {c.narrative}
           </p>
-          {c.explanation && <p className="mt-1 text-[12.5px] text-muted-foreground">{c.explanation}</p>}
-          {c.guidance && <p className="mt-1 text-[12.5px] text-foreground">{c.guidance}</p>}
-          {c.audience === 'operations' && (
+          <p className="mt-0.5 text-[12px] text-foreground/75">
+            <time dateTime={row.iso} className="tabular-nums">{row.when}</time>{x?.where && ` \u00b7 ${x.where}`}
+          </p>
+          {!brief && explanation && <p className="mt-1 break-words text-[12.5px] text-foreground/75">{explanation}</p>}
+          {!brief && meaning && <p className="mt-1 text-[12.5px] text-foreground">{meaning}</p>}
+          {!entry && c.audience === 'operations' && (
             <p className="mt-1 text-[12.5px] text-muted-foreground">This is about our connection, not your data. MyCargoLens has been alerted.</p>
           )}
         </div>
       </div>
     </li>
   );
+}
+
+/** What became of a message: CBP's answer, or its later cancellation of the entry. */
+function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: boolean): { text: string; look: { icon: typeof Send; tone: Tone } } {
+  const look = STATUS_LOOK[t.status] ?? STATUS_LOOK.QUEUED;
+  const unanswered = t.status === 'SENT' || t.status === 'UNKNOWN';
+  const noticed = t.inbound.some((m) => m.parsed?.application === 'SO' && m.parsed.conditions.some((c) => c.code === '23'));
+  if (noticed || (cancelledByCbp && unanswered)) {
+    return { text: t.status === 'ACCEPTED' ? 'Accepted, then cancelled by CBP' : 'Cancelled by CBP', look: STATUS_LOOK.REJECTED };
+  }
+  if (closed && unanswered) return { text: 'Sent, not answered', look };
+  return { text: STATUS_TEXT[t.status] ?? t.status, look };
 }
 
 /** The shared card: transmissions newest first, each with CBP's answer, on a coloured line. */
@@ -69,7 +129,10 @@ function CbpActivityCard({
   badges,
   subject,
   closed = false,
+  cancelledByCbp = false,
   isf = false,
+  payload,
+  explainedAbove = false,
 }: {
   transmissions: CbpTransmissionView[];
   pending: boolean;
@@ -77,7 +140,13 @@ function CbpActivityCard({
   subject: (t: CbpTransmissionView) => string;
   /** Cancelled: nothing is waited for any more. */
   closed?: boolean;
+  /** CBP itself cancelled the entry. */
+  cancelledByCbp?: boolean;
   isf?: boolean;
+  /** The entry as last sent, to name the line CBP means. */
+  payload?: ABIDocumentDraft;
+  /** The page already explains the latest rejection in full. */
+  explainedAbove?: boolean;
 }) {
   if (transmissions.length === 0) return null;
   const noAnswer = transmissions.some((t) => t.overdue);
@@ -100,10 +169,8 @@ function CbpActivityCard({
       <p className="mt-1 text-[13px] text-muted-foreground">Every message sent to CBP and CBP&apos;s answer, newest first.</p>
       <ol className="mt-4">
         {transmissions.map((t, i) => {
-          const responses = t.inbound.filter((m) => m.parsed && m.parsed.verdict !== 'INFO');
-          const advisories = t.inbound.filter((m) => m.parsed?.verdict === 'INFO' && m.parsed.conditions.length > 0);
-          const conditions = [...responses.flatMap((m) => m.parsed!.conditions), ...advisories.flatMap((m) => m.parsed!.conditions)];
-          const { icon: Icon, tone } = STATUS_LOOK[t.status] ?? STATUS_LOOK.QUEUED;
+          const conditions = datedConditions(t);
+          const { text, look: { icon: Icon, tone } } = outcomeOf(t, closed, cancelledByCbp);
           const last = i === transmissions.length - 1;
           return (
             <li key={t.id} className="relative flex gap-3 pb-5 last:pb-0">
@@ -114,7 +181,7 @@ function CbpActivityCard({
               <div className="min-w-0 flex-1 pt-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="text-[13.5px] font-semibold">{subject(t)}</span>
-                  <span className={cn(PILL, TINT[tone])}>{closed && (t.status === 'SENT' || t.status === 'UNKNOWN') ? 'Sent, not answered' : STATUS_TEXT[t.status] ?? t.status}</span>
+                  <span className={cn(PILL, TINT[tone])}>{text}</span>
                   <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">{fmt(t.respondedAt ?? t.sentAt ?? t.createdAt)}</span>
                 </div>
                 <p className="mt-0.5 text-[12px] text-muted-foreground">
@@ -132,7 +199,9 @@ function CbpActivityCard({
                 )}
                 {conditions.length > 0 && (
                   <ul className="mt-3 space-y-2">
-                    {conditions.map((c, k) => <Condition key={k} c={c} />)}
+                    {conditions.map((row, k) => (
+                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking} />
+                    ))}
                   </ul>
                 )}
               </div>
@@ -189,7 +258,7 @@ export function CbpTimeline({ filingId }: { filingId: string }) {
 const PART_TEXT: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rejected' };
 
 /** CBP activity for a native entry: the summary (AX) and release (SX) answers. */
-export function EntryCbpTimeline({ entryId }: { entryId: string }) {
+export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId: string; payload?: ABIDocumentDraft; explainedAbove?: boolean }) {
   const { data, isLoading } = useQuery<EntryCbpActivity>({
     queryKey: ['abi-document', entryId, 'cbp'],
     queryFn: () => abiDocumentsApi.cbpActivity(entryId),
@@ -212,6 +281,9 @@ export function EntryCbpTimeline({ entryId }: { entryId: string }) {
       transmissions={data.transmissions}
       pending={!!entry.pendingAction}
       closed={entry.status === 'CANCELLED'}
+      cancelledByCbp={entry.status === 'CANCELLED' && entry.cargoReleaseStatus === 'CANCELLED'}
+      payload={payload}
+      explainedAbove={explainedAbove}
       badges={
         <>
           {entry.entrySummaryStatus && (

@@ -5,9 +5,9 @@
 import { useState } from 'react';
 import { ArrowRight, Loader2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
+import type { AbiDocument } from '@/api/client';
 import { isEntryEditable } from '@/lib/entryLifecycle';
-import { explainCondition, parseEntryError, type EntryIssue, type EntryStepId } from './cbpErrors';
+import { answeredPayload, explainCondition, parseEntryError, type EntryIssue, type EntryStepId } from './cbpErrors';
 
 const SHOWN = 8;
 /** Transport internals say nothing to a filer. */
@@ -57,8 +57,7 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
   // CBP accepted the release after rejecting it: the old reasons no longer stand.
   if (fromRelease && doc.cargoReleaseStatus === 'ACCEPTED' && !waiting) return null;
 
-  // Read a refused replacement against what was sent, not what CBP holds.
-  const payload = (doc.rejectedPayload ?? doc.payload) as ABIDocumentDraft;
+  const payload = answeredPayload(doc);
   const issues = conditions.map((c) => explainCondition(c, payload));
   const errors = issues.filter((i) => i.blocking);
   const notices = issues.filter((i) => !i.blocking);
