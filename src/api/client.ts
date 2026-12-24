@@ -1864,7 +1864,7 @@ export interface DutyCalcSubheading {
   hts: string;
   name: string;
   duty: number;
-  /** 'section301', 'section301ForcedLabor', 'reciprocal', 'auto-parts', 'steel', etc. */
+  /** 'section301', 'section301ForcedLabor', 'auto-parts', 'steel', etc. */
   section?: string;
   /** The program in words, e.g. "Section 232 - Automobiles and Auto Parts". */
   program?: string;
@@ -1873,7 +1873,15 @@ export interface DutyCalcSubheading {
   kind?: string;
 }
 
+/** A note on how a line was priced. CLAIMABLE: setting `flag` on the line would lower the duty, if it is true of the goods. */
+export interface DutyCalcAdjustment {
+  type: string;
+  flag?: string;
+  saving?: number;
+}
+
 export interface DutyCalcItemResult {
+  tariffAdjustments?: DutyCalcAdjustment[];
   classification: { name: string; hts: string };
   description: string;
   quantity1: number | null;
