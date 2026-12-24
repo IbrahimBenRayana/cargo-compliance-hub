@@ -318,25 +318,30 @@ export function extractDenormFromPayload(payload: any): {
   const p = payload ?? {};
   const firstManifest = Array.isArray(p.manifest) ? p.manifest[0] : undefined;
 
+  // Drafts are saved half-typed: a column takes a value only once it is whole.
+  const whole = (v: unknown, shape: RegExp): string | null => (typeof v === 'string' && shape.test(v) ? v : null);
+  const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v ? v.slice(0, max) : null);
+  const date = (v: unknown) => whole(v, /^\d{8}$/);
+
   // Filer-assigned entry number. Stored hyphen-stripped so the DELETE
-  // endpoint's auto-normalisation matches our denorm column.
-  const rawEntryNumber: string | undefined = p.entryNumber;
-  const entryNumber = rawEntryNumber ? rawEntryNumber.replace(/-/g, '') : null;
+  // endpoint's auto-normalisation matches our denorm column. The column is
+  // unique, so a partial number must never claim it.
+  const entryNumber = whole(typeof p.entryNumber === 'string' ? p.entryNumber.replace(/-/g, '').toUpperCase() : null, /^[A-Z0-9]{11}$/);
 
   return {
-    entryType: p.entryType ?? '01',
-    modeOfTransport: p.modeOfTransport ?? '', // unset on drafts; required before transmit
+    entryType: whole(p.entryType, /^\d{2}$/) ?? '01',
+    modeOfTransport: whole(p.modeOfTransport, /^\d{2}$/) ?? '', // unset on drafts; required before transmit
     entryNumber,
-    mbolNumber: firstManifest?.bill?.mBOL ?? null,
-    hbolNumber: firstManifest?.bill?.hBOL || null,
-    iorNumber: p.ior?.number ?? null,
-    iorName: p.ior?.name ?? null,
+    mbolNumber: text(firstManifest?.bill?.mBOL, 100),
+    hbolNumber: text(firstManifest?.bill?.hBOL, 100),
+    iorNumber: text(p.ior?.number, 100),
+    iorName: text(p.ior?.name, 255),
     iorUsStatus: p.ior?.usImporterOfRecord === true ? 'US' : p.ior?.usImporterOfRecord === false ? 'FOREIGN' : null,
-    consigneeName: p.entryConsignee?.name ?? null,
-    portOfEntry: p.location?.portOfEntry ?? null,
-    destinationStateUS: p.location?.destinationStateUS ?? null,
-    entryDate: p.dates?.entryDate ?? null,
-    importDate: p.dates?.importDate ?? null,
-    arrivalDate: p.dates?.arrivalDate ?? null,
+    consigneeName: text(p.entryConsignee?.name, 255),
+    portOfEntry: whole(p.location?.portOfEntry, /^\d{4}$/),
+    destinationStateUS: whole(p.location?.destinationStateUS, /^[A-Z]{2}$/),
+    entryDate: date(p.dates?.entryDate),
+    importDate: date(p.dates?.importDate),
+    arrivalDate: date(p.dates?.arrivalDate),
   };
 }

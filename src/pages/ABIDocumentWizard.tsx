@@ -75,6 +75,7 @@ import Step3Consignee from '@/components/abi-wizard/Step3Consignee';
 import Step4Manifest from '@/components/abi-wizard/Step4Manifest';
 import Step5Invoices from '@/components/abi-wizard/Step5Invoices';
 import Step6Review, { validateAbiDraft } from '@/components/abi-wizard/Step6Review';
+import { saveErrorText } from '@/components/abi-wizard/saveError';
 import { STEP_VALIDATORS } from '@/components/abi-wizard/validators';
 import { isEntryEditable, isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 
@@ -227,7 +228,7 @@ export default function ABIDocumentWizard() {
             })
             .catch((err: any) => {
               creatingRef.current = false;
-              toast.error(err?.message ?? 'Failed to create draft');
+              toast.error(saveErrorText(err));
             });
         }
 
@@ -267,8 +268,8 @@ export default function ABIDocumentWizard() {
     // before the send starts (audit FPR-01).
     try {
       await autosave.flush();
-    } catch {
-      toast.error('Your latest changes are not saved yet, so nothing was sent. Check your connection and try again.');
+    } catch (err) {
+      toast.error(`Nothing was sent. ${saveErrorText(err)}`);
       setTransmitOpen(false);
       return;
     }
@@ -299,8 +300,8 @@ export default function ABIDocumentWizard() {
   const handleSaveDraft = async () => {
     try {
       await autosave.flush();
-    } catch {
-      toast.error('Your latest changes could not be saved. Check your connection and try again.');
+    } catch (err) {
+      toast.error(saveErrorText(err));
       return;
     }
     if (docId) navigate(`/abi-documents/${docId}`);
@@ -321,8 +322,8 @@ export default function ABIDocumentWizard() {
       if (next === STEPS.length - 1) {
         try {
           await autosave.flush();
-        } catch {
-          toast.error('Your latest changes could not be saved. The review may not reflect them until they are.');
+        } catch (err) {
+          toast.error(`${saveErrorText(err)} The review may not show your latest changes.`);
         }
       }
       setStep(next);
@@ -383,6 +384,9 @@ export default function ABIDocumentWizard() {
             </span>
           ) : null}
         </div>
+        {autosave.error && !autosave.isSaving && (
+          <p role="alert" className="mt-1 text-[13px] text-urgent">{saveErrorText(autosave.error)}</p>
+        )}
       </header>
 
       {doc?.manifestQueryId && (

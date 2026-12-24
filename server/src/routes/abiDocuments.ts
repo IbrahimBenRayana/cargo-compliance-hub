@@ -13,7 +13,8 @@ import { billShipment } from '../services/shipmentBilling.js';
 import { ccApiLimiter } from '../middleware/rateLimiter.js';
 import {
   abiDocumentBodySchema,
-  createABIDocumentSchema,
+  saveABIDocumentSchema,
+  draftSaveMessage,
   updateABIDocumentSchema,
   listABIDocumentsQuerySchema,
 } from '../schemas/abiDocument.js';
@@ -86,9 +87,9 @@ function mergePayload(existing: any, incoming: any): any {
 // ── POST / — Create DRAFT locally ──────────────────────
 
 router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
-  const parsed = createABIDocumentSchema.safeParse(req.body);
+  const parsed = saveABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
     return;
   }
   const outcome = await createAbiDocumentForOrg({
@@ -245,7 +246,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
   const parsed = updateABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
     return;
   }
 
@@ -253,13 +254,24 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
   const denorm = extractDenormFromPayload(merged);
 
-  const updated = await prisma.abiDocument.update({
-    where: { id: existing.id },
-    data: {
-      payload: merged,
-      ...denorm,
-    },
-  });
+  let updated;
+  try {
+    updated = await prisma.abiDocument.update({
+      where: { id: existing.id },
+      data: {
+        payload: merged,
+        ...denorm,
+      },
+    });
+  } catch (err) {
+    // The only unique column a save writes is the entry number.
+    if ((err as { code?: string }).code !== 'P2002') throw err;
+    res.status(409).json({
+      error: `Not saved. Entry number ${merged.entryNumber} is already on another entry.`,
+      code: 'ENTRY_NUMBER_TAKEN',
+    });
+    return;
+  }
   // Saved importers: remember a completed declaration for the next entry.
   rememberImporter(req.user!.orgId, merged.ior, req.user!).catch((err) =>
     logger.warn({ err, docId: existing.id }, '[AbiDocuments] saving the importer profile failed')

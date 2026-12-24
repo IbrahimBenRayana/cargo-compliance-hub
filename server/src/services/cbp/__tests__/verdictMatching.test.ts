@@ -89,9 +89,14 @@ import { transmitEntryNative } from '../nativeEntry.js';
 import { transmitIsfNative } from '../nativeIsf.js';
 import { applyEntryVerdict } from '../entryVerdicts.js';
 import { applyIsfVerdict } from '../isfVerdicts.js';
+import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
-const PAYLOAD = { entryNumber: 'ABC-1234567-6', ior: { number: '57-123456789', name: 'ACCEPTED IOR' }, manifest: [{ invoices: [{ items: [{ parties: [SELLER] }] }] }] };
+const FULL = entryBody();
+const PAYLOAD = {
+  ...FULL, entryNumber: 'ABC-1234567-6', ior: { number: '57-123456789', name: 'ACCEPTED IOR' },
+  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER] }] }] }],
+};
 const EDITED = { ...PAYLOAD, ior: { ...PAYLOAD.ior, name: 'EDITED IOR' } };
 const OLD = '00000000-0000-4000-8000-000000000001';
 const VERSION = { payload: PAYLOAD, releaseRequested: true, transmissionId: OLD };

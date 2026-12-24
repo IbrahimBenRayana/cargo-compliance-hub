@@ -17,7 +17,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { entryRuleIssues } from '../../schemas/abiDocument.js';
+import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
@@ -172,10 +172,10 @@ export async function buildNativeEntry(opts: {
   const filer = checkEntryFiler(await loadOrgCbpConfig(opts.orgId), String(body?.entryNumber ?? ''));
   if (!filer.ok) return { ok: false, httpStatus: 422, body: { error: filer.message, code: filer.code } };
 
-  // The entry rules the schema enforces (lading port, bond amount, statement
-  // payment, AD/CVD vs type 03) apply to the native send too.
+  // Drafts save half-typed: every field, and the rules between them (lading
+  // port, bond amount, statement payment, AD/CVD vs type 03), is checked here.
   if (opts.action !== 'DELETE') {
-    const ruleIssues = entryRuleIssues(body);
+    const ruleIssues = entryDataIssues(body);
     if (ruleIssues.length > 0) {
       return {
         ok: false,
