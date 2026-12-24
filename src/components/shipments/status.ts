@@ -3,7 +3,7 @@
  * gone out is "Sent", whatever CBP has or has not answered yet.
  */
 import type { IconType } from '@/components/icons';
-import { Ban, CheckCircle2, FileCheck2, FilePen, PauseCircle, Send, XCircle } from '@/components/icons';
+import { Ban, CheckCircle2, FilePen, PauseCircle, Send, XCircle } from '@/components/icons';
 import type { Filing, ShipmentStatus } from '@/types/shipment';
 import type { FilterTab } from '@/components/dashboard/FilterTabs';
 import type { Tone } from '@/components/dashboard/tones';
@@ -13,7 +13,8 @@ export const STATUS: Record<ShipmentStatus, { word: string; tone: Tone; icon: Ic
   submitted: { word: 'Sent', tone: 'info', icon: Send },
   pending_cbp: { word: 'Sent', tone: 'info', icon: Send },
   accepted: { word: 'Accepted', tone: 'done', icon: CheckCircle2 },
-  amended: { word: 'Amended', tone: 'done', icon: FileCheck2 },
+  // Set when an amendment is sent; CBP's answer turns it back to accepted.
+  amended: { word: 'Amendment sent', tone: 'info', icon: Send },
   rejected: { word: 'Rejected', tone: 'urgent', icon: XCircle },
   on_hold: { word: 'On hold', tone: 'soon', icon: PauseCircle },
   cancelled: { word: 'Cancelled', tone: 'calm', icon: Ban },

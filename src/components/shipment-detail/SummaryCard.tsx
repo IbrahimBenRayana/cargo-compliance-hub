@@ -9,7 +9,7 @@ import { formatDuration } from '@/lib/countdown';
 import { cn } from '@/lib/utils';
 import type { Filing } from '@/types/shipment';
 import { CopyButton } from './CopyButton';
-import { relDay, stamp, type Summary } from './summary';
+import { cutoffStamp, relDay, type Summary } from './summary';
 import { isUsPort, usePortName } from './usePortName';
 
 const TEXT: Record<Tone, string> = {
@@ -85,7 +85,7 @@ export function SummaryCard({ filing, summary, now }: { filing: Filing; summary:
         <Fact label="Est. departure" sub={etd ? relDay(etd, now) ?? undefined : undefined}>{etd && day(etd)}</Fact>
         <Fact label="Est. arrival" sub={eta ? relDay(eta, now) ?? undefined : undefined}>{eta && day(eta)}</Fact>
         <Fact label="ISF cutoff" sub={cutoff ? (cutoff.basis === 'ETD_ESTIMATE' ? 'Estimated from the sailing date' : '24 hours before lading') : undefined}>
-          {cutoff && <time dateTime={cutoff.at}>{stamp(cutoff.at)}</time>}
+          {cutoff && <time dateTime={cutoff.at}>{cutoffStamp(cutoff.at)}</time>}
         </Fact>
         <Fact label="Vessel" sub={filing.voyageNumber ? <>Voyage <span className="font-mono">{filing.voyageNumber}</span></> : undefined}>{filing.vesselName}</Fact>
         <Fact label={usPort ? 'US port' : 'Port of unlading'} sub={portName ?? undefined} mono>{usPort ?? otherPort}</Fact>

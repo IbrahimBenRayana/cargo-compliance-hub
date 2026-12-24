@@ -46,6 +46,7 @@ import { Rail } from '@/components/shipment-detail/Rail';
 import { latestLinked, relatedItems, type LinkedEntry, type LinkedQuery } from '@/components/shipment-detail/related';
 import { SummaryCard } from '@/components/shipment-detail/SummaryCard';
 import { summarize } from '@/components/shipment-detail/summary';
+import { refOf } from '@/components/shipments/status';
 import { StatusPill } from '@/components/shipments/StatusPill';
 import { lastListView } from '@/components/shipments/useListState';
 
@@ -778,7 +779,7 @@ export default function ShipmentDetails() {
       <div className="-mt-2 flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="break-all font-mono text-[24px] font-semibold leading-8 tracking-[-0.01em]">{filing.houseBol || filing.masterBol || filing.id.slice(0, 8)}</h1>
+            <h1 className="break-all font-mono text-[24px] font-semibold leading-8 tracking-[-0.01em]">{refOf(filing)}</h1>
             <StatusPill status={filing.status} />
             {filing.ccFilingId && (
               <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">Ref {filing.ccFilingId.slice(0, 12)}</span>
