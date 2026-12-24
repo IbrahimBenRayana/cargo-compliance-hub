@@ -1,10 +1,13 @@
 /**
  * Which bill type an ISF on file uses. A house bill that just repeats the
  * master bill (accepted by the API and by CBP) is a regular bill: loading it
- * as a house bill made the wizard block every edit (BUG-016).
+ * as a house bill made the wizard block every edit (BUG-016). The same number
+ * from another issuer is a second bill, so it stays a house bill.
  */
-export function billTypeOf(f: { masterBol?: string | null; houseBol?: string | null }): 'HOUSE' | 'REGULAR' {
-  const house = (f.houseBol ?? '').trim().toUpperCase();
-  const master = (f.masterBol ?? '').trim().toUpperCase();
-  return house && house !== master ? 'HOUSE' : 'REGULAR';
+export function billTypeOf(f: { masterBol?: string | null; houseBol?: string | null; scacCode?: string | null; houseBillScac?: string | null }): 'HOUSE' | 'REGULAR' {
+  const clean = (v?: string | null) => (v ?? '').trim().toUpperCase();
+  const house = clean(f.houseBol);
+  if (!house) return 'REGULAR';
+  const issuer = clean(f.houseBillScac);
+  return house !== clean(f.masterBol) || (issuer && issuer !== clean(f.scacCode)) ? 'HOUSE' : 'REGULAR';
 }

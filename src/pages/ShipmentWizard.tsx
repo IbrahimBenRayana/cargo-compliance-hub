@@ -953,7 +953,7 @@ export default function ShipmentWizard() {
       // House BOL is only required for ISF-10; ISF-5 derives it from the master BOL
       if (form.filingType === 'ISF-10' && form.billType === 'HOUSE') {
         if (!form.houseBol.trim()) e.houseBol = 'House BOL is required for a house bill (or choose "Regular bill")';
-        else if (form.houseBol.trim().toUpperCase() === form.masterBol.trim().toUpperCase())
+        else if (billTypeOf(form) === 'REGULAR')
           e.houseBol = 'The house BOL cannot be the same as the master BOL; choose "Regular bill" instead';
         if (form.houseBillScac.trim() && !/^[A-Z]{2,4}$/i.test(form.houseBillScac.trim()))
           e.houseBillScac = 'SCAC is 2 to 4 letters';
@@ -1227,7 +1227,12 @@ export default function ShipmentWizard() {
       return;
     }
     const base = baseRef.current!;
-    const next = isfAmendment(payloadOf(formFromFiling(base)), buildPayload(), base.isf5Data);
+    const was: Record<string, unknown> = payloadOf(formFromFiling(base));
+    const now = buildPayload();
+    // A regular bill stored as both master and house shows as one number. Once the bill
+    // changes, the stored house number has to go too, or CBP would still get the old bill.
+    if (base.houseBol && (now.houseBol || now.masterBol !== was.masterBol || now.scacCode !== was.scacCode)) was.houseBol = base.houseBol;
+    const next = isfAmendment(was, now, base.isf5Data);
     if (next.blocked.length > 0) {
       setSubmitError([`An amendment cannot remove these: ${next.blocked.join(', ')}. Enter a value for each.`]);
     } else if (next.changes.length === 0) {

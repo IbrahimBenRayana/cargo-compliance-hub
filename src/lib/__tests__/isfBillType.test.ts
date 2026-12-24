@@ -14,4 +14,8 @@ describe('billTypeOf', () => {
     expect(billTypeOf({ masterBol: 'MAEU2610', houseBol: 'MAEU2610' })).toBe('REGULAR');
     expect(billTypeOf({ masterBol: 'maeu2610', houseBol: ' MAEU2610 ' })).toBe('REGULAR');
   });
+  it('is a house bill when another issuer uses the same number: that is a second bill', () => {
+    expect(billTypeOf({ masterBol: '2610', houseBol: '2610', scacCode: 'MAEU', houseBillScac: 'HLCU' })).toBe('HOUSE');
+    expect(billTypeOf({ masterBol: '2610', houseBol: '2610', scacCode: 'MAEU', houseBillScac: 'maeu' })).toBe('REGULAR');
+  });
 });

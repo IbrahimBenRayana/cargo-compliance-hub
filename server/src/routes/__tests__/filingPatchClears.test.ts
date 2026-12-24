@@ -7,6 +7,7 @@ vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
 import router from '../filings.js';
+import { isfEditsToRow } from '../../services/cbp/isfLifecycle.js';
 import { buildIsf } from '../../abi-engine/isf/builder.js';
 import { mapFilingToIsfInput, type PlatformIsfFiling } from '../../abi-engine/isf/fromFiling.js';
 
@@ -76,5 +77,20 @@ describe('PATCH /filings/:id', () => {
     expect(lines[0]).toBe('SF15BMHLCU7654321');
     expect(lines[1]).toMatch(/^SF20.*MAEU1234567/);
     expect(lines.join()).not.toContain('SF15OB');
+  });
+
+  describe('a regular bill stored as both master and house', () => {
+    const twice = { ...draft, masterBol: 'MAEU123456789', houseBol: 'MAEU123456789', houseBillScac: null };
+
+    it('is filed under its new number once the draft is changed', async () => {
+      prisma.filing.findFirst.mockResolvedValue(twice);
+      const row = after(twice, await written({ masterBol: 'MAEU999999999', houseBol: null }));
+      expect(billLines(row)).toEqual(['SF15OBMAEU999999999']);
+    });
+
+    it('is amended to its new number', () => {
+      const edits = isfEditsToRow({ masterBol: 'MAEU999999999', houseBol: '' }, twice);
+      expect(billLines({ ...twice, ...edits })).toEqual(['SF15OBMAEU999999999']);
+    });
   });
 });

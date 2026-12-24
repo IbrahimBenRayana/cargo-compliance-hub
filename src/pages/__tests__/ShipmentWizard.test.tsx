@@ -219,6 +219,19 @@ describe('amending an ISF CBP accepted', () => {
     expect(m.update).not.toHaveBeenCalled();
   });
 
+  it('moves a regular bill stored twice to its new number, and shows that no house bill goes to CBP', async () => {
+    show(stored({ masterBol: 'MAEU123456789', houseBol: 'MAEU123456789', houseBillScac: null }), '?amend=1&step=0');
+    fireEvent.change(await screen.findByDisplayValue('MAEU123456789'), { target: { value: 'MAEU999999999' } });
+    for (let i = 0; i < 5; i++) fireEvent.click(await button('Next'));
+    fireEvent.click(await button('Review amendment'));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Send this amendment to CBP?' });
+    expect(within(dialog).getByText('House bill').parentElement).toHaveTextContent('Was MAEU123456789Now Removed');
+    expect(within(dialog).getByText('Master bill').parentElement).toHaveTextContent('Was MAEU123456789Now MAEU999999999');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
+    await waitFor(() => expect(m.amend).toHaveBeenCalledWith('f1', { masterBol: 'MAEU999999999', houseBol: '' }));
+  });
+
   it('says so and sends nothing when nothing changed', async () => {
     show(stored(), '?amend=1&step=5');
     await screen.findByText('Old Seller Co');
