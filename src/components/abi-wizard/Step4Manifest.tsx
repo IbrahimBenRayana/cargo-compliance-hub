@@ -9,7 +9,7 @@ import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
 import { BILL_TYPES, QUANTITY_UOM } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
 import { isVesselEntry, readBills } from './bills';
-import { isAirEntry, needsForeignPortOfLading } from './validators';
+import { isAirEntry, isManifestUnit, needsForeignPortOfLading } from './validators';
 import {
   ComboboxField,
   SectionHeader,
@@ -217,7 +217,10 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
               required
               value={manifest.quantityUOM || ''}
               onChange={(v) => setManifest({ quantityUOM: v })}
-              options={QUANTITY_UOM}
+              // A code stored before stays visible, so it can be seen and replaced.
+              options={manifest.quantityUOM && !isManifestUnit(manifest.quantityUOM)
+                ? [...QUANTITY_UOM, { value: manifest.quantityUOM, label: `${manifest.quantityUOM} (choose again)` }]
+                : QUANTITY_UOM}
               error={errors.quantityUOM}
             />
           </div>

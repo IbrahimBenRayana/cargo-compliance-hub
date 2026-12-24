@@ -5,6 +5,7 @@ import type { ABIDocumentDraft } from '@/api/client';
 import Step4Manifest from '../Step4Manifest';
 import { validateAbiDraft } from '../Step6Review';
 import { validateStep4 } from '../validators';
+import { QUANTITY_UOM } from '@/data/abiEnums';
 
 let latest: ABIDocumentDraft;
 function Harness({ initial }: { initial: ABIDocumentDraft }) {
@@ -67,5 +68,24 @@ describe('vessel name', () => {
     render(<Harness initial={{ modeOfTransport: '40' }} />);
     expect(screen.queryByLabelText(/^Vessel name/)).toBeNull();
     expect(validateStep4(latest)['carrier.vesselName']).toBeUndefined();
+  });
+});
+
+describe('manifest quantity unit (Appendix B, Units of Measure)', () => {
+  const label = (code: string) => QUANTITY_UOM.find((o) => o.value === code)?.label;
+  it('names each code as CBP does', () => {
+    expect([label('CT'), label('CR'), label('PAL'), label('DR'), label('RL'), label('RO'), label('PKG'), label('PK')])
+      .toEqual(['CT — Carton', 'CR — Crate', 'PAL — Pallet', 'DR — Drum', 'RL — Reel', 'RO — Roll', 'PKG — Package', 'PK — Pack']);
+    // CTN is a content ton to CBP; the others are not in the list.
+    for (const code of ['CTN', 'PLT', 'DRM', 'SET', 'AMM']) expect(label(code)).toBeUndefined();
+  });
+
+  const unit = (quantityUOM: string) => ({ manifest: [{ quantity: '10', quantityUOM }] }) as unknown as ABIDocumentDraft;
+  it('takes two-letter codes, and asks again about a code CBP does not list', () => {
+    expect(validateStep4(unit('CT')).quantityUOM).toBeUndefined();
+    expect(validateStep4(unit('CTN')).quantityUOM).toBe('CTN is not one of CBP\'s packaging codes. Choose again.');
+    expect(validateAbiDraft(unit('CTN')).missing).toContain('Manifest quantity unit (CTN is not one of CBP\'s packaging codes)');
+    render(<Harness initial={unit('CTN')} />);
+    expect(screen.getByText('CTN (choose again)')).toBeTruthy();
   });
 });

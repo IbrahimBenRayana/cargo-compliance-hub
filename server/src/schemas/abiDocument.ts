@@ -215,7 +215,7 @@ const abiManifestSchema = z.object({
   carrier: abiCarrierSchema,
   ports: abiPortsSchema,
   quantity: z.string().min(1),
-  quantityUOM: z.string().min(3).max(5), // CC: must be at least 3 characters
+  quantityUOM: z.string().min(1).max(5), // Appendix B, e.g. CT (carton)
   invoices: z.array(abiInvoiceSchema).min(1),
 });
 

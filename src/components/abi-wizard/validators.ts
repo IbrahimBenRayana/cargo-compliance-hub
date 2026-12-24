@@ -19,6 +19,7 @@
  * there, update the matching validator here so the user sees the gap
  * before they hit Transmit.
  */
+import { QUANTITY_UOM } from '@/data/abiEnums';
 import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
 import { readBills, vesselNameError } from './bills';
 import { quantityErrors } from './quantities';
@@ -210,11 +211,14 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   if (!m?.quantity) e.quantity = 'Required';
   if (!m?.quantityUOM) {
     e.quantityUOM = 'Required';
-  } else if (m.quantityUOM.length < 3) {
-    e.quantityUOM = 'Must be at least 3 characters';
+  } else if (!isManifestUnit(m.quantityUOM)) {
+    e.quantityUOM = `${m.quantityUOM} is not one of CBP's packaging codes. Choose again.`;
   }
   return e;
 }
+
+/** CTN and PLT were offered as cartons and pallets, which they are not to CBP. */
+export const isManifestUnit = (code: string) => QUANTITY_UOM.some((o) => o.value === code);
 
 /** A line in another currency than its invoice: one of them is wrong (server services/cbp/currency.ts refuses it). */
 export function currencyDiffers(inv: { currency?: string } | undefined, item: { values?: { currency?: string } } | undefined): boolean {

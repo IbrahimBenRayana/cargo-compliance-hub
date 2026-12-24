@@ -195,21 +195,33 @@ export const WEIGHT_UOM: EnumOption<'K' | 'L'>[] = [
 ];
 
 // ─── Quantity UOM (common CBP codes) ───────────────────────────────────────
+// The bill's manifested quantity (22-record). Codes and names are CBP's own
+// (ACE Appendix B, Units of Measure): CTN there is a content ton, not a carton.
 export const QUANTITY_UOM: EnumOption[] = [
-  { value: 'NO', label: 'NO — Number' },
   { value: 'PCS', label: 'PCS — Pieces' },
-  { value: 'BX', label: 'BX — Boxes' },
-  { value: 'CT', label: 'CT — Crate' },
-  { value: 'CTN', label: 'CTN — Cartons' },
-  { value: 'PK', label: 'PK — Package' },
-  { value: 'PLT', label: 'PLT — Pallet' },
-  { value: 'DRM', label: 'DRM — Drum' },
+  { value: 'CT', label: 'CT — Carton' },
+  { value: 'BX', label: 'BX — Box' },
+  { value: 'CS', label: 'CS — Case' },
+  { value: 'CR', label: 'CR — Crate' },
+  { value: 'PKG', label: 'PKG — Package' },
+  { value: 'PK', label: 'PK — Pack' },
+  { value: 'PAL', label: 'PAL — Pallet' },
+  { value: 'DR', label: 'DR — Drum' },
+  { value: 'BA', label: 'BA — Barrel' },
   { value: 'BG', label: 'BG — Bag' },
-  { value: 'BBL', label: 'BBL — Barrel' },
-  { value: 'RL', label: 'RL — Roll' },
-  { value: 'SET', label: 'SET — Set' },
+  { value: 'SA', label: 'SA — Sack' },
+  { value: 'RO', label: 'RO — Roll' },
+  { value: 'RL', label: 'RL — Reel' },
+  { value: 'BE', label: 'BE — Bundle' },
+  { value: 'BL', label: 'BL — Bale, compressed' },
+  { value: 'BN', label: 'BN — Bale, noncompressed' },
+  { value: 'CL', label: 'CL — Coil' },
+  { value: 'CON', label: 'CON — Container' },
+  { value: 'PL', label: 'PL — Pail' },
+  { value: 'VL', label: 'VL — Bulk liquid' },
+  { value: 'KIT', label: 'KIT — Kit' },
+  { value: 'NO', label: 'NO — Number' },
   { value: 'DOZ', label: 'DOZ — Dozen' },
-  { value: 'AMM', label: 'AMM — Ammonia' },
 ];
 
 // ─── Yes / No ──────────────────────────────────────────────────────────────

@@ -149,6 +149,11 @@ describe('CustomsCity fallback', () => {
     expect(hasNativeOnlyData(eur)).toBe(true);
     expect(() => mapABIDocumentToCC({ payload: eur })).toThrow(/foreign currency/);
   });
+  it('never receives a unit code shorter than it takes', () => {
+    const carton = body() as any;
+    carton.manifest[0].quantityUOM = 'CT';
+    expect(hasNativeOnlyData(carton)).toBe(true);
+  });
   it('gets rate 1 on a dollar invoice saved without one', () => {
     const usd = body() as any;
     delete usd.manifest[0].invoices[0].exchangeRate;

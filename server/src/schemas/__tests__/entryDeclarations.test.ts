@@ -49,3 +49,9 @@ describe('importer of record number (11-record, usage note f)', () => {
     expect(withIor(n)).toEqual([expect.stringMatching(/^Importer of record, number: Use an EIN \(12-3456789/)]);
   });
 });
+
+it('takes CBP\'s two-letter packaging codes (Appendix B: CT is a carton)', () => {
+  const body = entryBody();
+  body.manifest[0].quantityUOM = 'CT';
+  expect(messages(body)).toEqual([]);
+});

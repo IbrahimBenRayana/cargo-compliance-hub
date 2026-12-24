@@ -42,11 +42,13 @@ export function canonicaliseEntryNumber(s: string): string {
 }
 
 /** True when any line carries data only the native engine can file:
- *  Chapter 99 numbers, a trade program claim, AD/CVD cases or a second quantity. */
+ *  Chapter 99 numbers, a trade program claim, AD/CVD cases, a second quantity,
+ *  a foreign currency, or a unit code shorter than the gateway's 3 letters. */
 export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
   // A foreign currency needs CBP's certified rate, which only the native path applies.
   const foreign = (currency: string) => currency.toUpperCase() !== 'USD';
   return body.manifest.some((m) =>
+    m.quantityUOM.length < 3 ||
     m.invoices.some((inv) =>
       foreign(inv.currency) ||
       inv.items.some((it) => foreign(it.values.currency) || (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
@@ -59,7 +61,7 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity or a foreign currency.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, a foreign currency or a two-letter unit code.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {

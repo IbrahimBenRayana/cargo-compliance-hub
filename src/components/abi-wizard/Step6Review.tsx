@@ -19,8 +19,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { InvoiceSummary, declaredTotal } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { currencyDiffers, isPartyNumber, needsForeignPortOfLading } from './validators';
-import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName } from './codeNames';
+import { currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
+import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName, unitName } from './codeNames';
 import { readBills, vesselNameError } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
@@ -114,8 +114,8 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     if (!m.quantity) missing.push('Manifest Quantity');
     if (!m.quantityUOM) {
       missing.push('Manifest Quantity UOM');
-    } else if (m.quantityUOM.length < 3) {
-      missing.push('Manifest Quantity UOM (must be at least 3 characters)');
+    } else if (!isManifestUnit(m.quantityUOM)) {
+      missing.push(`Manifest quantity unit (${m.quantityUOM} is not one of CBP's packaging codes)`);
     }
 
     const invoices = m.invoices ?? [];
@@ -361,6 +361,10 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
             <div>
               <dt className="text-muted-foreground">Carrier</dt>
               <dd className="font-medium">{manifest?.carrier?.code ?? '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Quantity</dt>
+              <dd className="font-medium">{manifest?.quantity ? `${manifest.quantity} ${unitName(manifest.quantityUOM)}` : '—'}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Unlading Port</dt>

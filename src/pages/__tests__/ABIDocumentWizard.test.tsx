@@ -24,7 +24,7 @@ const COMPLETE = {
   entryConsignee: { name: 'Example Imports', taxId: '12-3456789', address: '1 Main St', city: 'Los Angeles', state: 'CA', postalCode: '90001', country: 'US' },
   manifest: [{
     bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD', vesselName: 'EXAMPLE STAR' },
-    ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CTN',
+    ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CT',
     invoices: [{
       purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,
       items: [{
@@ -109,6 +109,7 @@ describe('Review', () => {
     try {
       open('/abi-documents/e1/edit?step=review');
       const told = /After CBP accepts it, you can still replace or delete it at CBP while CBP allows it/;
+      expect(screen.getByText('10 CT Carton')).toBeInTheDocument();
       expect(screen.getByText('Ready to transmit').parentElement?.textContent).toMatch(told);
       fireEvent.click(screen.getByRole('button', { name: 'Transmit to CBP' }));
       expect(screen.getByRole('alertdialog').textContent).toMatch(told);
