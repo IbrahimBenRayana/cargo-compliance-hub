@@ -430,7 +430,7 @@ export default function ABIDocumentDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-destructive hover:text-destructive"
+                className="gap-1.5 text-urgent hover:text-urgent"
                 onClick={() => setShowDeleteConfirm(true)}
               >
                 <Trash2 className="h-4 w-4" />
@@ -515,7 +515,7 @@ export default function ABIDocumentDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-destructive hover:text-destructive"
+                className="gap-1.5 text-urgent hover:text-urgent"
                 onClick={() => setCbpAction('DELETE')}
               >
                 <Trash2 className="h-4 w-4" />

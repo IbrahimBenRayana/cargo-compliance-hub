@@ -34,6 +34,7 @@ const WORDS: Record<string, string> = {
   'inbond.created': 'In-bond created',
   'inbond.deleted': 'In-bond deleted',
   'invitation.created': 'Teammate invited',
+  'invitation.link_copied': 'Invitation link copied',
   'invitation.accepted': 'Invitation accepted',
   'member.removed': 'Teammate removed',
   'member.role_changed': 'Teammate role changed',
