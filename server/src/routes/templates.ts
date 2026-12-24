@@ -177,6 +177,8 @@ router.post('/:id/apply', async (req: AuthRequest, res: Response): Promise<void>
       placeOfDelivery: data.placeOfDelivery ?? null,
       bondType: data.bondType ?? null,
       bondSuretyCode: data.bondSuretyCode ?? null,
+      // Who files it; null follows the organization's default.
+      isfFilerMode: data.isfFilerMode === 'SIGMA' || data.isfFilerMode === 'CLIENT' ? data.isfFilerMode : null,
       isf5Data: data.isf5Data ?? undefined,
       commodities: data.commodities ?? [],
       containers: [], // Always empty — user fills per shipment
