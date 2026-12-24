@@ -72,3 +72,14 @@ describe('jumping between steps', () => {
     expect(stepButton('Invoices')).toBeDisabled();
   });
 });
+
+describe('Review', () => {
+  it('names codes the way CBP does', () => {
+    open('/abi-documents/e1/edit?step=review');
+    for (const text of ['01 Consumption, free and dutiable', '11 Vessel, containerized', '8 Continuous', '1 Individual payment']) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByText(/^2704 Los Angeles/)).toBeInTheDocument();
+    expect(screen.getByText(/^2709 Long Beach/)).toBeInTheDocument();
+  });
+});

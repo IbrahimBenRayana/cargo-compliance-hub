@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { CbpPreflightCard } from './CbpPreflightCard';
 import { isPartyNumber, needsForeignPortOfLading } from './validators';
+import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName } from './codeNames';
 import { readBills } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
@@ -331,19 +332,19 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
           <dl className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 text-xs">
             <div>
               <dt className="text-muted-foreground">Entry Type</dt>
-              <dd className="font-medium">{value.entryType ?? '—'}</dd>
+              <dd className="font-medium">{entryTypeName(value.entryType)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Transport</dt>
-              <dd className="font-medium">{value.modeOfTransport ?? '—'}</dd>
+              <dd className="font-medium">{transportName(value.modeOfTransport)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Port of Entry</dt>
-              <dd className="font-medium">{value.location?.portOfEntry ?? '—'}</dd>
+              <dd className="font-medium">{portName(value.location?.portOfEntry)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Destination</dt>
-              <dd className="font-medium">{value.location?.destinationStateUS ?? '—'}</dd>
+              <dd className="font-medium">{stateName(value.location?.destinationStateUS)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Entry Date</dt>
@@ -375,7 +376,7 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
             </div>
             <div>
               <dt className="text-muted-foreground">Unlading Port</dt>
-              <dd className="font-medium">{manifest?.ports?.portOfUnlading ?? '—'}</dd>
+              <dd className="font-medium">{portName(manifest?.ports?.portOfUnlading)}</dd>
             </div>
           </dl>
         </CardContent>
@@ -399,11 +400,11 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
             <div className="pt-2 border-t grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
               <div>
                 <dt className="text-muted-foreground">Bond</dt>
-                <dd className="font-medium">{value.bond?.type ?? '—'}</dd>
+                <dd className="font-medium">{bondTypeName(value.bond?.type)}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">Payment</dt>
-                <dd className="font-medium">{value.payment?.typeCode ?? '—'}</dd>
+                <dd className="font-medium">{paymentTypeName(value.payment?.typeCode)}</dd>
               </div>
             </div>
           </CardContent>
