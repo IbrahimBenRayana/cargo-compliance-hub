@@ -42,6 +42,7 @@ import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
 import type { EntryStepId } from '@/components/entries/cbpErrors';
+import { EntryMoney } from '@/components/entries/EntryMoney';
 import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
 import { entryStatusOf } from '@/components/entries/status';
@@ -609,6 +610,8 @@ export default function ABIDocumentDetailPage() {
               </dl>
             </section>
           )}
+
+          {!isCancelled && <EntryMoney entryId={doc.id} />}
 
           <section aria-labelledby="filed-title" className={PANEL}>
             <div className="px-5 pt-4">
