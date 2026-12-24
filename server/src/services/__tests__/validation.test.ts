@@ -194,6 +194,13 @@ describe('ISF-5 booking party street (testing week: validator said 100/100, subm
     } as any);
     expect(r.errors.find((e: { field: string }) => e.field === 'isf5Data.bookingPartyAddress1')?.severity).toBe('critical');
   });
+
+  it.each(['City', 'Country'])('flags a missing booking-party %s as critical, as the CBP message needs it', async (part) => {
+    const isf5Data: Record<string, string> = { bookingPartyName: 'BKP', bookingPartyAddress1: '1 Rd', bookingPartyCity: 'Rotterdam', bookingPartyCountry: 'NL', ISFFilerName: 'X', ISFFilerNumber: '57-123456789' };
+    delete isf5Data[`bookingParty${part}`];
+    const r = validateFiling({ filingType: 'ISF-5', isf5Data, commodities: [] } as any);
+    expect(r.errors.find((e: { field: string }) => e.field === `isf5Data.bookingParty${part}`)?.severity).toBe('critical');
+  });
 });
 
 // ─── Departure-date wording (Nov 25 2026: "Check filing" said "required" for a warning) ──

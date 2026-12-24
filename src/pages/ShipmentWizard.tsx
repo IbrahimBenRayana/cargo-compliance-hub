@@ -1010,6 +1010,8 @@ export default function ShipmentWizard() {
       else if (!/^\d{2}-[A-Z0-9]{7,9}$/i.test(form.isf5.ISFFilerNumber.trim()))
         e['isf5.ISFFilerNumber'] = 'Format: XX-XXXXXXXXX (e.g., 20-493538700)';
       if (!form.isf5.bookingPartyName.trim()) e['isf5.bookingPartyName'] = 'Booking Party name is required';
+      if (!form.isf5.bookingPartyAddress1.trim()) e['isf5.bookingPartyAddress1'] = 'Booking Party street address is required';
+      if (!form.isf5.bookingPartyCity.trim()) e['isf5.bookingPartyCity'] = 'Booking Party city is required';
       if (!form.isf5.bookingPartyCountry) e['isf5.bookingPartyCountry'] = 'Booking Party country is required';
       if (!form.estimatedArrival) e.estimatedArrival = 'Estimated arrival is required';
     }
@@ -2336,14 +2338,14 @@ export default function ShipmentWizard() {
               hint="Tax ID if available" maxLength={20} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <TextField label="Address Line 1" path="isf5.bookingPartyAddress1" value={form.isf5.bookingPartyAddress1}
-              onChange={v => setISF5('bookingPartyAddress1', v)} maxLength={35} placeholder="Street address" />
+            <TextField label="Address Line 1" path="isf5.bookingPartyAddress1" required value={form.isf5.bookingPartyAddress1}
+              onChange={v => setISF5('bookingPartyAddress1', v)} maxLength={35} placeholder="Street address" error={errors['isf5.bookingPartyAddress1']} />
             <TextField label="Address Line 2" path="isf5.bookingPartyAddress2" value={form.isf5.bookingPartyAddress2}
               onChange={v => setISF5('bookingPartyAddress2', v)} maxLength={35} placeholder="Suite, floor" />
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <TextField label="City" path="isf5.bookingPartyCity" value={form.isf5.bookingPartyCity}
-              onChange={v => setISF5('bookingPartyCity', v)} maxLength={35} placeholder="City" />
+            <TextField label="City" path="isf5.bookingPartyCity" required value={form.isf5.bookingPartyCity}
+              onChange={v => setISF5('bookingPartyCity', v)} maxLength={35} placeholder="City" error={errors['isf5.bookingPartyCity']} />
             <TextField label="State" path="isf5.bookingPartyStateOrProvince" value={form.isf5.bookingPartyStateOrProvince}
               onChange={v => setISF5('bookingPartyStateOrProvince', v)} maxLength={4} placeholder="ST" />
             <TextField label="Postal Code" path="isf5.bookingPartyPostalCode" value={form.isf5.bookingPartyPostalCode}

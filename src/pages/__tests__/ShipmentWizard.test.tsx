@@ -67,6 +67,16 @@ describe('required fields', () => {
     await waitFor(() => expect(screen.getByLabelText(/Address Line 1/)).toHaveFocus());
   });
 
+  it('stops at an ISF-5 booking party without a street and city, which CBP needs', async () => {
+    show(stored({ filingType: 'ISF-5', status: 'draft', cbpState: 'NOT_ON_FILE', isf5Data: {
+      ISFFilerName: 'Carrier Co', ISFFilerNumber: '12-3456789', bookingPartyName: 'Booker Co', bookingPartyCountry: 'NL',
+    } }), '?step=1');
+    await screen.findByDisplayValue('Booker Co');
+    fireEvent.click(await button('Next'));
+    expect(await screen.findByText('Booking Party street address is required')).toBeInTheDocument();
+    expect(screen.getByText('Booking Party city is required')).toBeInTheDocument();
+  });
+
   it('stops at an empty US port', async () => {
     show(stored({ status: 'draft', cbpState: 'NOT_ON_FILE', foreignPortOfUnlading: null }), '?step=3');
     await screen.findByDisplayValue('EVER TEST');
