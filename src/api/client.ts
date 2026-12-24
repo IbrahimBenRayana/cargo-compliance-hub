@@ -2995,6 +2995,8 @@ export interface HealthNarrativeResponse {
 
 export interface UflpaScanResponse {
   scanned: number;
+  /** China-origin filings with nothing else to flag. */
+  chinaOrigin: number;
   counts: { high: number; elevated: number; low: number };
   flagged: Array<{
     filingId: string;
@@ -3046,7 +3048,8 @@ export interface ActionItem {
 
 export interface ActionQueueResponse {
   score: number | null;
-  stats: { awaitingCbp: number; withIssues: number; highRisk: number };
+  /** `sent`: filings CBP has been asked about, which the score is worked out from. */
+  stats: { sent: number; awaitingCbp: number; rejected: number; highRisk: number };
   actionQueue: ActionItem[];
   counts: { total: number; critical: number; high: number; medium: number };
 }

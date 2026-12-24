@@ -154,15 +154,15 @@ function Brief({ data, refreshing, onRefresh }: { data: HealthNarrativeResponse;
 // ─── Score and what feeds it ─────────────────────────────────────────
 
 function ScoreHero({ data }: { data: ActionQueueResponse }) {
+  const { sent, rejected } = data.stats;
   const tone = scoreTone(data.score);
   const reading =
-    data.score === null ? 'Not enough recent filings to work out a score.'
-    : data.score >= 90 ? 'Strong. Recent filings are being accepted without issues.'
-    : data.score >= 70 ? 'Solid, with a few patterns pulling it down. They are listed below.'
-    : 'Needs work. Several recent filings ran into issues, listed below.';
+    data.score === null ? 'The score starts once a filing has been sent to CBP.'
+    : rejected > 0 ? `${rejected.toLocaleString()} of ${sent.toLocaleString()} filings sent ${rejected === 1 ? 'is' : 'are'} rejected and ${rejected === 1 ? 'needs' : 'need'} a fix.`
+    : `None of the ${sent.toLocaleString()} filings sent is rejected right now.`;
   const stats: Array<{ label: string; value: number; tone: Tone; to: string }> = [
     { label: 'Sent, awaiting an answer', value: data.stats.awaitingCbp, tone: 'calm', to: '/shipments?tab=sent' },
-    { label: 'Rejected', value: data.stats.withIssues, tone: data.stats.withIssues > 0 ? 'soon' : 'calm', to: '/shipments?tab=rejected' },
+    { label: 'Rejected', value: rejected, tone: rejected > 0 ? 'urgent' : 'calm', to: '/shipments?tab=rejected' },
     { label: 'High risk', value: data.stats.highRisk, tone: data.stats.highRisk > 0 ? 'urgent' : 'calm', to: '/compliance?tab=risk' },
   ];
   return (
@@ -197,6 +197,10 @@ function ScoreHero({ data }: { data: ActionQueueResponse }) {
 
 // ─── Filings needing attention ───────────────────────────────────────
 
+/** Alerts link to "kind:filing". A filing rejected after a cutoff alert has moved to its rejection card. */
+const isFocus = (item: ActionItem, focusId: string | null) =>
+  !!focusId && (item.id === focusId || (!!item.filingId && focusId.split(':')[1] === item.filingId));
+
 function ActionQueue({ items, focusId, onSnooze, onOpenAiCoach }: {
   items: ActionItem[];
   focusId: string | null;
@@ -214,7 +218,7 @@ function ActionQueue({ items, focusId, onSnooze, onOpenAiCoach }: {
       </header>
       <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {items.map((it) => (
-          <ActionCard key={it.id} item={it} isFocused={focusId === it.id} onSnooze={onSnooze} onOpenAiCoach={onOpenAiCoach} />
+          <ActionCard key={it.id} item={it} isFocused={isFocus(it, focusId)} onSnooze={onSnooze} onOpenAiCoach={onOpenAiCoach} />
         ))}
       </ul>
     </section>

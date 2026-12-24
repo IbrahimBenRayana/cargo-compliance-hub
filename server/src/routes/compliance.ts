@@ -27,6 +27,8 @@ import * as ai from '../services/ai.js';
 import { lookupPgaFlags, lookupMetadata as pgaMeta } from '../services/compliance/pgaFlags.js';
 import { assessUflpaRisk } from '../services/compliance/uflpa.js';
 import { renderRuleCheckSection, renderPgaSection, buildDraftReviewPrompt, createLineHumanizer, ruleCheckLabels } from '../services/compliance/draftReview.js';
+import { REJECTED_MAX, filingScore } from '../services/compliance/scoreSnapshot.js';
+import { safeRejectionSummary } from '../services/dashboard/present.js';
 import { computeLiquidation, liquidationSources } from '../services/compliance/liquidation.js';
 
 /** Accepted entry summaries: what PSC windows and liquidation apply to (never ISF filings). */
@@ -37,6 +39,25 @@ function loadAcceptedEntries(orgId: string) {
     orderBy: { respondedAt: 'desc' },
     take: 200,
   });
+}
+
+const REF_NONE = 'No bill yet';
+const refOf = (f: { houseBol: string | null; masterBol: string | null }) => f.houseBol || f.masterBol || REF_NONE;
+
+/** The last 180 days, plus every filing CBP rejected: that one is still owed however old it is. */
+const recentOrRejected = (orgId: string) => ({
+  orgId, OR: [{ createdAt: { gte: new Date(Date.now() - 180 * 86_400_000) } }, { status: 'rejected' }],
+});
+
+/** One count of each status for the whole page, so the tiles and the brief agree. */
+function countStatuses(filings: Array<{ status: string }>) {
+  const count = (...statuses: string[]) => filings.filter((f) => statuses.includes(f.status)).length;
+  return {
+    drafts: count('draft'),
+    rejected: count('rejected'),
+    awaitingCbp: count('submitted', 'pending_cbp'),
+    sent: filings.length - count('draft', 'cancelled'),
+  };
 }
 import { lookupAddCvd, getAddCvdMeta, invalidateAddCvdCache } from '../services/compliance/addCvd.js';
 import { syncFromFederalRegister } from '../services/compliance/addCvdSync.js';
@@ -132,12 +153,7 @@ router.get('/health-summary', async (req: AuthRequest, res: Response): Promise<v
   const reasonCounts = new Map<string, number>();
   for (const f of recent) {
     if (!f.rejectionReason) continue;
-    const parsed = parseRejectionReason(f.rejectionReason);
-    const key =
-      parsed.summary?.trim() ||
-      parsed.errors[0]?.message?.trim() ||
-      parsed.fallbackRaw?.trim() ||
-      'Unknown rejection reason';
+    const key = safeRejectionSummary(f.rejectionReason) ?? 'No reason recorded';
     const truncated = key.length > 80 ? key.slice(0, 77) + '…' : key;
     reasonCounts.set(truncated, (reasonCounts.get(truncated) ?? 0) + 1);
   }
@@ -206,7 +222,7 @@ router.get('/risk/uflpa', async (req: AuthRequest, res: Response): Promise<void>
     const risk = assessUflpaRisk(f as any);
     return {
       filingId: f.id,
-      bol: f.houseBol || f.masterBol || f.id.slice(0, 8),
+      bol: refOf(f),
       status: f.status,
       createdAt: f.createdAt,
       risk,
@@ -221,6 +237,7 @@ router.get('/risk/uflpa', async (req: AuthRequest, res: Response): Promise<void>
 
   res.json({
     scanned: results.length,
+    chinaOrigin: results.filter((r) => r.risk.severity === 'low' && r.risk.reasons.length > 0).length,
     counts,
     flagged: results.filter((r) => r.risk.severity !== 'low').sort((a, b) =>
       a.risk.severity === 'high' && b.risk.severity !== 'high' ? -1
@@ -284,11 +301,8 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   const now = Date.now();
   const DAY = 24 * 60 * 60 * 1000;
 
-  // Pull every filing relevant to the action queue. Bounded to last 180d
-  // since older filings rarely produce live actions.
-  const window = new Date(now - 180 * DAY);
   const filings = await prisma.filing.findMany({
-    where: { orgId, createdAt: { gte: window } },
+    where: recentOrRejected(orgId),
     select: {
       id: true,
       filingType: true,
@@ -313,18 +327,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   });
 
   // Above-the-fold stats — these power the 3 quick stats next to the score.
-  const awaitingCbp = filings.filter((f) => f.status === 'submitted').length;
-  // "Issues" means: rejected, on-hold, or draft with deadline within 7d.
-  const sevenDaysOut = new Date(now + 7 * DAY);
-  const sailsWithinWeek = (f: typeof filings[number]) => {
-    const sailing = f.estimatedDeparture ?? f.estimatedLading;
-    return !!sailing && sailing <= sevenDaysOut;
-  };
-  const withIssues = filings.filter((f) =>
-    f.status === 'rejected' ||
-    f.status === 'on_hold' ||
-    (f.status === 'draft' && sailsWithinWeek(f)),
-  ).length;
+  const { rejected, awaitingCbp, sent } = countStatuses(filings);
 
   // High-risk: every filing whose UFLPA assessment is 'high'. (Elevated is
   // surfaced inside Risk tab but not counted as headline urgency.)
@@ -347,8 +350,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
     timestamp: number;
     /** When true the frontend pulses the dot to signal "new". */
     isNew: boolean;
-    /** Per-filing compliance score 0–100 from validateFiling (rejected counts
-     *  as 100% loss → score 0). null when the item isn't tied to a filing. */
+    /** Per-filing compliance score 0-100 (see filingScore). null when the item isn't tied to a filing. */
     score: number | null;
     /** Best-effort origin info — used to enrich the row visually. */
     originCompany: string | null;
@@ -368,32 +370,10 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   // Compute these once per filing so every action item referencing the
   // same filing gets the same metadata without redundant work.
 
-  /**
-   * Compliance score per filing (0–100) — represents DATA QUALITY,
-   * independent of CBP's decision.
-   *
-   * Rationale: the previous "rejected → 0" shortcut made every rejected
-   * filing look identical. But a rejection can happen for many reasons —
-   * bond not on file, party identity mismatch, etc. — that have nothing
-   * to do with the data the user entered. A rejected filing with clean
-   * data should score high; a sloppy draft with 10 missing fields should
-   * score low. Treating them with the same lens (validateFiling) lets the
-   * user see "this rejection has clean data — the issue is external" vs
-   * "this rejection has obvious data issues — fix those first."
-   *
-   * Weights:
-   *   • Accepted / amended → 100 (CBP signed off)
-   *   • All other statuses → validateFiling-based:
-   *        100 − 8·critical − 2·warning − 0.5·info, clipped to [10, 100]
-   *   • The reject STATUS is surfaced separately as a card badge, so the
-   *     user always knows what CBP said.
-   */
   function scoreFiling(f: typeof filings[number]): number {
     if (f.status === 'accepted' || f.status === 'amended') return 100;
     const r = validateFiling(f as any);
-    if (r.errors.length === 0) return 100;
-    const penalty = r.criticalCount * 8 + r.warningCount * 2 + r.infoCount * 0.5;
-    return Math.max(10, Math.min(100, Math.round(100 - penalty)));
+    return filingScore(f.status, r.criticalCount, r.warningCount, r.infoCount);
   }
 
   /** Pull the manufacturer name + country. Fallback to seller / first
@@ -430,17 +410,17 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
     return next;
   }
 
-  // 1. ISF deadlines — the clock runs until CBP has the ISF, so a rejected
-  //    filing counts too. Within 72h of the cutoff is an action item, and it
-  //    stays one once overdue: the filing is still owed.
+  // 1. ISF deadlines. Within 72h of the cutoff is an action item, and it stays
+  //    one once overdue: the filing is still owed. The clock runs for a rejected
+  //    filing too, and its own card below says so.
   for (const f of filings) {
-    if (f.status !== 'draft' && f.status !== 'rejected') continue;
+    if (f.status !== 'draft') continue;
     const deadline = isfFilingDeadline(f.estimatedDeparture, f.estimatedLading);
     if (!deadline) continue;
     const cutoff = deadline.getTime();
     const hoursToCutoff = (cutoff - now) / (60 * 60 * 1000);
     if (hoursToCutoff > 72) continue;
-    const bol = f.houseBol || f.masterBol || f.id.slice(0, 8);
+    const bol = refOf(f);
     const severity: ActionItem['severity'] =
       hoursToCutoff <= 24 ? 'critical' : hoursToCutoff <= 48 ? 'high' : 'medium';
     const en = enrich(f);
@@ -477,15 +457,20 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   // 2. Currently-rejected filings — each is an action item.
   for (const f of filings) {
     if (f.status !== 'rejected') continue;
-    const bol = f.houseBol || f.masterBol || f.id.slice(0, 8);
+    const bol = refOf(f);
     const ts = f.rejectedAt?.getTime() ?? f.createdAt.getTime();
     const en = enrich(f);
+    const reason = safeRejectionSummary(f.rejectionReason);
+    const deadline = isfFilingDeadline(f.estimatedDeparture, f.estimatedLading);
+    const hoursLeft = deadline ? (deadline.getTime() - now) / 3_600_000 : null;
+    const cutoff = hoursLeft === null || hoursLeft > 72 ? null
+      : hoursLeft <= 0 ? 'The ISF cutoff has passed.' : `The ISF cutoff is in ${Math.max(1, Math.round(hoursLeft))}h.`;
     items.push({
       id: `rejection:${f.id}`,
       kind: 'rejection',
       severity: 'critical',
       title: `Rejected by CBP: ${bol}`,
-      context: 'Edit the filing, fix the issues, and resubmit. The AI coach can explain what went wrong.',
+      context: [reason && `${reason}.`, cutoff, 'Fix it and send it again.'].filter(Boolean).join(' '),
       filingId: f.id,
       bol,
       timestamp: ts,
@@ -504,7 +489,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   // 3. UFLPA risk — surface high-severity inflight filings.
   for (const f of highRiskFilings) {
     if (!['draft', 'submitted', 'pending_cbp', 'on_hold'].includes(f.status)) continue;
-    const bol = f.houseBol || f.masterBol || f.id.slice(0, 8);
+    const bol = refOf(f);
     const risk = assessUflpaRisk(f as any);
     const en = enrich(f);
     items.push({
@@ -560,15 +545,10 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   const reasonGroups = new Map<string, string[]>();
   for (const f of filings) {
     if (f.status !== 'rejected' || !f.rejectionReason) continue;
-    const parsed = parseRejectionReason(f.rejectionReason);
-    const key =
-      parsed.summary?.trim() ||
-      parsed.errors[0]?.message?.trim() ||
-      parsed.fallbackRaw?.trim();
-    if (!key) continue;
-    const truncated = key.length > 60 ? key.slice(0, 57) + '…' : key;
-    if (!reasonGroups.has(truncated)) reasonGroups.set(truncated, []);
-    reasonGroups.get(truncated)!.push(f.id);
+    const reason = safeRejectionSummary(f.rejectionReason);
+    if (!reason) continue;
+    if (!reasonGroups.has(reason)) reasonGroups.set(reason, []);
+    reasonGroups.get(reason)!.push(f.id);
   }
   for (const [reason, filingIds] of reasonGroups.entries()) {
     if (filingIds.length < 3) continue;
@@ -577,7 +557,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
       kind: 'bulk-fix',
       severity: 'high',
       title: `${filingIds.length} filings share the same rejection`,
-      context: `"${reason}": fix once, apply to ${filingIds.length} filings.`,
+      context: `${reason}. The same fix may work for all ${filingIds.length}.`,
       timestamp: now,
       isNew: false,
       score: null,            // bulk-fix isn't a single filing
@@ -600,7 +580,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
     if (f.status !== 'draft') continue;
     if (alreadyQueued.has(f.id)) continue;
     const en = enrich(f);
-    const bol = f.houseBol || f.masterBol || f.id.slice(0, 8);
+    const bol = refOf(f);
     const severity: ActionItem['severity'] =
       en.score < 50 ? 'critical' : en.score < 75 ? 'high' : 'medium';
     items.push({
@@ -613,7 +593,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
           ? 'Many required fields are missing. Open to continue editing.'
           : en.score < 75
           ? 'In progress. A few fields still need attention before it can be sent.'
-          : 'Looking clean. Run the AI pre-flight before submitting.',
+          : 'Our checks found little to fix. Look it over before you send it.',
       filingId: f.id,
       bol,
       timestamp: f.createdAt.getTime(),
@@ -638,16 +618,15 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   });
 
   // ── Score ─────────────────────────────────────────────────────────
-  // Simple: (1 - rejected/total) * 100, clipped. Returns null if no data.
-  const totalRecent = filings.length;
-  const rejectedRecent = filings.filter((f) => f.status === 'rejected').length;
-  const score = totalRecent > 0 ? Math.round(((totalRecent - rejectedRecent) / totalRecent) * 100) : null;
+  // The share of sent filings that are not rejected. Drafts say nothing about CBP's answers.
+  const score = sent > 0 ? Math.round(((sent - rejected) / sent) * 100) : null;
 
   res.json({
     score,
     stats: {
+      sent,
       awaitingCbp,
-      withIssues,
+      rejected,
       highRisk,
     },
     actionQueue: items,
@@ -907,7 +886,7 @@ function statusBandScore(status: string): number {
     case 'draft':      return 70;
     case 'submitted':  return 85;
     case 'on_hold':    return 70;
-    case 'rejected':   return 25;
+    case 'rejected':   return REJECTED_MAX;
     case 'accepted':   return 100;
     case 'amended':    return 95;
     case 'cancelled':  return 50;
@@ -936,6 +915,7 @@ router.get('/filings/:id/score-history', async (req: AuthRequest, res: Response)
   // Prefer true score snapshots (validation-driven) when present.
   // Fall back to status-band derivation for filings that pre-date the
   // snapshot feature so legacy filings still render a useful trajectory.
+  // Rejected snapshots stored before the cap could read 100.
   const snapshots = await prisma.filingScoreSnapshot.findMany({
     where: { filingId },
     orderBy: { createdAt: 'asc' },
@@ -950,7 +930,7 @@ router.get('/filings/:id/score-history', async (req: AuthRequest, res: Response)
     const points = snapshots.map((s) => ({
       at:           s.createdAt.toISOString(),
       status:       s.status,
-      score:        s.score,
+      score:        s.status === 'rejected' ? Math.min(REJECTED_MAX, s.score) : s.score,
       message:      null as string | null,
       triggerEvent: s.triggerEvent,
       breakdown:    { critical: s.criticalCount, warning: s.warningCount, info: s.infoCount },
@@ -961,7 +941,7 @@ router.get('/filings/:id/score-history', async (req: AuthRequest, res: Response)
       currentStatus:  filing.status,
       points,
       source:         'snapshots',
-      note:           'Scores reflect validation breakdown at each scoring event.',
+      note:           'Each score is what our checks found at that point. A rejection by CBP caps it at 25.',
     });
     return;
   }
@@ -1005,7 +985,7 @@ router.get('/filings/:id/score-history', async (req: AuthRequest, res: Response)
     currentStatus:  filing.status,
     points,
     source:         'status-bands',
-    note: 'Scores are status-band approximations. Validation-driven score detail is captured live in the action queue.',
+    note: 'Older filings show a score based on status only.',
   });
 });
 
@@ -1041,7 +1021,7 @@ function ruleBasedNarrative(s: NarrativeSignals): string {
     return `${s.pscClosingSoon} PSC deadline${s.pscClosingSoon === 1 ? '' : 's'} closing within 14 days. File corrections soon.`;
   }
   if (s.drafts > 0) {
-    return `${s.drafts} draft${s.drafts === 1 ? '' : 's'} waiting on you. Run an AI pre-flight check before submitting.`;
+    return `${s.drafts} draft${s.drafts === 1 ? '' : 's'} waiting on you. Check each one before you send it.`;
   }
   if (s.uflpaElevated > 0) {
     return `${s.uflpaElevated} filing${s.uflpaElevated === 1 ? '' : 's'} flagged as elevated UFLPA risk. Worth a review.`;
@@ -1059,27 +1039,11 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
   const orgId = req.user!.orgId;
   const userId = req.user!.id;
 
-  // Serve cached narrative if fresh.
-  const cached = narrativeCache.get(orgId);
-  if (cached && Date.now() - cached.generatedAt < NARRATIVE_TTL_MS) {
-    res.json({
-      narrative:   cached.narrative,
-      model:       cached.model,
-      signals:     cached.signals,
-      generatedAt: new Date(cached.generatedAt).toISOString(),
-      cached:      true,
-    });
-    return;
-  }
-
-  const DAY = 24 * 60 * 60 * 1000;
   const now = Date.now();
-  const window180 = new Date(now - 180 * DAY);
 
-  // Pull the same data the dashboard sees so the narrative matches what
-  // the user is staring at. Bounded to 180 days.
+  // The same filings the queue below reads, so the numbers match.
   const filings = await prisma.filing.findMany({
-    where: { orgId, createdAt: { gte: window180 } },
+    where: recentOrRejected(orgId),
     select: {
       id: true,
       filingType: true,
@@ -1097,18 +1061,13 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
     },
   });
 
-  let drafts = 0, rejected = 0, awaitingCbp = 0;
+  const { drafts, rejected, awaitingCbp } = countStatuses(filings);
   let uflpaHigh = 0, uflpaElevated = 0;
   let pscClosingSoon = 0, liquidatingSoon = 0;
   for (const f of filings) {
-    if (f.status === 'draft') drafts++;
-    else if (f.status === 'rejected') rejected++;
-    else if (f.status === 'submitted' || f.status === 'on_hold') awaitingCbp++;
-
     const risk = assessUflpaRisk(f as any);
     if (risk.severity === 'high') uflpaHigh++;
     else if (risk.severity === 'elevated') uflpaElevated++;
-
   }
   for (const e of liquidationSources(await loadAcceptedEntries(orgId))) {
     const liq = computeLiquidation(e.entryDate);
@@ -1119,6 +1078,13 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
   const signals: NarrativeSignals = {
     drafts, rejected, uflpaHigh, uflpaElevated, pscClosingSoon, liquidatingSoon, awaitingCbp,
   };
+
+  // Cached to bound AI spend, but never past a change in the numbers.
+  const cached = narrativeCache.get(orgId);
+  if (cached && now - cached.generatedAt < NARRATIVE_TTL_MS && JSON.stringify(cached.signals) === JSON.stringify(signals)) {
+    res.json({ ...cached, generatedAt: new Date(cached.generatedAt).toISOString(), cached: true });
+    return;
+  }
 
   // Try AI; fall back to rule-based on any failure or when disabled.
   let narrative = ruleBasedNarrative(signals);
@@ -1144,7 +1110,10 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
         maxTokens: 80,
       });
       const cleaned = completion.trim().replace(/^["']|["']$/g, '').replace(/\s+/g, ' ');
-      if (cleaned && cleaned.length <= 200) {
+      // 14 is the day window the prompt itself names.
+      const known = new Set([14, ...Object.values(signals)]);
+      const honest = (cleaned.match(/\d+/g) ?? []).every((d) => known.has(Number(d)));
+      if (cleaned && cleaned.length <= 200 && honest) {
         narrative = cleaned;
         model = aiStatus.model ?? null;
       }

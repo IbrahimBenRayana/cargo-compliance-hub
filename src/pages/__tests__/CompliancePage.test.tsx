@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CompliancePage from '../CompliancePage';
 
-const { api } = vi.hoisted(() => ({ api: { aiStatus: vi.fn(), actionQueue: vi.fn(), healthNarrative: vi.fn() } }));
+const { api } = vi.hoisted(() => ({ api: { aiStatus: vi.fn(), actionQueue: vi.fn(), healthNarrative: vi.fn(), uflpaScan: vi.fn() } }));
 vi.mock('@/api/client', () => ({ complianceApi: api }));
 
 const item = {
@@ -20,7 +20,7 @@ const show = (at = '/compliance') => render(
 );
 
 beforeEach(() => {
-  api.actionQueue.mockResolvedValue({ score: 88, stats: { awaitingCbp: 0, rejected: 1, withIssues: 1, highRisk: 0 }, actionQueue: [item], counts: { total: 1, critical: 1, high: 0, medium: 0 } });
+  api.actionQueue.mockResolvedValue({ score: 88, stats: { sent: 67, awaitingCbp: 0, rejected: 8, highRisk: 0 }, actionQueue: [item], counts: { total: 1, critical: 1, high: 0, medium: 0 } });
   api.healthNarrative.mockResolvedValue({ narrative: '1 filing rejected by CBP.', model: null, signals: {}, generatedAt: '', cached: false });
 });
 
@@ -53,4 +53,29 @@ it('offers the coach when AI works', async () => {
   show();
   expect(await screen.findByText('AI coach on')).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: /AI coach/ })).toBeInTheDocument();
+});
+
+describe('the score', () => {
+  beforeEach(() => { api.aiStatus.mockResolvedValue({ enabled: true }); });
+
+  it('says how many are rejected and never calls that solid', async () => {
+    show();
+    expect(await screen.findByText(/8 of 67 filings sent are rejected/)).toBeInTheDocument();
+    expect(screen.queryByText(/Solid|Strong/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Rejected 8/ })).toHaveAttribute('href', '/shipments?tab=rejected');
+  });
+
+  it('opens the card a cutoff alert points at when the filing has since been rejected', async () => {
+    window.matchMedia = (() => ({ matches: true, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    show('/compliance?tab=overview&focus=deadline:f1');
+    expect((await screen.findByText('Rejected by CBP: ABCD123')).closest('li')).toHaveClass('mcl-focus-pulse');
+  });
+});
+
+it('tells China-origin filings what to check without flagging them', async () => {
+  api.aiStatus.mockResolvedValue({ enabled: true });
+  api.uflpaScan.mockResolvedValue({ scanned: 6, chinaOrigin: 4, counts: { high: 0, elevated: 0, low: 6 }, flagged: [] });
+  show('/compliance?tab=risk');
+  expect(await screen.findByText('4 filings have China origin: check the UFLPA entity list.')).toBeInTheDocument();
+  expect(screen.queryByText('No UFLPA risk found')).not.toBeInTheDocument();
 });
