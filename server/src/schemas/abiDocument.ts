@@ -161,7 +161,10 @@ const abiItemSchema = z.object({
     exchangeRate: z.number().positive().max(8),
     totalValueOfGoods: z.number().nonnegative(),
   }),
-  quantity1: z.string().min(1),
+  /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
+  quantity1: z.string().min(1).max(30),
+  /** For a tariff with two reporting units (refdata/htsUnits.ts). */
+  quantity2: z.string().max(30).optional(),
   weight: z.object({
     gross: z.string().min(1),
     uom: z.string().min(1).max(3), // "K" kg, "L" lb
@@ -340,7 +343,7 @@ const FIELD_WORDS: Record<string, string> = {
   mBOL: 'Master bill', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
   quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
-  quantity1: 'Quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
+  quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
 };
 /** Containers whose child already says enough. */
 const SILENT = new Set(['payload', 'dates', 'location', 'values', 'weight', 'ports', 'bill']);

@@ -49,7 +49,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     },
     user: { findUnique: vi.fn(async () => ({ firstName: 'Ibrahim', lastName: 'Rayana' })) },
     organization: { findUnique: vi.fn(async () => ({ phone: '(202) 341-7574' })) },
-    htsRateLine: {},
+    htsRateLine: { findMany: vi.fn(async () => []) },
   };
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
   return {
@@ -72,7 +72,7 @@ vi.mock('../../auditLog.js', () => ({ writeAuditLog: vi.fn() }));
 vi.mock('../filerIdentity.js', () => filer);
 vi.mock('../transport.js', () => ({ cbpTransport: { send }, cbpTrafficConfig: cfg }));
 vi.mock('../sender.js', () => ({ requireCbpSender: () => ({ siteCode: '1303', idCode: 'S7P', password: 'X' }) }));
-vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: (x: unknown) => x }));
+vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: (x: unknown) => x, htsNumbersOf: () => [] }));
 vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: async (x: unknown) => x }));
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: () => ({ districtPortOfEntry: '2704' }) }));

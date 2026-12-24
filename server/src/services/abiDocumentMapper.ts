@@ -40,11 +40,11 @@ export function canonicaliseEntryNumber(s: string): string {
 }
 
 /** True when any line carries data only the native engine can file:
- *  Chapter 99 numbers, a trade program claim, or AD/CVD cases. */
+ *  Chapter 99 numbers, a trade program claim, AD/CVD cases or a second quantity. */
 export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
   return body.manifest.some((m) =>
     m.invoices.some((inv) =>
-      inv.items.some((it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0)
+      inv.items.some((it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
     )
   );
 }
@@ -54,7 +54,7 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, or a second quantity.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
@@ -63,7 +63,7 @@ export function mapABIDocumentToCC(
       ...m,
       invoices: m.invoices.map((inv) => ({
         ...inv,
-        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, ...item }) => item),
+        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => item),
       })),
     })),
   };

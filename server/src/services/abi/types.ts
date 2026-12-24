@@ -123,7 +123,10 @@ export interface AbiItem {
   description: string;
   origin: { country: string };
   values: AbiItemValues;
+  /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
   quantity1: string;
+  /** For a tariff with two reporting units; native engine only. */
+  quantity2?: string;
   weight: AbiItemWeight;
   aluminumPercentage?: number;
   steelPercentage?: number;

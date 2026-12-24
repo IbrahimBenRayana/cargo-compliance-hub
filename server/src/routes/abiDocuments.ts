@@ -37,6 +37,7 @@ import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js'
 import { estimateDutyForBody } from '../services/dutyEstimate.js';
 import { convertInvoiceValuesToUsd } from '../services/cbp/currency.js';
 import type { AbiDocumentBody } from '../services/abi/types.js';
+import { loadHtsUnits } from '../abi-engine/refdata/htsUnits.js';
 import { DbHtsRateSource } from '../abi-engine/refdata/dbRateSource.js';
 import {
   drawEntryNumber,
@@ -54,6 +55,7 @@ import {
 } from '../services/lineImport.js';
 
 const router = Router();
+const loadUnits = (htsNumbers: string[]) => loadHtsUnits(prisma.htsRateLine, htsNumbers);
 router.use(authMiddleware);
 // ABI Entry (7501/3461) is gated to the ISF+Entry and Complete tiers. ISF-only
 // orgs get 403 feature_not_in_plan on every route here (the UI also hides it).
@@ -189,6 +191,15 @@ router.get('/overlay-hts', async (req: AuthRequest, res: Response): Promise<void
         description: r.description,
       })),
   });
+});
+
+// ── GET /hts-units?hts= — CBP's reporting units for HTS numbers ────
+// Comma-separated 10-digit numbers, for the quantity fields' labels. null:
+// the tariff's unit is not known, so the filer types it. BEFORE /:id.
+
+router.get('/hts-units', async (req: AuthRequest, res: Response): Promise<void> => {
+  const asked = (typeof req.query.hts === 'string' ? req.query.hts : '').split(',').filter((n) => /^\d{10}$/.test(n)).slice(0, 200);
+  res.json({ data: Object.fromEntries(await loadUnits(asked)) });
 });
 
 // ── GET /line-import-template — CSV template for bulk line import ──
@@ -367,7 +378,7 @@ router.post('/:id/estimate-duty', async (req: AuthRequest, res: Response): Promi
   const result = await estimateDutyForBody(
     doc.payload,
     new DbHtsRateSource(prisma.htsRateLine),
-    { convertToUsd: convertInvoiceValuesToUsd },
+    { convertToUsd: convertInvoiceValuesToUsd, loadUnits },
   );
   res.json({ data: result });
 });
@@ -502,7 +513,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
   }
 
   try {
-    const estimate = await estimateDutyForBody(doc.payload, new DbHtsRateSource(prisma.htsRateLine), { convertToUsd: convertInvoiceValuesToUsd });
+    const estimate = await estimateDutyForBody(doc.payload, new DbHtsRateSource(prisma.htsRateLine), { convertToUsd: convertInvoiceValuesToUsd, loadUnits });
     // Block 32/35 show dollars: the same CBP-rate conversion the duty uses.
     // A currency that cannot be converted prints as entered (the estimate
     // then shows dashes and its issue).

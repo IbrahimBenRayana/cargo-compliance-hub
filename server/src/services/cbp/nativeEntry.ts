@@ -20,9 +20,10 @@ import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
-import { migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
+import { htsNumbersOf, migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
 import { iorDeclarationFrom } from '../../abi-engine/payload/iorDeclaration.js';
 import { enrichWithDuty } from '../../abi-engine/duty/engine.js';
+import { loadHtsUnits } from '../../abi-engine/refdata/htsUnits.js';
 import { DbHtsRateSource } from '../../abi-engine/refdata/dbRateSource.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
 import { validateEntrySummary } from '../../abi-engine/validate/entrySummary.js';
@@ -207,7 +208,15 @@ export async function buildNativeEntry(opts: {
   try {
     const now = new Date();
     const applicabilityDate = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
-    const priced = await enrichWithDuty(migrateV1ToV2(usdBody), new DbHtsRateSource(prisma.htsRateLine), { applicabilityDate });
+    // Quantities go out in the units the tariff asks for, or not at all. A
+    // delete is identity fields only: no lines, so nothing to price.
+    const priced = opts.action === 'DELETE'
+      ? migrateV1ToV2(usdBody)
+      : await enrichWithDuty(
+          migrateV1ToV2(usdBody, { units: await loadHtsUnits(prisma.htsRateLine, htsNumbersOf(usdBody)), requireUnits: true }),
+          new DbHtsRateSource(prisma.htsRateLine),
+          { applicabilityDate },
+        );
     const input = toAeEntrySummaryInput(priced, ACTION_CODE[opts.action]);
     districtPort = input.districtPortOfEntry;
 

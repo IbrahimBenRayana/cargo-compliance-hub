@@ -7,12 +7,12 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
     cbpInboundMessage: { findMany: vi.fn(async () => []) },
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
-    htsRateLine: {},
+    htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     cbpTransmission: { findUnique: vi.fn() },
   },
   filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn() },
   engine: {
-    migrateV1ToV2: vi.fn((x) => x), enrichWithDuty: vi.fn(async (x) => x),
+    migrateV1ToV2: vi.fn((x: unknown, _options?: any) => x), enrichWithDuty: vi.fn(async (x) => x),
     toAeEntrySummaryInput: vi.fn(() => ({ districtPortOfEntry: '2704' })),
     validateEntrySummary: vi.fn((_input: unknown): unknown[] => []), buildEntrySummary: vi.fn((_input: any) => ['AE10']),
   },
@@ -22,7 +22,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../filerIdentity.js', () => filer);
-vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: engine.migrateV1ToV2 }));
+vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
 vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: engine.enrichWithDuty }));
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: engine.toAeEntrySummaryInput }));
@@ -271,6 +271,21 @@ describe('transmitEntryNative', () => {
       'FIRMS code: missing', 'Invoice 1, line 1, HTS number: HTS must be 10 digits', 'Invoice 1, line 1, description: missing',
     ]);
     expect(transmit.transmitNative).not.toHaveBeenCalled();
+  });
+
+  it("holds every line to the tariff's own reporting units", async () => {
+    prisma.htsRateLine.findMany.mockResolvedValueOnce([{ htsNumber: '8507600030', units: ['No.', 'kg'] }]);
+    await transmitEntryNative(ARGS);
+    const options = engine.migrateV1ToV2.mock.calls[0][1];
+    expect(options.requireUnits).toBe(true);
+    expect(options.units.get('8507600030').map((u: { code: string }) => u.code)).toEqual(['NO', 'KG']);
+  });
+
+  it('deletes an entry without pricing it or checking its units', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
+    expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
+    expect(engine.enrichWithDuty).not.toHaveBeenCalled();
+    expect(engine.migrateV1ToV2.mock.calls[0][1]?.requireUnits).toBeFalsy();
   });
 
   it('refuses a single transaction bond without its amount', async () => {
