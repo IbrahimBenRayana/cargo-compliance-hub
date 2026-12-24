@@ -7,6 +7,13 @@
  */
 import type { ABIDocumentDraft, ABIItem, DutyCalcItem, DutyCalcItemResult, DutyCalcRequest, DutyCalcResponse } from '@/api/client';
 
+/** "a", "a and b", "a, b, and c" */
+export const list = (words: Array<string | number>) =>
+  words.length < 3 ? words.join(' and ') : `${words.slice(0, -1).join(', ')}, and ${words[words.length - 1]}`;
+
+/** 99038803 -> 9903.88.03 */
+export const dotted = (n: string) => `${n.slice(0, 4)}.${n.slice(4, 6)}.${n.slice(6)}`;
+
 /** One entry line, numbered the way the entry estimate numbers them. */
 export interface RateLine {
   index: number;
