@@ -25,11 +25,12 @@ import { iorDeclarationFrom } from '../../abi-engine/payload/iorDeclaration.js';
 import { enrichWithDuty } from '../../abi-engine/duty/engine.js';
 import { loadHtsUnits } from '../../abi-engine/refdata/htsUnits.js';
 import { DbHtsRateSource } from '../../abi-engine/refdata/dbRateSource.js';
+import { entryDeleteInput } from '../../abi-engine/payload/deleteInput.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
 import { validateEntrySummary } from '../../abi-engine/validate/entrySummary.js';
 import { buildEntrySummary, type AeCargoEntity } from '../../abi-engine/ae/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
-import { RecordCodecError } from '../../abi-engine/records/codec.js';
+import { RecordCodecError, type CodecIssue } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
 import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
@@ -148,6 +149,12 @@ function wordIorIssue<T extends { field: string; message: string }>(issue: T): T
   return worded ? { ...issue, ...worded } : issue;
 }
 
+/** One reason is said outright; several are listed under a heading. */
+function incomplete(issues: CodecIssue[]) {
+  const error = issues.length === 1 ? issues[0].message : 'This entry is missing required information.';
+  return { ok: false as const, httpStatus: 422, body: { error, code: 'ENTRY_DATA_INCOMPLETE', issues } };
+}
+
 export async function buildNativeEntry(opts: {
   docId: string;
   orgId: string;
@@ -169,34 +176,35 @@ export async function buildNativeEntry(opts: {
   const allowed = canStartEntryAction(doc, opts.action);
   if (!allowed.ok) return { ok: false, httpStatus: 409, body: { error: allowed.reason, code: 'ENTRY_ACTION_NOT_ALLOWED' } };
 
-  const body = doc.payload as unknown as AbiDocumentBody;
+  // A delete names what CBP holds, not what was typed into the entry since.
+  const accepted = opts.action === 'DELETE' ? (doc.acceptedVersion as { payload?: unknown } | null)?.payload : undefined;
+  const body = (accepted ?? doc.payload) as unknown as AbiDocumentBody;
   const filer = checkEntryFiler(await loadOrgCbpConfig(opts.orgId), String(body?.entryNumber ?? ''));
   if (!filer.ok) return { ok: false, httpStatus: 422, body: { error: filer.message, code: filer.code } };
 
-  // Drafts save half-typed: every field, and the rules between them (lading
-  // port, bond amount, statement payment, AD/CVD vs type 03), is checked here.
-  if (opts.action !== 'DELETE') {
-    const ruleIssues = entryDataIssues(body);
-    if (ruleIssues.length > 0) {
-      return {
-        ok: false,
-        httpStatus: 422,
-        body: {
-          error: ruleIssues.length === 1 ? ruleIssues[0].message : 'This entry is missing required information.',
-          code: 'ENTRY_DATA_INCOMPLETE',
-          issues: ruleIssues.map((i) => ({ record: 'Entry', field: i.path.join('.'), message: i.message })),
-        },
-      };
+  if (opts.action === 'DELETE') {
+    try {
+      const input = entryDeleteInput(body);
+      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, conversions: [], warnings: [] };
+    } catch (err) {
+      if (err instanceof RecordCodecError) return incomplete(err.issues);
+      throw err;
     }
   }
 
-  const releaseRequested = opts.action !== 'DELETE' && RELEASE_ENTRY_TYPES.has(doc.entryType);
+  // Drafts save half-typed: every field, and the rules between them (lading
+  // port, bond amount, statement payment, AD/CVD vs type 03), is checked here.
+  const ruleIssues = entryDataIssues(body);
+  if (ruleIssues.length > 0) {
+    return incomplete(ruleIssues.map((i) => ({ record: 'Entry', field: i.path.join('.'), message: i.message })));
+  }
+
+  const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType);
   // Foreign invoice values become USD at CBP's certified rate (audit ENG-02).
   let conversions: CurrencyConversion[] = [];
   let usdBody: AbiDocumentBody;
   try {
-    // A delete carries no values, so a missing rate must not stop it.
-    ({ body: usdBody, conversions } = opts.action === 'DELETE' ? { body, conversions: [] } : await convertInvoiceValuesToUsd(body));
+    ({ body: usdBody, conversions } = await convertInvoiceValuesToUsd(body));
   } catch (err) {
     if (err instanceof CurrencyConversionError) {
       return { ok: false, httpStatus: 422, body: { error: err.message, code: err.code } };
@@ -209,15 +217,12 @@ export async function buildNativeEntry(opts: {
   try {
     const now = new Date();
     const applicabilityDate = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
-    // Quantities go out in the units the tariff asks for, or not at all. A
-    // delete is identity fields only: no lines, so nothing to price.
-    const priced = opts.action === 'DELETE'
-      ? migrateV1ToV2(usdBody)
-      : await enrichWithDuty(
-          migrateV1ToV2(usdBody, { units: await loadHtsUnits(prisma.htsRateLine, htsNumbersOf(usdBody)), strict: true }),
-          new DbHtsRateSource(prisma.htsRateLine),
-          { applicabilityDate },
-        );
+    // Quantities go out in the units the tariff asks for, or not at all.
+    const priced = await enrichWithDuty(
+      migrateV1ToV2(usdBody, { units: await loadHtsUnits(prisma.htsRateLine, htsNumbersOf(usdBody)), strict: true }),
+      new DbHtsRateSource(prisma.htsRateLine),
+      { applicabilityDate },
+    );
     const input = toAeEntrySummaryInput(priced, ACTION_CODE[opts.action]);
     districtPort = input.districtPortOfEntry;
 
@@ -267,7 +272,7 @@ export async function buildNativeEntry(opts: {
     const requireIorDeclaration = iorDeclarationRequired(cbpTrafficConfig.environment);
     if (!requireIorDeclaration) input.iorDeclaration = undefined;
     const issues = validateEntrySummary(input, { requireIorDeclaration }).map(wordLinePartyIssue).map(wordIorIssue);
-    if (requireIorDeclaration && opts.action !== 'DELETE' && opts.requireUsAttestation && usIorUnattested(body.ior)) {
+    if (requireIorDeclaration && opts.requireUsAttestation && usIorUnattested(body.ior)) {
       issues.push({ severity: 'F', field: 'ior.usIorAttested', message: 'Confirm on the Importer step that this importer meets 19 CFR 110.2.' });
     }
     if (requireIorDeclaration && input.iorDeclaration) {
@@ -286,7 +291,7 @@ export async function buildNativeEntry(opts: {
     lines = buildEntrySummary(input);
   } catch (err) {
     if (err instanceof RecordCodecError) {
-      return { ok: false, httpStatus: 422, body: { error: 'This entry is missing required information.', code: 'ENTRY_DATA_INCOMPLETE', issues: err.issues } };
+      return incomplete(err.issues);
     }
     throw err;
   }
