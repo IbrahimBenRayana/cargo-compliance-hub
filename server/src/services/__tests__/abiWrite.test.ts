@@ -48,7 +48,7 @@ vi.mock('../notifications.js', () => ({ notify: vi.fn(() => Promise.resolve()) }
 vi.mock('../abiPolling.js', () => ({ pollABIDocumentStatus: vi.fn(() => Promise.resolve()) }));
 
 import { Prisma } from '@prisma/client';
-import { sendAbiDocumentToCBP, isEntryEditable, reopenRejectedReplace } from '../abiWrite.js';
+import { sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../abiWrite.js';
 
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1' };
 // ABC-1234567 with its CATAIR check digit; the org's approved CBP setup uses ABC.
@@ -196,8 +196,22 @@ describe('isEntryEditable', () => {
     ['an entry waiting for CBP', { ...base, status: 'SENT', lastTransmissionId: 't', pendingAction: 'ADD' }, false],
     ['a CustomsCity-era accepted entry', { ...base, status: 'ACCEPTED' }, false],
     ['an entry deleted at CBP', { ...base, status: 'CANCELLED', lastTransmissionId: 't', cbpState: 'DELETED' }, false],
+    ['an entry CBP cancelled while holding its summary', { ...base, status: 'CANCELLED', lastTransmissionId: 't', cbpState: 'ON_FILE' }, false],
   ])('%s: %s', (_label, doc, expected) => {
     expect(isEntryEditable(doc)).toBe(expected);
+  });
+});
+
+describe('notEditableReason', () => {
+  const base = { status: 'CANCELLED', lastTransmissionId: 't', pendingAction: null, cbpState: 'ON_FILE' };
+  it('says CBP cancelled the entry and what to do instead', () => {
+    expect(notEditableReason(base)).toBe('CBP cancelled this entry, so it cannot be changed. File a new entry if the goods still need one.');
+  });
+  it('does not blame CBP for an entry deleted at the filer\'s request', () => {
+    expect(notEditableReason({ ...base, cbpState: 'DELETED' })).toBe('This entry was deleted at CBP, so it cannot be changed.');
+  });
+  it('says to wait while CBP\'s answer is pending', () => {
+    expect(notEditableReason({ ...base, status: 'SENT', pendingAction: 'REPLACE' })).toBe('This entry is waiting for CBP; edit it once CBP has answered.');
   });
 });
 
@@ -224,6 +238,7 @@ describe('reopenRejectedReplace', () => {
   it.each([
     ['no rejected edits are kept', { ...DOC, rejectedPayload: null }],
     ['CBP has not answered yet', { ...DOC, pendingAction: 'REPLACE' }],
+    ['CBP cancelled the entry', { ...DOC, status: 'CANCELLED' }],
     ['CBP no longer holds the entry', { ...DOC, cbpState: 'DELETED' }],
   ])('refuses when %s', async (_label, doc) => {
     prisma.abiDocument.findFirst.mockResolvedValue(doc);

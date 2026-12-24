@@ -120,13 +120,25 @@ export function isNativeResendable(doc: EntryEditState): boolean {
 /**
  * Whether the entry's data may be edited: any draft; a native entry CBP
  * rejected (to resend it); or a native entry CBP holds, to send a
- * replacement. Never while CBP's answer is pending.
+ * replacement. Never while CBP's answer is pending or once it is cancelled.
  */
 export function isEntryEditable(doc: EntryEditState): boolean {
-  if (doc.pendingAction) return false;
+  // CBP can cancel an entry while its summary still reads as on file.
+  if (doc.pendingAction || doc.status === 'CANCELLED') return false;
   if (doc.status === 'DRAFT') return true;
   if (doc.lastTransmissionId === null) return false;
   return isNativeResendable(doc) || doc.cbpState === 'ON_FILE';
+}
+
+/** Why an entry cannot be edited, for the person who tried. */
+export function notEditableReason(doc: EntryEditState): string {
+  if (doc.pendingAction) return 'This entry is waiting for CBP; edit it once CBP has answered.';
+  if (doc.status === 'CANCELLED') {
+    return doc.cbpState === 'DELETED'
+      ? 'This entry was deleted at CBP, so it cannot be changed.'
+      : 'CBP cancelled this entry, so it cannot be changed. File a new entry if the goods still need one.';
+  }
+  return `Cannot edit document in status ${doc.status}`;
 }
 
 /**
@@ -138,7 +150,7 @@ export async function reopenRejectedReplace(opts: { docId: string; orgId: string
   if (!doc) return { httpStatus: 404, body: { error: 'ABI document not found' } };
 
   const nothingToReopen = { httpStatus: 409, body: { error: 'There are no rejected changes to reopen on this entry.', code: 'NO_REJECTED_CHANGES' } };
-  if (!doc.rejectedPayload || doc.pendingAction || doc.cbpState !== 'ON_FILE') return nothingToReopen;
+  if (!doc.rejectedPayload || doc.status === 'CANCELLED' || doc.pendingAction || doc.cbpState !== 'ON_FILE') return nothingToReopen;
 
   const reopened = await prisma.abiDocument.updateMany({
     where: { id: doc.id, orgId: opts.orgId, pendingAction: null, cbpState: 'ON_FILE' },

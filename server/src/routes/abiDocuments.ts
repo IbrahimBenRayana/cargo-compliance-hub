@@ -28,7 +28,7 @@ import {
   extractDenormFromPayload,
 } from '../services/abiDocumentMapper.js';
 import { sanitizeErrorMessage } from '../services/errorTranslator.js';
-import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, reopenRejectedReplace } from '../services/abiWrite.js';
+import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../services/abiWrite.js';
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
@@ -247,11 +247,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
   if (!isEntryEditable(existing)) {
-    res.status(400).json({
-      error: existing.pendingAction
-        ? 'This entry is waiting for CBP; edit it once CBP has answered.'
-        : `Cannot edit document in status ${existing.status}`,
-    });
+    res.status(400).json({ error: notEditableReason(existing) });
     return;
   }
 

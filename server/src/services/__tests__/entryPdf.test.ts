@@ -91,8 +91,9 @@ function extractPdfText(raw: string): string {
 }
 
 type Filer = Parameters<typeof renderEntry7501Pdf>[0]['filer'];
+type Units = Parameters<typeof renderEntry7501Pdf>[0]['units'];
 
-async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer) {
+async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer, units?: Units) {
   const body = completeBody();
   edit?.(body);
   const estimate = await estimateDutyForBody(body, RATES);
@@ -108,6 +109,7 @@ async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer
     rateText,
     orgName: 'US Imports Inc.',
     filer,
+    units,
     compress: false,
   });
   return extractPdfText(buffer.toString('latin1'));
@@ -177,7 +179,7 @@ describe('renderEntry7501Pdf', () => {
     expect(pdf.indexOf('9903.05.31')).toBeLessThan(pdf.indexOf('8507.60.0020'));
   });
 
-  it('renders the fee summary (37-40) from the duty estimate', async () => {
+  it('renders the fee summary (41-44) from the duty estimate', async () => {
     const pdf = await render('ACCEPTED');
     expect(pdf).toContain('34.64'); // MPF
     expect(pdf).toContain('12.50'); // HMF
@@ -198,7 +200,7 @@ describe('renderEntry7501Pdf', () => {
     expect(accepted).not.toContain('NOT FILED');
   });
 
-  it('renders dashes instead of amounts when the estimate is unavailable', async () => {
+  it('leaves amounts out when the estimate is unavailable', async () => {
     const body = completeBody();
     const buffer = await renderEntry7501Pdf({
       doc: { id: 'doc-1', status: 'DRAFT', entryNumber: 'SP7-2000001-0', sentAt: null },
@@ -227,7 +229,7 @@ describe('renderEntry7501Pdf', () => {
       name: 'Harbor Test Brokerage', filerCode: 'SP7', phone: '310 555 0100',
       address: { street: '9 DOCK RD', city: 'LONG BEACH', state: 'CA', zip: '90802', country: 'US' },
     });
-    expect(pdf).toContain('42. Broker/Filer Information');
+    expect(pdf).toContain('46. Broker/Filer Information Name (Last, First, M.I.) and Phone Number');
     expect(pdf).toContain('Harbor Test Brokerage');
     expect(pdf).toContain('9 DOCK RD, LONG BEACH, CA, 90802, US');
     expect(pdf).toContain('310 555 0100');
@@ -245,13 +247,109 @@ describe('renderEntry7501Pdf', () => {
     const pdf = await render('ACCEPTED', undefined, { name: 'Harbor Test Brokerage', filerCode: 'SP7', phone: null, address: null });
     expect(pdf).toContain('Address not on record');
     expect(pdf).toContain('Phone not on record');
-    expect(pdf).toContain('41. Declarant Name, Title, Signature and Date');
+    expect(pdf).toContain('45. Declarant Name (Last, First, M.I.), Title, Signature, Date');
     expect(pdf).toContain('Not signed. This is a data copy.');
   });
 
   it('prints the entry number with hyphens when only the bare number is stored', async () => {
     const pdf = await render('ACCEPTED', (b) => { b.entryNumber = 'SP720000010'; });
     expect(pdf).toContain('SP7-2000001-0');
+  });
+
+  it('numbers and names all 47 blocks as CBP Form 7501 (11/26) does', async () => {
+    const pdf = await render('ACCEPTED');
+    expect(pdf).toContain('block numbers of CBP Form 7501 (11/26)');
+    for (const title of [
+      '1. Filer Code/Entry Number', '2. Entry Type', '3. Summary Date', '4. Surety Number', '5. Bond Type', '6. Port Code', '7. Entry Date',
+      '8. Importing Carrier', '9. Mode of Transport', '10. Country of Origin', '11. Import Date', '12. B/L or AWB Number', '13. Manufacturer ID',
+      '14. Exporting Country', '15. Export Date', '16. I.T. Number', '17. I.T. Date', '18. Missing Docs', '19. Foreign Port of Lading',
+      '20. U.S. Port of Unlading', '21. Country of Melt and Pour', '22. Primary Country of Smelt', '23. Secondary Country of Smelt',
+      '24. Country of Cast', '25. Location of Goods/G.O. Number', '26. Consignee Number', '27. Importer Number', '28. Reference Number',
+      '29. Ultimate Consignee Name (Last, First, M.I.) and Address', '30. Importer of Record Name and Address',
+      '31. Line No.', '32. Description of Merchandise', '33. A. HTSUS No.', 'B. AD/CVD No.', '34. A. Gross Weight', 'B. Manifest Qty.',
+      '35. Net Quantity in', '36. A. Entered Value', 'C. Relationship', '37. A. HTSUS Rate', 'B. AD/CVD Rate', '38. Duty and',
+      'Other Fee Summary (for Block 43)', '39. Total Entered Value',
+      '40. Declaration of Importer of Record (Owner or Purchaser) or Authorized Agent', '41. Duty', '42. Tax', '43. Other', '44. Total',
+      '45. Declarant Name', '46. Broker/Filer Information', '47. Broker/Importer File Number',
+    ]) expect(pdf.split('\n').some((l) => l.startsWith(title)), title).toBe(true);
+  });
+
+  /** The text runs printed directly after a label. */
+  const after = (pdf: string, label: string) => {
+    const lines = pdf.split('\n');
+    return lines[lines.findIndex((l) => l.startsWith(label)) + 1];
+  };
+
+  it('prints the stored importer declaration in block 30', async () => {
+    const pdf = await render('ACCEPTED', (b) => Object.assign(b.ior, { usImporterOfRecord: true, brokerActingAsIor: true, principalOnPoa: '12-3456789' }));
+    expect(after(pdf, 'U.S. IOR Indicator')).toBe('Yes');
+    expect(after(pdf, 'Acting on Behalf of')).toBe('Yes');
+    expect(after(pdf, 'Principal Identifier Number')).toBe('12-3456789');
+  });
+
+  it('prints a "no" as no, and asks for no principal when the importer acts for itself', async () => {
+    const pdf = await render('ACCEPTED', (b) => Object.assign(b.ior, { usImporterOfRecord: false, brokerActingAsIor: false }));
+    expect(after(pdf, 'U.S. IOR Indicator')).toBe('No');
+    expect(after(pdf, 'Acting on Behalf of')).toBe('No');
+    expect(pdf).not.toContain('Not answered');
+  });
+
+  it('prints "Not answered" for an entry from before the declaration existed', async () => {
+    const pdf = await render('ACCEPTED');
+    for (const label of ['U.S. IOR Indicator', 'Acting on Behalf of', 'Principal Identifier Number']) expect(after(pdf, label)).toBe('Not answered');
+  });
+
+  it('does not fill in the second answer from the first', async () => {
+    const pdf = await render('ACCEPTED', (b) => { b.ior.usImporterOfRecord = true; });
+    expect(after(pdf, 'U.S. IOR Indicator')).toBe('Yes');
+    expect(after(pdf, 'Acting on Behalf of')).toBe('Not answered');
+  });
+
+  it('leaves blocks we hold no data for blank', async () => {
+    const pdf = await render('ACCEPTED');
+    expect(after(pdf, '21. Country of Melt')).toBe('22. Primary Country of Smelt');
+    expect(after(pdf, '24. Country of Cast')).toBe('25. Location of Goods/G.O. Number');
+    expect(pdf.split('\n')).not.toContain('-');
+  });
+
+  it('says tax is not calculated instead of printing zero', async () => {
+    const pdf = await render('ACCEPTED');
+    expect(after(pdf, '42. Tax')).toBe('Not calculated');
+    expect(pdf.split('\n')).not.toContain('0.00');
+  });
+
+  const line = (b: AbiDocumentBody) => b.manifest[0].invoices[0].items[0];
+  const KG_NO: Units = new Map([['8507600020', [{ code: 'NO' }, { code: 'KG' }]]]);
+
+  it('prints both quantities in the units the tariff asks for', async () => {
+    const pdf = await render('DRAFT', (b) => Object.assign(line(b), { quantity1: '500', quantity2: '1200.5' }), undefined, KG_NO);
+    expect(pdf).toContain('500 NO');
+    expect(pdf).toContain('1200.5 KG');
+  });
+
+  it('prints a typed unit as typed, and no unit when none is known', async () => {
+    expect(await render('DRAFT', (b) => { line(b).quantity1 = '500 DOZ'; }, undefined, KG_NO)).toContain('500 DOZ');
+    const pdf = await render('DRAFT', (b) => { line(b).quantity1 = '512'; });
+    expect(pdf.split('\n')).toContain('512');
+  });
+
+  it('prints AD/CVD cases with their rates, the manifest quantity and the relationship', async () => {
+    const pdf = await render('DRAFT', (b) => {
+      b.entryType = '03';
+      line(b).adCvdCases = [{ caseNumber: 'A-570-967-000', bondOrCash: 'C', rateType: 'A', rate: 33.28 }];
+    });
+    expect(pdf).toContain('A-570-967-000');
+    expect(pdf).toContain('33.28%');
+    expect(pdf).toContain('100 CTNS');
+    expect(pdf.split('\n')).toContain('N');
+  });
+
+  it('repeats the entry number on every continuation page', async () => {
+    const pdf = await render('ACCEPTED', (b) => {
+      const item = line(b);
+      b.manifest[0].invoices[0].items = Array.from({ length: 40 }, () => ({ ...item }));
+    });
+    expect(pdf).toContain('1. Filer Code/Entry Number: SP7-2000001-0');
   });
 
   it('prints no em-dash', async () => {
