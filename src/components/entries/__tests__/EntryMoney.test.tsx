@@ -16,8 +16,9 @@ const line = (lineNumber: number, tariffs: Array<[string, number, number]>, valu
 const priced: Extract<DutyEstimateResult, { estimable: true }> = {
   estimable: true,
   applicabilityDate: '2026-12-01',
+  conversions: [],
   totals: {
-    dutyCents: 382500, mpfCents: 3464, hmfCents: 1250, adCvdCents: 0, totalCents: 387214,
+    valueDollars: 13600, dutyCents: 382500, mpfCents: 3464, hmfCents: 1250, adCvdCents: 0, totalCents: 387214,
     fees: [{ classCode: '499', label: 'MPF', amountCents: 3464 }, { classCode: '501', label: 'HMF', amountCents: 1250 }],
   },
   lines: [

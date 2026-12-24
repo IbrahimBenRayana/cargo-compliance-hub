@@ -245,3 +245,17 @@ describe('estimate of a per-unit rate', () => {
     expect(result.estimable && result.totals.dutyCents).toBe(500);
   });
 });
+
+describe('AD/CVD in the total', () => {
+  it.each([['C', 100000], ['B', 0]] as const)('case secured by %s adds %i cents', async (bondOrCash, added) => {
+    const plain = await estimateDutyForBody(completeBody(), RATES);
+    const body = completeBody();
+    body.entryType = '03';
+    body.manifest[0].invoices[0].items[0].adCvdCases = [{ caseNumber: 'A570001002', bondOrCash, rate: 10, rateType: 'A' }] as never;
+    const cased = await estimateDutyForBody(body, RATES);
+    if (!plain.estimable || !cased.estimable) throw new Error(JSON.stringify([plain, cased]));
+    expect(cased.lines[0].adCvdCents).toBe(100000);
+    expect(cased.totals.adCvdCents).toBe(added);
+    expect(cased.totals.totalCents).toBe(plain.totals.totalCents + added);
+  });
+});

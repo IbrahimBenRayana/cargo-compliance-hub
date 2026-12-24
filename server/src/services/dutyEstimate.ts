@@ -191,7 +191,8 @@ export async function estimateDutyForBody(
 
     // schemaV2 marks the non-duty grand-total fields optional; the engine
     // always writes them, but default to 0 so the type is honest either way.
-    const adCvdCents = (grand.adDutyCents ?? 0) + (grand.cvDutyCents ?? 0);
+    // Bonded AD/CVD is secured by the bond, not deposited, so Form 7501 leaves it out of the total.
+    const adCvdCents = (es.adCvdTotals?.cashAdCents ?? 0) + (es.adCvdTotals?.cashCvCents ?? 0);
     return {
       estimable: true,
       applicabilityDate,

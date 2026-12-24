@@ -33,9 +33,6 @@ export interface RenderEntry7501Args {
   orgName: string;
   /** The account's own details; printed as the filer only when its filer code is the one on the entry. */
   filer?: { name: string; filerCode: string | null; address: unknown; phone: string | null };
-  /** CBP's reporting units by 10-digit HTS number, in the tariff's order;
-   *  printed after a quantity typed without one (block 35). */
-  units?: ReadonlyMap<string, ReadonlyArray<{ code: string }> | null>;
   /** Tests render uncompressed so content is grep-able. */
   compress?: boolean;
 }
@@ -92,12 +89,6 @@ function fmtAddress(address: unknown): string {
     pick('street', 'street1', 'line1', 'address', 'address1'), pick('street2', 'line2', 'address2'), pick('city'),
     pick('state', 'province'), pick('zip', 'postalCode', 'postal_code'), pick('country', 'countryCode'),
   ].filter(Boolean).join(', ');
-}
-
-/** A quantity in its reporting unit: the one typed with it, else the tariff's. */
-function fmtQuantity(raw: string | undefined, unit: { code: string } | undefined): string {
-  const typed = raw?.trim() ?? '';
-  return typed && unit && !/[A-Za-z]/.test(typed) ? `${typed} ${unit.code}` : typed;
 }
 
 /** A stored block 30 answer. An entry nobody answered for says so: never a default. */
@@ -376,7 +367,6 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
     // The estimate prices a line's cases together, so an amount goes beside a
     // case only when it is the only one. Bonded amounts are in parentheses.
     const caseAmount = cases.length === 1 && estLine ? fmtCents(estLine.adCvdCents) : '';
-    const units = args.units?.get(flatHts);
     const quantity2 = (item as { quantity2?: string }).quantity2;
     const cells = [
       [String(index + 1).padStart(3, '0'), item.origin?.country && `O ${item.origin.country}`, item.spiClaimCode && `SPI ${item.spiClaimCode}`].filter(Boolean).join('\n'),
@@ -387,7 +377,7 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
         // The bill's quantity, once: it is not a line quantity.
         index === 0 && manifest?.quantity ? `${manifest.quantity} ${manifest.quantityUOM ?? ''}`.trim() : '',
       ].join('\n'),
-      [fmtQuantity(item.quantity1, units?.[0]), fmtQuantity(quantity2, units?.[1])].filter(Boolean).join('\n'),
+      [item.quantity1?.trim(), quantity2?.trim()].filter(Boolean).join('\n'),
       [fmtDollars(item.values?.totalValueOfGoods), inv.relatedParties].filter(Boolean).join('\n'),
       [...tariffs.map((t) => rateByHts.get(t.htsNumber) ?? ''), ...cases.map((c) => (c.rateType === 'A' ? `${c.rate}%` : `$${c.rate}/unit`))].join('\n'),
       [...tariffs.map((t) => fmtCents(t.dutyCents)), caseAmount && cases[0].bondOrCash === 'B' ? `(${caseAmount})` : caseAmount].join('\n'),

@@ -533,10 +533,6 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
       body: pdfBody,
       estimate,
       rateText,
-      units: await loadUnits(
-        ((pdfBody as Partial<AbiDocumentBody>).manifest ?? [])
-          .flatMap((m) => m.invoices ?? []).flatMap((i) => i.items ?? []).map((i) => i.htsNumber ?? ''),
-      ),
       orgName: doc.organization.name,
       filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: (await loadOrgCbpConfig(doc.orgId))?.filerCode ?? null },
     });

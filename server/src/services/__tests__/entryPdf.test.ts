@@ -91,9 +91,8 @@ function extractPdfText(raw: string): string {
 }
 
 type Filer = Parameters<typeof renderEntry7501Pdf>[0]['filer'];
-type Units = Parameters<typeof renderEntry7501Pdf>[0]['units'];
 
-async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer, units?: Units) {
+async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer) {
   const body = completeBody();
   edit?.(body);
   const estimate = await estimateDutyForBody(body, RATES);
@@ -109,7 +108,6 @@ async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer
     rateText,
     orgName: 'US Imports Inc.',
     filer,
-    units,
     compress: false,
   });
   return extractPdfText(buffer.toString('latin1'));
@@ -320,16 +318,11 @@ describe('renderEntry7501Pdf', () => {
   });
 
   const line = (b: AbiDocumentBody) => b.manifest[0].invoices[0].items[0];
-  const KG_NO: Units = new Map([['8507600020', [{ code: 'NO' }, { code: 'KG' }]]]);
 
-  it('prints both quantities in the units the tariff asks for', async () => {
-    const pdf = await render('DRAFT', (b) => Object.assign(line(b), { quantity1: '500', quantity2: '1200.5' }), undefined, KG_NO);
-    expect(pdf).toContain('500 NO');
-    expect(pdf).toContain('1200.5 KG');
-  });
-
-  it('prints a typed unit as typed, and no unit when none is known', async () => {
-    expect(await render('DRAFT', (b) => { line(b).quantity1 = '500 DOZ'; }, undefined, KG_NO)).toContain('500 DOZ');
+  it('prints both quantities as typed, and never adds a unit nobody typed', async () => {
+    const typed = await render('DRAFT', (b) => Object.assign(line(b), { quantity1: '500 NO', quantity2: '1200.5 KG' }));
+    expect(typed).toContain('500 NO');
+    expect(typed).toContain('1200.5 KG');
     const pdf = await render('DRAFT', (b) => { line(b).quantity1 = '512'; });
     expect(pdf.split('\n')).toContain('512');
   });
