@@ -6,7 +6,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight } from '@/components/icons';
 import { FILL, type Tone } from '@/components/dashboard/tones';
-import { statusOf } from '@/components/shipments/status';
+import { refOf, statusOf } from '@/components/shipments/status';
 import { StatusPill } from '@/components/shipments/StatusPill';
 import { Button } from '@/components/ui/button';
 import { useConsolidationSiblings } from '@/hooks/useFilings';
@@ -74,7 +74,7 @@ function HouseBills({ consolidationId, currentId, masterBol }: { consolidationId
                   current ? 'bg-muted font-medium' : 'can-hover:hover:bg-muted/60',
                 )}
               >
-                <span className="truncate font-mono">{s.houseBol || s.id.slice(0, 8)}</span>
+                <span className="truncate font-mono">{refOf(s)}</span>
                 <StatusPill status={s.status} />
               </Link>
             </li>

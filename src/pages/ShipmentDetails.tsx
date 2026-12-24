@@ -242,7 +242,7 @@ function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete
     <TransmitConfirmDialog
       open={confirmOpen}
       onOpenChange={setConfirmOpen}
-      filing={filing}
+      filings={[filing]}
       actionLabel="Send this ISF to CBP"
       onConfirm={transmit}
       pending={submitFiling.isPending}
@@ -1031,7 +1031,7 @@ export default function ShipmentDetails() {
       <TransmitConfirmDialog
         open={resubmitConfirmOpen}
         onOpenChange={setResubmitConfirmOpen}
-        filing={filing}
+        filings={[filing]}
         actionLabel="Resubmit this ISF to CBP"
         onConfirm={handleResubmit}
         pending={submitFiling.isPending}

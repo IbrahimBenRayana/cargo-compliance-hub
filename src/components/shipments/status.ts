@@ -49,5 +49,17 @@ export function tabsWithCounts(byStatus: Record<string, number> | undefined): Fi
   }));
 }
 
+export const NO_BILL = 'No bill number yet';
+
 /** The shipment's own heading everywhere in the app: house bill, then master bill. */
-export const refOf = (f: Filing) => f.houseBol || f.masterBol || f.id.slice(0, 8);
+export const refOf = (f: Pick<Filing, 'houseBol' | 'masterBol'>) => f.houseBol || f.masterBol || NO_BILL;
+
+/**
+ * Whether an ISF-10 still to be sent is past its cutoff. Without a lading date the
+ * cutoff is an early estimate, so all it can say is "maybe". The ISF-5 is due on
+ * another clock, which we do not compute.
+ */
+export function lateness(f: Pick<Filing, 'filingType' | 'status' | 'cutoff'>, now: number): 'late' | 'maybe' | null {
+  if (f.filingType !== 'ISF-10' || !cutoffMatters(f.status) || !f.cutoff || new Date(f.cutoff.at).getTime() >= now) return null;
+  return f.cutoff.basis === 'LADING' ? 'late' : 'maybe';
+}
