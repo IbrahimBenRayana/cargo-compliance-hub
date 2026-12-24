@@ -188,7 +188,7 @@ export function NotificationBell() {
                 'absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full',
                 'flex items-center justify-center text-[10px] font-bold ring-2 ring-background',
                 badgeKind === 'critical'
-                  ? 'bg-red-500 text-white'
+                  ? 'bg-red-700 text-white'
                   : 'bg-amber-500 text-amber-950',
               )}
             >
@@ -240,7 +240,7 @@ export function NotificationBell() {
                     className={cn(
                       'min-w-[18px] h-[16px] px-1 rounded-full text-[10px] font-semibold tabular-nums flex items-center justify-center',
                       id === 'critical'
-                        ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                        ? 'bg-red-500/15 text-red-700 dark:text-red-400'
                         : 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
                     )}
                   >
@@ -331,7 +331,7 @@ function NotificationRow({ notification, onClick }: { notification: Notification
             {notification.message}
           </p>
         )}
-        <p className="text-[11px] text-muted-foreground/60 mt-1 tabular-nums">
+        <p className="text-[11px] text-muted-foreground mt-1 tabular-nums">
           {formatTimeAgo(notification.createdAt)}
         </p>
       </div>
@@ -361,7 +361,7 @@ function EmptyState({ tab }: { tab: TabId }) {
         <Bell className="h-5 w-5 text-muted-foreground" />
       </div>
       <p className="text-[13px] font-medium text-muted-foreground">{copy.title}</p>
-      <p className="text-xs text-muted-foreground/60 max-w-[260px]">{copy.sub}</p>
+      <p className="text-xs text-muted-foreground max-w-[260px]">{copy.sub}</p>
     </div>
   );
 }
