@@ -78,6 +78,15 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+/**
+ * Whether this user still has onboarding to do. Only an owner or admin can
+ * finish it (PATCH /organization/onboarding), so for anyone else it is never
+ * pending: the app would hold them on a page they can't leave.
+ */
+function onboardingDoneFor(org: { onboardingCompleted: boolean }, role: string): boolean {
+  return org.onboardingCompleted || (role !== 'owner' && role !== 'admin');
+}
+
 // ─── Token Helpers ────────────────────────────────────────
 export function generateAccessToken(user: { id: string; email: string; orgId: string; role: string }) {
   return jwt.sign(
@@ -309,7 +318,7 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
         organization: {
           id: result.org.id,
           name: result.org.name,
-          onboardingCompleted: result.org.onboardingCompleted,
+          onboardingCompleted: onboardingDoneFor(result.org, result.user.role),
         },
       },
       accessToken,
@@ -508,7 +517,7 @@ router.post('/login', authLimiter, async (req: Request, res: Response): Promise<
         organization: {
           id: user.organization.id,
           name: user.organization.name,
-          onboardingCompleted: user.organization.onboardingCompleted,
+          onboardingCompleted: onboardingDoneFor(user.organization, user.role),
         },
       },
       accessToken,
@@ -674,7 +683,7 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res: Response): Promi
       name: user.organization.name,
       iorNumber: user.organization.iorNumber,
       ccEnvironment: user.organization.ccEnvironment,
-      onboardingCompleted: user.organization.onboardingCompleted,
+      onboardingCompleted: onboardingDoneFor(user.organization, user.role),
     },
   });
 });
