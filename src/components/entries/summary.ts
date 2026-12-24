@@ -30,8 +30,19 @@ export function summarizeEntry(doc: AbiDocument): Summary {
       return { tone: 'done', title: 'CBP accepted this entry.', detail: join(on(doc.respondedAt, 'Accepted'), answered, pending) };
     }
     case 'REJECTED':
+      if (doc.cbpState === 'ON_FILE' && doc.cargoReleaseStatus === 'REJECTED') {
+        return { tone: 'urgent', title: 'CBP rejected the cargo release request.', detail: 'CBP accepted the entry summary. The reasons are below. Correct the entry and send a replacement.' };
+      }
       return { tone: 'urgent', title: 'CBP rejected this entry.', detail: "CBP's reasons are below. Correct the entry and send it again." };
     case 'CANCELLED':
+      if (doc.cargoReleaseStatus === 'CANCELLED') {
+        // Written by server/src/services/cbp/entryStatusNotices.ts: "Cancelled by CBP: <notice> (<reason>)".
+        const reason = /^Cancelled by CBP: [^(]*\((.+)\)$/.exec(doc.lastError ?? '')?.[1];
+        return {
+          tone: 'urgent', title: 'CBP cancelled this entry.',
+          detail: join(reason ? `CBP's reason: ${reason}.` : null, 'It cannot be changed. File a new entry if the goods still need one.'),
+        };
+      }
       return { tone: 'calm', title: 'This entry was cancelled.', detail: null };
     default:
       return { tone: 'calm', title: String(doc.status), detail: null };

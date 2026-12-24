@@ -70,8 +70,10 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
 
   const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return false;
+  // The entry page needs to know when it was a change that CBP refused, not the entry.
+  const refused = !isRelease && (doc.pendingAction === 'REPLACE' || doc.pendingAction === 'DELETE') ? { action: doc.pendingAction } : {};
   const reason = summary.verdict === 'REJECTED'
-    ? JSON.stringify({ summary: summary.narrative ?? 'Rejected by CBP', errors: summary.conditions })
+    ? JSON.stringify({ summary: summary.narrative ?? 'Rejected by CBP', ...refused, errors: summary.conditions })
     : null;
 
   if (isRelease) {
@@ -103,7 +105,8 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
       cargoReleaseStatus: next.cargoReleaseStatus,
       respondedAt: new Date(),
       ...(!isRelease && { cbpState: next.cbpState, pendingAction: next.pendingAction, entrySummaryStatus: next.entrySummaryStatus }),
-      ...(reason && { lastError: reason }),
+      // An accepted summary settles whatever an unconfirmed send left here.
+      ...(reason ? { lastError: reason } : !isRelease && { lastError: null }),
       ...(fallback && {
         payload: fallback.payload,
         ...extractDenormFromPayload(fallback.payload),

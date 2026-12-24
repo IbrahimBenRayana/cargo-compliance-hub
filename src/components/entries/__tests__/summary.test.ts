@@ -28,6 +28,21 @@ describe('summarizeEntry', () => {
   it('points a rejection at the fix', () => {
     expect(summarizeEntry(doc({ status: 'REJECTED' }))).toEqual({ tone: 'urgent', title: 'CBP rejected this entry.', detail: "CBP's reasons are below. Correct the entry and send it again." });
   });
+  it('says when CBP itself cancelled the entry, and why', () => {
+    const lastError = 'Cancelled by CBP: ENTRY CANCELLED (no bill match after 30 days)';
+    expect(summarizeEntry(doc({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED', lastError }))).toEqual({
+      tone: 'urgent', title: 'CBP cancelled this entry.',
+      detail: "CBP's reason: no bill match after 30 days. It cannot be changed. File a new entry if the goods still need one.",
+    });
+    expect(summarizeEntry(doc({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED', lastError: 'Cancelled by CBP: ENTRY CANCELLED' })).detail)
+      .toBe('It cannot be changed. File a new entry if the goods still need one.');
+  });
+  it('does not call the entry rejected when CBP holds the summary and refused the release', () => {
+    expect(summarizeEntry(doc({ status: 'REJECTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'REJECTED' }))).toEqual({
+      tone: 'urgent', title: 'CBP rejected the cargo release request.',
+      detail: "CBP accepted the entry summary. The reasons are below. Correct the entry and send a replacement.",
+    });
+  });
   it('covers cancelled, and never says cleared or released', () => {
     expect(summarizeEntry(doc({ status: 'CANCELLED' }))).toEqual({ tone: 'calm', title: 'This entry was cancelled.', detail: null });
     for (const status of ['DRAFT', 'SENDING', 'SENT', 'ACCEPTED', 'REJECTED', 'CANCELLED']) {

@@ -478,7 +478,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
 
   const doc = await prisma.abiDocument.findFirst({
     where: { id, orgId: req.user!.orgId },
-    include: { organization: { select: { name: true } } },
+    include: { organization: { select: { name: true, address: true, phone: true, cbpConfig: { select: { filerCode: true } } } } },
   });
   if (!doc) {
     res.status(404).json({ error: 'ABI document not found' });
@@ -514,6 +514,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
       estimate,
       rateText,
       orgName: doc.organization.name,
+      filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: doc.organization.cbpConfig?.filerCode ?? null },
     });
 
     const filename = `7501-${(doc.entryNumber ?? doc.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
