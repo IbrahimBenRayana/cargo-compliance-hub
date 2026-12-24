@@ -17,9 +17,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
-import { InvoiceSummary } from './InvoiceSummary';
+import { InvoiceSummary, declaredTotal } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { isPartyNumber, needsForeignPortOfLading } from './validators';
+import { currencyDiffers, isPartyNumber, needsForeignPortOfLading } from './validators';
 import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName } from './codeNames';
 import { readBills } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
@@ -127,9 +127,6 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
         if (!inv?.relatedParties) missing.push(`${prefix}: Related parties, Yes or No`);
         if (!inv?.countryOfExport) missing.push(`${prefix}: Country of Export`);
         if (!inv?.currency) missing.push(`${prefix}: Currency`);
-        if (inv?.exchangeRate !== undefined && inv.exchangeRate > 8) {
-          missing.push(`${prefix}: Exchange Rate must be ≤ 8`);
-        }
 
         const items = inv?.items ?? [];
         if (items.length === 0) {
@@ -146,9 +143,7 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
             if (it?.values?.totalValueOfGoods === undefined) {
               missing.push(`${ipref}: Total Value`);
             }
-            if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
-              missing.push(`${ipref}: Exchange Rate must be ≤ 8`);
-            }
+            if (currencyDiffers(inv, it)) missing.push(`${ipref}: Currency differs from the invoice`);
             const tariffUnits = units[it?.htsNumber ?? ''];
             const quantities = quantityErrors(it ?? {}, tariffUnits);
             if (quantities.quantity1) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 0)}`);
@@ -169,11 +164,6 @@ function fmtDate(yyyymmdd?: string | null): string {
   return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
 }
 
-function fmtMoney(n?: number): string {
-  if (n === undefined || n === null || Number.isNaN(n)) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-}
-
 interface Props {
   value: ABIDocumentDraft;
   onChange: (patch: ABIDocumentDraft) => void;
@@ -183,6 +173,7 @@ interface Props {
 
 export default function Step6Review({ value, doc, htsUnits }: Props) {
   const validation = validateAbiDraft(value, htsUnits);
+  const estimate = useDutyEstimate(doc?.id).data;
   const manifest = value.manifest?.[0];
   const invoices = manifest?.invoices ?? [];
 
@@ -192,16 +183,6 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
   // this as a valuation-review flag, so a filer should see it before
   // transmitting rather than discover it in a CF28.
   const relatedInvoices = invoices.filter((inv) => inv?.relatedParties === 'Y');
-
-  // Total declared value in USD (exchange rate applied per invoice).
-  const totalValueUSD = invoices.reduce((sum, inv) => {
-    const rate = inv?.exchangeRate ?? 1;
-    const invoiceTotal = (inv?.items ?? []).reduce((s, it) => {
-      return s + ((it?.values?.totalValueOfGoods ?? 0) * (it?.values?.exchangeRate ?? 1));
-    }, 0);
-    // Convert invoice currency to USD via top-level rate if item rates not USD.
-    return sum + invoiceTotal * rate;
-  }, 0);
 
   // Total gross weight, normalized to KG.
   const totalWeightKg = invoices.reduce((sum, inv) => {
@@ -245,7 +226,7 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               Total declared value
             </div>
-            <p className="text-2xl font-bold mt-1">{fmtMoney(totalValueUSD)}</p>
+            <p className="text-2xl font-bold mt-1">{declaredTotal(value, estimate)}</p>
           </CardContent>
         </Card>
         <Card>
@@ -327,7 +308,7 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
         </div>
       )}
 
-      <InvoiceSummary draft={value} />
+      <InvoiceSummary draft={value} estimate={estimate} />
 
       {/* Shipment summary card */}
       <Card>

@@ -213,6 +213,11 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   return e;
 }
 
+/** A line in another currency than its invoice: one of them is wrong (server services/cbp/currency.ts refuses it). */
+export function currencyDiffers(inv: { currency?: string } | undefined, item: { values?: { currency?: string } } | undefined): boolean {
+  return !!inv?.currency && (item?.values?.currency || 'USD') !== inv.currency;
+}
+
 // ─── Step 5 — Invoices & Items ───────────────────────────────
 export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {}): FieldErrors {
   const e: FieldErrors = {};
@@ -232,13 +237,6 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
     if (!inv?.relatedParties) e[`${p}.relatedParties`] = 'Required';
     if (!inv?.countryOfExport) e[`${p}.countryOfExport`] = 'Required';
     if (!inv?.currency) e[`${p}.currency`] = 'Required';
-    if (inv?.exchangeRate === undefined) {
-      e[`${p}.exchangeRate`] = 'Required';
-    } else if (inv.exchangeRate <= 0) {
-      e[`${p}.exchangeRate`] = 'Must be > 0';
-    } else if (inv.exchangeRate > 8) {
-      e[`${p}.exchangeRate`] = 'Must be ≤ 8';
-    }
 
     const items = inv?.items ?? [];
     if (items.length === 0) {
@@ -257,8 +255,8 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
         if (it?.values?.totalValueOfGoods === undefined) {
           e[`${ip}.values.totalValueOfGoods`] = 'Required';
         }
-        if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
-          e[`${ip}.values.exchangeRate`] = 'Must be ≤ 8';
+        if (currencyDiffers(inv, it)) {
+          e[`${ip}.values.currency`] = `The invoice is in ${inv?.currency}. Use one currency for the invoice and its lines.`;
         }
         for (const [field, message] of Object.entries(quantityErrors(it ?? {}, units[it?.htsNumber ?? '']))) e[`${ip}.${field}`] = message;
         if (!it?.weight?.gross) e[`${ip}.weight.gross`] = 'Required';

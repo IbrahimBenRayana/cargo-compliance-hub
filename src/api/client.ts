@@ -2220,7 +2220,8 @@ export interface ABIItem {
   origin: { country: string };
   values: {
     currency: string;
-    exchangeRate: number;
+    /** Unused: CBP's certified rate applies. May be on older entries. */
+    exchangeRate?: number;
     totalValueOfGoods: number;
   };
   /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
@@ -2249,7 +2250,7 @@ export interface ABIInvoice {
   relatedParties: 'Y' | 'N';
   countryOfExport: string;
   currency: string;
-  exchangeRate: number;
+  exchangeRate?: number;
   items: ABIItem[];
 }
 
@@ -2406,6 +2407,8 @@ export interface DutyEstimateLine {
 }
 
 export interface DutyEstimateTotals {
+  /** Entered value in whole dollars, as CBP receives it. */
+  valueDollars: number;
   dutyCents: number;
   mpfCents: number;
   hmfCents: number;
@@ -2414,12 +2417,16 @@ export interface DutyEstimateTotals {
   totalCents: number;
 }
 
+/** A foreign amount turned into dollars at CBP's certified rate. */
+export interface CbpRateConversion { currency: string; amount: number; usd: number; rate: number; rateDate: string }
+
 export type DutyEstimateResult =
   | {
       estimable: true;
       applicabilityDate: string;
       totals: DutyEstimateTotals;
       lines: DutyEstimateLine[];
+      conversions: CbpRateConversion[];
     }
   | { estimable: false; issues: DutyEstimateIssue[] };
 
@@ -2439,7 +2446,7 @@ export interface EntryPreflight {
   issues?: Array<{ field?: string; record?: string; message: string }>;
   filerCode?: string;
   releaseRequested?: boolean;
-  conversions?: Array<{ currency: string; amount: number; usd: number; rate: number; rateDate: string }>;
+  conversions?: CbpRateConversion[];
   /** Ready to send, but CBP will warn or reject; sending needs "send anyway". */
   warnings?: CbpWarning[];
 }

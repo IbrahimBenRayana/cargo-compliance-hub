@@ -39,6 +39,7 @@ vi.mock('../currency.js', async (orig) => ({
 }));
 
 import { transmitEntryNative } from '../nativeEntry.js';
+import { convertInvoiceValuesToUsd } from '../currency.js';
 import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
@@ -281,11 +282,13 @@ describe('transmitEntryNative', () => {
     expect(options.units.get('8507600030').map((u: { code: string }) => u.code)).toEqual(['NO', 'KG']);
   });
 
-  it('deletes an entry without pricing it or checking its units', async () => {
+  it('deletes an entry without pricing it, checking its units or needing a currency rate', async () => {
+    vi.mocked(convertInvoiceValuesToUsd).mockClear();
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
     expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
     expect(engine.enrichWithDuty).not.toHaveBeenCalled();
     expect(engine.migrateV1ToV2.mock.calls[0][1]?.strict).toBeFalsy();
+    expect(convertInvoiceValuesToUsd).not.toHaveBeenCalled();
   });
 
   it('refuses a single transaction bond without its amount', async () => {

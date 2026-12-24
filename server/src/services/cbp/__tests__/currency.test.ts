@@ -49,6 +49,40 @@ describe('convertInvoiceValuesToUsd', () => {
   });
 });
 
+describe('a rate that is not CBP\'s rate for the date', () => {
+  const rateOn = (rateDate: string, indicator: string) => prisma.cbpCurrencyRate.findFirst.mockResolvedValue({ rate: '1.159200', rateDate: new Date(rateDate), indicator });
+
+  it.each([
+    ['a daily rate from the Friday before', '2026-10-02', 'D'],
+    ['the quarter\'s own rate', '2026-10-01', 'Q'],
+  ])('uses %s', async (_l, date, indicator) => {
+    rateOn(date, indicator);
+    await expect(convertInvoiceValuesToUsd(body('EUR', 100) as never)).resolves.toMatchObject({ conversions: [{ rateDate: date }] });
+  });
+
+  it.each([
+    ['a daily rate from weeks before', '2026-09-01', 'D'],
+    ['last quarter\'s rate', '2026-09-30', 'Q'],
+  ])('refuses %s', async (_l, date, indicator) => {
+    rateOn(date, indicator);
+    await expect(convertInvoiceValuesToUsd(body('EUR', 100) as never)).rejects.toThrow(/no EUR rate from CBP for 2026-10-09/);
+  });
+});
+
+describe('one currency per invoice', () => {
+  const mixed = (invoiceCurrency: string, lineCurrency: string) => {
+    const b = body(lineCurrency, 100);
+    Object.assign(b.manifest[0].invoices[0], { currency: invoiceCurrency });
+    return b as never;
+  };
+  it('refuses a dollar line on a euro invoice instead of sending euros as dollars', async () => {
+    await expect(convertInvoiceValuesToUsd(mixed('EUR', 'USD'))).rejects.toThrow('Invoice 1 is in EUR but its line 1 is in USD. Use one currency for the invoice and its lines.');
+  });
+  it('accepts matching ones', async () => {
+    await expect(convertInvoiceValuesToUsd(mixed('USD', 'USD'))).resolves.toBeTruthy();
+  });
+});
+
 describe('currencyRateHandler', () => {
   it('stores the rates from a %R broadcast and claims the message', async () => {
     prisma.cbpCurrencyRate.createMany.mockResolvedValue({ count: 1 });

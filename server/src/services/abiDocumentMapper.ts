@@ -44,9 +44,12 @@ export function canonicaliseEntryNumber(s: string): string {
 /** True when any line carries data only the native engine can file:
  *  Chapter 99 numbers, a trade program claim, AD/CVD cases or a second quantity. */
 export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
+  // A foreign currency needs CBP's certified rate, which only the native path applies.
+  const foreign = (currency: string) => currency.toUpperCase() !== 'USD';
   return body.manifest.some((m) =>
     m.invoices.some((inv) =>
-      inv.items.some((it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
+      foreign(inv.currency) ||
+      inv.items.some((it) => foreign(it.values.currency) || (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
     )
   );
 }
@@ -56,7 +59,7 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, or a second quantity.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity or a foreign currency.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
@@ -66,7 +69,11 @@ export function mapABIDocumentToCC(
       bill,
       invoices: m.invoices.map((inv) => ({
         ...inv,
-        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => item),
+        exchangeRate: inv.exchangeRate ?? 1,
+        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => ({
+          ...item,
+          values: { ...item.values, exchangeRate: item.values.exchangeRate ?? 1 },
+        })),
       })),
     })),
   };
@@ -166,11 +173,11 @@ function invoicesFromFiling(filing: any): unknown[] | undefined {
       htsNumber: String(c?.htsCode ?? '').replace(/\D/g, ''),
       description: c?.description ?? '',
       origin: { country: String(c?.countryOfOrigin ?? '').toUpperCase() },
-      values: { currency: 'USD', exchangeRate: 1 },
+      values: { currency: 'USD' },
       parties: [lineParty('manufacturer', maker), lineParty('seller', filing.seller), lineParty('buyer', filing.buyer)].filter((p) => p !== null),
     };
   });
-  return [{ currency: 'USD', exchangeRate: 1, items }];
+  return [{ currency: 'USD', items }];
 }
 
 /**

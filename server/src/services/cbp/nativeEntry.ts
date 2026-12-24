@@ -195,7 +195,8 @@ export async function buildNativeEntry(opts: {
   let conversions: CurrencyConversion[] = [];
   let usdBody: AbiDocumentBody;
   try {
-    ({ body: usdBody, conversions } = await convertInvoiceValuesToUsd(body));
+    // A delete carries no values, so a missing rate must not stop it.
+    ({ body: usdBody, conversions } = opts.action === 'DELETE' ? { body, conversions: [] } : await convertInvoiceValuesToUsd(body));
   } catch (err) {
     if (err instanceof CurrencyConversionError) {
       return { ok: false, httpStatus: 422, body: { error: err.message, code: err.code } };

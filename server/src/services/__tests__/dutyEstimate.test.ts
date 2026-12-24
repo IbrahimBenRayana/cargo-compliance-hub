@@ -212,12 +212,15 @@ describe('estimateDutyForBody — incomplete or unpriceable drafts', () => {
     const toUsd = async (b: AbiDocumentBody) => {
       const copy = structuredClone(b);
       copy.manifest[0].invoices[0].items[0].values = { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 11592 };
-      return { body: copy };
+      return { body: copy, conversions: [{ currency: 'EUR', amount: 10000, usd: 11592, rate: 1.1592, rateDate: '2026-10-09', indicator: 'D' }] };
     };
     const result = await estimateDutyForBody(body, RATES, { convertToUsd: toUsd });
     expect(result.estimable).toBe(true);
     if (!result.estimable) return;
     expect(result.lines[0].valueDollars).toBe(11592);
+    // Review shows these: the dollars CBP receives and the rate behind them.
+    expect(result.totals.valueDollars).toBe(11592);
+    expect(result.conversions).toEqual([expect.objectContaining({ currency: 'EUR', amount: 10000, rate: 1.1592 })]);
   });
 
   it('reports a currency that cannot be converted as an issue', async () => {

@@ -159,9 +159,9 @@ const abiItemSchema = z.object({
   origin: z.object({ country: CountryCode }),
   values: z.object({
     currency: z.string().length(3),
-    // CC caps at 8.0 — convention is "1 unit of foreign = X USD" so almost
-    // every real exchange rate fits comfortably (CNY ~0.14, EUR ~1.08, etc.)
-    exchangeRate: z.number().positive().max(8),
+    // Not used for CBP: foreign values convert at CBP's certified rate
+    // (services/cbp/currency.ts). Kept for entries saved with one.
+    exchangeRate: z.number().optional(),
     totalValueOfGoods: z.number().nonnegative(),
   }),
   /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
@@ -204,7 +204,7 @@ const abiInvoiceSchema = z.object({
   relatedParties: z.enum(['Y', 'N']),
   countryOfExport: CountryCode,
   currency: z.string().length(3),
-  exchangeRate: z.number().positive().max(8), // CC max 8 (see item.values)
+  exchangeRate: z.number().optional(), // unused, see item.values
   items: z.array(abiItemSchema).min(1),
 });
 

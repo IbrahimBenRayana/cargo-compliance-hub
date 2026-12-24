@@ -30,3 +30,10 @@ describe('the value of the goods (50-record columns 25-34)', () => {
     expect(messages(body)).toEqual(['Invoice 1, line 1, total value: missing']);
   });
 });
+
+it('does not ask for an exchange rate: CBP\'s certified one is used', () => {
+  const body = entryBody();
+  delete (invoice(body) as any).exchangeRate;
+  delete invoice(body).items[0].values.exchangeRate;
+  expect(messages(body)).toEqual([]);
+});

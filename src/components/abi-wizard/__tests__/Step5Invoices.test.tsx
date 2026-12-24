@@ -90,3 +90,30 @@ describe('a new invoice', () => {
     expect(screen.getByText('CBP will receive a value of $0 for this line.')).toBeTruthy();
   });
 });
+
+describe('invoice currency', () => {
+  const line = (currency: string) => ({ values: { currency, exchangeRate: 1.08, totalValueOfGoods: 5 } });
+  const draftOf = (...currencies: string[]) => ({ manifest: [{ invoices: [{ currency: 'EUR', exchangeRate: 1.08, items: currencies.map(line) }] }] }) as unknown as ABIDocumentDraft;
+  function Invoices({ initial }: { initial: ABIDocumentDraft }) {
+    const [draft, setDraft] = useState(initial);
+    latest = draft;
+    return <QueryClientProvider client={new QueryClient()}><Step5Invoices value={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} /></QueryClientProvider>;
+  }
+
+  it('is asked once per invoice, with no rate to type', () => {
+    render(<Invoices initial={draftOf('EUR')} />);
+    expect(screen.queryByText(/Exchange Rate/)).toBeNull();
+    expect(screen.queryByText(/Item Currency/)).toBeNull();
+    expect(screen.getByText("Converted to dollars at CBP's certified rate for the export date.")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Add item/ }));
+    expect(latest.manifest?.[0].invoices?.[0].items?.[1].values?.currency).toBe('EUR');
+  });
+
+  it('shows a stored line in another currency and stops on it', () => {
+    render(<Invoices initial={draftOf('EUR', 'USD')} />);
+    expect(screen.getAllByText('Item Currency')).toHaveLength(1);
+    expect(validateStep5(latest)).toMatchObject({ 'invoices.0.items.1.values.currency': 'The invoice is in EUR. Use one currency for the invoice and its lines.' });
+    expect(validateStep5(latest)).not.toHaveProperty(['invoices.0.items.0.values.currency']);
+    expect(validateAbiDraft(latest).missing).toContain('Invoice 1 Item 2: Currency differs from the invoice');
+  });
+});
