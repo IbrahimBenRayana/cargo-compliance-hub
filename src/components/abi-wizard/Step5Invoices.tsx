@@ -284,8 +284,8 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                     updateInvoice(invIdx, { relatedParties: v as 'Y' | 'N' })
                   }
                   options={[
-                    { value: 'N', label: 'No — unrelated buyer and seller' },
-                    { value: 'Y', label: 'Yes — related parties' },
+                    { value: 'N', label: 'No, unrelated buyer and seller' },
+                    { value: 'Y', label: 'Yes, related parties' },
                   ]}
                   hint="Declare 'Yes' when buyer and seller are related under 19 CFR 152.102(g) (e.g. an intercompany purchase from a parent or affiliate). This flags the entry for CBP valuation review; transaction value must still be arm's-length."
                   error={errors[`invoices.${invIdx}.relatedParties`]}

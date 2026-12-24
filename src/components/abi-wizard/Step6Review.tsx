@@ -270,7 +270,7 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
             <p className="text-xs text-muted-foreground mt-0.5">
               You&apos;ve declared that buyer and seller are related under 19 CFR
               152.102(g). CBP may review whether the transaction value is
-              acceptable — keep your transfer-pricing support on file.
+              acceptable. Keep your transfer-pricing support on file.
             </p>
           </div>
         </div>
