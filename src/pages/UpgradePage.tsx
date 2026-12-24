@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Check, Lock, ShieldCheck, Receipt, Loader2, ArrowRight, Star, CreditCard } from '@/components/icons';
 import { toast } from 'sonner';
@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useSubscription, useSelectTier } from '@/hooks/useBilling';
 import { useAuthStore } from '@/hooks/useAuth';
 import { CardCapture } from '@/components/billing/CardCapture';
+import { FREE_PLAN_TEXT } from '@/components/billing/noCharge';
 import { PLAN_META, KNOWN_PLAN_IDS, PUBLIC_TIERS, TALK_TO_US_URL } from '@/lib/planMeta';
 import { cn } from '@/lib/utils';
 
@@ -51,6 +52,28 @@ export default function UpgradePage() {
     } catch (err) {
       toast.error((err as Error).message || 'Could not select that plan. Please try again.');
     }
+  }
+
+  // ── Loading, or a free account: no public prices ──────────────────────
+  if (subLoading) {
+    return (
+      <Shell label="Your plan">
+        <p role="status" className="flex items-center text-sm text-muted-foreground">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> Loading your plan…
+        </p>
+      </Shell>
+    );
+  }
+  if (billing?.noCharge) {
+    return (
+      <Shell label="Your plan">
+        <h1 className="mb-2 text-2xl font-bold text-foreground">{FREE_PLAN_TEXT.replace(/\.$/, '')}</h1>
+        <p className="mb-6 text-sm text-muted-foreground">
+          You're on {billing.plan?.name}, set up for your account by our team. There is nothing to choose here.
+        </p>
+        <Button asChild><Link to="/">Go to the dashboard</Link></Button>
+      </Shell>
+    );
   }
 
   // ── Card step ─────────────────────────────────────────────────────────
