@@ -316,7 +316,8 @@ function buildBills(filing: PlatformIsfFiling, scac: string, references: IsfRefe
   const house = billNumberOf(filing.houseBol, houseScac);
   if (house) {
     checkBillLength('houseBol', house);
-    if (master && master !== house) references.push({ qualifier: 'MB', value: `${scac}${master}` });
+    // The same number under two issuers is two bills, so compare with the SCAC.
+    if (master && `${scac}${master}` !== `${houseScac}${house}`) references.push({ qualifier: 'MB', value: `${scac}${master}` });
     return [{ qualifier: 'BM', scac: houseScac, billNumber: house }];
   }
   if (!master) fail('masterBol', 'a master or house bill of lading number is required (SF15, ISF-7/9)');

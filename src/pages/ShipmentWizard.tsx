@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useMemo, memo, useId, useRef } from 'react';
 import { billTypeOf } from '@/lib/isfBillType';
-import { perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
+import { partyFieldErrors, perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
 import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifier } from '@/lib/isfForm';
 import { QUANTITY_UOMS, WEIGHT_UOMS } from '@/lib/isfUnits';
+import { isfAmendment, type IsfAmendment } from '@/lib/isfAmendment';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { useFiling, useCreateFiling, useCreateConsolidation, useUpdateFiling, useFilingAutosave } from '@/hooks/useFilings';
+import { useFiling, useCreateFiling, useCreateConsolidation, useUpdateFiling, useFilingAutosave, useAmendFiling } from '@/hooks/useFilings';
 import { useManifestQuery } from '@/hooks/useManifestQuery';
 import { useCurrentUser } from '@/hooks/useAuth';
 import { DocumentExtraction, type AppliedDocuments } from '@/components/doc-extraction/DocumentExtraction';
@@ -12,7 +13,7 @@ import { SourceNote, SourceNotesProvider } from '@/components/doc-extraction/Sou
 import { sourceNotes, useStableNotes } from '@/components/doc-extraction/sourceNotes';
 import { applyExtraction, formValue, type AcceptedValue } from '@/lib/extractionApply';
 import { useExtraction, useOpenExtractions } from '@/hooks/useExtraction';
-import type { PartyInfo, CommodityInfo, ContainerInfo } from '@/types/shipment';
+import type { Filing, PartyInfo, CommodityInfo, ContainerInfo } from '@/types/shipment';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -42,6 +43,8 @@ import { CBP_PORTS_4DIGIT } from '@/data/schedule-d-ports';
 import { SCHEDULE_K_PORTS } from '@/data/schedule-k-ports';
 import { HTSAutocomplete } from '@/components/HTSAutocomplete';
 import { useQuery } from '@tanstack/react-query';
+import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
+import { canAmend } from '@/components/shipments/status';
 import { SameBillNotice } from '@/components/wizard/SameBillNotice';
 import { extractionsApi, organizationApi } from '@/api/client';
 
@@ -263,6 +266,94 @@ const initialForm = (): ISFFormState => ({
   containers: [emptyContainer()],
   isf5: emptyISF5(),
 });
+
+/** A party from the database: an object, a JSON string or a plain name. */
+function parseParty(raw: any): PartyFormData {
+  if (!raw) return emptyParty();
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try { obj = JSON.parse(raw); } catch { return { ...emptyParty(), name: raw }; }
+  }
+  if (Array.isArray(obj)) obj = obj[0] || {};
+  return {
+    name: obj.name || '',
+    address1: obj.address1 || obj.street || '',
+    address2: obj.address2 || '',
+    city: obj.city || '',
+    state: obj.state || obj.stateOrProvince || '',
+    zip: obj.zip || obj.postalCode || '',
+    country: obj.country || '',
+  };
+}
+
+/** A stored filing as the form shows it. */
+function formFromFiling(filing: Filing): ISFFormState {
+  return {
+    filingType: filing.filingType || 'ISF-10',
+    masterBol: filing.masterBol || '',
+    houseBol: filing.houseBol || '',
+    // Edit mode is per-filing, so consolidation list is empty in this path.
+    additionalHouseBills: [],
+    consolidationMode: 'buyer',
+    perHblOverrides: [{}],
+    bondType: filing.bondType || 'continuous',
+    bondSuretyCode: filing.bondSuretyCode || '',
+    bondReferenceNumber: filing.bondReferenceNumber || '',
+    billType: billTypeOf(filing),
+    houseBillScac: filing.houseBillScac || '',
+    isfFilerMode: filing.isfFilerMode || '',
+    importerName: filing.importerName || '',
+    importerNumber: filing.importerNumber || '',
+    consigneeName: filing.consigneeName || '',
+    consigneeNumber: filing.consigneeNumber || '',
+    consigneeAddress: parseParty(filing.consigneeAddress),
+    buyer: parseParty(filing.buyer),
+    seller: parseParty(filing.seller),
+    shipToParty: parseParty(filing.shipToParty),
+    manufacturer: parseParty(Array.isArray(filing.manufacturer) ? filing.manufacturer[0] : filing.manufacturer),
+    additionalManufacturers: Array.isArray(filing.manufacturer) ? (filing.manufacturer as unknown[]).slice(1).map(parseParty) : [],
+    consolidator: parseParty(filing.consolidator),
+    containerStuffingLocation: parseParty(filing.containerStuffingLocation),
+    scacCode: filing.scacCode || '',
+    vesselName: filing.vesselName || '',
+    voyageNumber: filing.voyageNumber || '',
+    foreignPortOfUnlading: filing.foreignPortOfUnlading || '',
+    estimatedDeparture: filing.estimatedDeparture ? filing.estimatedDeparture.split('T')[0] : '',
+    estimatedLading: filing.estimatedLading ? filing.estimatedLading.split('T')[0] : '',
+    estimatedArrival: filing.estimatedArrival ? filing.estimatedArrival.split('T')[0] : '',
+    commodities: toCommodityForms(filing.commodities, emptyCommodity),
+    containers: toContainerForms(filing.containers, emptyContainer),
+    isf5: filing.isf5Data ? {
+      bookingPartyName: filing.isf5Data.bookingPartyName || '',
+      bookingPartyTaxID: filing.isf5Data.bookingPartyTaxID || '',
+      bookingPartyIdentifierCode: filing.isf5Data.bookingPartyIdentifierCode || '',
+      bookingPartyAddress1: filing.isf5Data.bookingPartyAddress1 || '',
+      bookingPartyAddress2: filing.isf5Data.bookingPartyAddress2 || '',
+      bookingPartyCity: filing.isf5Data.bookingPartyCity || '',
+      bookingPartyStateOrProvince: filing.isf5Data.bookingPartyStateOrProvince || '',
+      bookingPartyPostalCode: filing.isf5Data.bookingPartyPostalCode || '',
+      bookingPartyCountry: filing.isf5Data.bookingPartyCountry || '',
+      ISFFilerName: filing.isf5Data.ISFFilerName || '',
+      ISFFilerLastName: filing.isf5Data.ISFFilerLastName || '',
+      ISFFilerIDCodeQualifier: filing.isf5Data.ISFFilerIDCodeQualifier || '24',
+      ISFFilerNumber: filing.isf5Data.ISFFilerNumber || '',
+      ISFShipmentTypeCode: filing.isf5Data.ISFShipmentTypeCode || '01',
+      bondActivityCode: filing.isf5Data.bondActivityCode || '01',
+      bondHolderID: filing.isf5Data.bondHolderID || '',
+      USPortOfArrival: filing.isf5Data.USPortOfArrival || '',
+    } : emptyISF5(),
+  };
+}
+
+/** Why a stored filing cannot be changed here, or null when it can. */
+function editBlock(f: Filing, amending: boolean): string | null {
+  if (f.status === 'draft' || f.status === 'rejected') return null;
+  if (canAmend(f)) return amending ? null : 'CBP has accepted this ISF. To change it, send an amendment.';
+  if (f.pendingAction || ['submitted', 'pending_cbp', 'amended'].includes(f.status)) {
+    return "This ISF is waiting for CBP's answer. It can be changed once CBP has answered.";
+  }
+  return 'This ISF can no longer be changed.';
+}
 
 /** Sections inside a step are divided by a hairline, not boxed: the step itself is the card. */
 const FLAT = 'rounded-none border-0 border-t border-border/70 bg-transparent shadow-none first:border-t-0';
@@ -530,6 +621,16 @@ export default function ShipmentWizard() {
   // effect re-runs setForm with server data, the autosave effect sees a
   // form change and fires again → infinite Saving/Saved ping-pong.
   const hydratedIdRef = useRef<string | null>(null);
+  /** The filing the form was filled from: for an amendment, the version CBP holds. */
+  const baseRef = useRef<Filing | null>(null);
+  // `?amend=1` edits an ISF CBP has accepted. Nothing is saved while typing: the
+  // stored filing stays the version CBP holds until CBP accepts the amendment.
+  const amending = isEdit && searchParams.get('amend') === '1' && !!existing && existing.status !== 'draft' && existing.status !== 'rejected';
+  const blocked = existing && isEdit ? editBlock(existing, amending) : null;
+  const amendFiling = useAmendFiling();
+  const [amendment, setAmendment] = useState<IsfAmendment | null>(null);
+  const [amendOpen, setAmendOpen] = useState(false);
+  const [rejectedUsed, setRejectedUsed] = useState(false);
   const [savedRecentlyAt, setSavedRecentlyAt] = useState<number | null>(null);
 
   // Filing→Filing prefill chain. If `?fromFiling=<id>` is set on a NEW
@@ -556,9 +657,21 @@ export default function ShipmentWizard() {
   // Persist step in URL so browser back-button works (?step=0..N)
   const stepParam = parseInt(searchParams.get('step') ?? '0', 10);
   const step = Number.isNaN(stepParam) || stepParam < 0 ? 0 : stepParam;
-  const setStep = (n: number) => setSearchParams(p => { p.set('step', String(n)); return p; }, { replace: true });
+  const setStep = (n: number) => {
+    setErrors({});
+    setSubmitError(null);
+    setSearchParams(p => { p.set('step', String(n)); return p; }, { replace: true });
+  };
   const [form, setForm] = useState<ISFFormState>(initialForm);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Why saving or sending failed, shown beside the buttons rather than over them. */
+  const [submitError, setSubmitError] = useState<string[] | null>(null);
+  // Each refused step moves focus to its first field in error.
+  const stepRef = useRef<HTMLDivElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals > 0) stepRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [refusals]);
 
   // Fill from documents (docs/specs/document-extraction.md). Offered on a new
   // filing and on a saved draft, to users the server has rolled it out to; with
@@ -580,25 +693,6 @@ export default function ShipmentWizard() {
 
   // Dynamic steps based on filing type
   const STEPS = form.filingType === 'ISF-5' ? STEPS_ISF5 : STEPS_ISF10;
-
-  // Parse a party from DB (could be JSON string, object, or plain string)
-  const parseParty = useCallback((raw: any): PartyFormData => {
-    if (!raw) return emptyParty();
-    let obj = raw;
-    if (typeof raw === 'string') {
-      try { obj = JSON.parse(raw); } catch { return { ...emptyParty(), name: raw }; }
-    }
-    if (Array.isArray(obj)) obj = obj[0] || {};
-    return {
-      name: obj.name || '',
-      address1: obj.address1 || obj.street || '',
-      address2: obj.address2 || '',
-      city: obj.city || '',
-      state: obj.state || obj.stateOrProvince || '',
-      zip: obj.zip || obj.postalCode || '',
-      country: obj.country || '',
-    };
-  }, []);
 
   // Filing→Filing prefill: hydrate form from a source filing. Identity
   // fields are intentionally blanked (BOL, voyage, containers, dates) —
@@ -669,7 +763,7 @@ export default function ShipmentWizard() {
       url:       `/shipments/${sourceFiling.id}`,
       createdAt: sourceFiling.createdAt,
     });
-  }, [sourceFiling, isEdit, parseParty]);
+  }, [sourceFiling, isEdit]);
 
   // Manifest→ISF prefill: hydrate the BOL / carrier / port / arrival
   // fields. Everything else (importer, parties, bond, vessel, voyage,
@@ -716,77 +810,23 @@ export default function ShipmentWizard() {
   // the cache (which is what created the Saving/Saved loop the user hit).
   useEffect(() => {
     if (!existing) return;
-    if (hydratedIdRef.current === existing.id) return;
-    setForm({
-      filingType: existing.filingType || 'ISF-10',
-      masterBol: existing.masterBol || '',
-      houseBol: existing.houseBol || '',
-      // Edit mode is per-filing, so consolidation list is empty in this path.
-      additionalHouseBills: [],
-      consolidationMode: 'buyer',
-      perHblOverrides: [{}],
-      bondType: existing.bondType || 'continuous',
-      bondSuretyCode: existing.bondSuretyCode || '',
-      bondReferenceNumber: existing.bondReferenceNumber || '',
-      billType: billTypeOf(existing),
-      houseBillScac: existing.houseBillScac || '',
-      isfFilerMode: existing.isfFilerMode || '',
-      importerName: existing.importerName || '',
-      importerNumber: existing.importerNumber || '',
-      consigneeName: existing.consigneeName || '',
-      consigneeNumber: existing.consigneeNumber || '',
-      consigneeAddress: parseParty(existing.consigneeAddress),
-      buyer: parseParty(existing.buyer),
-      seller: parseParty(existing.seller),
-      shipToParty: parseParty(existing.shipToParty),
-      manufacturer: parseParty(Array.isArray(existing.manufacturer) ? existing.manufacturer[0] : existing.manufacturer),
-      additionalManufacturers: Array.isArray(existing.manufacturer) ? (existing.manufacturer as unknown[]).slice(1).map(parseParty) : [],
-      consolidator: parseParty(existing.consolidator),
-      containerStuffingLocation: parseParty(existing.containerStuffingLocation),
-      scacCode: existing.scacCode || '',
-      vesselName: existing.vesselName || '',
-      voyageNumber: existing.voyageNumber || '',
-      foreignPortOfUnlading: existing.foreignPortOfUnlading || '',
-      estimatedDeparture: existing.estimatedDeparture ? existing.estimatedDeparture.split('T')[0] : '',
-      estimatedLading: existing.estimatedLading ? existing.estimatedLading.split('T')[0] : '',
-      estimatedArrival: existing.estimatedArrival ? existing.estimatedArrival.split('T')[0] : '',
-      commodities: toCommodityForms(existing.commodities, emptyCommodity),
-      containers: toContainerForms(existing.containers, emptyContainer),
-      isf5: existing.isf5Data ? {
-        bookingPartyName: existing.isf5Data.bookingPartyName || '',
-        bookingPartyTaxID: existing.isf5Data.bookingPartyTaxID || '',
-        bookingPartyIdentifierCode: existing.isf5Data.bookingPartyIdentifierCode || '',
-        bookingPartyAddress1: existing.isf5Data.bookingPartyAddress1 || '',
-        bookingPartyAddress2: existing.isf5Data.bookingPartyAddress2 || '',
-        bookingPartyCity: existing.isf5Data.bookingPartyCity || '',
-        bookingPartyStateOrProvince: existing.isf5Data.bookingPartyStateOrProvince || '',
-        bookingPartyPostalCode: existing.isf5Data.bookingPartyPostalCode || '',
-        bookingPartyCountry: existing.isf5Data.bookingPartyCountry || '',
-        ISFFilerName: existing.isf5Data.ISFFilerName || '',
-        ISFFilerLastName: existing.isf5Data.ISFFilerLastName || '',
-        ISFFilerIDCodeQualifier: existing.isf5Data.ISFFilerIDCodeQualifier || '24',
-        ISFFilerNumber: existing.isf5Data.ISFFilerNumber || '',
-        ISFShipmentTypeCode: existing.isf5Data.ISFShipmentTypeCode || '01',
-        bondActivityCode: existing.isf5Data.bondActivityCode || '01',
-        bondHolderID: existing.isf5Data.bondHolderID || '',
-        USPortOfArrival: existing.isf5Data.USPortOfArrival || '',
-      } : emptyISF5(),
-    });
+    if (hydratedIdRef.current === existing.id || blocked) return;
+    setForm(formFromFiling(existing));
+    baseRef.current = existing;
     // Flag the form as hydrated AFTER setForm so the autosave effect below
     // doesn't fire on the first existing-row hydration cycle.
     hydratedRef.current = true;
     hydratedIdRef.current = existing.id;
-  }, [existing, parseParty]);
+  }, [existing, blocked]);
 
   // Autosave on form change (audit Phase 8.2). The hook debounces internally,
   // so this effect can fire on every keystroke without spamming the server.
   // Skip until hydration completes so we don't PATCH with the just-loaded
   // server state right after it lands.
   useEffect(() => {
-    if (!isEdit || !id || !hydratedRef.current) return;
+    if (!isEdit || !id || !hydratedRef.current || amending) return;
     autosave.save(buildPayload());
-    // buildPayload is a useMemo; autosave is a stable object — listing both
-    // would cause infinite re-saves. We watch `form` only and trust the
+    // buildPayload is new on every render; listing it would cause infinite re-saves. We watch `form` only and trust the
     // hook's debounce + dedup to coalesce.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, isEdit, id]);
@@ -819,10 +859,16 @@ export default function ShipmentWizard() {
 
   const setParty = useCallback((field: keyof ISFFormState, party: PartyFormData) => {
     setForm(prev => ({ ...prev, [field]: party }));
+    setErrors(prev => {
+      const n = { ...prev };
+      for (const part of ['name', 'address1', 'city', 'country'] as const) if (party[part].trim()) delete n[`${field}.${part}`];
+      return n;
+    });
   }, []);
 
   const setISF5 = useCallback((field: string, value: string) => {
     setForm(prev => ({ ...prev, isf5: { ...prev.isf5, [field]: value } }));
+    setErrors(prev => { const n = { ...prev }; delete n[`isf5.${field}`]; return n; });
   }, []);
 
   const setCommodity = useCallback((idx: number, data: CommodityFormData) => {
@@ -830,6 +876,12 @@ export default function ShipmentWizard() {
       const arr = [...prev.commodities];
       arr[idx] = data;
       return { ...prev, commodities: arr };
+    });
+    setErrors(prev => {
+      const n = { ...prev };
+      if (data.htsCode.trim()) delete n[`commodities.${idx}.htsCode`];
+      if (data.countryOfOrigin) delete n[`commodities.${idx}.countryOfOrigin`];
+      return n;
     });
   }, []);
 
@@ -881,7 +933,7 @@ export default function ShipmentWizard() {
   /** Which per-house-bill tab is open on Trade Parties; jumps to the first one with an error. */
   const [partyHblTab, setPartyHblTab] = useState('hbl-0');
 
-  const validateStep = useCallback((s: number): boolean => {
+  const stepErrors = useCallback((s: number): Record<string, string> => {
     const e: Record<string, string> = {};
     const stepId = STEPS[s]?.id;
 
@@ -934,6 +986,10 @@ export default function ShipmentWizard() {
       if (!form.consigneeNumber.trim()) e.consigneeNumber = 'Consignee number is required (repeat the IOR number if it is the same)';
       else if (!isImporterIdentifier(form.consigneeNumber))
         e.consigneeNumber = 'Use an EIN (XX-XXXXXXXXX), CBP-assigned number (YYDDPP-NNNNN) or SSN (NNN-NN-NNNN)';
+      // Shared by every house bill that does not bring its own.
+      const everyBillHasOwn = !isEdit && form.additionalHouseBills.length > 0 && form.consolidationMode === 'lcl'
+        && [form.houseBol, ...form.additionalHouseBills].every((_, i) => !!form.perHblOverrides[i]?.consigneeAddress?.address1.trim());
+      if (!everyBillHasOwn) partyFieldErrors('consigneeAddress', { ...form.consigneeAddress, name: form.consigneeName || '-' }, e);
     }
 
     // ISF-5: Filer & Booking Party step
@@ -944,6 +1000,7 @@ export default function ShipmentWizard() {
         e['isf5.ISFFilerNumber'] = 'Format: XX-XXXXXXXXX (e.g., 20-493538700)';
       if (!form.isf5.bookingPartyName.trim()) e['isf5.bookingPartyName'] = 'Booking Party name is required';
       if (!form.isf5.bookingPartyCountry) e['isf5.bookingPartyCountry'] = 'Booking Party country is required';
+      if (!form.estimatedArrival) e.estimatedArrival = 'Estimated arrival is required';
     }
 
     // ISF-10: Transport step
@@ -952,6 +1009,7 @@ export default function ShipmentWizard() {
       else if (!/^[A-Z]{4}$/i.test(form.scacCode.trim()))
         e.scacCode = 'Must be exactly 4 letters (e.g., MAEU)';
       if (!form.vesselName.trim()) e.vesselName = 'Vessel name is required';
+      if (!form.foreignPortOfUnlading) e.foreignPortOfUnlading = 'US port of arrival is required';
       if (!form.estimatedArrival) e.estimatedArrival = 'Estimated arrival is required';
     }
 
@@ -981,22 +1039,24 @@ export default function ShipmentWizard() {
     }
 
     if (stepId === 'parties' && form.filingType === 'ISF-5') {
-      if (!form.shipToParty.name.trim()) e['shipToParty.name'] = 'Ship-To Party name is required';
-      if (!form.manufacturer.name.trim()) e['manufacturer.name'] = 'Manufacturer name is required';
-      if (!form.manufacturer.country) e['manufacturer.country'] = 'Manufacturer country is required';
+      partyFieldErrors('shipToParty', form.shipToParty, e);
+      partyFieldErrors('manufacturer', form.manufacturer, e);
     }
 
+    return e;
+  }, [form, STEPS, isEdit]);
+
+  const validateStep = useCallback((s: number): boolean => {
+    const e = stepErrors(s);
     setErrors(e);
     const firstHbl = Object.keys(e).map((k) => /^perHbl\.(\d+)\./.exec(k)?.[1]).find(Boolean);
     if (firstHbl !== undefined && !Object.keys(e).some((k) => !k.startsWith('perHbl.'))) setPartyHblTab(`hbl-${firstHbl}`);
+    if (Object.keys(e).length > 0) setRefusals((n) => n + 1);
     return Object.keys(e).length === 0;
-  }, [form, STEPS, isEdit]);
+  }, [stepErrors]);
 
   const goNext = useCallback(() => {
-    if (step < STEPS.length - 1) {
-      if (validateStep(step)) setStep(step + 1);
-      else toast.error('Please fix the highlighted errors before continuing.');
-    }
+    if (step < STEPS.length - 1 && validateStep(step)) setStep(step + 1);
   }, [step, validateStep, STEPS]);
 
   const goBack = useCallback(() => { if (step > 0) setStep(step - 1); }, [step]);
@@ -1022,7 +1082,7 @@ export default function ShipmentWizard() {
    * lines it produced (items), which the native mapper files as its own MF
    * group (audit UFF-M2); with one, it covers every line.
    */
-  const buildManufacturers = () => {
+  const buildManufacturers = (form: ISFFormState) => {
     if (!form.manufacturer.name.trim()) return undefined;
     const all = [form.manufacturer, ...(form.filingType === 'ISF-10' ? form.additionalManufacturers : [])];
     if (all.length === 1) return [partyObj(form.manufacturer)];
@@ -1034,7 +1094,7 @@ export default function ShipmentWizard() {
     }));
   };
 
-  const buildPayload = useCallback(() => {
+  const payloadOf = (form: ISFFormState) => {
     const commodities: CommodityInfo[] = form.commodities
       .filter(c => c.htsCode.trim())
       .map(c => ({
@@ -1080,7 +1140,7 @@ export default function ShipmentWizard() {
       buyer: partyObj(form.buyer),
       seller: partyObj(form.seller),
       shipToParty: partyObj(form.shipToParty),
-      manufacturer: buildManufacturers(),
+      manufacturer: buildManufacturers(form),
       consolidator: partyObj(form.consolidator),
       containerStuffingLocation: partyObj(form.containerStuffingLocation),
       scacCode: form.scacCode || undefined,
@@ -1118,7 +1178,8 @@ export default function ShipmentWizard() {
         importerNumber: form.isf5.ISFFilerNumber || form.importerNumber || undefined,
       } : {}),
     };
-  }, [form]);
+  };
+  const buildPayload = () => payloadOf(form);
 
   /**
    * The filing now exists: the documents it was filled from become its
@@ -1134,7 +1195,44 @@ export default function ShipmentWizard() {
     }
   };
 
+  /** Every step has to hold, then what changed is shown before anything is sent. */
+  const reviewAmendment = () => {
+    const bad = STEPS.findIndex((_, i) => Object.keys(stepErrors(i)).length > 0);
+    if (bad >= 0) {
+      setStep(bad);
+      validateStep(bad);
+      return;
+    }
+    const base = baseRef.current!;
+    const next = isfAmendment(payloadOf(formFromFiling(base)), buildPayload(), base.isf5Data);
+    if (next.blocked.length > 0) {
+      setSubmitError([`An amendment cannot remove these: ${next.blocked.join(', ')}. Enter a value for each.`]);
+    } else if (next.changes.length === 0) {
+      setSubmitError(['Nothing has changed, so there is nothing to send.']);
+    } else {
+      setSubmitError(null);
+      setAmendment(next);
+      setAmendOpen(true);
+    }
+  };
+
+  const sendAmendment = async () => {
+    if (!id || !amendment) return;
+    try {
+      await amendFiling.mutateAsync({ id, data: amendment.edits });
+      toast.success("Amendment sent to CBP. It takes effect when CBP accepts it.");
+      navigate(`/shipments/${id}`);
+    } catch (err: any) {
+      const body = err?.body;
+      const issues = Array.isArray(body?.issues) ? body.issues.map((i: { field: string; message: string }) => `${i.field}: ${i.message}`)
+        : Object.entries((body?.details?.fieldErrors ?? {}) as Record<string, string[]>).map(([field, msgs]) => `${field}: ${msgs.join('; ')}`);
+      setSubmitError([body?.error || 'The amendment was not sent. Your changes are still here.', ...issues]);
+      setAmendOpen(false);
+    }
+  };
+
   const handleSubmit = async () => {
+    setSubmitError(null);
     const payload = buildPayload();
     try {
       if (isEdit && id) {
@@ -1219,8 +1317,7 @@ export default function ShipmentWizard() {
     } catch (err: any) {
       const body = err.body;
       if (body?.validationErrors) {
-        const msgs = body.validationErrors.map((e: any) => e.message).join('\n');
-        toast.error(`Validation failed:\n${msgs}`, { duration: 8000 });
+        setSubmitError(['The filing was not saved.', ...body.validationErrors.map((e: any) => e.message)]);
       } else if (body?.details) {
         // Zod flatten shape: { formErrors: string[], fieldErrors: Record<string, string[]> }.
         // Render human-readable lines, never raw JSON.
@@ -1229,12 +1326,9 @@ export default function ShipmentWizard() {
           ...((body.details.formErrors ?? []) as string[]),
           ...Object.entries(fieldErrors).map(([field, msgs]) => `${field}: ${msgs.join('; ')}`),
         ];
-        toast.error(
-          lines.length > 0 ? `Please fix before submitting:\n${lines.join('\n')}` : 'Validation failed',
-          { duration: 8000 }
-        );
+        setSubmitError(['The filing was not saved.', ...lines]);
       } else {
-        toast.error(body?.error || 'Failed to save filing');
+        setSubmitError([body?.error || 'The filing was not saved. Try again.']);
       }
     }
   };
@@ -1249,15 +1343,35 @@ export default function ShipmentWizard() {
     );
   }
 
+  if (existing && blocked && hydratedIdRef.current !== existing.id) {
+    return (
+      <div className="mx-auto max-w-[1200px] py-16 text-center">
+        <p className="text-[14px] font-medium">{blocked}</p>
+        <div className="mt-4 flex justify-center gap-2">
+          <Button variant="outline" size="sm" asChild><Link to={`/shipments/${existing.id}`}>Back to the shipment</Link></Button>
+          {canAmend(existing) && <Button size="sm" onClick={() => setSearchParams({ amend: '1' }, { replace: true })}>Amend</Button>}
+        </div>
+      </div>
+    );
+  }
+
   // ─── Step Renderers ────────────────
 
   const renderFilingInfo = () => (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <SelectField label="Filing Type" required value={form.filingType}
-          onChange={v => set('filingType', v as 'ISF-10' | 'ISF-5')}
-          options={[{ value: 'ISF-10', label: 'ISF-10 — Importer Security Filing (10+2)' }, { value: 'ISF-5', label: 'ISF-5 — Carrier Security Filing' }]}
-          hint="ISF-10 is required for most ocean shipments to the US" />
+        {amending ? (
+          <div>
+            <p className="text-[13px] font-medium">Filing type and filer</p>
+            <p className="mt-1.5 text-sm">{form.filingType}, filed under {existing?.isfFilerCode ?? 'the same filer code'}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">An amendment keeps both.</p>
+          </div>
+        ) : (
+          <SelectField label="Filing Type" required value={form.filingType}
+            onChange={v => set('filingType', v as 'ISF-10' | 'ISF-5')}
+            options={[{ value: 'ISF-10', label: 'ISF-10 — Importer Security Filing (10+2)' }, { value: 'ISF-5', label: 'ISF-5 — Carrier Security Filing' }]}
+            hint="ISF-10 is required for most ocean shipments to the US" />
+        )}
         <SelectField label="Bond Type" required value={form.bondType}
           onChange={v => set('bondType', v)} options={BOND_TYPES}
           hint="Continuous bond (type 8) covers multiple shipments; Single transaction (type 9) for one-time" />
@@ -1272,7 +1386,7 @@ export default function ShipmentWizard() {
             hint="Reference number of the single-transaction bond" error={errors.bondReferenceNumber} maxLength={35} />
         </div>
       )}
-      {form.filingType === 'ISF-10' && (
+      {form.filingType === 'ISF-10' && !amending && (
         <div className="space-y-2">
           <Label className="text-sm font-medium">Who files this ISF with CBP?</Label>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1539,14 +1653,14 @@ export default function ShipmentWizard() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <TextField label="Address Line 1" path="consigneeAddress.address1" required value={form.consigneeAddress.address1}
               onChange={v => setParty('consigneeAddress', { ...form.consigneeAddress, address1: v })}
-              maxLength={35} placeholder="Street address" />
+              maxLength={35} placeholder="Street address" error={errors['consigneeAddress.address1']} />
             <TextField label="Address Line 2" path="consigneeAddress.address2" value={form.consigneeAddress.address2}
               onChange={v => setParty('consigneeAddress', { ...form.consigneeAddress, address2: v })}
               maxLength={35} placeholder="Suite, floor" hint="Optional. Don't use just a period." />
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <TextField label="City" path="consigneeAddress.city" required value={form.consigneeAddress.city}
-              onChange={v => setParty('consigneeAddress', { ...form.consigneeAddress, city: v })} maxLength={35} />
+              onChange={v => setParty('consigneeAddress', { ...form.consigneeAddress, city: v })} maxLength={35} error={errors['consigneeAddress.city']} />
             <TextField label="State" path="consigneeAddress.state" value={form.consigneeAddress.state}
               onChange={v => setParty('consigneeAddress', { ...form.consigneeAddress, state: v })} maxLength={4} placeholder="ST" />
             <TextField label="Postal Code" path="consigneeAddress.zip" value={form.consigneeAddress.zip}
@@ -1554,7 +1668,7 @@ export default function ShipmentWizard() {
             <PortSelectField label="Country" path="consigneeAddress.country" required value={form.consigneeAddress.country}
               onChange={v => setParty('consigneeAddress', { ...form.consigneeAddress, country: v })}
               options={ALL_COUNTRIES} placeholder="Search country…"
-              searchPlaceholder="Country, ISO code, or alias…" emptyMessage="No country found." />
+              searchPlaceholder="Country, ISO code, or alias…" emptyMessage="No country found." error={errors['consigneeAddress.country']} />
           </div>
         </CardContent>
       </Card>
@@ -1862,7 +1976,7 @@ export default function ShipmentWizard() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <PortSelectField label="US Port of Arrival" path="foreignPortOfUnlading" required value={form.foreignPortOfUnlading}
           onChange={v => set('foreignPortOfUnlading', v)} options={CBP_PORTS_4DIGIT}
-          placeholder="Search ports…" hint="4-digit CBP port code for the US port of arrival." />
+          placeholder="Search ports…" hint="4-digit CBP port code for the US port of arrival." error={errors.foreignPortOfUnlading} />
         <div className="space-y-1.5">
           <HintLabel label="Est. Departure Date" hint="When the vessel departs the foreign port" htmlFor="isf-est-departure" />
           <Input id="isf-est-departure" type="date" value={form.estimatedDeparture} onChange={e => set('estimatedDeparture', e.target.value)} />
@@ -1876,9 +1990,10 @@ export default function ShipmentWizard() {
         <div className="space-y-1.5">
           <HintLabel label="Est. Arrival Date" required hint="When the vessel arrives at the US port" htmlFor="isf-est-arrival" />
           <Input id="isf-est-arrival" type="date" value={form.estimatedArrival} onChange={e => set('estimatedArrival', e.target.value)}
+            aria-invalid={errors.estimatedArrival ? true : undefined} aria-describedby={errors.estimatedArrival ? 'isf-est-arrival-error' : undefined}
             className={cn(errors.estimatedArrival && 'border-urgent')} />
           <SourceNote path="estimatedArrival" />
-          {errors.estimatedArrival && <p className="flex items-center gap-1 text-[12px] text-urgent"><AlertCircle className="h-3 w-3" />{errors.estimatedArrival}</p>}
+          {errors.estimatedArrival && <p id="isf-est-arrival-error" className="flex items-center gap-1 text-[12px] text-urgent"><AlertCircle className="h-3 w-3" />{errors.estimatedArrival}</p>}
         </div>
       </div>
     </div>
@@ -2209,8 +2324,11 @@ export default function ShipmentWizard() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <HintLabel label="Est. Arrival Date" required hint="When the shipment arrives at the US port" htmlFor="isf5-est-arrival" />
-              <Input id="isf5-est-arrival" type="date" value={form.estimatedArrival} onChange={e => set('estimatedArrival', e.target.value)} />
+              <Input id="isf5-est-arrival" type="date" value={form.estimatedArrival} onChange={e => set('estimatedArrival', e.target.value)}
+                aria-invalid={errors.estimatedArrival ? true : undefined} aria-describedby={errors.estimatedArrival ? 'isf5-est-arrival-error' : undefined}
+                className={cn(errors.estimatedArrival && 'border-urgent')} />
               <SourceNote path="estimatedArrival" />
+              {errors.estimatedArrival && <p id="isf5-est-arrival-error" className="flex items-center gap-1 text-[12px] text-urgent"><AlertCircle className="h-3 w-3" />{errors.estimatedArrival}</p>}
             </div>
             <PortSelectField label="Foreign Port of Unlading" path="foreignPortOfUnlading" value={form.foreignPortOfUnlading}
               onChange={v => set('foreignPortOfUnlading', v)} options={SCHEDULE_K_PORTS}
@@ -2225,9 +2343,9 @@ export default function ShipmentWizard() {
   const renderISF5Parties = () => (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <PartyCard title="Ship-To Party" icon={MapPin} party={form.shipToParty}
-        onChange={p => setParty('shipToParty', p)} />
+        onChange={p => setParty('shipToParty', p)} errors={partyErrors('shipToParty')} />
       <PartyCard title="Manufacturer / Supplier" icon={Building2} party={form.manufacturer}
-        onChange={p => setParty('manufacturer', p)} />
+        onChange={p => setParty('manufacturer', p)} errors={partyErrors('manufacturer')} />
     </div>
   );
 
@@ -2258,7 +2376,11 @@ export default function ShipmentWizard() {
       <div className="space-y-6">
         <div className="rounded-lg bg-info-tint px-4 py-3">
           <p className="text-[13.5px] font-semibold">{isEdit ? 'Check your changes.' : 'Check the details, then create the filing.'}</p>
-          <p className="mt-0.5 text-[12.5px] text-foreground/75">Nothing goes to CBP at this step. You send the ISF from its shipment page, after one more check.</p>
+          <p className="mt-0.5 text-[12.5px] text-foreground/75">
+            {amending
+              ? 'You see each change once more before anything goes to CBP. This shipment keeps the version CBP accepted until CBP accepts the amendment.'
+              : 'Nothing goes to CBP at this step. You send the ISF from its shipment page, after one more check.'}
+          </p>
         </div>
 
         <Section title="Filing & BOL">
@@ -2272,7 +2394,7 @@ export default function ShipmentWizard() {
           {form.filingType === 'ISF-10' && (
             <Item
               label="ISF filer"
-              value={(form.isfFilerMode || cbpIdentity?.isfFilerModeDefault || 'SIGMA') === 'CLIENT'
+              value={amending ? existing?.isfFilerCode ?? undefined : (form.isfFilerMode || cbpIdentity?.isfFilerModeDefault || 'SIGMA') === 'CLIENT'
                 ? `Your filer code${cbpIdentity?.filerCode ? ` (${cbpIdentity.filerCode})` : ''}`
                 : `MyCargoLens (${cbpIdentity?.sigmaFilerCode ?? 'S7P'})`}
             />
@@ -2316,6 +2438,7 @@ export default function ShipmentWizard() {
               <Item label="Voyage" value={form.voyageNumber} />
               <Item label="US Port" value={CBP_PORTS_4DIGIT.find(p => p.value === form.foreignPortOfUnlading)?.label || form.foreignPortOfUnlading} />
               <Item label="Departure" value={form.estimatedDeparture} />
+              <Item label="Lading" value={form.estimatedLading} />
               <Item label="Arrival" value={form.estimatedArrival} />
             </Section>
           </>
@@ -2408,7 +2531,7 @@ export default function ShipmentWizard() {
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />Shipments
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.015em]">{isEdit ? 'Edit ISF filing' : 'New ISF filing'}</h1>
+          <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.015em]">{amending ? 'Amend ISF' : isEdit ? 'Edit ISF filing' : 'New ISF filing'}</h1>
           {/* Autosave indicator (audit Phase 8.2), only in edit mode. */}
           {isEdit && autosave.isSaving && (
             <span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
@@ -2435,6 +2558,21 @@ export default function ShipmentWizard() {
           )}
         </div>
       </header>
+
+      {amending && existing?.rejectedChanges && !rejectedUsed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-info-tint p-4">
+          <p className="min-w-0 flex-1 basis-64 text-[13px]">
+            This form shows the version CBP holds. CBP rejected the last changes sent; you can put them back on the form and correct them.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            setForm(formFromFiling({ ...baseRef.current!, ...existing.rejectedChanges } as Filing));
+            setErrors({});
+            setRejectedUsed(true);
+          }}>
+            Use the rejected changes
+          </Button>
+        </div>
+      )}
 
       {fromDocuments && !documentsBannerHidden && !documentsOpen && (
         <div className="flex items-start gap-3 rounded-xl bg-info-tint p-4">
@@ -2534,9 +2672,19 @@ export default function ShipmentWizard() {
           </div>
           <p className="text-[12.5px] tabular-nums text-muted-foreground" aria-label="Form completion"><span className="font-medium text-foreground">{progress}%</span> filled in</p>
         </div>
-        <div className="px-5 py-6 sm:px-6">
+        <div ref={stepRef} className="px-5 py-6 sm:px-6">
           {stepContent[step]()}
         </div>
+          {(submitError || Object.keys(errors).length > 0) && (
+            <div role="alert" className="flex items-start gap-2 border-t border-border/70 px-5 py-3 text-[13px] text-urgent sm:px-6">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <div className="min-w-0 break-words">
+                {submitError
+                  ? submitError.map((line, i) => <p key={i} className={cn(i === 0 && 'font-medium')}>{line}</p>)
+                  : <p className="font-medium">{Object.keys(errors).length === 1 ? '1 field needs' : `${Object.keys(errors).length} fields need`} attention before you continue.</p>}
+              </div>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-4 sm:px-6">
             <Button variant="outline" onClick={goBack} disabled={step === 0}>
               <ArrowLeft className="mr-2 h-4 w-4" /> Back
@@ -2545,6 +2693,8 @@ export default function ShipmentWizard() {
               <Button onClick={goNext}>
                 Next <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
+            ) : amending ? (
+              <Button onClick={reviewAmendment} disabled={amendFiling.isPending}>Review amendment</Button>
             ) : (
               <Button onClick={handleSubmit} disabled={isSaving} className="min-w-[180px]">
                 {isSaving ? (
@@ -2556,6 +2706,18 @@ export default function ShipmentWizard() {
             )}
           </div>
       </section>
+
+      {amending && existing && amendment && (
+        <TransmitConfirmDialog
+          open={amendOpen}
+          onOpenChange={setAmendOpen}
+          filings={[existing]}
+          actionLabel="Send this amendment to CBP"
+          onConfirm={sendAmendment}
+          pending={amendFiling.isPending}
+          changes={amendment.changes}
+        />
+      )}
     </div>
     </SourceNotesProvider>
   );

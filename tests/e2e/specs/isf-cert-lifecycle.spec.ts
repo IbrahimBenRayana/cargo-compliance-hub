@@ -44,8 +44,22 @@ test('ISF-03: Send to CBP shows who files it and where, then CBP accepts', async
 test('ISF-04: amend (replace) is accepted, then cancel deletes it at CBP', async ({ page }) => {
   test.setTimeout(420_000);
   await gotoAuthed(page, shipmentUrl);
-  await page.getByRole('button', { name: /^Amend$/ }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: /Send amendment to CBP/ }).click();
+  await page.getByRole('link', { name: /^Amend$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Amend ISF' })).toBeVisible();
+  // The wizard opens with what CBP holds: bills, then importer, then the parties.
+  const next = () => page.getByRole('button', { name: /^Next/ }).click();
+  await next();
+  await next();
+  const buyer = page.getByPlaceholder('Letters, numbers, spaces, dashes only').first();
+  await buyer.fill('QA Amended Buyer Co');
+  await next();
+  await next();
+  await next();
+  await page.getByRole('button', { name: 'Review amendment' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByText('1 change', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/QA Amended Buyer Co/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Send to CBP' }).click();
   await expect(page.getByText(/ISF Replace\s*Accepted by CBP/).first()).toBeVisible({ timeout: 200_000 });
 
   await page.getByRole('button', { name: 'More actions' }).click();

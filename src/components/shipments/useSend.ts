@@ -9,11 +9,13 @@ import { refOf } from './status';
 export function useSend(onPlanLimit: (p: { capability?: Capability }) => void) {
   const submit = useSubmitFiling();
   const [sendingId, setSendingId] = useState<string | null>(null);
-  const send = async (f: Filing) => {
+  /** Call only once the confirmation is answered. True when the ISF went out. */
+  const send = async (f: Filing): Promise<boolean> => {
     setSendingId(f.id);
     try {
       await submit.mutateAsync(f.id);
       toast.success(`${refOf(f)} sent to CBP.`);
+      return true;
     } catch (err: any) {
       const body = err.body || err;
       if (body?.code === 'subscription_required') onPlanLimit({});
@@ -21,6 +23,7 @@ export function useSend(onPlanLimit: (p: { capability?: Capability }) => void) {
       else if (body?.validationErrors) {
         toast.error(`${refOf(f)} was not sent:\n${body.validationErrors.map((e: any) => `${e.field}: ${e.message}`).join('\n')}`, { duration: 8000 });
       } else toast.error(body?.error || `${refOf(f)} was not sent.`);
+      return false;
     } finally {
       setSendingId(null);
     }

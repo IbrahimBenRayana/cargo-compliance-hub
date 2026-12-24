@@ -3,7 +3,7 @@ import { CbpTimeline } from '@/components/CbpTimeline';
 import { IsfRejectedChangesBanner } from '@/components/IsfRejectedChangesBanner';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useFiling, useSubmitFiling, useAmendFiling, useCancelFiling, useValidateFiling, useCheckFilingStatus, useDuplicateFiling, useSaveFilingAsTemplate, useExportPdf } from '@/hooks/useFilings';
+import { useFiling, useSubmitFiling, useCancelFiling, useValidateFiling, useCheckFilingStatus, useDuplicateFiling, useSaveFilingAsTemplate, useExportPdf } from '@/hooks/useFilings';
 import { useAbiDocumentsList } from '@/hooks/useAbiDocument';
 import { useManifestQueries } from '@/hooks/useManifestQuery';
 import { Filing } from '@/types/shipment';
@@ -46,6 +46,7 @@ import { Rail } from '@/components/shipment-detail/Rail';
 import { latestLinked, relatedItems, type LinkedEntry, type LinkedQuery } from '@/components/shipment-detail/related';
 import { SummaryCard } from '@/components/shipment-detail/SummaryCard';
 import { summarize } from '@/components/shipment-detail/summary';
+import { canAmend, refOf } from '@/components/shipments/status';
 import { StatusPill } from '@/components/shipments/StatusPill';
 import { lastListView } from '@/components/shipments/useListState';
 
@@ -242,7 +243,7 @@ function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete
     <TransmitConfirmDialog
       open={confirmOpen}
       onOpenChange={setConfirmOpen}
-      filing={filing}
+      filings={[filing]}
       actionLabel="Send this ISF to CBP"
       onConfirm={transmit}
       pending={submitFiling.isPending}
@@ -578,7 +579,6 @@ export default function ShipmentDetails() {
   const navigate = useNavigate();
   const { data: filing, isLoading, isError, refetch } = useFiling(id);
   const now = useNow();
-  const amendFiling = useAmendFiling();
   const cancelFiling = useCancelFiling();
   const submitFiling = useSubmitFiling();
   const duplicateFiling = useDuplicateFiling();
@@ -670,15 +670,6 @@ export default function ShipmentDetails() {
       } else {
         toast.error(body?.error || 'Resubmission failed');
       }
-    }
-  };
-
-  const handleAmend = async () => {
-    try {
-      await amendFiling.mutateAsync({ id: filing.id });
-      toast.success('Amendment submitted to CBP');
-    } catch (err: any) {
-      toast.error(err.body?.error || 'Amendment failed');
     }
   };
 
@@ -778,7 +769,7 @@ export default function ShipmentDetails() {
       <div className="-mt-2 flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="break-all font-mono text-[24px] font-semibold leading-8 tracking-[-0.01em]">{filing.houseBol || filing.masterBol || filing.id.slice(0, 8)}</h1>
+            <h1 className="break-all font-mono text-[24px] font-semibold leading-8 tracking-[-0.01em]">{refOf(filing)}</h1>
             <StatusPill status={filing.status} />
             {filing.ccFilingId && (
               <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">Ref {filing.ccFilingId.slice(0, 12)}</span>
@@ -818,32 +809,10 @@ export default function ShipmentDetails() {
               Resubmit
             </Button>
           )}
-          {filing.status === 'accepted' && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1.5" disabled={amendFiling.isPending}>
-                  {amendFiling.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileEdit className="h-4 w-4" />}
-                  Amend
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>File an amendment with CBP?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This sends the ISF to CBP again with your changes. Depending
-                    on timing relative to vessel departure, late-amendment
-                    penalties may apply. Make sure your changes are final before
-                    continuing.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Keep as-is</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleAmend}>
-                    Send amendment to CBP
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+          {canAmend(filing) && (
+            <Button variant="outline" size="sm" className="gap-1.5" asChild>
+              <Link to={`/shipments/${filing.id}/edit?amend=1`}><FileEdit className="h-4 w-4" /> Amend</Link>
+            </Button>
           )}
 
           {/* More Actions Dropdown — Duplicate, Save Template, Cancel */}
@@ -1031,7 +1000,7 @@ export default function ShipmentDetails() {
       <TransmitConfirmDialog
         open={resubmitConfirmOpen}
         onOpenChange={setResubmitConfirmOpen}
-        filing={filing}
+        filings={[filing]}
         actionLabel="Resubmit this ISF to CBP"
         onConfirm={handleResubmit}
         pending={submitFiling.isPending}

@@ -19,7 +19,7 @@ interface Facets { status: Record<string, number>; origins: Array<{ code: string
 
 const listed = (r: Response, check: (q: URLSearchParams) => boolean = () => true) =>
   new URL(r.url()).pathname === '/api/v1/filings' && check(new URL(r.url()).searchParams);
-const refOf = (r: Row) => r.houseBol || r.masterBol || r.id.slice(0, 8);
+const refOf = (r: Row) => r.houseBol || r.masterBol || 'No bill number yet';
 const allTab = (page: Page) => page.getByRole('button', { name: /^All\s*[\d,]+$/ });
 
 /** The redesigned page, from a known address. False when the classic page loads instead. */

@@ -71,7 +71,7 @@ function Consolidation({ f }: { f: Filing }) {
                 aria-current={s.id === f.id ? 'page' : undefined}
                 className="flex items-center justify-between gap-2 px-3 py-1.5 text-[12.5px] outline-none can-hover:hover:bg-muted focus-visible:bg-muted aria-[current=page]:font-medium"
               >
-                <span className="truncate font-mono">{s.houseBol || s.id.slice(0, 8)}</span>
+                <span className="truncate font-mono">{refOf(s)}</span>
                 <StatusPill status={s.status} />
               </Link>
             </li>

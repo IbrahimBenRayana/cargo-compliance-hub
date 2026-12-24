@@ -3,7 +3,7 @@
  * gone out is "Sent", whatever CBP has or has not answered yet.
  */
 import type { IconType } from '@/components/icons';
-import { Ban, CheckCircle2, FileCheck2, FilePen, PauseCircle, Send, XCircle } from '@/components/icons';
+import { Ban, CheckCircle2, FilePen, PauseCircle, Send, XCircle } from '@/components/icons';
 import type { Filing, ShipmentStatus } from '@/types/shipment';
 import type { FilterTab } from '@/components/dashboard/FilterTabs';
 import type { Tone } from '@/components/dashboard/tones';
@@ -13,7 +13,8 @@ export const STATUS: Record<ShipmentStatus, { word: string; tone: Tone; icon: Ic
   submitted: { word: 'Sent', tone: 'info', icon: Send },
   pending_cbp: { word: 'Sent', tone: 'info', icon: Send },
   accepted: { word: 'Accepted', tone: 'done', icon: CheckCircle2 },
-  amended: { word: 'Amended', tone: 'done', icon: FileCheck2 },
+  // Set when an amendment is sent; CBP's answer turns it back to accepted.
+  amended: { word: 'Amendment sent', tone: 'info', icon: Send },
   rejected: { word: 'Rejected', tone: 'urgent', icon: XCircle },
   on_hold: { word: 'On hold', tone: 'soon', icon: PauseCircle },
   cancelled: { word: 'Cancelled', tone: 'calm', icon: Ban },
@@ -49,5 +50,21 @@ export function tabsWithCounts(byStatus: Record<string, number> | undefined): Fi
   }));
 }
 
+/** CBP holds this ISF and nothing sent about it is still unanswered. */
+export const canAmend = (f: Pick<Filing, 'status' | 'cbpState' | 'pendingAction' | 'ccFilingId'>) =>
+  f.status === 'accepted' && !f.pendingAction && (f.cbpState === 'ON_FILE' || !!f.ccFilingId);
+
+export const NO_BILL = 'No bill number yet';
+
 /** The shipment's own heading everywhere in the app: house bill, then master bill. */
-export const refOf = (f: Filing) => f.houseBol || f.masterBol || f.id.slice(0, 8);
+export const refOf = (f: Pick<Filing, 'houseBol' | 'masterBol'>) => f.houseBol || f.masterBol || NO_BILL;
+
+/**
+ * Whether an ISF-10 still to be sent is past its cutoff. Without a lading date the
+ * cutoff is an early estimate, so all it can say is "maybe". The ISF-5 is due on
+ * another clock, which we do not compute.
+ */
+export function lateness(f: Pick<Filing, 'filingType' | 'status' | 'cutoff'>, now: number): 'late' | 'maybe' | null {
+  if (f.filingType !== 'ISF-10' || !cutoffMatters(f.status) || !f.cutoff || new Date(f.cutoff.at).getTime() >= now) return null;
+  return f.cutoff.basis === 'LADING' ? 'late' : 'maybe';
+}
