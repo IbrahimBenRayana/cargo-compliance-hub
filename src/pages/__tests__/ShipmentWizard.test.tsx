@@ -43,6 +43,8 @@ function show(filing: Record<string, unknown>, query = '') {
     </QueryClientProvider>,
   );
 }
+// jsdom has no layout; the select scrolls its options into view.
+Element.prototype.scrollIntoView = vi.fn();
 const button = (name: string | RegExp) => screen.findByRole('button', { name });
 
 beforeEach(() => {
@@ -77,6 +79,48 @@ describe('required fields', () => {
     show(stored({ status: 'draft', cbpState: 'NOT_ON_FILE' }), '?step=5');
     expect(await screen.findByText('2026-12-01')).toBeInTheDocument();
     expect(screen.getByText('Lading')).toBeInTheDocument();
+  });
+});
+
+describe('clearing a field on a saved draft', () => {
+  const draft = (over: Record<string, unknown> = {}) => stored({ status: 'draft', cbpState: 'NOT_ON_FILE', ...over });
+  const saved = async () => {
+    await waitFor(() => expect(m.update).toHaveBeenCalled(), { timeout: 3000 });
+    return m.update.mock.calls.at(-1)![1];
+  };
+
+  it('saves it as cleared, and does not touch what was already empty', async () => {
+    show(draft({ voyageNumber: null }), '?step=3');
+    fireEvent.change(await screen.findByDisplayValue('EVER TEST'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Est. Lading Date'), { target: { value: '' } });
+    const data = await saved();
+    expect(data).toMatchObject({ vesselName: null, estimatedLading: null });
+    expect(data.voyageNumber).toBeUndefined();
+    expect(data.isf5Data).toBeUndefined();
+  });
+
+  it('saves a cleared party as cleared', async () => {
+    show(draft(), '?step=2');
+    fireEvent.change(await screen.findByDisplayValue('Old Seller Co'), { target: { value: '' } });
+    expect((await saved()).seller).toBeNull();
+  });
+
+  it('clears a value that was typed and saved in the same visit', async () => {
+    show(draft({ voyageNumber: null }), '?step=3');
+    await screen.findByDisplayValue('EVER TEST');
+    fireEvent.change(screen.getByLabelText('Voyage Number'), { target: { value: '9W' } });
+    expect((await saved()).voyageNumber).toBe('9W');
+    m.update.mockClear();
+    fireEvent.change(screen.getByLabelText('Voyage Number'), { target: { value: '' } });
+    expect((await saved()).voyageNumber).toBeNull();
+  });
+
+  it('keeps the rest of the consignee address when only the street is cleared', async () => {
+    show(draft(), '?step=1');
+    fireEvent.change(await screen.findByDisplayValue('5 Main St'), { target: { value: '' } });
+    const { consigneeAddress } = await saved();
+    expect(consigneeAddress).toMatchObject({ city: 'Long Beach' });
+    expect(consigneeAddress.address1).toBeUndefined();
   });
 });
 

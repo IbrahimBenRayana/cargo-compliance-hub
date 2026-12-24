@@ -57,6 +57,9 @@ const FIELDS: { key: string; label: string; kind: Kind; cbp: ('ISF-10' | 'ISF-5'
   { key: 'containers', label: 'Containers', kind: 'containers', cbp: ['ISF-10', 'ISF-5'] },
 ];
 
+/** Fields a saved draft can have emptied (lines and containers are cleared with an empty list). */
+export const CLEARABLE_FIELDS = FIELDS.filter((f) => f.kind !== 'commodities' && f.kind !== 'containers').map((f) => f.key);
+
 const ISF5_FIELDS: { key: string; label: string; cbp: boolean }[] = [
   { key: 'ISFFilerName', label: 'ISF filer name', cbp: false },
   { key: 'ISFFilerNumber', label: 'ISF filer number', cbp: true },

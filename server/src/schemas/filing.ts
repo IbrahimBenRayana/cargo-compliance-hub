@@ -125,4 +125,43 @@ export const createFilingSchema = z.object({
   containers: z.array(containerSchema).default([]),
 });
 
+const f = createFilingSchema.shape;
+/**
+ * Changing a saved draft. A field left out keeps its value; null, or an empty
+ * string, clears it. Lines and containers are cleared with an empty list.
+ */
+const updateFilingFields = createFilingSchema.partial().extend({
+  importerName: f.importerName.nullable(),
+  importerNumber: f.importerNumber.nullable(),
+  consigneeName: f.consigneeName.nullable(),
+  consigneeNumber: f.consigneeNumber.nullable(),
+  consigneeAddress: f.consigneeAddress.nullable(),
+  manufacturer: f.manufacturer.nullable(),
+  seller: f.seller.nullable(),
+  buyer: f.buyer.nullable(),
+  shipToParty: f.shipToParty.nullable(),
+  containerStuffingLocation: f.containerStuffingLocation.nullable(),
+  consolidator: f.consolidator.nullable(),
+  masterBol: f.masterBol.nullable(),
+  houseBol: f.houseBol.nullable(),
+  scacCode: f.scacCode.nullable(),
+  houseBillScac: f.houseBillScac.nullable(),
+  vesselName: f.vesselName.nullable(),
+  voyageNumber: f.voyageNumber.nullable(),
+  foreignPortOfUnlading: f.foreignPortOfUnlading.nullable(),
+  placeOfDelivery: f.placeOfDelivery.nullable(),
+  estimatedDeparture: f.estimatedDeparture.nullable(),
+  estimatedLading: f.estimatedLading.nullable(),
+  estimatedArrival: f.estimatedArrival.nullable(),
+  bondType: f.bondType.nullable(),
+  bondSuretyCode: f.bondSuretyCode.nullable(),
+  bondReferenceNumber: f.bondReferenceNumber.nullable(),
+});
+export const updateFilingSchema = z.preprocess(
+  (body) => (body && typeof body === 'object' && !Array.isArray(body)
+    ? Object.fromEntries(Object.entries(body).map(([key, value]) => [key, value === '' ? null : value]))
+    : body),
+  updateFilingFields,
+);
+
 export type CreateFilingInput = z.infer<typeof createFilingSchema>;

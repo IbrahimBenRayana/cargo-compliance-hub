@@ -3,7 +3,7 @@ import { billTypeOf } from '@/lib/isfBillType';
 import { partyFieldErrors, perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
 import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifier, manufacturerLineErrors, withManufacturers } from '@/lib/isfForm';
 import { QUANTITY_UOMS, WEIGHT_UOMS } from '@/lib/isfUnits';
-import { isfAmendment, type IsfAmendment } from '@/lib/isfAmendment';
+import { CLEARABLE_FIELDS, isfAmendment, type IsfAmendment } from '@/lib/isfAmendment';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useFiling, useCreateFiling, useCreateConsolidation, useUpdateFiling, useFilingAutosave, useAmendFiling } from '@/hooks/useFilings';
 import { useManifestQuery } from '@/hooks/useManifestQuery';
@@ -625,6 +625,8 @@ export default function ShipmentWizard() {
   const baseRef = useRef<Filing | null>(null);
   /** The form exactly as loaded, before any edit. */
   const loadedRef = useRef<ISFFormState | null>(null);
+  /** Fields the saved draft holds a value for: emptying one has to be saved as cleared. */
+  const savedFieldsRef = useRef(new Set<string>());
   // `?amend=1` edits an ISF CBP has accepted. Nothing is saved while typing: the
   // stored filing stays the version CBP holds until CBP accepts the amendment.
   const amending = isEdit && searchParams.get('amend') === '1' && !!existing && existing.status !== 'draft' && existing.status !== 'rejected';
@@ -815,6 +817,8 @@ export default function ShipmentWizard() {
     if (hydratedIdRef.current === existing.id || blocked) return;
     const loaded = formFromFiling(existing);
     loadedRef.current = loaded;
+    const held = payloadOf(loaded) as Record<string, unknown>;
+    savedFieldsRef.current = new Set(CLEARABLE_FIELDS.filter((key) => held[key]));
     setForm(loaded);
     baseRef.current = existing;
     // Flag the form as hydrated AFTER setForm so the autosave effect below
@@ -830,7 +834,7 @@ export default function ShipmentWizard() {
   useEffect(() => {
     // Opening a draft is not an edit: what the form cannot show must not be rewritten.
     if (!isEdit || !id || !hydratedRef.current || amending || form === loadedRef.current) return;
-    autosave.save(buildPayload());
+    autosave.save(draftChanges());
     // buildPayload is new on every render; listing it would cause infinite re-saves. We watch `form` only and trust the
     // hook's debounce + dedup to coalesce.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1136,7 +1140,7 @@ export default function ShipmentWizard() {
       importerNumber: form.importerNumber || undefined,
       consigneeName: form.consigneeName || undefined,
       consigneeNumber: form.consigneeNumber || undefined,
-      consigneeAddress: form.consigneeAddress.address1.trim() ? {
+      consigneeAddress: form.consigneeAddress.address1.trim() || (form.consigneeName.trim() && Object.values(form.consigneeAddress).some((v) => v.trim())) ? {
         name: form.consigneeName || undefined,
         address1: form.consigneeAddress.address1 || undefined,
         address2: form.consigneeAddress.address2 || undefined,
@@ -1188,6 +1192,15 @@ export default function ShipmentWizard() {
     };
   };
   const buildPayload = () => payloadOf(form);
+  /** The payload for a saved draft, where a field that is now empty is sent as null: left out, it would keep its old value. */
+  const draftChanges = () => {
+    const data: Record<string, unknown> = buildPayload();
+    for (const key of CLEARABLE_FIELDS) {
+      if (data[key]) savedFieldsRef.current.add(key);
+      else if (savedFieldsRef.current.has(key)) data[key] = null;
+    }
+    return data;
+  };
 
   /**
    * The filing now exists: the documents it was filled from become its
@@ -1244,7 +1257,7 @@ export default function ShipmentWizard() {
     const payload = buildPayload();
     try {
       if (isEdit && id) {
-        await updateFiling.mutateAsync({ id, data: payload });
+        await updateFiling.mutateAsync({ id, data: draftChanges() });
         toast.success('Filing updated successfully!');
         navigate(`/shipments/${id}`);
       } else if (form.additionalHouseBills.length > 0) {

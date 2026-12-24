@@ -7,7 +7,7 @@ import { canStartIsfAction, invalidIsfDates } from '../services/cbp/isfLifecycle
 import { isfFilingDeadline } from '../services/isfDeadline.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
@@ -23,7 +23,7 @@ import { translateValidationErrors, translateCBPRejection, sanitizeErrorMessage 
 import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema } from '../schemas/filing.js';
+import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
@@ -416,12 +416,18 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   }
 
   try {
-    const data = createFilingSchema.partial().parse(req.body);
+    // undefined = not sent, keep it; null = cleared.
+    const data = updateFilingSchema.parse(req.body);
+    const json = <T,>(v: T | null | undefined) => (v === null ? Prisma.DbNull : v);
+    const date = (v: string | null | undefined) => (v ? new Date(v) : v === null ? null : undefined);
 
     // Recalculate deadline if departure or lading changed
-    let filingDeadline = existing.filingDeadline;
-    if (data.estimatedDeparture || data.estimatedLading) {
-      filingDeadline = isfFilingDeadline(data.estimatedDeparture ?? existing.estimatedDeparture, data.estimatedLading ?? existing.estimatedLading);
+    let filingDeadline: Date | null | undefined;
+    if (data.estimatedDeparture !== undefined || data.estimatedLading !== undefined) {
+      filingDeadline = isfFilingDeadline(
+        data.estimatedDeparture === undefined ? existing.estimatedDeparture : data.estimatedDeparture,
+        data.estimatedLading === undefined ? existing.estimatedLading : data.estimatedLading,
+      );
     }
 
     // Atomic org-scoped write (updateMany accepts the orgId in its where; the
@@ -430,10 +436,18 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       where: { id: paramId(req), orgId: req.user!.orgId },
       data: {
         ...data,
-        estimatedDeparture: data.estimatedDeparture ? new Date(data.estimatedDeparture) : undefined,
-        estimatedArrival: data.estimatedArrival ? new Date(data.estimatedArrival) : undefined,
-        estimatedLading: data.estimatedLading ? new Date(data.estimatedLading) : undefined,
-        filingDeadline: filingDeadline ?? undefined,
+        consigneeAddress: json(data.consigneeAddress),
+        manufacturer: json(data.manufacturer),
+        seller: json(data.seller),
+        buyer: json(data.buyer),
+        shipToParty: json(data.shipToParty),
+        containerStuffingLocation: json(data.containerStuffingLocation),
+        consolidator: json(data.consolidator),
+        isf5Data: json(data.isf5Data),
+        estimatedDeparture: date(data.estimatedDeparture),
+        estimatedArrival: date(data.estimatedArrival),
+        estimatedLading: date(data.estimatedLading),
+        filingDeadline,
       },
     });
     const filing = await prisma.filing.findFirst({
