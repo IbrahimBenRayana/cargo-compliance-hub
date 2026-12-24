@@ -7,6 +7,7 @@
  *                                              shipment fields from a
  *                                              completed manifest query
  *   /abi-documents/:id/edit                  — edit existing DRAFT
+ *   /abi-documents/:id/edit?step=<step id>   — the same, opened at that step
  *
  * State flow:
  *   - Load or lazy-create the AbiDocument on mount.
@@ -140,7 +141,9 @@ export default function ABIDocumentWizard() {
   const [docId, setDocId] = useState<string | undefined>(paramId);
   const isEdit = Boolean(paramId);
 
-  const [step, setStep] = useState(0);
+  // An existing entry can open at any step ("fix this" links); anything else starts at the first.
+  const [step, setStep] = useState(() =>
+    paramId ? Math.max(0, STEPS.findIndex((s) => s.id === searchParams.get('step'))) : 0);
 
   // Local wizard state — merged into the server payload via autosave.
   const [draft, setDraft] = useState<ABIDocumentDraft>({ entryType: '01' });
@@ -242,7 +245,7 @@ export default function ABIDocumentWizard() {
   );
 
   // The units each HTS number is reported in: labels in step 5, checks in 5 and 6.
-  const htsUnits = useHtsUnits(draft, step >= 4);
+  const htsUnits = useHtsUnits(draft, isEdit || step >= 4);
 
   // ── Transmit
   const validation = useMemo(() => validateAbiDraft(draft, htsUnits), [draft, htsUnits]);
@@ -316,23 +319,25 @@ export default function ABIDocumentWizard() {
 
   // ── Stepper interactions
   const StepComponent = STEP_COMPONENTS[step];
+  const goTo = async (next: number) => {
+    // Entering Review: save first so the estimate and preflight (which
+    // read the SAVED entry) reflect what the user just typed.
+    if (next === STEPS.length - 1 && next !== step) {
+      try {
+        await autosave.flush();
+      } catch (err) {
+        toast.error(`${saveErrorText(err)} The review may not show your latest changes.`);
+      }
+    }
+    setStep(next);
+  };
   // Click handler for Next: if the step is valid, advance. If not, reveal
   // the inline errors for the current step (and stay put) so the user
   // sees what's missing — the older "disabled until valid" pattern just
   // left them staring at a greyed-out button with no guidance.
   const goNext = async () => {
     if (canAdvance) {
-      const next = Math.min(step + 1, STEPS.length - 1);
-      // Entering Review: save first so the estimate and preflight (which
-      // read the SAVED entry) reflect what the user just typed.
-      if (next === STEPS.length - 1) {
-        try {
-          await autosave.flush();
-        } catch (err) {
-          toast.error(`${saveErrorText(err)} The review may not show your latest changes.`);
-        }
-      }
-      setStep(next);
+      await goTo(Math.min(step + 1, STEPS.length - 1));
     } else {
       setErrorsShownForStep((prev) => ({ ...prev, [step]: true }));
     }
@@ -403,7 +408,13 @@ export default function ABIDocumentWizard() {
       )}
 
       <section aria-labelledby="step-title" className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
-        <StepProgress steps={STEPS} current={step} onSelect={setStep} />
+        <StepProgress
+          steps={STEPS}
+          current={step}
+          onSelect={goTo}
+          anyStep={isEdit}
+          isDone={isEdit ? (i) => i < STEPS.length - 1 && Object.keys(STEP_VALIDATORS[i](draft, htsUnits)).length === 0 : undefined}
+        />
         <div className="border-b border-border/70 px-5 pb-4 pt-5 sm:px-6">
           <p className="text-[12.5px] tabular-nums text-muted-foreground md:hidden">Step {step + 1} of {STEPS.length}</p>
           <h2 id="step-title" className="text-[20px] font-semibold leading-7 tracking-[-0.01em]">{STEPS[step].label}</h2>
