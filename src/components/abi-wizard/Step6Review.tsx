@@ -23,6 +23,7 @@ import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, tran
 import { readBills } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
+import { EntryTariffReview } from './EntryTariffReview';
 
 export interface ValidationResult {
   valid: boolean;
@@ -179,7 +180,7 @@ interface Props {
   htsUnits?: HtsUnitsByNumber;
 }
 
-export default function Step6Review({ value, doc, htsUnits }: Props) {
+export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
   const validation = validateAbiDraft(value, htsUnits);
   const manifest = value.manifest?.[0];
   const invoices = manifest?.invoices ?? [];
@@ -278,6 +279,7 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
 
       {/* Estimated duties & fees — the number a filer signs for */}
       <DutyEstimateCard docId={doc?.id} />
+      <EntryTariffReview docId={doc?.id} value={value} onChange={onChange} />
 
       {/* Validation block */}
       {validation.valid ? (
@@ -604,6 +606,9 @@ function DutyEstimateBody({ result }: { result: DutyEstimateResult }) {
           {fmtCents(totals.totalCents)}
         </span>
       </div>
+      <p className="text-[13px]">
+        This estimate includes only the tariff numbers on this entry. Check additional tariffs below to look for missing ones.
+      </p>
       <p className="text-[11px] text-muted-foreground">
         Estimate priced by the MyCargoLens duty engine from current USITC rates
         (CBP assesses the final amounts at liquidation). Rate date:{' '}
