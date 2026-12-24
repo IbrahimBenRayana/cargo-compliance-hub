@@ -109,6 +109,42 @@ export function generateMfaToken(userId: string) {
   );
 }
 
+/**
+ * May an invitation reuse this existing user row?
+ *
+ * Holding a valid invitation token does not prove inbox control: an owner or
+ * admin can copy the link of any invitation they create, for any address. So a
+ * row is reused only when no other company loses an account by it:
+ *   - same company: a teammate who never verified, or one who was removed and
+ *     invited again;
+ *   - another company: only a signup its own creator abandoned (never verified,
+ *     alone in a company that was never set up, has no plan and no filings).
+ *     Staff-provisioned companies always have a plan and a setup link, so an
+ *     owner who hasn't set their password yet can't be taken. Support frees any
+ *     other address from /admin (Find a user).
+ */
+async function invitationMayReuse(
+  existing: { id: string; orgId: string; role: string; emailVerified: boolean; isActive: boolean; isPlatformAdmin: boolean },
+  invitedToOrgId: string,
+): Promise<boolean> {
+  if (existing.emailVerified && existing.isActive) return false;
+  if (existing.orgId === invitedToOrgId) return true;
+  if (existing.emailVerified || !existing.isActive || existing.role !== 'owner' || existing.isPlatformAdmin) return false;
+  const [org, setupLinks] = await Promise.all([
+    prisma.organization.findUnique({
+      where: { id: existing.orgId },
+      select: {
+        onboardingCompleted: true,
+        subscription: { select: { id: true } },
+        _count: { select: { users: true, filings: true, abiDocuments: true } },
+      },
+    }),
+    prisma.passwordSetupToken.count({ where: { userId: existing.id } }),
+  ]);
+  return !!org && !org.onboardingCompleted && !org.subscription && setupLinks === 0
+    && org._count.users === 1 && org._count.filings === 0 && org._count.abiDocuments === 0;
+}
+
 // ─── POST /api/v1/auth/register ───────────────────────────
 router.post('/register', authLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
@@ -151,8 +187,9 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
     //
     // A previously abandoned signup (registered but never verified — e.g. the
     // pre-#161 invitees stranded on the blank MFA loop) leaves a stale user
-    // row. When a VALID invitation matches that address and the row was never
-    // verified, the new registration takes the row over instead of failing.
+    // row. When a VALID invitation matches that address and no other company
+    // would lose an account (invitationMayReuse), the new registration takes
+    // the row over instead of failing.
     //
     // Any other conflict returns a GENERIC message: confirming that an email
     // is registered is an account-enumeration primitive (lets an attacker
@@ -166,19 +203,19 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
     // soft-deactivate that preserves filing attribution): revoke + re-invite
     // of the same address is an explicit re-onboarding intent.
     const takeoverUserId =
-      existing && invitation && (existing.emailVerified === false || existing.isActive === false)
+      existing && invitation && (await invitationMayReuse(existing, invitation.orgId))
         ? existing.id
         : null;
     if (existing && !takeoverUserId) {
-      // With a VALID invitation token we can be specific: the token was
-      // delivered to this inbox, so the requester already controls the email —
-      // telling them the address has an account reveals nothing an attacker
-      // could harvest (they cannot mint tokens for arbitrary addresses).
-      // Without a token, stay deliberately vague (anti-enumeration).
+      // With a VALID invitation token we say which case it is, so a real
+      // invitee knows what to do. Every other-workspace case (active, not yet
+      // verified, deactivated) gets the same words, so the account's state is
+      // not revealed. Without a token, stay deliberately vague
+      // (anti-enumeration).
       const error = invitation
         ? existing.orgId === invitation.orgId
           ? 'You are already a member of this team. Sign in with your existing password instead.'
-          : 'This email is already attached to an active MyCargoLens account in another workspace, so it cannot join this team. Sign in with that account, or ask MyCargoLens support to release the email.'
+          : 'This email is already attached to a MyCargoLens account in another workspace, so it cannot join this team. Sign in with that account, or ask MyCargoLens support to release the email.'
         : 'We could not create an account with these details. If you already have an account, sign in instead.';
       res.status(400).json({ error, code: 'registration_unavailable' });
       return;
@@ -221,12 +258,20 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
         emailVerified: false,
         mfaEnforced: true,
       };
+      // A setup or reset link issued before the takeover must not open the
+      // account afterwards.
+      if (takeoverUserId) {
+        await tx.passwordSetupToken.updateMany({
+          where: { userId: takeoverUserId, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+      }
       const user = takeoverUserId
         ? // Abandoned-signup takeover: fresh credentials and a clean security
           // posture on the stale, never-verified row.
           await tx.user.update({
             where: { id: takeoverUserId },
-            data: { ...userData, isActive: true, mfaEnabled: false, mfaSecretEnc: null, refreshToken: null },
+            data: { ...userData, isActive: true, isPlatformAdmin: false, mfaEnabled: false, mfaSecretEnc: null, refreshToken: null },
           })
         : await tx.user.create({ data: userData });
 
