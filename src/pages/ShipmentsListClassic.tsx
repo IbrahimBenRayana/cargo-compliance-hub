@@ -5,6 +5,7 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { PlanLimitModal } from '@/components/PlanLimitModal';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
 import { refOf, tooManyToSend } from '@/components/shipments/status';
+import { fieldLines, missingFields, unsentLines } from '@/lib/sendErrors';
 import { CAPABILITIES, type Capability } from '@/lib/planMeta';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -151,9 +152,8 @@ export default function ShipmentsList() {
         setUpgradePrompt({});
       } else if (body?.code === 'feature_not_in_plan') {
         setUpgradePrompt({ capability: (body?.capability as Capability) ?? CAPABILITIES.ISF_FILING });
-      } else if (body?.validationErrors) {
-        const msgs = body.validationErrors.map((e: any) => `${e.field}: ${e.message}`).join('\n');
-        toast.error(`Submission failed:\n${msgs}`, { duration: 8000 });
+      } else if (missingFields(body)) {
+        toast.error(`Submission failed:\n${fieldLines(missingFields(body)!)}`, { duration: 8000, className: 'whitespace-pre-line' });
       } else {
         toast.error(body?.error || 'Submission failed');
       }
@@ -183,10 +183,9 @@ export default function ShipmentsList() {
       const result = await bulkSubmit.mutateAsync(ids);
       setSelectedIds(new Set());
       if (result.submitted > 0) {
-        toast.success(`${result.submitted} filing(s) submitted successfully${result.failed > 0 ? `, ${result.failed} failed` : ''}`);
-      } else {
-        toast.error(`All ${result.failed} submission(s) failed`);
+        toast.success(`${result.submitted} filing(s) submitted successfully`);
       }
+      if (result.failed > 0) toast.error(`${result.failed} not sent:\n${unsentLines(result.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
     } catch (err: any) {
       toast.error(err?.body?.error || 'The drafts were not sent.');
     }

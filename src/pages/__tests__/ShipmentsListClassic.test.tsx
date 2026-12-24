@@ -14,6 +14,9 @@ vi.mock('@/api/client', () => ({
 }));
 
 import ShipmentsListClassic from '../ShipmentsListClassic';
+import { toast } from 'sonner';
+
+const toastError = vi.spyOn(toast, 'error');
 
 const draft = (id: string, houseBol: string) => ({
   id, houseBol, masterBol: `M${houseBol}`, filingType: 'ISF-10', status: 'draft', importerName: 'Acme Imports', importerNumber: null,
@@ -60,6 +63,15 @@ describe('sending from the classic list', () => {
     expect(m.bulk).not.toHaveBeenCalled();
     await confirm();
     await waitFor(() => expect(m.bulk).toHaveBeenCalledTimes(1));
+  });
+
+  it('names the missing fields when an ISF is refused', async () => {
+    m.submit.mockRejectedValue({ body: { code: 'ISF_DATA_INCOMPLETE', error: 'This ISF is missing required information.', issues: [{ field: 'seller.city', message: 'seller: city is required' }] } });
+    await screen.findByText('MHB1');
+    fireEvent.click(screen.getAllByTitle('Submit to CBP')[0]);
+    await confirm();
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastError.mock.calls[0][0]).toContain('seller.city: seller: city is required');
   });
 });
 

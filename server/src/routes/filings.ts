@@ -1403,6 +1403,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       bol: string;
       success: boolean;
       error?: string;
+      issues?: Array<{ field: string; message: string }>;
       newStatus?: string;
     }> = [];
 
@@ -1414,12 +1415,17 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
       try {
         const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta });
-        const body = outcome.body as { filing?: { status?: string }; error?: string } | undefined;
+        const body = outcome.body as {
+          filing?: { status?: string }; error?: string;
+          issues?: Array<{ field: string; message: string }>;
+          validationErrors?: Array<{ field: string; message: string; severity?: string }>;
+        } | undefined;
+        const issues = (body?.issues ?? body?.validationErrors?.filter((e) => e.severity === 'critical'))?.map(({ field, message }) => ({ field, message }));
         const status = body?.filing?.status;
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

@@ -865,7 +865,7 @@ export const bulkApi = {
   submit(filingIds: string[]) {
     return apiFetch<{
       submitted: number; failed: number; skipped: number;
-      results: Array<{ filingId: string; bol: string; success: boolean; error?: string; newStatus?: string }>;
+      results: Array<{ filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string }>;
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
       method: 'POST',

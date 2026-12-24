@@ -4,6 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Filing } from '@/types/shipment';
 import ShipmentsHome from '../ShipmentsHome';
+import { toast } from 'sonner';
+
+const toastError = vi.spyOn(toast, 'error');
 
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');
 const HOUR = 3_600_000;
@@ -249,6 +252,34 @@ describe('sending from the list', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /HBL000/ }));
     expect(screen.getByRole('button', { name: 'Send 20 drafts' })).toBeEnabled();
     expect(screen.queryByText(/up to 20 at a time/)).not.toBeInTheDocument();
+  });
+
+  it('names the missing fields when one ISF is refused', async () => {
+    api.submit.mockRejectedValue({ body: { code: 'ISF_DATA_INCOMPLETE', error: 'This ISF is missing required information.', issues: [{ field: 'seller.city', message: 'seller: city is required' }] } });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send HBL001 to CBP' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText(/S7P/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastError.mock.calls[0][0]).toContain('seller.city: seller: city is required');
+  });
+
+  it('says which of a batch were not sent and what each is missing', async () => {
+    api.list.mockResolvedValue(page(many(2)));
+    bulk.submit.mockResolvedValue({ submitted: 1, failed: 1, skipped: 0, skippedIds: [], results: [
+      { filingId: 'f0', bol: 'HBL000', success: true },
+      { filingId: 'f1', bol: 'HBL001', success: false, error: 'This ISF is missing required information.', issues: [{ field: 'seller.city', message: 'seller: city is required' }] },
+    ] });
+    show();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select every shipment on this page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send 2 drafts' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText(/S7P/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastError.mock.calls[0][0]).toMatch(/1 not sent/);
+    expect(toastError.mock.calls[0][0]).toContain('HBL001: seller.city: seller: city is required');
   });
 
   it('never shows a raw id as a shipment name', async () => {
