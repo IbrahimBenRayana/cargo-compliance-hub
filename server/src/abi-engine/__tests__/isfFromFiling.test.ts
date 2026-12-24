@@ -178,6 +178,19 @@ describe('mapFilingToIsfInput — single-transaction bond', () => {
     expect(input.bills).toEqual([{ qualifier: 'BM', scac: 'MAEU', billNumber: '26102210001' }]);
   });
 
+  it('keeps the master reference when two issuers use the same number', () => {
+    const input = mapFilingToIsfInput({ ...ISF10_FILING, scacCode: 'MAEU', masterBol: 'MAEU2629321472', houseBol: 'HLCU2629321472' }, ADD);
+    expect(input.bills).toEqual([{ qualifier: 'BM', scac: 'HLCU', billNumber: '2629321472' }]);
+    expect(input.references).toEqual([{ qualifier: 'MB', value: 'MAEU2629321472' }]);
+  });
+
+  it('adds no master reference when the house bill is the master bill, with or without its SCAC', () => {
+    for (const houseBol of ['MAEU26102210001', '26102210001']) {
+      const input = mapFilingToIsfInput({ ...ISF10_FILING, scacCode: 'MAEU', masterBol: 'MAEU26102210001', houseBol }, ADD);
+      expect(input.references).toBeUndefined();
+    }
+  });
+
   it('refuses a house bill number longer than CBP allows instead of letting CBP reject it', () => {
     expect(() => mapFilingToIsfInput({ ...ISF10_FILING, houseBol: '1234567890123' }, ADD)).toThrow(/12 characters/);
   });
