@@ -18,7 +18,7 @@ import { RejectionCoachDrawer } from '@/components/compliance/RejectionCoachDraw
  *   • Overview      — score + 3-stat strip + action queue (this is the
  *                     "what needs my attention right now" surface)
  *   • Risk          — UFLPA scan + PGA lookup + 5106 self-check
- *   • Classification — placeholder for v2 (HTS, ADD/CVD, FTA preference)
+ *   • Classification — HTS classifier and FTA preference
  *   • Records       — liquidation tracker + protest deadlines
  *
  * The AI Coach drawer lives at the page level so any tab can trigger it.

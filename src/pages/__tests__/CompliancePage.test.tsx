@@ -41,6 +41,13 @@ describe('with AI down', () => {
   });
 });
 
+it('offers no AD/CVD lookup, whose list was never fit to act on', async () => {
+  api.aiStatus.mockResolvedValue({ enabled: true });
+  show('/compliance?tab=classification');
+  expect(await screen.findByText('HTS classifier')).toBeInTheDocument();
+  expect(screen.queryByText(/CVD/)).not.toBeInTheDocument();
+});
+
 it('offers the coach when AI works', async () => {
   api.aiStatus.mockResolvedValue({ enabled: true });
   show();
