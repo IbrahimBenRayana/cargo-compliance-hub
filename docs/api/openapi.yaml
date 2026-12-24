@@ -223,9 +223,12 @@ paths:
       description: >
         Requires scope `filings:write` and an active plan (the ISF_FILING
         capability). Bills one charge per shipment on success (idempotent). The
-        response mirrors the app: 200 with the updated filing on success, 422 on
-        CBP validation errors, 400 on a CBP system error or invalid state, 402
-        if no active plan.
+        response mirrors the app: 200 with the updated filing on success, 422
+        when required ISF information is missing or CBP validation fails, 400 on
+        failed validation, a CBP system error or invalid state, 402 if no active
+        plan. An ISF past its cutoff is sent and the 200 response lists
+        `warnings`. Earlier versions refused it with a 400, so do not rely on a
+        400 to catch a late ISF: read `warnings`.
       parameters:
         - name: id
           in: path
@@ -241,6 +244,16 @@ paths:
                 properties:
                   filing: { $ref: "#/components/schemas/Shipment" }
                   ccFilingId: { type: string, nullable: true }
+                  warnings:
+                    description: Present only when the ISF was sent after its cutoff. CBP may assess liquidated damages on a late ISF.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        field: { type: string, example: filingDeadline }
+                        code: { type: string, enum: [DEADLINE_PASSED] }
+                        message: { type: string }
+                        severity: { type: string, enum: [warning] }
         "402": { description: No active plan (code subscription_required) }
         "422": { description: CBP validation errors }
   /entries:
