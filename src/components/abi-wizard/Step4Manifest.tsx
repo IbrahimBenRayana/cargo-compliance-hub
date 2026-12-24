@@ -6,7 +6,7 @@
  */
 import { Plane, Ship } from '@/components/icons';
 import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
-import { BILL_TYPES, QUANTITY_UOM, YES_NO } from '@/data/abiEnums';
+import { BILL_TYPES, QUANTITY_UOM } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
 import { readBills } from './bills';
 import { isAirEntry, needsForeignPortOfLading } from './validators';
@@ -111,17 +111,6 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
                 : 'If you have no separate house bill, use the Master BOL value (we auto-fill it).'
             }
             error={errors['bill.hBOL']}
-          />
-          <SelectField
-            label="Group BOL"
-            value={bill.groupBOL || ''}
-            onChange={(v) =>
-              setManifest({
-                bill: { ...bill, groupBOL: v as 'Y' | 'N' } as typeof bill,
-              })
-            }
-            options={YES_NO}
-            hint="Is this part of a grouped bill?"
           />
           {master && (
             <TextField
