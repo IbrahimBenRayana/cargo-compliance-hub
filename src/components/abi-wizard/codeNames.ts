@@ -1,5 +1,5 @@
 /** Codes as a filer reads them on Review: the code CBP receives, then CBP's name for it. */
-import { BOND_TYPES, MODES_OF_TRANSPORT, PAYMENT_TYPE_CODES } from '@/data/abiEnums';
+import { BOND_TYPES, MODES_OF_TRANSPORT, PAYMENT_TYPE_CODES, QUANTITY_UOM } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
 import { US_STATES } from '@/data/geo';
 
@@ -21,4 +21,5 @@ export const transportName = named(MODES_OF_TRANSPORT);
 export const bondTypeName = named(BOND_TYPES);
 export const paymentTypeName = named(PAYMENT_TYPE_CODES);
 export const portName = named(ENTRY_PORTS);
+export const unitName = named(QUANTITY_UOM);
 export const stateName = named(US_STATES);

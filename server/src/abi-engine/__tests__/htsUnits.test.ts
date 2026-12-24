@@ -42,15 +42,23 @@ const KG = { code: 'KG', name: 'kilograms' };
 const read = (quantity1: string, quantity2: string | undefined, units: HtsUnits | null) => lineQuantities({ htsNumber: '8507600030', quantity1, quantity2 }, units);
 
 describe('lineQuantities', () => {
-  it('takes the unit from the tariff', () => {
-    expect(read('500', undefined, [KG])).toEqual({ quantities: [{ code: 'KG', hundredths: 50000 }], problems: [] });
-    expect(read('1,250.5', '80 kg', [NO, KG])).toEqual({ quantities: [{ code: 'NO', hundredths: 125050 }, { code: 'KG', hundredths: 8000 }], problems: [] });
+  it('takes quantities stated in the tariff units', () => {
+    expect(read('500 KG', undefined, [KG])).toEqual({ quantities: [{ code: 'KG', hundredths: 50000 }], problems: [] });
+    expect(read('1,250.5 no', '80 kg', [NO, KG])).toEqual({ quantities: [{ code: 'NO', hundredths: 125050 }, { code: 'KG', hundredths: 8000 }], problems: [] });
+  });
+
+  it('never puts the tariff unit on a number saved without one', () => {
+    expect(read('500', undefined, [KG])).toEqual({
+      quantities: [{ hundredths: 50000 }],
+      problems: ['the quantity "500" has no unit. HTS 8507600030 is reported in kilograms (KG). If it is in kilograms, write "500 KG".'],
+    });
+    expect(read('500 NO', '80', [NO, KG]).problems).toEqual([expect.stringMatching(/"80" has no unit.*kilograms \(KG\)/)]);
   });
 
   it.each([
     ['a unit the tariff does not use', '500 NO', undefined, [KG], /asks for the quantity in kilograms \(KG\), not NO/],
-    ['a missing second quantity', '500', undefined, [NO, KG], /needs a second quantity, in kilograms \(KG\)/],
-    ['a second quantity the tariff has no place for', '500', '20', [KG], /takes one quantity/],
+    ['a missing second quantity', '500 NO', undefined, [NO, KG], /needs a second quantity, in kilograms \(KG\)/],
+    ['a second quantity the tariff has no place for', '500 KG', '20', [KG], /takes one quantity/],
     ['words', 'about 500', undefined, [KG], /is not a quantity/],
     ['no known unit and none typed', '500', undefined, null, /no reporting unit.*500 KG/],
   ] as const)('refuses %s', (_label, q1, q2, units, message) => {
@@ -73,7 +81,7 @@ describe('the 50-record', () => {
   const strict = (units: HtsUnits | null) => ({ units: new Map([['8507600030', units]]), strict: true });
 
   it('carries both quantities with the tariff units, at their columns', async () => {
-    const priced = await enrichWithDuty(migrateV1ToV2(body('500', '1200.25'), strict([NO, KG])), new StaticRateSource({ '8507600030': '3.4%' }), { applicabilityDate: '20260820' });
+    const priced = await enrichWithDuty(migrateV1ToV2(body('500 NO', '1200.25 KG'), strict([NO, KG])), new StaticRateSource({ '8507600030': '3.4%' }), { applicabilityDate: '20260820' });
     const record = buildEntrySummary(toAeEntrySummaryInput(priced, 'A')).find((l) => l.startsWith('50'))!;
     expect(record.slice(35, 47)).toBe('000000050000');
     expect(record.slice(47, 50)).toBe('NO ');
@@ -82,7 +90,7 @@ describe('the 50-record', () => {
   });
 
   it('stops every line it cannot report, naming the line', () => {
-    const b = body('500');
+    const b = body('500 NO');
     const item = b.manifest[0].invoices[0].items[0];
     b.manifest[0].invoices[0].items = [item, { ...item, quantity1: 'x' }];
     try {

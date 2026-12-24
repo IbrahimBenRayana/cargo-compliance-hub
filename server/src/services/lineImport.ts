@@ -29,7 +29,7 @@ export interface LineImportItem {
   htsNumber: string;
   description: string;
   origin: { country: string };
-  values: { currency: string; exchangeRate: number; totalValueOfGoods: number };
+  values: { currency: string; exchangeRate?: number; totalValueOfGoods: number };
   quantity1: string;
   /** For a tariff with two reporting units (optional column). */
   quantity2?: string;
@@ -129,8 +129,8 @@ const importedItemSchema = z.object({
   origin: z.object({ country: z.string().regex(/^[A-Z]{2}$/, 'Origin must be a 2-letter country code') }),
   values: z.object({
     currency: z.string().length(3, 'Currency must be a 3-letter code'),
-    exchangeRate: z.number().positive('Exchange rate must be > 0').max(8, 'Exchange rate cannot exceed 8'),
-    totalValueOfGoods: z.number().nonnegative('Value must be ≥ 0'),
+    exchangeRate: z.number().positive('Exchange rate must be > 0').max(8, 'Exchange rate cannot exceed 8').optional(),
+    totalValueOfGoods: z.number({ message: 'Type the value of the goods (0 only if it is zero)' }).nonnegative('Value must be ≥ 0'),
   }),
   quantity1: z.string().min(1, 'Quantity is required').max(30, 'Quantity is too long'),
   quantity2: z.string().max(30, 'Second quantity is too long').optional(),
@@ -166,7 +166,9 @@ const FIELD_TO_COLUMN: Record<string, string> = {
 };
 
 function parseNumber(raw: string): number {
-  return Number(raw.replace(/,/g, '').trim());
+  const text = raw.replace(/,/g, '').trim();
+  // Number('') is 0: an empty cell is no answer, not zero.
+  return text === '' ? NaN : Number(text);
 }
 
 function normaliseWeightUom(raw: string): string {
@@ -242,7 +244,7 @@ export function parseLineImportCsv(text: string): LineImportResult {
       origin: { country: col('origin_country', raw).toUpperCase() },
       values: {
         currency: (col('currency', raw) || 'USD').toUpperCase(),
-        exchangeRate: col('exchange_rate', raw) === '' ? 1 : parseNumber(col('exchange_rate', raw)),
+        ...(col('exchange_rate', raw) !== '' && { exchangeRate: parseNumber(col('exchange_rate', raw)) }),
         totalValueOfGoods: parseNumber(col('total_value', raw)),
       },
       quantity1: col('quantity1', raw),

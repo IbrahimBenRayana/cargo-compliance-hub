@@ -8,8 +8,8 @@ import { Plane, Ship } from '@/components/icons';
 import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
 import { BILL_TYPES, QUANTITY_UOM } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
-import { readBills } from './bills';
-import { isAirEntry, needsForeignPortOfLading } from './validators';
+import { isVesselEntry, readBills } from './bills';
+import { isAirEntry, isManifestUnit, needsForeignPortOfLading } from './validators';
 import {
   ComboboxField,
   SectionHeader,
@@ -123,13 +123,13 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
               error={errors['bill.issuerCode']}
             />
           )}
-          {house && (
+          {(house || (isVesselEntry(value) && bill.type === 'H')) && (
             <TextField
               label="House bill issuer (SCAC)"
-              required
+              required={!!house}
               value={bill.houseIssuerCode || ''}
               onChange={(v) => setManifest({ bill: { ...bill, houseIssuerCode: scac(v) } as typeof bill })}
-              placeholder={house.issuer}
+              placeholder={house?.issuer}
               maxLength={4}
               hint="The forwarder or NVOCC that issued the house bill."
               error={errors['bill.houseIssuerCode']}
@@ -161,6 +161,18 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
             hint={air ? 'The airline\'s 2-character IATA code, e.g. BA or LH.' : 'Standard Carrier Alpha Code — 4 uppercase letters.'}
             error={errors['carrier.code']}
           />
+          {isVesselEntry(value) && (
+            <TextField
+              label="Vessel name"
+              required
+              value={carrier.vesselName || ''}
+              onChange={(v) => setManifest({ carrier: { ...carrier, vesselName: v.toUpperCase() } as typeof carrier })}
+              placeholder="As the carrier gives it"
+              maxLength={20}
+              hint="The ship that brings the goods to the U.S. CBP takes 20 characters."
+              error={errors['carrier.vesselName']}
+            />
+          )}
           <ComboboxField
             label="Port of Unlading"
             required
@@ -205,7 +217,10 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
               required
               value={manifest.quantityUOM || ''}
               onChange={(v) => setManifest({ quantityUOM: v })}
-              options={QUANTITY_UOM}
+              // A code stored before stays visible, so it can be seen and replaced.
+              options={manifest.quantityUOM && !isManifestUnit(manifest.quantityUOM)
+                ? [...QUANTITY_UOM, { value: manifest.quantityUOM, label: `${manifest.quantityUOM} (choose again)` }]
+                : QUANTITY_UOM}
               error={errors.quantityUOM}
             />
           </div>

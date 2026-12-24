@@ -23,6 +23,11 @@ describe('readBills', () => {
     expect(readBills(draft({ mBOL: '123456789', hBOL: 'LEH260068' })).house?.error).toBe('Required for a vessel entry');
     expect(readBills(draft({ mBOL: '123456789', hBOL: '123456789' })).house).toBeUndefined();
   });
+  it('reads the master\'s number under another issuer as its own bill', () => {
+    expect(readBills(draft({ mBOL: '123456789', hBOL: '123456789', houseIssuerCode: 'ABCD' })).house).toEqual({ issuer: 'ABCD', number: '123456789' });
+    expect(readBills(draft({ mBOL: '123456789', hBOL: '123456789', houseIssuerCode: 'MAEU' })).house).toBeUndefined();
+    expect(readBills(draft({ mBOL: '123456789', hBOL: 'MAEU123456789' })).house).toBeUndefined();
+  });
   it('has nothing to say for air', () => expect(readBills(draft({ mBOL: '99912345675' }, 'BA', '40'))).toEqual({}));
 });
 

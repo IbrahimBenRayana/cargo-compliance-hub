@@ -16,13 +16,13 @@ export interface WireBill {
   identifier: string;
 }
 
-const VESSEL = new Set(['10', '11']);
+export const isVessel = (modeOfTransport: string | undefined) => modeOfTransport === '10' || modeOfTransport === '11';
 const SCAC = /^[A-Z]{4}$/;
 const flat = (v: string | undefined) => (v ?? '').trim().toUpperCase();
 
 export function wireBills(m: Pick<AbiManifest, 'bill' | 'carrier'>, modeOfTransport: string | undefined): { bills: WireBill[]; problems: string[] } {
   const problems: string[] = [];
-  const vessel = VESSEL.has(modeOfTransport ?? '');
+  const vessel = isVessel(modeOfTransport);
   const carrier = flat(m.carrier?.code);
 
   const read = (type: 'M' | 'H', raw: string, typedIssuer: string | undefined): WireBill => {
@@ -50,7 +50,12 @@ export function wireBills(m: Pick<AbiManifest, 'bill' | 'carrier'>, modeOfTransp
     return { type, ...(issuerCode && { issuerCode }), identifier };
   };
 
-  const bills = [read('M', m.bill.mBOL, m.bill.issuerCode)];
-  if (m.bill.hBOL && flat(m.bill.hBOL) !== flat(m.bill.mBOL)) bills.push(read('H', m.bill.hBOL, m.bill.houseIssuerCode));
-  return { bills, problems };
+  const master = read('M', m.bill.mBOL, m.bill.issuerCode);
+  // The master's number repeated with no issuer of its own is a straight bill;
+  // under another issuer it is another bill (as in isf/fromFiling.ts).
+  const repeated = flat(m.bill.hBOL) === flat(m.bill.mBOL) && !(vessel && flat(m.bill.houseIssuerCode));
+  if (!m.bill.hBOL || repeated) return { bills: [master], problems };
+  const house = read('H', m.bill.hBOL, m.bill.houseIssuerCode);
+  const same = house.identifier === master.identifier && house.issuerCode === master.issuerCode;
+  return { bills: same ? [master] : [master, house], problems };
 }

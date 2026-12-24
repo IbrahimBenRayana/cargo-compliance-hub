@@ -21,16 +21,17 @@ describe('quantityLabel', () => {
 
 describe('quantityErrors', () => {
   it.each([
-    ['one unit', { quantity1: '1,250.5' }, [KG], {}],
+    ['one unit', { quantity1: '1,250.5 KG' }, [KG], {}],
     ['the unit typed too', { quantity1: '500 kg' }, [KG], {}],
-    ['two units', { quantity1: '500', quantity2: '80' }, [NO, KG], {}],
+    ['two units', { quantity1: '500 NO', quantity2: '80 KG' }, [NO, KG], {}],
+    ['a number saved without its unit', { quantity1: '500' }, [KG], { quantity1: 'Confirm the unit: kilograms (KG)' }],
     ['an unknown unit, typed', { quantity1: '500 T' }, null, {}],
     ['units still loading', { quantity1: '500' }, undefined, {}],
-    ['a missing second', { quantity1: '500' }, [NO, KG], { quantity2: 'Required: kilograms (KG)' }],
+    ['a missing second', { quantity1: '500 NO' }, [NO, KG], { quantity2: 'Required: kilograms (KG)' }],
     ['another unit', { quantity1: '500 NO' }, [KG], { quantity1: 'This tariff is reported in kilograms (KG)' }],
     ['words', { quantity1: 'five' }, [KG], { quantity1: 'Type a number, for example 500' }],
     ['no unit at all', { quantity1: '500' }, null, { quantity1: 'Add the CBP unit code, for example 500 KG' }],
-    ['a second one it has no place for', { quantity1: '500', quantity2: '3' }, [KG], { quantity2: 'This tariff takes one quantity. Clear this one.' }],
+    ['a second one it has no place for', { quantity1: '500 KG', quantity2: '3' }, [KG], { quantity2: 'This tariff takes one quantity. Clear this one.' }],
     ['nothing', { quantity1: '' }, [KG], { quantity1: 'Required' }],
   ])('%s', (_label, item, units, expected) => expect(quantityErrors(item, units)).toEqual(expected));
 });

@@ -8,6 +8,7 @@
  * The send path's polling subsystem lives in ./abiPolling.ts.
  */
 import { stampIorAttestation } from './abi/iorAttestation.js';
+import { dataIncomplete } from './cbp/entryIncomplete.js';
 import { transmitEntryNative } from './cbp/nativeEntry.js';
 import { checkEntryFiler, loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { Prisma } from '@prisma/client';
@@ -25,7 +26,7 @@ import {
   canonicaliseEntryNumber,
 } from './abiDocumentMapper.js';
 import { sanitizeErrorMessage } from './errorTranslator.js';
-import { createABIDocumentSchema, abiDocumentBodySchema } from '../schemas/abiDocument.js';
+import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from '../schemas/abiDocument.js';
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
 import { getOrgEntitlements } from './entitlements.js';
@@ -216,7 +217,7 @@ export async function sendAbiDocumentToCBP(params: {
   // Full payload validation (deep) before we touch CC.
   const bodyResult = abiDocumentBodySchema.safeParse(doc.payload);
   if (!bodyResult.success) {
-    return { httpStatus: 400, body: { error: 'ABI document is incomplete or invalid', details: bodyResult.error.flatten() } };
+    return dataIncomplete(entryDataIssues(doc.payload));
   }
 
   // Billing gate — a card must be on file before we transmit, since the entry
@@ -266,7 +267,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (hasNativeOnlyData(bodyResult.data)) {
     return {
       httpStatus: 422,
-      body: { error: 'The legacy filing route cannot carry Chapter 99, trade program or AD/CVD claims. Transmit this entry through the native engine.', code: 'NATIVE_ONLY_DATA' },
+      body: { error: 'The legacy filing route cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, a foreign currency or a two-letter unit code. Transmit this entry through the native engine.', code: 'NATIVE_ONLY_DATA' },
     };
   }
 

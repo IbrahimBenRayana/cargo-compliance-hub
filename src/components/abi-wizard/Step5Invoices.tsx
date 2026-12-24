@@ -40,7 +40,8 @@ import {
 } from './shared';
 import { ImportLinesDialog } from './ImportLinesDialog';
 import { AdCvdCasesEditor } from './AdCvdCasesEditor';
-import { quantityLabel } from './quantities';
+import { QuantityField } from './QuantityField';
+import { currencyDiffers } from './validators';
 import { Ch99Picker } from './Ch99Picker';
 
 interface Props {
@@ -55,12 +56,12 @@ type PartialInvoice = Partial<ABIInvoice>;
 type PartialItem = Partial<ABIItem>;
 type PartialParty = Partial<ABIParty>;
 
-const emptyItem = (): PartialItem => ({
+const emptyItem = (currency = 'USD'): PartialItem => ({
   sku: '',
   htsNumber: '',
   description: '',
   origin: { country: '' },
-  values: { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 0 },
+  values: { currency } as ABIItem['values'],
   quantity1: '',
   weight: { gross: '', uom: 'K' },
   parties: [],
@@ -70,10 +71,8 @@ const emptyInvoice = (): PartialInvoice => ({
   purchaseOrder: '',
   invoiceNumber: '',
   exportDate: '',
-  relatedParties: 'N',
   countryOfExport: '',
   currency: 'USD',
-  exchangeRate: 1,
   items: [emptyItem() as ABIItem],
 });
 
@@ -158,7 +157,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
 
   const addItem = (invIdx: number) => {
     const inv = invoices[invIdx];
-    const items = ((inv?.items || []) as PartialItem[]).concat([emptyItem()]);
+    const items = ((inv?.items || []) as PartialItem[]).concat([emptyItem(inv?.currency)]);
     updateInvoice(invIdx, { items: items as ABIItem[] });
   };
 
@@ -279,7 +278,8 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                 <SelectField
                   label="Related Parties"
                   required
-                  value={inv.relatedParties || 'N'}
+                  value={inv.relatedParties || ''}
+                  placeholder="Choose Yes or No"
                   onChange={(v) =>
                     updateInvoice(invIdx, { relatedParties: v as 'Y' | 'N' })
                   }
@@ -304,26 +304,15 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                   label="Invoice Currency"
                   required
                   value={inv.currency || 'USD'}
-                  onChange={(v) => updateInvoice(invIdx, { currency: v })}
+                  // The lines are in the invoice's currency; a rate stored on an older draft goes with the change.
+                  onChange={(v) => updateInvoice(invIdx, {
+                    currency: v,
+                    exchangeRate: undefined,
+                    items: (inv.items || []).map((it) => ({ ...it, values: { ...it.values, currency: v, exchangeRate: undefined } })) as ABIItem[],
+                  })}
+                  note={inv.currency && inv.currency !== 'USD' ? "Converted to dollars at CBP's certified rate for the export date." : undefined}
                   options={currencyOptions(inv.currency)}
                   error={errors[`invoices.${invIdx}.currency`]}
-                />
-                <TextField
-                  label="Exchange Rate"
-                  required
-                  value={
-                    inv.exchangeRate !== undefined
-                      ? String(inv.exchangeRate)
-                      : ''
-                  }
-                  onChange={(v) =>
-                    updateInvoice(invIdx, {
-                      exchangeRate: v === '' ? undefined : Number(v),
-                    })
-                  }
-                  type="number"
-                  hint="Invoice-currency to USD exchange rate (maximum 8)."
-                  error={errors[`invoices.${invIdx}.exchangeRate`]}
                 />
               </div>
 
@@ -445,47 +434,20 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             error={errors[`${itemPath}.spiClaimCode`]}
                             hint="USMCA, FTA or other preference this line qualifies for. The duty uses the program's rate."
                           />
-                          <SelectField
-                            label="Item Currency"
-                            required
-                            value={item.values?.currency || 'USD'}
-                            onChange={(v) =>
-                              updateItem(invIdx, itemIdx, {
-                                values: {
-                                  ...(item.values || {
-                                    exchangeRate: 1,
-                                    totalValueOfGoods: 0,
-                                  }),
-                                  currency: v,
-                                } as ABIItem['values'],
-                              })
-                            }
-                            options={currencyOptions(item.values?.currency)}
-                          />
-                          <TextField
-                            label="Exchange Rate"
-                            required
-                            value={
-                              item.values?.exchangeRate !== undefined
-                                ? String(item.values.exchangeRate)
-                                : ''
-                            }
-                            onChange={(v) =>
-                              updateItem(invIdx, itemIdx, {
-                                values: {
-                                  ...(item.values || {
-                                    currency: 'USD',
-                                    totalValueOfGoods: 0,
-                                  }),
-                                  exchangeRate:
-                                    v === '' ? undefined : Number(v),
-                                } as ABIItem['values'],
-                              })
-                            }
-                            type="number"
-                            hint="Maximum 8."
-                            error={errors[`${itemPath}.values.exchangeRate`]}
-                          />
+                          {currencyDiffers(inv, item) && (
+                            <SelectField
+                              label="Item Currency"
+                              required
+                              value={item.values?.currency || 'USD'}
+                              onChange={(v) =>
+                                updateItem(invIdx, itemIdx, {
+                                  values: { ...item.values, currency: v, exchangeRate: undefined } as ABIItem['values'],
+                                })
+                              }
+                              options={currencyOptions(item.values?.currency)}
+                              error={errors[`${itemPath}.values.currency`]}
+                            />
+                          )}
                           <TextField
                             label="Total Value of Goods"
                             required
@@ -498,8 +460,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                               updateItem(invIdx, itemIdx, {
                                 values: {
                                   ...(item.values || {
-                                    currency: 'USD',
-                                    exchangeRate: 1,
+                                    currency: inv.currency || 'USD',
                                   }),
                                   totalValueOfGoods:
                                     v === '' ? undefined : Number(v),
@@ -507,17 +468,16 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                               })
                             }
                             type="number"
-                            hint="In the item currency above."
+                            hint={`In ${item.values?.currency || 'USD'}.`}
+                            note={item.values?.totalValueOfGoods === 0 ? 'CBP will receive a value of $0 for this line.' : undefined}
                             error={errors[`${itemPath}.values.totalValueOfGoods`]}
                           />
-                          <TextField
-                            label={quantityLabel(units, 0)}
+                          <QuantityField
+                            index={0}
+                            units={units}
                             required
                             value={item.quantity1 || ''}
-                            onChange={(v) =>
-                              updateItem(invIdx, itemIdx, { quantity1: v })
-                            }
-                            maxLength={30}
+                            onChange={(v) => updateItem(invIdx, itemIdx, { quantity1: v })}
                             placeholder={units === null ? '500 KG' : undefined}
                             hint={units === null
                               ? "We have no reporting unit for this HTS number. Type CBP's unit code after the quantity."
@@ -525,14 +485,12 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             error={errors[`${itemPath}.quantity1`]}
                           />
                           {(units?.length === 2 || item.quantity2) && (
-                            <TextField
-                              label={quantityLabel(units, 1)}
+                            <QuantityField
+                              index={1}
+                              units={units}
                               required={units?.length === 2}
                               value={item.quantity2 || ''}
-                              onChange={(v) =>
-                                updateItem(invIdx, itemIdx, { quantity2: v || undefined })
-                              }
-                              maxLength={30}
+                              onChange={(v) => updateItem(invIdx, itemIdx, { quantity2: v || undefined })}
                               hint="This HTS number is reported in two units."
                               error={errors[`${itemPath}.quantity2`]}
                             />

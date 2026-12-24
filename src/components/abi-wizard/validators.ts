@@ -19,8 +19,9 @@
  * there, update the matching validator here so the user sees the gap
  * before they hit Transmit.
  */
+import { QUANTITY_UOM } from '@/data/abiEnums';
 import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
-import { readBills } from './bills';
+import { readBills, vesselNameError } from './bills';
 import { quantityErrors } from './quantities';
 
 export type FieldErrors = Record<string, string>;
@@ -107,6 +108,7 @@ export function validateStep1(d: ABIDocumentDraft): FieldErrors {
 export function validateStep2(d: ABIDocumentDraft): FieldErrors {
   const e: FieldErrors = {};
   if (!d.ior?.number) e['ior.number'] = 'Required';
+  else if (!isPartyNumber(d.ior.number)) e['ior.number'] = TAXID_HINT;
   if (!d.ior?.name) e['ior.name'] = 'Required';
   // CBP foreign IOR rule: a person must choose, and a U.S. answer is attested.
   if (d.ior?.usImporterOfRecord === undefined) {
@@ -200,6 +202,8 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   if (house?.error) e['bill.houseIssuerCode'] = house.error;
   if (!m?.carrier?.code) e['carrier.code'] = 'Required';
   else if (air && !AIR_CARRIER.test(m.carrier.code)) e['carrier.code'] = 'Use the 2-character IATA airline code';
+  const vessel = vesselNameError(d);
+  if (vessel) e['carrier.vesselName'] = vessel === 'long' ? 'CBP takes 20 characters. Shorten the name.' : 'Required for vessel entries';
   if (!m?.ports?.portOfUnlading) e['ports.portOfUnlading'] = 'Required';
   const lading = m?.ports?.foreignPortOfLading;
   if (lading && !/^\d{5}$/.test(lading)) e['ports.foreignPortOfLading'] = 'Use the 5-digit Schedule K code';
@@ -207,10 +211,18 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   if (!m?.quantity) e.quantity = 'Required';
   if (!m?.quantityUOM) {
     e.quantityUOM = 'Required';
-  } else if (m.quantityUOM.length < 3) {
-    e.quantityUOM = 'Must be at least 3 characters';
+  } else if (!isManifestUnit(m.quantityUOM)) {
+    e.quantityUOM = `${m.quantityUOM} is not one of CBP's packaging codes. Choose again.`;
   }
   return e;
+}
+
+/** CTN and PLT were offered as cartons and pallets, which they are not to CBP. */
+export const isManifestUnit = (code: string) => QUANTITY_UOM.some((o) => o.value === code);
+
+/** A line in another currency than its invoice: one of them is wrong (server services/cbp/currency.ts refuses it). */
+export function currencyDiffers(inv: { currency?: string } | undefined, item: { values?: { currency?: string } } | undefined): boolean {
+  return !!inv?.currency && (item?.values?.currency || 'USD') !== inv.currency;
 }
 
 // ─── Step 5 — Invoices & Items ───────────────────────────────
@@ -229,15 +241,9 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
     if (!inv?.purchaseOrder) e[`${p}.purchaseOrder`] = 'Required';
     if (!inv?.invoiceNumber) e[`${p}.invoiceNumber`] = 'Required';
     if (!inv?.exportDate) e[`${p}.exportDate`] = 'Required';
+    if (!inv?.relatedParties) e[`${p}.relatedParties`] = 'Required';
     if (!inv?.countryOfExport) e[`${p}.countryOfExport`] = 'Required';
     if (!inv?.currency) e[`${p}.currency`] = 'Required';
-    if (inv?.exchangeRate === undefined) {
-      e[`${p}.exchangeRate`] = 'Required';
-    } else if (inv.exchangeRate <= 0) {
-      e[`${p}.exchangeRate`] = 'Must be > 0';
-    } else if (inv.exchangeRate > 8) {
-      e[`${p}.exchangeRate`] = 'Must be ≤ 8';
-    }
 
     const items = inv?.items ?? [];
     if (items.length === 0) {
@@ -256,8 +262,8 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
         if (it?.values?.totalValueOfGoods === undefined) {
           e[`${ip}.values.totalValueOfGoods`] = 'Required';
         }
-        if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
-          e[`${ip}.values.exchangeRate`] = 'Must be ≤ 8';
+        if (currencyDiffers(inv, it)) {
+          e[`${ip}.values.currency`] = `The invoice is in ${inv?.currency}. Use one currency for the invoice and its lines.`;
         }
         for (const [field, message] of Object.entries(quantityErrors(it ?? {}, units[it?.htsNumber ?? '']))) e[`${ip}.${field}`] = message;
         if (!it?.weight?.gross) e[`${ip}.weight.gross`] = 'Required';
