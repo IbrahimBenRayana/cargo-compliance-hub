@@ -13,6 +13,7 @@ import type {
   ABIItem,
   ABIParty,
   AbiDocument,
+  HtsUnitsByNumber,
 } from '@/api/client';
 import { PARTY_TYPES, SPI_CLAIM_CODES, WEIGHT_UOM, YES_NO } from '@/data/abiEnums';
 import { Button } from '@/components/ui/button';
@@ -46,6 +47,7 @@ import {
 } from './shared';
 import { ImportLinesDialog } from './ImportLinesDialog';
 import { AdCvdCasesEditor } from './AdCvdCasesEditor';
+import { quantityLabel } from './quantities';
 import { Ch99Picker } from './Ch99Picker';
 
 interface Props {
@@ -53,6 +55,7 @@ interface Props {
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
   errors?: Record<string, string>;
+  htsUnits?: HtsUnitsByNumber;
 }
 
 type PartialInvoice = Partial<ABIInvoice>;
@@ -115,7 +118,7 @@ function ConfirmDelete({
   );
 }
 
-export default function Step5Invoices({ value, onChange, doc, errors = {} }: Props) {
+export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUnits = {} }: Props) {
   const manifest = (value.manifest?.[0] || {}) as NonNullable<
     ABIDocumentDraft['manifest']
   >[number];
@@ -365,6 +368,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                 <div className="space-y-4">
                   {((inv.items || []) as PartialItem[]).map((item, itemIdx) => {
                     const hts = (item.htsNumber || '').replace(/\D/g, '');
+                    const units = htsUnits[hts];
                     const itemPath = `invoices.${invIdx}.items.${itemIdx}`;
                     const htsError =
                       errors[`${itemPath}.htsNumber`] ??
@@ -514,14 +518,32 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                             error={errors[`${itemPath}.values.totalValueOfGoods`]}
                           />
                           <TextField
-                            label="Quantity (Unit 1)"
+                            label={quantityLabel(units, 0)}
                             required
                             value={item.quantity1 || ''}
                             onChange={(v) =>
                               updateItem(invIdx, itemIdx, { quantity1: v })
                             }
+                            maxLength={30}
+                            placeholder={units === null ? '500 KG' : undefined}
+                            hint={units === null
+                              ? "We have no reporting unit for this HTS number. Type CBP's unit code after the quantity."
+                              : 'The unit comes from the HTS number.'}
                             error={errors[`${itemPath}.quantity1`]}
                           />
+                          {(units?.length === 2 || item.quantity2) && (
+                            <TextField
+                              label={quantityLabel(units, 1)}
+                              required={units?.length === 2}
+                              value={item.quantity2 || ''}
+                              onChange={(v) =>
+                                updateItem(invIdx, itemIdx, { quantity2: v || undefined })
+                              }
+                              maxLength={30}
+                              hint="This HTS number is reported in two units."
+                              error={errors[`${itemPath}.quantity2`]}
+                            />
+                          )}
                           <div className="grid grid-cols-2 gap-3">
                             <TextField
                               label="Gross Weight"

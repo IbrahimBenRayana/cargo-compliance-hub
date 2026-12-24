@@ -43,6 +43,7 @@ import type {
   ABIDocumentDraft,
   AbiDocument,
   CbpWarning,
+  HtsUnitsByNumber,
 } from '@/api/client';
 import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
 import {
@@ -50,6 +51,7 @@ import {
   useAbiDocumentAutosave,
   useCreateAbiDocument,
   useDutyEstimate,
+  useHtsUnits,
   useSendAbiDocument,
 } from '@/hooks/useAbiDocument';
 
@@ -95,6 +97,7 @@ type StepComponent = (p: {
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
   errors?: Record<string, string>;
+  htsUnits?: HtsUnitsByNumber;
 }) => JSX.Element;
 
 const STEP_COMPONENTS: StepComponent[] = [
@@ -238,16 +241,19 @@ export default function ABIDocumentWizard() {
     [docId, autosave, createMut, fromManifest, fromShipment, navigate],
   );
 
+  // The units each HTS number is reported in: labels in step 5, checks in 5 and 6.
+  const htsUnits = useHtsUnits(draft, step >= 4);
+
   // ── Transmit
-  const validation = useMemo(() => validateAbiDraft(draft), [draft]);
+  const validation = useMemo(() => validateAbiDraft(draft, htsUnits), [draft, htsUnits]);
 
   // Per-step error map. We compute it on every draft change so the
   // Next button can gate on it, but we only *show* the errors to the
   // user after they've tried to advance past this step — opening a
   // brand-new step shouldn't shout "Required" at every empty field.
   const stepErrors = useMemo(
-    () => STEP_VALIDATORS[step]?.(draft) ?? {},
-    [draft, step],
+    () => STEP_VALIDATORS[step]?.(draft, htsUnits) ?? {},
+    [draft, step, htsUnits],
   );
   const stepErrorCount = Object.keys(stepErrors).length;
   const canAdvance = stepErrorCount === 0;
@@ -404,7 +410,7 @@ export default function ABIDocumentWizard() {
           <p className="text-[13.5px] text-muted-foreground">{STEPS[step].desc}</p>
         </div>
         <div className="px-5 py-6 sm:px-6">
-          <StepComponent value={draft} onChange={onChange} doc={doc} errors={visibleStepErrors} />
+          <StepComponent value={draft} onChange={onChange} doc={doc} errors={visibleStepErrors} htsUnits={htsUnits} />
         </div>
 
       {/* Nav bar */}

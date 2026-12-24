@@ -10,7 +10,7 @@ import {
   CheckCircle2, AlertCircle, FileCheck, Package, Receipt, Scale, Users,
   Landmark, Loader2, RefreshCw,
 } from '@/components/icons';
-import type { ABIDocumentDraft, AbiDocument, DutyEstimateResult } from '@/api/client';
+import type { ABIDocumentDraft, AbiDocument, DutyEstimateResult, HtsUnitsByNumber } from '@/api/client';
 import { useDutyEstimate } from '@/hooks/useAbiDocument';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { CbpPreflightCard } from './CbpPreflightCard';
 import { isPartyNumber, needsForeignPortOfLading } from './validators';
+import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
 
 export interface ValidationResult {
@@ -30,7 +31,7 @@ export interface ValidationResult {
  * Lightweight scalar-required validation. Mirrors the required fields in
  * `abiDocumentBodySchema` at server/src/schemas/abiDocument.ts.
  */
-export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
+export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumber = {}): ValidationResult {
   const missing: string[] = [];
 
   if (!draft.entryType) missing.push('Entry Type');
@@ -141,7 +142,10 @@ export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
             if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
               missing.push(`${ipref}: Exchange Rate must be ≤ 8`);
             }
-            if (!it?.quantity1) missing.push(`${ipref}: Quantity`);
+            const tariffUnits = units[it?.htsNumber ?? ''];
+            const quantities = quantityErrors(it ?? {}, tariffUnits);
+            if (quantities.quantity1) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 0)}`);
+            if (quantities.quantity2) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 1)}`);
             if (!it?.weight?.gross) missing.push(`${ipref}: Gross Weight`);
             if (!(it?.parties?.length)) missing.push(`${ipref}: at least one party`);
           });
@@ -167,10 +171,11 @@ interface Props {
   value: ABIDocumentDraft;
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
+  htsUnits?: HtsUnitsByNumber;
 }
 
-export default function Step6Review({ value, doc }: Props) {
-  const validation = validateAbiDraft(value);
+export default function Step6Review({ value, doc, htsUnits }: Props) {
+  const validation = validateAbiDraft(value, htsUnits);
   const manifest = value.manifest?.[0];
   const invoices = manifest?.invoices ?? [];
 

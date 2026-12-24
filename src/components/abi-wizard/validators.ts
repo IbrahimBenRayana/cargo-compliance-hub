@@ -19,7 +19,8 @@
  * there, update the matching validator here so the user sees the gap
  * before they hit Transmit.
  */
-import type { ABIDocumentDraft } from '@/api/client';
+import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
+import { quantityErrors } from './quantities';
 
 export type FieldErrors = Record<string, string>;
 
@@ -208,7 +209,7 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
 }
 
 // ─── Step 5 — Invoices & Items ───────────────────────────────
-export function validateStep5(d: ABIDocumentDraft): FieldErrors {
+export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {}): FieldErrors {
   const e: FieldErrors = {};
   const m = d.manifest?.[0];
   const invoices = m?.invoices ?? [];
@@ -253,7 +254,7 @@ export function validateStep5(d: ABIDocumentDraft): FieldErrors {
         if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
           e[`${ip}.values.exchangeRate`] = 'Must be ≤ 8';
         }
-        if (!it?.quantity1) e[`${ip}.quantity1`] = 'Required';
+        for (const [field, message] of Object.entries(quantityErrors(it ?? {}, units[it?.htsNumber ?? '']))) e[`${ip}.${field}`] = message;
         if (!it?.weight?.gross) e[`${ip}.weight.gross`] = 'Required';
         if (!(it?.parties?.length)) {
           e[`${ip}.parties`] = 'Add at least one party';
@@ -290,7 +291,7 @@ export function validateStep6(_d: ABIDocumentDraft): FieldErrors {
   return {};
 }
 
-export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft) => FieldErrors> = [
+export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft, units?: HtsUnitsByNumber) => FieldErrors> = [
   validateStep1,
   validateStep2,
   validateStep3,

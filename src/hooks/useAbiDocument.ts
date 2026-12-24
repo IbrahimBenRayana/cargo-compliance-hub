@@ -5,6 +5,7 @@ import {
   ABIDocumentDraft,
   AbiDocumentEnvelope,
   AbiDocumentListParams,
+  HtsUnitsByNumber,
 } from '../api/client';
 
 export function useAbiDocumentsList(params?: AbiDocumentListParams, options?: { enabled?: boolean }) {
@@ -141,6 +142,24 @@ export function useDutyEstimate(id: string | undefined, enabled = true) {
     select: (res) => res.data,
   });
 }
+
+/** The reporting units of every HTS number on a draft; numbers not looked up yet are absent. */
+export function useHtsUnits(draft: ABIDocumentDraft, enabled = true): HtsUnitsByNumber {
+  const numbers = [...new Set(
+    (draft.manifest ?? []).flatMap((m) => (m?.invoices ?? []).flatMap((inv) => (inv?.items ?? []).map((it) => it?.htsNumber ?? ''))),
+  )].filter((n) => /^\d{10}$/.test(n)).sort();
+  const query = useQuery({
+    queryKey: ['hts-units', numbers],
+    queryFn: () => abiDocumentsApi.htsUnits(numbers),
+    enabled: enabled && numbers.length > 0,
+    placeholderData: keepPreviousData,
+    // The tariff table changes with a USITC edition, not during a session.
+    staleTime: Infinity,
+    select: (res) => res.data,
+  });
+  return query.data ?? NO_UNITS;
+}
+const NO_UNITS: HtsUnitsByNumber = {};
 
 export function usePollAbiDocument() {
   const queryClient = useQueryClient();
