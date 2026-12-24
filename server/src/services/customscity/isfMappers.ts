@@ -25,6 +25,7 @@
  *   - buyer/shipTo/consolidator/CSL identifierCode = "" (empty, NOT "24")
  */
 
+import { manufacturerLines } from '../../abi-engine/isf/manufacturerLines.js';
 import type {
   CCDocumentCreatePayload,
   CCDocumentResponse,
@@ -112,8 +113,12 @@ export function mapFilingToCC(filing: any): CCDocumentCreatePayload {
   }));
 
   // Build manufacturers with nested items
+  // Several manufacturers: each gets only the lines it made. A filing that does not say is refused before
+  // an add or a change; only a cancel, which concerns the bill, can still get here without it.
+  const { lines, issues } = manufacturerLines(rawManufacturers, rawCommodities);
+  const itemsOf = (i: number) => (issues.length > 0 ? ccItems : lines[i].map((j) => ccItems[j]));
   const ccManufacturers: CCManufacturerWithItems[] = rawManufacturers.length > 0
-    ? rawManufacturers.map((m: any) => ({
+    ? rawManufacturers.map((m: any, i: number) => ({
         manufacturerName:            sanitizeName(partyField(m, 'name') || 'Unknown Manufacturer', 35),
         manufacturerTaxID:           '',
         registrationCode:            '',
@@ -123,7 +128,7 @@ export function mapFilingToCC(filing: any): CCDocumentCreatePayload {
         manufacturerStateOrProvince: sanitizeState(partyField(m, 'state')),
         manufacturerPostalCode:      partyField(m, 'zip') || '000000',
         manufacturerCountry:         partyField(m, 'country'),
-        items: ccItems.length > 0 ? ccItems : [{
+        items: ccItems.length > 0 ? itemsOf(i) : [{
           estimatedQuantity: 1,
           quantityUOM: 'PKG',
           estimatedWeight: 1,

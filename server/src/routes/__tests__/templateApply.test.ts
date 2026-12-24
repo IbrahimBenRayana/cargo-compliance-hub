@@ -27,6 +27,10 @@ describe('POST /templates/:id/apply', () => {
     expect(await applied({ isfFilerMode: mode })).toMatchObject({ isfFilerMode: mode });
   });
 
+  it('keeps the house bill issuer the template was saved with', async () => {
+    expect(await applied({ scacCode: 'MAEU', houseBillScac: 'HLCU' })).toMatchObject({ scacCode: 'MAEU', houseBillScac: 'HLCU' });
+  });
+
   it('leaves the organization default when the template names no filer, or one that does not exist', async () => {
     expect((await applied({})).isfFilerMode).toBeNull();
     prisma.filing.create.mockClear();

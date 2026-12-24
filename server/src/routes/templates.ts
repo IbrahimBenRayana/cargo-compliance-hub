@@ -173,6 +173,7 @@ router.post('/:id/apply', async (req: AuthRequest, res: Response): Promise<void>
       containerStuffingLocation: data.containerStuffingLocation ?? undefined,
       consolidator: data.consolidator ?? undefined,
       scacCode: data.scacCode ?? null,
+      houseBillScac: data.houseBillScac ?? null,
       foreignPortOfUnlading: data.foreignPortOfUnlading ?? null,
       placeOfDelivery: data.placeOfDelivery ?? null,
       bondType: data.bondType ?? null,

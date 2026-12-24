@@ -4,7 +4,8 @@ import { useFilings, useSubmitFiling, useTemplates, useApplyTemplate, useBulkSub
 import { StatusBadge } from '@/components/StatusBadge';
 import { PlanLimitModal } from '@/components/PlanLimitModal';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
-import { refOf } from '@/components/shipments/status';
+import { refOf, tooManyToSend } from '@/components/shipments/status';
+import { fieldLines, missingFields, unsentLines } from '@/lib/sendErrors';
 import { CAPABILITIES, type Capability } from '@/lib/planMeta';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,6 +31,7 @@ import {
 } from '@/components/icons';
 import { ShipmentStatus, Filing, getPartyName, getFirstCommodity } from '@/types/shipment';
 import { format, formatDistanceToNow } from 'date-fns';
+import { calendarDay, formatDay } from '@/lib/calendarDay';
 import { toast } from 'sonner';
 
 type SortField = 'bol' | 'importer' | 'status' | 'departure' | 'deadline' | 'origin' | 'created';
@@ -150,9 +152,8 @@ export default function ShipmentsList() {
         setUpgradePrompt({});
       } else if (body?.code === 'feature_not_in_plan') {
         setUpgradePrompt({ capability: (body?.capability as Capability) ?? CAPABILITIES.ISF_FILING });
-      } else if (body?.validationErrors) {
-        const msgs = body.validationErrors.map((e: any) => `${e.field}: ${e.message}`).join('\n');
-        toast.error(`Submission failed:\n${msgs}`, { duration: 8000 });
+      } else if (missingFields(body)) {
+        toast.error(`Submission failed:\n${fieldLines(missingFields(body)!)}`, { duration: 8000, className: 'whitespace-pre-line' });
       } else {
         toast.error(body?.error || 'Submission failed');
       }
@@ -182,10 +183,9 @@ export default function ShipmentsList() {
       const result = await bulkSubmit.mutateAsync(ids);
       setSelectedIds(new Set());
       if (result.submitted > 0) {
-        toast.success(`${result.submitted} filing(s) submitted successfully${result.failed > 0 ? `, ${result.failed} failed` : ''}`);
-      } else {
-        toast.error(`All ${result.failed} submission(s) failed`);
+        toast.success(`${result.submitted} filing(s) submitted successfully`);
       }
+      if (result.failed > 0) toast.error(`${result.failed} not sent:\n${unsentLines(result.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
     } catch (err: any) {
       toast.error(err?.body?.error || 'The drafts were not sent.');
     }
@@ -250,7 +250,7 @@ export default function ShipmentsList() {
       const matchStatus = selectedStatuses.length === 0 || selectedStatuses.includes(f.status as ShipmentStatus);
       const commodity = getFirstCommodity(f);
       const matchCountry = selectedCountries.length === 0 || selectedCountries.includes(commodity.countryOfOrigin);
-      const dep = f.estimatedDeparture ? new Date(f.estimatedDeparture) : null;
+      const dep = f.estimatedDeparture ? calendarDay(f.estimatedDeparture) : null;
       const matchDateFrom = !dateFrom || (dep && dep >= dateFrom);
       const matchDateTo = !dateTo || (dep && dep <= dateTo);
       return matchStatus && matchCountry && matchDateFrom && matchDateTo;
@@ -298,6 +298,7 @@ export default function ShipmentsList() {
     Array.from(selectedIds).filter(id => filtered.find(f => f.id === id && f.status === 'draft')),
     [selectedIds, filtered]
   );
+  const tooMany = tooManyToSend(selectedDraftIds.length);
 
   const countByStatus = (s: ShipmentStatus) => filings.filter(x => x.status === s).length;
 
@@ -552,8 +553,9 @@ export default function ShipmentsList() {
             <Badge variant="secondary" className="text-xs">{selectedIds.size} selected</Badge>
             {selectedDraftIds.length > 0 && (
               <>
+                {tooMany && <span id="send-limit" role="status" className="text-xs text-muted-foreground">{tooMany}</span>}
                 <Button variant="outline" size="sm" className="h-7 text-xs gap-1 border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/30"
-                  onClick={() => askToSend(filings.filter((f) => selectedDraftIds.includes(f.id)))} disabled={bulkSubmit.isPending}>
+                  onClick={() => askToSend(filings.filter((f) => selectedDraftIds.includes(f.id)))} disabled={bulkSubmit.isPending || tooMany !== null} aria-describedby={tooMany ? 'send-limit' : undefined}>
                   {bulkSubmit.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
                   Submit {selectedDraftIds.length}
                 </Button>
@@ -714,7 +716,7 @@ export default function ShipmentsList() {
                     <StatusBadge status={f.status as ShipmentStatus} />
                   </TableCell>
                   <TableCell>
-                    <span className="text-sm tabular-nums">{f.estimatedDeparture ? new Date(f.estimatedDeparture).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</span>
+                    <span className="text-sm tabular-nums">{f.estimatedDeparture ? formatDay(f.estimatedDeparture) : '—'}</span>
                   </TableCell>
                   <TableCell>
                     <span className={`text-sm tabular-nums font-medium ${f.filingDeadline ? getDeadlineUrgency(f.filingDeadline) : 'text-muted-foreground'}`}>

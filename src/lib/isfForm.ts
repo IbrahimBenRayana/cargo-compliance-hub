@@ -76,6 +76,39 @@ export function toContainerForms(list: unknown, empty: () => ContainerForm): Con
 }
 
 /**
+ * With several manufacturers, each line names the one that made it. A filing
+ * can say so on the manufacturer instead (its `items`); a line only one of them
+ * lists takes that one. Anything less certain stays open for the user to choose.
+ */
+export function withManufacturers(lines: CommodityForm[], manufacturer: unknown): CommodityForm[] {
+  if (!Array.isArray(manufacturer) || manufacturer.length < 2) return lines;
+  const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+  return lines.map((line) => {
+    if (line.manufacturerIndex !== undefined) return line;
+    const makers = (manufacturer as { items?: StoredCommodity[] }[]).flatMap((m, i) =>
+      (Array.isArray(m?.items) && m.items.some((it) => digits(it.htsCode) === digits(line.htsCode)
+        && String(it.countryOfOrigin ?? '').toUpperCase() === line.countryOfOrigin.toUpperCase()) ? [i] : []));
+    return makers.length === 1 ? { ...line, manufacturerIndex: makers[0] } : line;
+  });
+}
+
+/** Lines without a manufacturer, or a manufacturer without a line. Keys match the wizard's errors. */
+export function manufacturerLineErrors(lines: CommodityForm[], names: string[]): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (names.length < 2) return e;
+  lines.forEach((l, i) => {
+    if (l.manufacturerIndex === undefined || l.manufacturerIndex >= names.length) e[`commodities.${i}.manufacturerIndex`] = 'Choose which manufacturer made this line';
+  });
+  if (Object.keys(e).length > 0) return e;
+  names.forEach((name, k) => {
+    if (!lines.some((l) => l.manufacturerIndex === k)) {
+      e[`manufacturers.${k}`] = `${name.trim() || `Manufacturer ${k + 1}`} has no line. Choose the lines it made, or remove it on the Trade parties step.`;
+    }
+  });
+  return e;
+}
+
+/**
  * Importer / consignee numbers CBP accepts on an ISF (ISF-29), mirroring the
  * server mapper: EIN (NN-NNNNNNN with optional 2-char suffix, or 9 digits),
  * CBP-assigned (YYDDPP-NNNNN) or SSN written NNN-NN-NNNN.

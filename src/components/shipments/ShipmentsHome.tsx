@@ -17,6 +17,7 @@ import { useCurrentUser } from '@/hooks/useAuth';
 import { useNow } from '@/hooks/useDashboard';
 import { useBulkDelete, useBulkSubmit, useFilingFacets, useFilingsPage } from '@/hooks/useFilings';
 import type { Capability } from '@/lib/planMeta';
+import { unsentLines } from '@/lib/sendErrors';
 import { cn } from '@/lib/utils';
 import type { Filing } from '@/types/shipment';
 import { ExportMenu, TemplateMenu } from './ShipmentsActions';
@@ -100,8 +101,8 @@ export default function ShipmentsHome() {
     try {
       const r = await bulkSubmit.mutateAsync(ids);
       setSelected(new Set());
-      if (r.submitted > 0) toast.success(`${r.submitted} sent to CBP${r.failed > 0 ? `, ${r.failed} not sent` : ''}.`);
-      else toast.error(`None of the ${r.failed} were sent.`);
+      if (r.submitted > 0) toast.success(`${r.submitted} sent to CBP.`);
+      if (r.failed > 0) toast.error(`${r.failed} not sent:\n${unsentLines(r.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
     } catch (err: any) {
       toast.error(err?.body?.error || 'The drafts were not sent.');
     }

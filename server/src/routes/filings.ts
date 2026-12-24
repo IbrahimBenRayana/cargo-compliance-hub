@@ -7,7 +7,7 @@ import { canStartIsfAction, invalidIsfDates } from '../services/cbp/isfLifecycle
 import { isfFilingDeadline } from '../services/isfDeadline.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
@@ -23,7 +23,7 @@ import { translateValidationErrors, translateCBPRejection, sanitizeErrorMessage 
 import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { addressSchema, commoditySchema, containerSchema, createFilingSchema } from '../schemas/filing.js';
+import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
@@ -74,7 +74,7 @@ const perHblOverrideSchema = z
     seller: addressSchema.optional(),
     shipToParty: addressSchema.optional(),
     // Manufacturer — wizard sends a single address; mirror standard create.
-    manufacturer: addressSchema.or(z.array(addressSchema)).optional(),
+    manufacturer: manufacturerSchema.or(z.array(manufacturerSchema)).optional(),
     // Cargo — already supported in PR 2.
     commodities: z.array(commoditySchema).optional(),
     containers: z.array(containerSchema).optional(),
@@ -416,12 +416,18 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   }
 
   try {
-    const data = createFilingSchema.partial().parse(req.body);
+    // undefined = not sent, keep it; null = cleared.
+    const data = updateFilingSchema.parse(req.body);
+    const json = <T,>(v: T | null | undefined) => (v === null ? Prisma.DbNull : v);
+    const date = (v: string | null | undefined) => (v ? new Date(v) : v === null ? null : undefined);
 
     // Recalculate deadline if departure or lading changed
-    let filingDeadline = existing.filingDeadline;
-    if (data.estimatedDeparture || data.estimatedLading) {
-      filingDeadline = isfFilingDeadline(data.estimatedDeparture ?? existing.estimatedDeparture, data.estimatedLading ?? existing.estimatedLading);
+    let filingDeadline: Date | null | undefined;
+    if (data.estimatedDeparture !== undefined || data.estimatedLading !== undefined) {
+      filingDeadline = isfFilingDeadline(
+        data.estimatedDeparture === undefined ? existing.estimatedDeparture : data.estimatedDeparture,
+        data.estimatedLading === undefined ? existing.estimatedLading : data.estimatedLading,
+      );
     }
 
     // Atomic org-scoped write (updateMany accepts the orgId in its where; the
@@ -430,10 +436,18 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       where: { id: paramId(req), orgId: req.user!.orgId },
       data: {
         ...data,
-        estimatedDeparture: data.estimatedDeparture ? new Date(data.estimatedDeparture) : undefined,
-        estimatedArrival: data.estimatedArrival ? new Date(data.estimatedArrival) : undefined,
-        estimatedLading: data.estimatedLading ? new Date(data.estimatedLading) : undefined,
-        filingDeadline: filingDeadline ?? undefined,
+        consigneeAddress: json(data.consigneeAddress),
+        manufacturer: json(data.manufacturer),
+        seller: json(data.seller),
+        buyer: json(data.buyer),
+        shipToParty: json(data.shipToParty),
+        containerStuffingLocation: json(data.containerStuffingLocation),
+        consolidator: json(data.consolidator),
+        isf5Data: json(data.isf5Data),
+        estimatedDeparture: date(data.estimatedDeparture),
+        estimatedArrival: date(data.estimatedArrival),
+        estimatedLading: date(data.estimatedLading),
+        filingDeadline,
       },
     });
     const filing = await prisma.filing.findFirst({
@@ -565,6 +579,13 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
   try {
     // Apply any updated fields from the request body
     const updates = createFilingSchema.partial().parse(req.body);
+
+    // Nothing says which manufacturer made a line: refuse before the filing changes or anything is sent.
+    const unassigned = validateFiling({ ...filing, ...updates }).errors.filter((e) => e.code === 'MANUFACTURER_LINES');
+    if (unassigned.length > 0) {
+      res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
+      return;
+    }
 
     // Recalculate deadline if departure or lading changed
     let filingDeadline = filing.filingDeadline;
@@ -1382,6 +1403,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       bol: string;
       success: boolean;
       error?: string;
+      issues?: Array<{ field: string; message: string }>;
       newStatus?: string;
     }> = [];
 
@@ -1393,12 +1415,17 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
       try {
         const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta });
-        const body = outcome.body as { filing?: { status?: string }; error?: string } | undefined;
+        const body = outcome.body as {
+          filing?: { status?: string }; error?: string;
+          issues?: Array<{ field: string; message: string }>;
+          validationErrors?: Array<{ field: string; message: string; severity?: string }>;
+        } | undefined;
+        const issues = (body?.issues ?? body?.validationErrors?.filter((e) => e.severity === 'critical'))?.map(({ field, message }) => ({ field, message }));
         const status = body?.filing?.status;
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

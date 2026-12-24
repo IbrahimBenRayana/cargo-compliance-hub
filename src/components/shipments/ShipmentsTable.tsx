@@ -7,6 +7,7 @@ import { CutoffBadge } from '@/components/dashboard/CutoffBadge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { formatDay } from '@/lib/calendarDay';
 import { cn } from '@/lib/utils';
 import { getFirstCommodity, type Filing } from '@/types/shipment';
 import { countryName } from './countries';
@@ -178,7 +179,7 @@ export function ShipmentsTable({ rows, now, sort, dir, onSort, canWrite, selecte
                 <div className="mt-1 sm:hidden"><Cutoff f={f} now={now} /></div>
               </td>
               <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums lg:table-cell">
-                {f.estimatedDeparture ? shortDate(f.estimatedDeparture, now) : <span className="text-muted-foreground">Not set</span>}
+                {f.estimatedDeparture ? formatDay(f.estimatedDeparture, now) : <span className="text-muted-foreground">Not set</span>}
               </td>
               <td className="hidden whitespace-nowrap px-3 py-2.5 sm:table-cell"><Cutoff f={f} now={now} /></td>
               <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground min-[1360px]:table-cell">

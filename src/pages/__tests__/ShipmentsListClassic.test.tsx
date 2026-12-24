@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -14,6 +14,9 @@ vi.mock('@/api/client', () => ({
 }));
 
 import ShipmentsListClassic from '../ShipmentsListClassic';
+import { toast } from 'sonner';
+
+const toastError = vi.spyOn(toast, 'error');
 
 const draft = (id: string, houseBol: string) => ({
   id, houseBol, masterBol: `M${houseBol}`, filingType: 'ISF-10', status: 'draft', importerName: 'Acme Imports', importerNumber: null,
@@ -26,12 +29,14 @@ beforeEach(() => {
   m.submit.mockResolvedValue({});
   m.bulk.mockResolvedValue({ submitted: 2, failed: 0 });
   m.cbp.mockResolvedValue({ cbp: { filerCode: null, isfFilerModeDefault: 'SIGMA', sigmaFilerCode: 'S7P', environment: 'CERT' } });
-  render(
+  mount();
+});
+
+const mount = () => render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ShipmentsListClassic /></MemoryRouter>
     </QueryClientProvider>,
   );
-});
 
 const confirm = async () => {
   const dialog = await screen.findByRole('alertdialog');
@@ -59,4 +64,23 @@ describe('sending from the classic list', () => {
     await confirm();
     await waitFor(() => expect(m.bulk).toHaveBeenCalledTimes(1));
   });
+
+  it('names the missing fields when an ISF is refused', async () => {
+    m.submit.mockRejectedValue({ body: { code: 'ISF_DATA_INCOMPLETE', error: 'This ISF is missing required information.', issues: [{ field: 'seller.city', message: 'seller: city is required' }] } });
+    await screen.findByText('MHB1');
+    fireEvent.click(screen.getAllByTitle('Submit to CBP')[0]);
+    await confirm();
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastError.mock.calls[0][0]).toContain('seller.city: seller: city is required');
+  });
+});
+
+it('says more than 20 cannot go at once before anything is confirmed', async () => {
+  cleanup();
+  m.list.mockResolvedValue({ data: Array.from({ length: 21 }, (_, i) => draft(`f${i}`, `HB${i}`)), pagination: { total: 21, page: 1, limit: 100, totalPages: 1 } });
+  mount();
+  await screen.findByText('MHB20');
+  for (const box of screen.getAllByRole('checkbox', { name: /^Select MHB/ })) fireEvent.click(box);
+  expect(screen.getByRole('button', { name: 'Submit 21' })).toBeDisabled();
+  expect(screen.getByText('You can send up to 20 at a time. Deselect 1 to continue.')).toBeInTheDocument();
 });

@@ -38,6 +38,7 @@ import {
   Search, FileCheck, Sparkles,
 } from '@/components/icons';
 import { toast } from 'sonner';
+import { missingFields } from '@/lib/sendErrors';
 import { cn } from '@/lib/utils';
 import { useNow } from '@/hooks/useDashboard';
 import { DocumentsPanel } from '@/components/shipment-detail/DocumentsPanel';
@@ -663,10 +664,11 @@ export default function ShipmentDetails() {
         setUpgradePrompt({ capability: (body?.capability as Capability) ?? CAPABILITIES.ISF_FILING });
         return;
       }
-      if (body?.validationErrors && Array.isArray(body.validationErrors)) {
+      const missing = missingFields(body);
+      if (missing) {
         // Drop the toast-only "N validation errors" message and surface the
         // full list in a Dialog so the user can actually act on each field.
-        setResubmitErrors(body.validationErrors);
+        setResubmitErrors(missing);
       } else {
         toast.error(body?.error || 'Resubmission failed');
       }

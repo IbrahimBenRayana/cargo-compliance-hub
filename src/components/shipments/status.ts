@@ -35,6 +35,12 @@ export const TABS: { key: Tab; label: string; statuses: ShipmentStatus[]; tone?:
   { key: 'cancelled', label: 'Cancelled', statuses: ['cancelled'] },
 ];
 
+/** The server refuses a batch with more than this (POST /filings/bulk-submit). */
+const MAX_SEND = 20;
+/** Why this many drafts cannot be sent together, or null when they can. */
+export const tooManyToSend = (n: number): string | null =>
+  n > MAX_SEND ? `You can send up to ${MAX_SEND} at a time. Deselect ${n - MAX_SEND} to continue.` : null;
+
 export const isTab = (v: string | null): v is Tab => TABS.some((t) => t.key === v);
 
 /** A cutoff still matters while the ISF has not gone out or has to go again. */
