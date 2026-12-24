@@ -9,15 +9,18 @@
  *      (apparel), 31 (fertilizers/inputs), 84-85 (specific subset for
  *      polysilicon/solar) are explicitly named in CBP enforcement guidance.
  *
+ * China origin alone is not a flag: it is most of the trade, and a flag on
+ * every filing hides the real ones. It gets a note to check the entity list.
+ *
  * Returns a structured risk record per filing so the UI can render it
- * uniformly. We deliberately err on the side of "flag for review" rather
- * than auto-classifying; the importer is the responsible party.
+ * uniformly. The importer is the responsible party.
  */
 
 // Xinjiang region city/province aliases (lower-cased). CBP enforcement
 // language uses XUAR but importers' shipping docs use any of these forms.
-const XINJIANG_TOKENS = [
-  'xinjiang', 'xuar', 'uyghur', 'uygur',
+const REGION = ['xinjiang', 'xuar', 'uyghur', 'uygur'];
+// City names, which other countries share (Aksu is also in Turkey).
+const CITIES = [
   'urumqi', 'ürümqi', 'kashgar', 'kashi', 'aksu', 'hotan', 'hetian',
   'turpan', 'karamay', 'kuytun', 'shihezi', 'changji', 'bortala',
   'ili', 'ghulja', 'tacheng', 'altay',
@@ -51,6 +54,13 @@ export interface UflpaRisk {
   recommendation: string;
 }
 
+// Whole words, so "Military Road" is not Ili.
+const wholeWord = (words: string[]) => new RegExp(`(?<!\\p{L})(${words.join('|')})(?!\\p{L})`, 'u');
+const REGION_NAME = wholeWord(REGION);
+const CITY_NAME = wholeWord(CITIES);
+
+const CHINA_NOTE = 'China origin: check the UFLPA entity list';
+
 interface PartyLike {
   city?: string | null;
   state?: string | null;
@@ -64,7 +74,8 @@ interface CommodityLike {
 }
 
 interface FilingLike {
-  manufacturer?: PartyLike | null;
+  /** An ISF can name several manufacturers. */
+  manufacturer?: PartyLike | PartyLike[] | null;
   seller?: PartyLike | null;
   shipToParty?: PartyLike | null;
   buyer?: PartyLike | null;
@@ -79,12 +90,12 @@ function normalize(s?: string | null): string {
 function hasXinjiangSignal(party?: PartyLike | null): boolean {
   if (!party) return false;
   const haystack = [party.city, party.state, party.address1].map(normalize).join(' ');
-  if (!haystack) return false;
-  return XINJIANG_TOKENS.some((t) => haystack.includes(t));
+  const country = normalize(party.country);
+  return REGION_NAME.test(haystack) || ((!country || isChina(country)) && CITY_NAME.test(haystack));
 }
 
-function isChinaOrigin(party?: PartyLike | null): boolean {
-  return normalize(party?.country) === 'cn';
+function isChina(country?: string | null): boolean {
+  return ['cn', 'china'].includes(normalize(country));
 }
 
 function chapterOf(hts?: string | null): string | null {
@@ -101,7 +112,8 @@ export function assessUflpaRisk(filing: FilingLike): UflpaRisk {
   const partyHits: PartyLike[] = [];
 
   // Origin: scan every party for Xinjiang signals.
-  for (const p of [filing.manufacturer, filing.seller, filing.shipToParty, filing.buyer]) {
+  const manufacturers = [filing.manufacturer ?? []].flat();
+  for (const p of [...manufacturers, filing.seller, filing.shipToParty, filing.buyer]) {
     if (hasXinjiangSignal(p)) {
       partyHits.push(p!);
       reasons.push(
@@ -113,7 +125,7 @@ export function assessUflpaRisk(filing: FilingLike): UflpaRisk {
   // HTS scan.
   const htsMatches: string[] = [];
   const chinaOriginCommodities = (filing.commodities ?? []).filter(
-    (c) => normalize(c.countryOfOrigin) === 'cn',
+    (c) => isChina(c.countryOfOrigin),
   );
   for (const c of chinaOriginCommodities) {
     const ch = chapterOf(c.htsCode);
@@ -134,18 +146,16 @@ export function assessUflpaRisk(filing: FilingLike): UflpaRisk {
   else if (partyHits.length > 0 || htsMatches.length > 0) severity = 'elevated';
   else                                                     severity = 'low';
 
-  // Even at 'low', flag if the manufacturer is in China + cotton chapter.
-  const chinaParty = [filing.manufacturer, filing.seller].some(isChinaOrigin);
-  if (severity === 'low' && chinaParty && chinaOriginCommodities.length > 0) {
-    severity = 'elevated';
-    reasons.push('China-origin commodities: verify supply chain documentation');
-  }
+  const chinaOnly = severity === 'low' && chinaOriginCommodities.length > 0;
+  if (chinaOnly) reasons.push(CHINA_NOTE);
 
   const recommendation =
     severity === 'high'
       ? 'Compile complete supply chain documentation (mine→finished good) before clearance. CBP may issue a detention order requiring proof of admissibility.'
       : severity === 'elevated'
       ? 'Maintain supply chain documentation showing the goods are not produced with forced labor from XUAR.'
+      : chinaOnly
+      ? `${CHINA_NOTE}.`
       : 'No specific UFLPA exposure detected from filing data.';
 
   return {

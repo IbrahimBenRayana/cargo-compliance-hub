@@ -8,11 +8,25 @@ export interface ShipmentRef { filingId: string | null; entryId: string | null; 
 const UNSAFE = /customs\s*city|gateway|\bcc\b/i;
 const MAX_REASON = 90;
 
+/** CBP's headline ("ISF REJECTED") repeats the status; the reason is in the conditions. */
+const HEADLINE = /^(isf|entry( summary)?|cargo release|transaction|filing)?\s*rejected( by cbp)?\.?$/i;
+
+/** CBP writes in capitals. Lower them, except the abbreviations people read as such. */
+const ABBREVIATIONS = /\b(isf|ior|hts|mid|bol|cbp|scac|ein|irs|ssn|us|u\.s|stb|spi|pga|fda|epa|fcc|usda|mpf|hmf|naics|duns|firms|ams|ace|abi|id)\b/g;
+function sentenceCase(text: string): string {
+  if (/[a-z]/.test(text)) return text;
+  const lower = text.toLowerCase().replace(ABBREVIATIONS, (m) => m.toUpperCase());
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+/** The one reason worth a line: what blocked it, in CBP's words. Null when there is none we can show. */
 export function safeRejectionSummary(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const parsed = parseRejectionReason(raw);
-  const text = (parsed.summary || parsed.errors[0]?.message || parsed.fallbackRaw || '').trim();
-  if (!text || UNSAFE.test(text)) return null;
+  const blocking = parsed.errors.find((e) => e.severity === 'critical') ?? parsed.errors[0];
+  const said = [parsed.summary, blocking?.message, parsed.fallbackRaw].map((t) => t?.trim()).find((t) => t && !HEADLINE.test(t));
+  if (!said || UNSAFE.test(said)) return null;
+  const text = sentenceCase(said);
   return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text;
 }
 
@@ -52,8 +66,7 @@ export function primaryFor(c: Classification, ref: ShipmentRef, canAct: boolean)
   const record = ref.trackingId ? `/tracking/${ref.trackingId}`
     : ref.entryId ? `/abi-documents/${ref.entryId}`
     : `/shipments/${ref.filingId}`;
-  const agedOut = c.lane === 'later' && (c.kind === 'isf_overdue' || c.kind === 'isf_rejected');
-  if (!canAct || agedOut) return { label: 'Open', href: record, enabled: true, disabledReason: null };
+  if (!canAct) return { label: 'Open', href: record, enabled: true, disabledReason: null };
   const href = c.kind === 'entry_needed' ? `/abi-documents/new?fromShipment=${ref.filingId}`
     : EDITS_DRAFT.has(c.kind) ? `/shipments/${ref.filingId}/edit`
     : record;

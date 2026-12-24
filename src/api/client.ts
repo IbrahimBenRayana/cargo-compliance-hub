@@ -626,7 +626,7 @@ export const notificationsApi = {
 // ─── Integrations API ─────────────────────────────────────
 export const integrationsApi = {
   testConnection() {
-    return apiFetch<{ connected: boolean; environment: string; baseUrl: string }>('/api/v1/integrations/test', { method: 'POST' });
+    return apiFetch<{ connected: boolean; environment: string }>('/api/v1/integrations/test', { method: 'POST' });
   },
 
   classifyHTS(description: string) {
@@ -1878,7 +1878,7 @@ export interface DutyCalcSubheading {
   hts: string;
   name: string;
   duty: number;
-  /** 'section301', 'section301ForcedLabor', 'reciprocal', 'auto-parts', 'steel', etc. */
+  /** 'section301', 'section301ForcedLabor', 'auto-parts', 'steel', etc. */
   section?: string;
   /** The program in words, e.g. "Section 232 - Automobiles and Auto Parts". */
   program?: string;
@@ -1887,7 +1887,15 @@ export interface DutyCalcSubheading {
   kind?: string;
 }
 
+/** A note on how a line was priced. CLAIMABLE: setting `flag` on the line would lower the duty, if it is true of the goods. */
+export interface DutyCalcAdjustment {
+  type: string;
+  flag?: string;
+  saving?: number;
+}
+
 export interface DutyCalcItemResult {
+  tariffAdjustments?: DutyCalcAdjustment[];
   classification: { name: string; hts: string };
   description: string;
   quantity1: number | null;
@@ -3014,6 +3022,8 @@ export interface HealthNarrativeResponse {
 
 export interface UflpaScanResponse {
   scanned: number;
+  /** China-origin filings with nothing else to flag. */
+  chinaOrigin: number;
   counts: { high: number; elevated: number; low: number };
   flagged: Array<{
     filingId: string;
@@ -3065,7 +3075,8 @@ export interface ActionItem {
 
 export interface ActionQueueResponse {
   score: number | null;
-  stats: { awaitingCbp: number; withIssues: number; highRisk: number };
+  /** `sent`: filings CBP has been asked about, which the score is worked out from. */
+  stats: { sent: number; awaitingCbp: number; rejected: number; highRisk: number };
   actionQueue: ActionItem[];
   counts: { total: number; critical: number; high: number; medium: number };
 }

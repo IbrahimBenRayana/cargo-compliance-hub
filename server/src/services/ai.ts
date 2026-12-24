@@ -61,7 +61,56 @@ function asUnavailable(err: unknown): unknown {
   const { status } = (err ?? {}) as { status?: number };
   const providerDown = status === 401 || status === 403 || status === 429 || (status !== undefined && status >= 500);
   // Covers timeouts too: the SDK's timeout error extends its connection error.
-  return providerDown || err instanceof OpenAI.APIConnectionError ? new AiUnavailableError('AI is not available right now.') : err;
+  if (!providerDown && !(err instanceof OpenAI.APIConnectionError)) return err;
+  markDown();
+  return new AiUnavailableError('AI is not available right now.');
+}
+
+// ─── Is the provider answering? ──────────────────────────────────────
+// A configured key says nothing about whether calls work, so the last failure
+// is remembered (per process). Any call that works clears it. Otherwise, once
+// RECHECK_MS has passed, the next person to ask sets off one tiny call: the
+// status only says "available" again after a call has really worked.
+
+const RECHECK_MS = 60_000;
+let down = false;
+let recheckAt = 0;
+
+function markDown(): void {
+  down = true;
+  recheckAt = Date.now() + RECHECK_MS;
+}
+
+function markUp(): void {
+  down = false;
+}
+
+/** Tests only. */
+export const resetHealth = markUp;
+
+async function recheck(): Promise<void> {
+  try {
+    await getClient().chat.completions.create({
+      model: env.AI_MODEL,
+      ...completionParams(env.AI_MODEL, { temperature: 0, maxTokens: 1 }),
+      messages: [{ role: 'user', content: 'ping' }],
+      store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
+    });
+    markUp();
+    logger.info('[AI] provider is answering again');
+  } catch (err: any) {
+    logger.warn({ err: err?.message }, '[AI] provider still not answering');
+  }
+}
+
+/** Configured, and the provider answered the last call we know of. */
+export function isAvailable(): boolean {
+  if (!isConfigured()) return false;
+  if (down && Date.now() >= recheckAt) {
+    recheckAt = Date.now() + RECHECK_MS;
+    void recheck();
+  }
+  return !down;
 }
 
 // ─── Lazy-initialized client ─────────────────────────────────────────
@@ -128,6 +177,9 @@ export function getStatus(userId: string | null): AiStatus {
   }
   if (env.AI_API_KEY.length === 0) {
     return { enabled: false, reason: 'AI provider not configured.' };
+  }
+  if (!isAvailable()) {
+    return { enabled: false, reason: 'AI is unavailable right now.' };
   }
   return {
     enabled: true,
@@ -200,6 +252,7 @@ export async function complete(opts: CompleteOptions): Promise<string> {
       ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
     });
     const text = res.choices[0]?.message?.content ?? '';
+    markUp();
     recordCall(rateKey);
     logger.info({
       userId: opts.userId,
@@ -252,6 +305,7 @@ export async function* stream(opts: CompleteOptions): AsyncIterable<string> {
         completionTokens = chunk.usage.completion_tokens;
       }
     }
+    markUp();
     recordCall(opts.userId);
     logger.info({
       userId: opts.userId,
@@ -324,6 +378,7 @@ export async function readDocument(opts: ReadDocumentOptions): Promise<ReadDocum
       response_format: { type: 'json_schema' as const, json_schema: { name: opts.schema.name, strict: true, schema: opts.schema.schema } },
       store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
     });
+    markUp();
     recordCall(rateKey);
     const choice = res.choices[0];
     logger.info({
@@ -390,6 +445,7 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<OpenAI.Chat.Compl
         : {}),
       store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
     });
+    markUp();
     recordCall(opts.rateKey);
     logger.info({
       rateKey: opts.rateKey,
@@ -440,6 +496,7 @@ export async function* streamMessages(opts: ChatTurnOptions): AsyncIterable<stri
         completionTokens = chunk.usage.completion_tokens;
       }
     }
+    markUp();
     logger.info({
       rateKey: opts.rateKey,
       provider: env.AI_PROVIDER,

@@ -23,11 +23,12 @@ const filing = (over: Record<string, unknown>) => ({
 /** Lading at `hours` + 24 puts the ISF cutoff `hours` from now. */
 const cutoffIn = (hours: number) => ({ estimatedLading: new Date(Date.now() + (hours + 24) * HOUR) });
 
-async function deadlineItems() {
+/** A rejected ISF has one card, which carries its cutoff too. */
+async function items(kind = 'deadline') {
   const res = { status() { return this; }, json: vi.fn() };
   await queue({ user: { id: 'u1', orgId: 'o1', role: 'operator' } }, res, vi.fn());
   const body = res.json.mock.calls[0][0] as { actionQueue: Array<{ id: string; kind: string; severity: string; title: string; context: string }> };
-  return body.actionQueue.filter((i) => i.kind === 'deadline');
+  return body.actionQueue.filter((i) => i.kind === kind);
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
@@ -35,29 +36,32 @@ beforeEach(() => { vi.clearAllMocks(); });
 describe('GET /action-queue deadline items', () => {
   it('includes a rejected ISF that is running out of time', async () => {
     prisma.filing.findMany.mockResolvedValue([filing({ status: 'rejected', ...cutoffIn(10) })]);
-    expect((await deadlineItems()).map((i) => i.id)).toEqual(['deadline:f1']);
+    const [item] = await items('rejection');
+    expect(item.context).toContain('cutoff is in 10h');
   });
 
   it('keeps an overdue draft after the first day, as critical', async () => {
     prisma.filing.findMany.mockResolvedValue([filing(cutoffIn(-24 * 5))]);
-    const [item] = await deadlineItems();
+    const [item] = await items();
     expect(item).toMatchObject({ severity: 'critical', title: 'ISF cutoff passed: MB1' });
     expect(item.context).not.toContain('before cutoff');
   });
 
   it('keeps an overdue rejected ISF too', async () => {
     prisma.filing.findMany.mockResolvedValue([filing({ status: 'rejected', ...cutoffIn(-24 * 5) })]);
-    expect(await deadlineItems()).toHaveLength(1);
+    const [item] = await items('rejection');
+    expect(item).toMatchObject({ id: 'rejection:f1', severity: 'critical' });
+    expect(item.context).toContain('cutoff has passed');
   });
 
   it('still leaves out a deadline more than 72h away', async () => {
     prisma.filing.findMany.mockResolvedValue([filing(cutoffIn(100))]);
-    expect(await deadlineItems()).toEqual([]);
+    expect(await items()).toEqual([]);
   });
 
   it('works from the lading date alone, without inventing a departure', async () => {
     prisma.filing.findMany.mockResolvedValue([filing(cutoffIn(10))]);
-    const [item] = await deadlineItems();
+    const [item] = await items();
     expect(item.title).toBe('ISF cutoff in 10h: MB1');
     expect(item.context).not.toMatch(/1970|Dec 31|Jan 1\b/);
   });

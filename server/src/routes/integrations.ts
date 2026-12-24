@@ -12,14 +12,13 @@ const router = Router();
 router.use(authMiddleware);
 
 // ─── POST /api/v1/integrations/test — Test CC API connection
-// Gateway diagnostics (environment, base URL) are for MyCargoLens staff only (audit USA-09).
+// Gateway diagnostics are for MyCargoLens staff only (audit USA-09).
 router.post('/test', requirePlatformAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const connected = await abiGateway.testConnection();
     res.json({
       connected,
       environment: env.CC_ENVIRONMENT,
-      baseUrl: env.CC_API_BASE_URL,
     });
   } catch (err: any) {
     res.json({

@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   classifyFiling, classifyEntry, stageOf, isfCutoff, compareActions,
   FILING_STATUSES, ENTRY_STATUSES,
-  type FilingFacts, type EntryFacts,
+  type ActionKind, type FilingFacts, type EntryFacts,
 } from '../rules.js';
 
 const NOW = new Date('2026-10-30T12:00:00Z');
@@ -47,7 +47,7 @@ describe('isfCutoff', () => {
 
 describe('classifyFiling: drafts', () => {
   it.each([
-    [-169, 'isf_overdue', 'later'],
+    [-55 * 24, 'isf_overdue', 'now'],
     [-167, 'isf_overdue', 'now'],
     [-1, 'isf_overdue', 'now'],
     [1, 'isf_due', 'now'],
@@ -75,11 +75,8 @@ describe('classifyFiling: rejected', () => {
     expect(c).toMatchObject({ kind: 'isf_rejected', lane: 'now' });
     expect(c?.due?.at).toEqual(hours(200));
   });
-  it('stays in Now within 7 days past its cutoff', () => {
-    expect(classifyFiling(filing({ status: 'rejected', ...cutoffIn(-167) }), { hasEntry: false, abi: true }, NOW)?.lane).toBe('now');
-  });
-  it('moves to Later beyond 7 days past its cutoff', () => {
-    expect(classifyFiling(filing({ status: 'rejected', ...cutoffIn(-169) }), { hasEntry: false, abi: true }, NOW)?.lane).toBe('later');
+  it('stays in Now however long ago its cutoff passed: the ISF is still owed', () => {
+    expect(classifyFiling(filing({ status: 'rejected', ...cutoffIn(-55 * 24) }), { hasEntry: false, abi: true }, NOW)?.lane).toBe('now');
   });
   it('stays in Now with no cutoff', () => {
     expect(classifyFiling(filing({ status: 'rejected' }), { hasEntry: false, abi: true }, NOW)?.lane).toBe('now');
@@ -262,11 +259,18 @@ describe('every status has a mapping', () => {
 });
 
 describe('compareActions', () => {
-  const a = (lane: 'now' | 'soon' | 'later', dueH: number | null, occurredH: number, id: string) => ({
-    lane, due: dueH === null ? null : { at: hours(dueH), basis: 'LADING' as const }, occurredAt: hours(occurredH), id,
+  const a = (lane: 'now' | 'soon' | 'later', dueH: number | null, occurredH: number, id: string, kind: ActionKind = 'isf_due') => ({
+    kind, lane, due: dueH === null ? null : { at: hours(dueH), basis: 'LADING' as const }, occurredAt: hours(occurredH), id,
   });
   it('sorts by lane, then earliest due, then newest, then id', () => {
     const items = [a('soon', 1, 0, 'a'), a('now', null, 0, 'b'), a('now', 5, 0, 'c'), a('now', 2, -9, 'd'), a('now', 2, -1, 'e'), a('now', 2, -1, 'f')];
     expect(items.sort(compareActions).map((i) => i.id)).toEqual(['e', 'f', 'd', 'c', 'b', 'a']);
+  });
+  it('puts rejected and overdue work above everything else in Now', () => {
+    const items = [
+      a('now', 2, 0, 'due'), a('now', null, 0, 'waiting', 'cbp_no_response'), a('now', 90, 0, 'rejected', 'isf_rejected'),
+      a('now', null, 0, 'entry', 'entry_rejected'), a('now', -3, 0, 'overdue', 'isf_overdue'),
+    ];
+    expect(items.sort(compareActions).map((i) => i.id)).toEqual(['overdue', 'rejected', 'entry', 'due', 'waiting']);
   });
 });

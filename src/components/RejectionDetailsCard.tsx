@@ -244,7 +244,7 @@ export function RejectionDetailsCard({
             </div>
             <div>
               <CardTitle className="text-sm font-semibold text-rose-700 dark:text-rose-300">{heading}</CardTitle>
-              <p className="text-[11.5px] text-rose-700/70 dark:text-rose-300/70 mt-0.5">{subhead}</p>
+              <p className="text-[11.5px] text-rose-700 dark:text-rose-300 mt-0.5">{subhead}</p>
             </div>
           </div>
           {actions && <div className="flex gap-2">{actions}</div>}
