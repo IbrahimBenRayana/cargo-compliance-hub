@@ -90,7 +90,9 @@ function extractPdfText(raw: string): string {
   return out.join('\n');
 }
 
-async function render(status: string, edit?: (b: AbiDocumentBody) => void) {
+type Filer = Parameters<typeof renderEntry7501Pdf>[0]['filer'];
+
+async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer) {
   const body = completeBody();
   edit?.(body);
   const estimate = await estimateDutyForBody(body, RATES);
@@ -105,6 +107,7 @@ async function render(status: string, edit?: (b: AbiDocumentBody) => void) {
     estimate,
     rateText,
     orgName: 'US Imports Inc.',
+    filer,
     compress: false,
   });
   return extractPdfText(buffer.toString('latin1'));
@@ -208,5 +211,51 @@ describe('renderEntry7501Pdf', () => {
     const pdf = extractPdfText(buffer.toString('latin1'));
     expect(pdf).toContain('ENTRY SUMMARY');
     expect(pdf).not.toContain('387.14');
+  });
+
+  it('says it is a data copy, not the official form, on every page', async () => {
+    const pdf = await render('ACCEPTED', (b) => {
+      const [item] = b.manifest[0].invoices[0].items;
+      b.manifest[0].invoices[0].items = Array.from({ length: 40 }, () => ({ ...item }));
+    });
+    expect(pdf).toContain('ENTRY SUMMARY DATA COPY');
+    expect(pdf.match(/Not the official CBP Form 7501/g)!.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('names the filer whose code is on the entry, with address and phone', async () => {
+    const pdf = await render('ACCEPTED', undefined, {
+      name: 'Harbor Test Brokerage', filerCode: 'SP7', phone: '310 555 0100',
+      address: { street: '9 DOCK RD', city: 'LONG BEACH', state: 'CA', zip: '90802', country: 'US' },
+    });
+    expect(pdf).toContain('42. Broker/Filer Information');
+    expect(pdf).toContain('Harbor Test Brokerage');
+    expect(pdf).toContain('9 DOCK RD, LONG BEACH, CA, 90802, US');
+    expect(pdf).toContain('310 555 0100');
+    expect(pdf).toContain('Filer code SP7');
+  });
+
+  it('does not present the account as the filer when the entry carries another filer code', async () => {
+    const pdf = await render('DRAFT', undefined, { name: 'Harbor Test Brokerage', filerCode: 'ZZ9', phone: null, address: null });
+    expect(pdf).not.toContain('Harbor Test Brokerage');
+    expect(pdf).toContain('Filer code SP7');
+    expect(pdf).toContain('Name not on record');
+  });
+
+  it('says what is not on record instead of leaving it out, and shows no signature', async () => {
+    const pdf = await render('ACCEPTED', undefined, { name: 'Harbor Test Brokerage', filerCode: 'SP7', phone: null, address: null });
+    expect(pdf).toContain('Address not on record');
+    expect(pdf).toContain('Phone not on record');
+    expect(pdf).toContain('41. Declarant Name, Title, Signature and Date');
+    expect(pdf).toContain('Not signed. This is a data copy.');
+  });
+
+  it('prints the entry number with hyphens when only the bare number is stored', async () => {
+    const pdf = await render('ACCEPTED', (b) => { b.entryNumber = 'SP720000010'; });
+    expect(pdf).toContain('SP7-2000001-0');
+  });
+
+  it('prints no em-dash', async () => {
+    // WinAnsi 0x97 is the em-dash.
+    expect(await render('DRAFT', (b) => { b.firms = undefined as never; })).not.toMatch(/[\u2014\u0097]/);
   });
 });

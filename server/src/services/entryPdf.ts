@@ -1,15 +1,16 @@
 /**
- * CBP Form 7501 (Entry Summary) PDF — the record document importers hand
- * to banks, auditors, and drawback claimants (19 CFR 163 retention).
+ * Entry summary data copy: the record document importers hand to banks,
+ * auditors, and drawback claimants (19 CFR 163 retention).
  *
- * This is a faithful data reproduction of the 7501 block layout (blocks
- * 1–40), not a scan of the government form: numbered cells in the
- * official order, a 27–34 line-item table, and the 35/37–40 totals box
- * fed by the native duty engine's estimate. Non-accepted documents carry
+ * It lists the entry's data under the CBP Form 7501 block numbers. It is
+ * not the official form and every page says so: numbered cells in the
+ * official order, a 27–34 line-item table, the 35/37–40 totals box fed by
+ * the native duty engine's estimate, and the 41–43 filer blocks. Non-accepted documents carry
  * a diagonal status watermark so a draft can never pass as a filed entry.
  */
 import PDFDocument from 'pdfkit';
 import { deriveMid } from '../abi-engine/payload/mid.js';
+import { canonicaliseEntryNumber } from './abiDocumentMapper.js';
 import type { AbiDocumentBody } from './abi/types.js';
 import type { DutyEstimateResult } from './dutyEstimate.js';
 
@@ -30,6 +31,8 @@ export interface RenderEntry7501Args {
   /** Lookup for the HTS General-rate expression text ('3.4%', 'Free'). */
   rateText: (hts: string) => Promise<string | null>;
   orgName: string;
+  /** The account's own details; printed as the filer only when its filer code is the one on the entry. */
+  filer?: { name: string; filerCode: string | null; address: unknown; phone: string | null };
   /** Tests render uncompressed so content is grep-able. */
   compress?: boolean;
 }
@@ -49,12 +52,12 @@ function fmtDate(yyyymmdd?: string | null): string {
 }
 
 function fmtCents(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return '—';
+  if (cents === null || cents === undefined) return '-';
   return (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function fmtDollars(dollars: number | null | undefined): string {
-  if (dollars === null || dollars === undefined) return '—';
+  if (dollars === null || dollars === undefined) return '-';
   return dollars.toLocaleString('en-US');
 }
 
@@ -74,6 +77,18 @@ function printedRate(text: string): string {
   if (plus) return `+ ${plus[1]}`;
   if (/^the duty provided in the applicable subheading$/i.test(t) || /^no change$/i.test(t)) return 'No addl.';
   return t;
+}
+
+/** Organization.address is free-form JSON: print the parts it has, in postal order. */
+function fmtAddress(address: unknown): string {
+  if (typeof address === 'string') return address.trim();
+  if (!address || typeof address !== 'object') return '';
+  const a = address as Record<string, unknown>;
+  const pick = (...keys: string[]) => keys.map((k) => a[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim();
+  return [
+    pick('street', 'street1', 'line1', 'address', 'address1'), pick('street2', 'line2', 'address2'), pick('city'),
+    pick('state', 'province'), pick('zip', 'postalCode', 'postal_code'), pick('country', 'countryCode'),
+  ].filter(Boolean).join(', ');
 }
 
 // ─── Layout constants ───────────────────────────────────────────────
@@ -137,7 +152,7 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   for (const hts of allHts) {
     if (hts && !rateByHts.has(hts)) {
       const text = await args.rateText(hts);
-      rateByHts.set(hts, text ? printedRate(text) : '—');
+      rateByHts.set(hts, text ? printedRate(text) : '-');
     }
   }
   const totals = est.estimable ? est.totals : null;
@@ -163,16 +178,21 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   const done = new Promise<Buffer>((resolve) => pdf.on('end', () => resolve(Buffer.concat(chunks))));
 
   // ── Watermark (under content) — every page via pageAdded ──
+  const NOT_OFFICIAL = 'Not the official CBP Form 7501';
   const watermark =
     args.doc.status === 'ACCEPTED'
       ? null
       : args.doc.status === 'REJECTED'
-        ? 'REJECTED — NOT ACCEPTED'
+        ? 'REJECTED, NOT ACCEPTED'
         : args.doc.status === 'SENT' || args.doc.status === 'SENDING'
-          ? 'TRANSMITTED — AWAITING CBP'
-          : 'DRAFT — NOT FILED';
+          ? 'SENT, AWAITING CBP'
+          : 'DRAFT, NOT FILED';
 
-  const stampWatermark = () => {
+  const stampPage = () => {
+    // Set apart from the content, so a loose page still says what it is.
+    pdf.font('Helvetica').fontSize(6.5).fillColor('#555555')
+      .text(`Entry summary data copy. ${NOT_OFFICIAL}.`, PAGE_LEFT, 24, { width: PAGE_WIDTH, align: 'right', lineBreak: false });
+    pdf.fillColor('#000000');
     if (!watermark) return;
     pdf.save();
     pdf.rotate(-30, { origin: [306, 396] });
@@ -181,13 +201,13 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
     pdf.restore();
     pdf.opacity(1).fillColor('#000000');
   };
-  stampWatermark();
-  pdf.on('pageAdded', stampWatermark);
+  stampPage();
+  pdf.on('pageAdded', stampPage);
 
   // ── Title ──
-  pdf.font('Helvetica-Bold').fontSize(16).fillColor('#000000').text('ENTRY SUMMARY', PAGE_LEFT, 40);
+  pdf.font('Helvetica-Bold').fontSize(16).fillColor('#000000').text('ENTRY SUMMARY DATA COPY', PAGE_LEFT, 40);
   pdf.font('Helvetica').fontSize(8).fillColor('#555555')
-    .text('U.S. Customs and Border Protection · CBP Form 7501 (data reproduction)', PAGE_LEFT, 60);
+    .text('The data of this entry, by CBP Form 7501 block number. ' + NOT_OFFICIAL + '.', PAGE_LEFT, 60);
   pdf.font('Helvetica-Bold').fontSize(9).fillColor('#000000')
     .text(args.orgName, PAGE_LEFT, 44, { width: PAGE_WIDTH, align: 'right' });
   pdf.font('Helvetica').fontSize(7).fillColor('#555555')
@@ -206,19 +226,19 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
       pdf.font('Helvetica').fontSize(5.5).fillColor('#444444')
         .text(`${cell.n}. ${cell.label}`, x + 3, y + 3, { width: width - 6, lineBreak: false });
       pdf.font('Helvetica-Bold').fontSize(8).fillColor('#000000')
-        .text(cell.value || '—', x + 3, y + 13, { width: width - 6, lineBreak: false });
+        .text(cell.value || '-', x + 3, y + 13, { width: width - 6, lineBreak: false });
       x += width;
     }
     y += height;
   };
 
+  const entryNumber = canonicaliseEntryNumber(body.entryNumber ?? args.doc.entryNumber ?? '');
   const summaryDate = args.doc.sentAt
     ? args.doc.sentAt.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })
     : '';
 
   drawCellRow([
-    // Prefer the payload's hyphenated form over the denormalised column.
-    { n: '1', label: 'Entry Number', value: body.entryNumber ?? args.doc.entryNumber ?? '', w: 1.6 },
+    { n: '1', label: 'Filer Code/Entry Number', value: entryNumber, w: 1.6 },
     { n: '2', label: 'Entry Type', value: ENTRY_TYPE_LABELS[body.entryType ?? ''] ?? body.entryType ?? '', w: 1.3 },
     { n: '3', label: 'Summary Date', value: summaryDate },
     { n: '4', label: 'Surety No.', value: body.bond?.suretyCode ?? '', w: 0.8 },
@@ -249,7 +269,7 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
     { n: '21', label: 'Location of Goods (FIRMS)', value: body.firms ?? '', w: 1.2 },
     { n: '22', label: 'Consignee No.', value: body.entryConsignee?.taxId ?? '' },
     { n: '23', label: 'Importer No.', value: body.ior?.number ?? '' },
-    { n: '24', label: 'Reference No.', value: args.doc.id.slice(0, 8).toUpperCase() },
+    { n: '24', label: 'Reference No.', value: '' },
   ]);
 
   // Party boxes 25 / 26.
@@ -268,9 +288,9 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
     .text('25. Ultimate Consignee Name and Address', PAGE_LEFT + 3, y + 3)
     .text('26. Importer of Record Name and Address', PAGE_LEFT + half + 3, y + 3);
   pdf.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000')
-    .text(consigneeAddress || '—', PAGE_LEFT + 3, y + 12, { width: half - 6 })
+    .text(consigneeAddress || '-', PAGE_LEFT + 3, y + 12, { width: half - 6 })
     .text(
-      [body.ior?.name, body.ior?.number].filter(Boolean).join('\n') || '—',
+      [body.ior?.name, body.ior?.number].filter(Boolean).join('\n') || '-',
       PAGE_LEFT + half + 3, y + 12, { width: half - 6 }
     );
   y += partyBoxHeight;
@@ -319,13 +339,13 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
     const rowHeight = Math.max(22, tariffs.length * 9 + 6);
     const cells = [
       String(index + 1).padStart(3, '0'),
-      `${item.description ?? ''}\n${item.sku ? `SKU ${item.sku}` : ''} · Inv ${inv.invoiceNumber ?? '—'}`,
+      `${item.description ?? ''}\n${item.sku ? `SKU ${item.sku}` : ''} · Inv ${inv.invoiceNumber ?? '-'}`,
       tariffs.map((t) => fmtHts(t.htsNumber)).join('\n'),
-      `${item.weight?.gross ?? '—'} ${item.weight?.uom === 'L' ? 'LB' : 'KG'}`,
-      `${item.quantity1 ?? '—'}`,
+      `${item.weight?.gross ?? '-'} ${item.weight?.uom === 'L' ? 'LB' : 'KG'}`,
+      `${item.quantity1 ?? '-'}`,
       fmtDollars(item.values?.totalValueOfGoods),
-      tariffs.map((t) => rateByHts.get(t.htsNumber) ?? '—').join('\n'),
-      tariffs.map((t) => (t.dutyCents === undefined ? '—' : fmtCents(t.dutyCents))).join('\n'),
+      tariffs.map((t) => rateByHts.get(t.htsNumber) ?? '-').join('\n'),
+      tariffs.map((t) => (t.dutyCents === undefined ? '-' : fmtCents(t.dutyCents))).join('\n'),
     ];
     let x = PAGE_LEFT;
     pdf.rect(PAGE_LEFT, y, PAGE_WIDTH, rowHeight).lineWidth(0.25).strokeColor('#666666').stroke();
@@ -354,10 +374,10 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   }
   const totalsRows: Array<[string, string, string]> = [
     ['35', 'Total Entered Value ($)', fmtDollars(totalEnteredValue)],
-    ['37', 'Duty ($)', totals ? fmtCents(totals.dutyCents) : '—'],
-    ['38', 'Tax ($)', totals ? fmtCents(0) : '—'],
-    ['39', 'Other — MPF, HMF, fees, AD/CVD ($)', otherCents !== null ? fmtCents(otherCents) : '—'],
-    ['40', 'Total ($)', totals ? fmtCents(totals.totalCents) : '—'],
+    ['37', 'Duty ($)', totals ? fmtCents(totals.dutyCents) : '-'],
+    ['38', 'Tax ($)', totals ? fmtCents(0) : '-'],
+    ['39', 'Other: MPF, HMF, fees, AD/CVD ($)', otherCents !== null ? fmtCents(otherCents) : '-'],
+    ['40', 'Total ($)', totals ? fmtCents(totals.totalCents) : '-'],
   ];
   const totalsWidth = 240;
   const totalsX = PAGE_RIGHT - totalsWidth;
@@ -391,16 +411,47 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   }
   if (totals === null) {
     pdf.font('Helvetica-Oblique').fontSize(6.5).fillColor('#666666')
-      .text('Amounts unavailable — the draft is not complete enough to price.', PAGE_LEFT, y - 60, { width: totalsX - PAGE_LEFT - 10 });
+      .text('Amounts unavailable: the entry is not complete enough to price.', PAGE_LEFT, y - 60, { width: totalsX - PAGE_LEFT - 10 });
     pdf.fillColor('#000000');
   }
 
+  // ── Declarant and filer (41-43) ──
+  y += 10;
+  const blockHeight = 58;
+  if (y > PAGE_BOTTOM - blockHeight - 24) {
+    pdf.addPage();
+    y = 40;
+  }
+  // The first three characters of the entry number are the filer code. We
+  // only put a name to it when it is this account's own code.
+  const filerCode = entryNumber.length === 13 ? entryNumber.slice(0, 3) : '';
+  const filer = args.filer && filerCode && args.filer.filerCode?.toUpperCase() === filerCode ? args.filer : null;
+  const blocks: Array<[label: string, value: string]> = [
+    ['41. Declarant Name, Title, Signature and Date', 'Not signed. This is a data copy.'],
+    ['42. Broker/Filer Information', [
+      filer?.name ?? 'Name not on record',
+      fmtAddress(filer?.address) || 'Address not on record',
+      filer?.phone?.trim() || 'Phone not on record',
+      filerCode ? `Filer code ${filerCode}` : 'No filer code yet',
+    ].join('\n')],
+    ['43. Broker/Importer File No.', args.doc.id.slice(0, 8).toUpperCase()],
+  ];
+  const widths = [170, 240, PAGE_WIDTH - 410];
+  let bx = PAGE_LEFT;
+  blocks.forEach(([label, value], i) => {
+    pdf.rect(bx, y, widths[i], blockHeight).lineWidth(0.5).strokeColor('#333333').stroke();
+    pdf.font('Helvetica').fontSize(5.5).fillColor('#444444').text(label, bx + 3, y + 3, { width: widths[i] - 6, lineBreak: false });
+    pdf.font('Helvetica-Bold').fontSize(7.5).fillColor('#000000').text(value, bx + 3, y + 12, { width: widths[i] - 6, height: blockHeight - 14 });
+    bx += widths[i];
+  });
+  y += blockHeight;
+
   // ── Footer ──
-  y += 14;
+  y += 10;
   pdf.font('Helvetica').fontSize(6).fillColor('#666666').text(
     'Duty, fees, and totals are estimates computed by the MyCargoLens native duty engine from current USITC rates; ' +
-    'CBP assesses final amounts at liquidation. This document reproduces CBP Form 7501 data for record-keeping ' +
-    `(19 CFR 163) and is not the government form itself. Generated ${new Date().toLocaleString('en-US')}.`,
+    'CBP assesses final amounts at liquidation. This is a copy of the entry data for record-keeping ' +
+    `(19 CFR 163). It is not the official CBP Form 7501. Generated ${new Date().toLocaleString('en-US')}.`,
     PAGE_LEFT, Math.min(y, PAGE_BOTTOM + 8), { width: PAGE_WIDTH }
   );
 
