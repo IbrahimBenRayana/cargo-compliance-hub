@@ -15,6 +15,26 @@ const doc = {
   },
 } as unknown as AbiDocument;
 
+const COMPLETE = {
+  entryType: '01', modeOfTransport: '11', entryNumber: 'ZZZ-1234567-8', firms: 'Z123',
+  dates: { entryDate: '20261201', importDate: '20261201', arrivalDate: '20261201' },
+  location: { portOfEntry: '2704', destinationStateUS: 'CA' },
+  ior: { number: '12-3456789', name: 'Example Imports', usImporterOfRecord: true, usIorAttested: true },
+  bond: { type: '8', taxId: '12-3456789', suretyCode: '001' }, payment: { typeCode: 1 },
+  entryConsignee: { name: 'Example Imports', taxId: '12-3456789', address: '1 Main St', city: 'Los Angeles', state: 'CA', postalCode: '90001', country: 'US' },
+  manifest: [{
+    bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD' },
+    ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CTN',
+    invoices: [{
+      purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,
+      items: [{
+        sku: 'A', htsNumber: '8507600030', description: 'Batteries', origin: { country: 'CN' }, values: { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 100 },
+        quantity1: '5', weight: { gross: '10', uom: 'K' }, parties: [{ type: 'manufacturer', name: 'Example Works' }],
+      }],
+    }],
+  }],
+};
+
 vi.mock('@/hooks/useAbiDocument', () => ({
   useAbiDocument: (id?: string) => ({ data: id ? { data: doc } : undefined, isLoading: false, isError: false }),
   useAbiDocumentAutosave: () => ({ save: vi.fn(), flush, isSaving: false, error: null }),
@@ -81,5 +101,19 @@ describe('Review', () => {
     }
     expect(screen.getByText(/^2704 Los Angeles/)).toBeInTheDocument();
     expect(screen.getByText(/^2709 Long Beach/)).toBeInTheDocument();
+  });
+
+  it('says an accepted entry can be replaced or deleted, before sending and in the confirmation', () => {
+    const partial = doc.payload;
+    doc.payload = COMPLETE as unknown as typeof doc.payload;
+    try {
+      open('/abi-documents/e1/edit?step=review');
+      const told = /After CBP accepts it, you can still replace or delete it at CBP while CBP allows it/;
+      expect(screen.getByText('Ready to transmit').parentElement?.textContent).toMatch(told);
+      fireEvent.click(screen.getByRole('button', { name: 'Transmit to CBP' }));
+      expect(screen.getByRole('alertdialog').textContent).toMatch(told);
+    } finally {
+      doc.payload = partial;
+    }
   });
 });

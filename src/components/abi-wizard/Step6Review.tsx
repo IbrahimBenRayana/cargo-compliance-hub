@@ -289,8 +289,8 @@ export default function Step6Review({ value, doc, htsUnits }: Props) {
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">
               All required fields are present. You can save as a draft or transmit this
-              filing to CBP now. Once transmitted, the document cannot be deleted — only
-              replaced or cancelled via amendments.
+              filing to CBP now. After CBP accepts it, you can still replace or delete it at CBP
+              while CBP allows it.
             </p>
           </div>
         </div>

@@ -491,7 +491,7 @@ export default function ABIDocumentWizard() {
                       )}{' '}
                       {replacing
                         ? 'CBP replaces the entry summary it holds with this version. If CBP rejects the replacement, the version on file stays.'
-                        : 'Once CBP accepts it, the entry can be corrected only by sending a replacement. Confirm the summary before continuing.'}
+                        : 'After CBP accepts it, you can still replace or delete it at CBP while CBP allows it. Check the summary before you send.'}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
