@@ -95,7 +95,7 @@ describe('the check', () => {
     fireEvent.click(await screen.findByRole('radio', { name: 'Yes' }));
     press('Show the results');
     expect(await screen.findByText('9903.94.05')).toBeInTheDocument();
-    expect(screen.getByText('0%, no added duty, CSMS 69326983. An exemption number: CBP still needs it on the line.')).toBeInTheDocument();
+    expect(screen.getByText('0%, no added duty, CSMS 69326983. An exemption number, reported on the line at 0%.')).toBeInTheDocument();
     expect(api.calculate).toHaveBeenCalledTimes(1);
   });
 

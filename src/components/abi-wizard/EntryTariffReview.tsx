@@ -39,7 +39,7 @@ function effect(f: FoundNumber, currency: string): string {
   // Another currency's amount would not match the entry's dollar estimate.
   const amount = f.duty === 0 ? 'no added duty' : currency === 'USD' ? `${usd(f.duty)} duty` : null;
   const facts = [rate, amount, f.csms && `CSMS ${f.csms}`].filter(Boolean).join(', ');
-  return f.exemption ? `${facts}. An exemption number: CBP still needs it on the line.` : facts;
+  return f.exemption ? `${facts}. An exemption number, reported on the line at 0%.` : facts;
 }
 
 function LineResult({ line, answer, estimate, onAdd }: {
