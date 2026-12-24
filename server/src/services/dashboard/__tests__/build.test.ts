@@ -46,6 +46,18 @@ describe('buildSummary', () => {
     expect(s.attention.nextCutoffAt).toBe(hours(4).toISOString());
   });
 
+  it('counts an ISF weeks past its cutoff as overdue, rejected or not', () => {
+    const s = buildSummary(data({ filings: [filing(dueIn(-55 * 24)), filing({ status: 'rejected', ...dueIn(-30 * 24) }), filing(dueIn(4))] }), opts);
+    expect(s.attention).toMatchObject({ now: 3, later: 0, overdue: 2 });
+    expect(s.filters.find((f) => f.key === 'overdue')?.count).toBe(2);
+    expect(s.actions.items.map((i) => i.kind)).toEqual(['isf_overdue', 'isf_rejected', 'isf_due']);
+  });
+
+  it('says there is no bill number yet instead of showing an internal id', () => {
+    const s = buildSummary(data({ filings: [filing({ houseBol: null })], entries: [entry({ entryNumber: null })] }), opts);
+    expect(s.actions.items.map((i) => i.ref).sort()).toEqual(['No bill yet', 'No entry number']);
+  });
+
   it('puts the most urgent first', () => {
     const late = filing(dueIn(20));
     const urgent = filing(dueIn(2));
@@ -213,12 +225,20 @@ describe('words on the page', () => {
     expect(safeRejectionSummary('Invalid manufacturer ID')).toBe('Invalid manufacturer ID');
     expect(safeRejectionSummary('x'.repeat(200))!.length).toBe(90);
   });
+  it('gives CBP’s reason, not its headline', () => {
+    const native = JSON.stringify({ summary: 'ISF REJECTED', errors: [
+      { code: 'S2', narrative: 'NO BILL MATCH', blocking: false }, { code: '154', narrative: 'INVALID BILL OF LADING FORMAT', blocking: true },
+    ] });
+    expect(safeRejectionSummary(native)).toBe('Invalid bill of lading format');
+    expect(safeRejectionSummary(JSON.stringify({ summary: 'ISF REJECTED', errors: [{ code: '1', narrative: 'ISF BOND NOT ON FILE FOR IOR', blocking: true }] }))).toBe('ISF bond not on file for IOR');
+  });
+  it('gives no reason when CBP’s headline is all there is', () => {
+    expect(safeRejectionSummary('ISF REJECTED')).toBeNull();
+    expect(safeRejectionSummary('Rejected by CBP')).toBeNull();
+  });
   it('sends a draft to the editor and a new entry to the wizard', () => {
     expect(primaryFor({ kind: 'isf_due', lane: 'now', due: null }, { filingId: 'f', entryId: null }, true).href).toBe('/shipments/f/edit');
     expect(primaryFor({ kind: 'entry_needed', lane: 'soon', due: null }, { filingId: 'f', entryId: null }, true).href).toBe('/abi-documents/new?fromShipment=f');
     expect(primaryFor({ kind: 'entry_rejected', lane: 'now', due: null }, { filingId: 'f', entryId: 'e' }, true).href).toBe('/abi-documents/e');
-  });
-  it('downgrades aged-out work to Open', () => {
-    expect(primaryFor({ kind: 'isf_overdue', lane: 'later', due: null }, { filingId: 'f', entryId: null }, true).label).toBe('Open');
   });
 });
