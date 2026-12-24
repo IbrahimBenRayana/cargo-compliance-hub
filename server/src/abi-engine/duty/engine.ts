@@ -183,6 +183,9 @@ export async function enrichWithDuty(
             {
               valueDollars: tariff.valueDollars,
               quantity1Hundredths: tariff.quantity1Hundredths,
+              uomCode1: tariff.uomCode1,
+              quantity2Hundredths: tariff.quantity2Hundredths,
+              uomCode2: tariff.uomCode2,
               applicableSubheadingValueDollars:
                 othersValueDollars > 0 ? othersValueDollars : tariff.valueDollars,
             },

@@ -1,0 +1,119 @@
+/** Moving around the entry wizard: ?step= links, jumping between steps, and what Review says. */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { AbiDocument } from '@/api/client';
+import ABIDocumentWizard from '../ABIDocumentWizard';
+
+const flush = vi.hoisted(() => vi.fn(async () => undefined));
+const doc = {
+  id: 'e1', status: 'DRAFT', updatedAt: '2026-12-01T10:00:00.000Z',
+  payload: {
+    entryType: '01', modeOfTransport: '11', bond: { type: '8' }, payment: { typeCode: 1 }, location: { portOfEntry: '2704' },
+    manifest: [{ ports: { portOfUnlading: '2709' } }],
+  },
+} as unknown as AbiDocument;
+
+const COMPLETE = {
+  entryType: '01', modeOfTransport: '11', entryNumber: 'ZZZ-1234567-8', firms: 'Z123',
+  dates: { entryDate: '20261201', importDate: '20261201', arrivalDate: '20261201' },
+  location: { portOfEntry: '2704', destinationStateUS: 'CA' },
+  ior: { number: '12-3456789', name: 'Example Imports', usImporterOfRecord: true, usIorAttested: true },
+  bond: { type: '8', taxId: '12-3456789', suretyCode: '001' }, payment: { typeCode: 1 },
+  entryConsignee: { name: 'Example Imports', taxId: '12-3456789', address: '1 Main St', city: 'Los Angeles', state: 'CA', postalCode: '90001', country: 'US' },
+  manifest: [{
+    bill: { type: 'M', mBOL: 'ABCD12345678', hBOL: 'ABCD12345678', groupBOL: 'N' }, carrier: { code: 'ABCD' },
+    ports: { portOfUnlading: '2704', portOfLading: '57035', foreignPortOfLading: '57035' }, quantity: '10', quantityUOM: 'CTN',
+    invoices: [{
+      purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,
+      items: [{
+        sku: 'A', htsNumber: '8507600030', description: 'Batteries', origin: { country: 'CN' }, values: { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 100 },
+        quantity1: '5', weight: { gross: '10', uom: 'K' }, parties: [{ type: 'manufacturer', name: 'Example Works' }],
+      }],
+    }],
+  }],
+};
+
+vi.mock('@/hooks/useAbiDocument', () => ({
+  useAbiDocument: (id?: string) => ({ data: id ? { data: doc } : undefined, isLoading: false, isError: false }),
+  useAbiDocumentAutosave: () => ({ save: vi.fn(), flush, isSaving: false, error: null }),
+  useCreateAbiDocument: () => ({ mutateAsync: vi.fn(async () => ({ data: doc })) }),
+  useSendAbiDocument: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDutyEstimate: () => ({ data: undefined, isLoading: false, isError: false, isFetching: false, refetch: vi.fn() }),
+  useHtsUnits: () => ({}),
+}));
+vi.mock('@/components/abi-wizard/CbpPreflightCard', () => ({ CbpPreflightCard: () => null }));
+
+const open = (path: string) => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/abi-documents/new" element={<ABIDocumentWizard />} />
+        <Route path="/abi-documents/:id/edit" element={<ABIDocumentWizard />} />
+      </Routes>
+    </MemoryRouter>
+  </QueryClientProvider>,
+);
+const title = () => document.getElementById('step-title')?.textContent;
+const stepButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^Step \\d: ${name}`) });
+
+beforeEach(() => flush.mockClear());
+
+describe('?step=', () => {
+  it.each([
+    ['entry', 'Entry'], ['importer', 'Importer'], ['consignee', 'Consignee'], ['manifest', 'Manifest'],
+    ['invoices', 'Invoices'], ['review', 'Review'], ['nonsense', 'Entry'], ['', 'Entry'],
+  ])('"%s" opens %s', (step, expected) => {
+    open(`/abi-documents/e1/edit?step=${step}`);
+    expect(title()).toBe(expected);
+  });
+});
+
+describe('jumping between steps', () => {
+  it('goes anywhere on an existing entry, saving before Review', async () => {
+    open('/abi-documents/e1/edit');
+    fireEvent.click(stepButton('Invoices'));
+    await waitFor(() => expect(title()).toBe('Invoices'));
+    expect(flush).not.toHaveBeenCalled();
+    fireEvent.click(stepButton('Review'));
+    await waitFor(() => expect(title()).toBe('Review'));
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call a skipped, incomplete step done', () => {
+    open('/abi-documents/e1/edit?step=review');
+    expect(stepButton('Consignee').getAttribute('aria-label')).toBe('Step 3: Consignee');
+  });
+
+  it('a new entry still goes step by step', () => {
+    open('/abi-documents/new?step=invoices');
+    expect(title()).toBe('Entry');
+    expect(stepButton('Invoices')).toBeDisabled();
+  });
+});
+
+describe('Review', () => {
+  it('names codes the way CBP does', () => {
+    open('/abi-documents/e1/edit?step=review');
+    for (const text of ['01 Consumption, free and dutiable', '11 Vessel, containerized', '8 Continuous', '1 Individual payment']) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByText(/^2704 Los Angeles/)).toBeInTheDocument();
+    expect(screen.getByText(/^2709 Long Beach/)).toBeInTheDocument();
+  });
+
+  it('says an accepted entry can be replaced or deleted, before sending and in the confirmation', () => {
+    const partial = doc.payload;
+    doc.payload = COMPLETE as unknown as typeof doc.payload;
+    try {
+      open('/abi-documents/e1/edit?step=review');
+      const told = /After CBP accepts it, you can still replace or delete it at CBP while CBP allows it/;
+      expect(screen.getByText('Ready to transmit').parentElement?.textContent).toMatch(told);
+      fireEvent.click(screen.getByRole('button', { name: 'Transmit to CBP' }));
+      expect(screen.getByRole('alertdialog').textContent).toMatch(told);
+    } finally {
+      doc.payload = partial;
+    }
+  });
+});

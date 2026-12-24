@@ -6,8 +6,9 @@
  */
 import { Plane, Ship } from '@/components/icons';
 import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
-import { BILL_TYPES, QUANTITY_UOM, YES_NO } from '@/data/abiEnums';
+import { BILL_TYPES, QUANTITY_UOM } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
+import { readBills } from './bills';
 import { isAirEntry, needsForeignPortOfLading } from './validators';
 import {
   ComboboxField,
@@ -44,6 +45,9 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
   // Air entries (MOT 40/41) carry air waybills and an IATA carrier code.
   const air = isAirEntry(value);
   const SectionIcon = air ? Plane : Ship;
+  const { master, house } = readBills(value);
+  const scac = (v: string) => v.toUpperCase().replace(/[^A-Z]/g, '') || undefined;
+  const received = [master && !master.error && `master bill ${master.issuer} ${master.number}`, house && !house.error && `house bill ${house.issuer} ${house.number}`].filter(Boolean);
   const awb = (v: string) => v.toUpperCase().replace(/[\s-]/g, '');
 
   return (
@@ -82,7 +86,7 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
               // shipments. CC requires hBOL non-empty; CBP convention for
               // straight bills is hBOL = mBOL. The user can still override.
               const nextBill = { ...bill, mBOL: v } as typeof bill;
-              if (!bill.hBOL) nextBill.hBOL = v;
+              if (!bill.hBOL || bill.hBOL === bill.mBOL) nextBill.hBOL = v;
               setManifest({ bill: nextBill });
             }}
             placeholder={air ? 'e.g., 99912345675' : 'e.g., MAEU1234567890'}
@@ -108,18 +112,33 @@ export default function Step4Manifest({ value, onChange, doc, errors = {} }: Pro
             }
             error={errors['bill.hBOL']}
           />
-          <SelectField
-            label="Group BOL"
-            value={bill.groupBOL || ''}
-            onChange={(v) =>
-              setManifest({
-                bill: { ...bill, groupBOL: v as 'Y' | 'N' } as typeof bill,
-              })
-            }
-            options={YES_NO}
-            hint="Is this part of a grouped bill?"
-          />
+          {master && (
+            <TextField
+              label="Master bill issuer (SCAC)"
+              value={bill.issuerCode || ''}
+              onChange={(v) => setManifest({ bill: { ...bill, issuerCode: scac(v) } as typeof bill })}
+              placeholder={master.issuer}
+              maxLength={4}
+              hint="Who issued the master bill. Leave blank when it is the carrier below."
+              error={errors['bill.issuerCode']}
+            />
+          )}
+          {house && (
+            <TextField
+              label="House bill issuer (SCAC)"
+              required
+              value={bill.houseIssuerCode || ''}
+              onChange={(v) => setManifest({ bill: { ...bill, houseIssuerCode: scac(v) } as typeof bill })}
+              placeholder={house.issuer}
+              maxLength={4}
+              hint="The forwarder or NVOCC that issued the house bill."
+              error={errors['bill.houseIssuerCode']}
+            />
+          )}
         </div>
+        {received.length > 0 && (
+          <p className="mt-3 text-[13px] text-muted-foreground">CBP will receive {received.join(' and ')}.</p>
+        )}
       </div>
 
       <div>

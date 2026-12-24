@@ -2202,6 +2202,10 @@ export interface ABIBill {
   mBOL: string;
   hBOL: string;   // required by CC; auto-set to mBOL for master-only
   groupBOL: 'Y' | 'N';
+  /** SCAC of the company that issued the master bill, when it is not the carrier. */
+  issuerCode?: string;
+  /** SCAC of the company that issued the house bill. */
+  houseIssuerCode?: string;
 }
 
 export interface ABIParty {
@@ -2246,7 +2250,10 @@ export interface ABIItem {
     exchangeRate: number;
     totalValueOfGoods: number;
   };
+  /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
   quantity1: string;
+  /** For a tariff with two reporting units. */
+  quantity2?: string;
   weight: { gross: string; uom: string };
   aluminumPercentage?: number;
   steelPercentage?: number;
@@ -2443,6 +2450,14 @@ export type DutyEstimateResult =
     }
   | { estimable: false; issues: DutyEstimateIssue[] };
 
+/** A reporting unit the tariff asks for, e.g. { code: 'KG', name: 'kilograms' }. */
+export interface HtsUnit {
+  code: string;
+  name: string;
+}
+/** By 10-digit HTS number; null when the tariff's units are not known. */
+export type HtsUnitsByNumber = Record<string, HtsUnit[] | null>;
+
 /** Result of the native preflight: what CBP would make of this entry. */
 export interface EntryPreflight {
   ready: boolean;
@@ -2464,6 +2479,11 @@ export const importerProfilesApi = {
 
 export const abiDocumentsApi = {
   /** Full native build + CBP-rule validation, without sending anything. */
+  /** CBP's reporting units for 10-digit HTS numbers. */
+  htsUnits(htsNumbers: string[]) {
+    return apiFetch<{ data: HtsUnitsByNumber }>(`/api/v1/abi-documents/hts-units?hts=${htsNumbers.join(',')}`);
+  },
+
   preflight(id: string) {
     return apiFetch<EntryPreflight>(`/api/v1/abi-documents/${id}/preflight`, { method: 'POST' });
   },

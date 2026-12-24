@@ -2,9 +2,8 @@
  * Step 5 — Invoices & Items.
  *
  * Each manifest contains one or more invoices; each invoice contains one or
- * more items. Trade-compliance fields (aluminum/steel/copper %, exemption
- * flags) are tucked into a per-item Advanced accordion to keep the primary
- * form focused on the ~8 fields most items need.
+ * more items. Older drafts may hold metal percentages and exemption flags the
+ * form no longer asks for (CBP never received them); they stay in the draft.
  */
 import { Plus, Trash2, Users } from '@/components/icons';
 import type {
@@ -13,17 +12,12 @@ import type {
   ABIItem,
   ABIParty,
   AbiDocument,
+  HtsUnitsByNumber,
 } from '@/api/client';
-import { PARTY_TYPES, SPI_CLAIM_CODES, WEIGHT_UOM, YES_NO } from '@/data/abiEnums';
+import { PARTY_TYPES, SPI_CLAIM_CODES, WEIGHT_UOM } from '@/data/abiEnums';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@/components/ui/accordion';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,15 +31,16 @@ import {
 } from '@/components/ui/alert-dialog';
 import {
   COUNTRIES,
-  CURRENCIES,
   ComboboxField,
   DateField,
   SelectField,
   TextField,
   US_STATES,
+  currencyOptions,
 } from './shared';
 import { ImportLinesDialog } from './ImportLinesDialog';
 import { AdCvdCasesEditor } from './AdCvdCasesEditor';
+import { quantityLabel } from './quantities';
 import { Ch99Picker } from './Ch99Picker';
 
 interface Props {
@@ -53,6 +48,7 @@ interface Props {
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
   errors?: Record<string, string>;
+  htsUnits?: HtsUnitsByNumber;
 }
 
 type PartialInvoice = Partial<ABIInvoice>;
@@ -115,7 +111,7 @@ function ConfirmDelete({
   );
 }
 
-export default function Step5Invoices({ value, onChange, doc, errors = {} }: Props) {
+export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUnits = {} }: Props) {
   const manifest = (value.manifest?.[0] || {}) as NonNullable<
     ABIDocumentDraft['manifest']
   >[number];
@@ -288,8 +284,8 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                     updateInvoice(invIdx, { relatedParties: v as 'Y' | 'N' })
                   }
                   options={[
-                    { value: 'N', label: 'No — unrelated buyer and seller' },
-                    { value: 'Y', label: 'Yes — related parties' },
+                    { value: 'N', label: 'No, unrelated buyer and seller' },
+                    { value: 'Y', label: 'Yes, related parties' },
                   ]}
                   hint="Declare 'Yes' when buyer and seller are related under 19 CFR 152.102(g) (e.g. an intercompany purchase from a parent or affiliate). This flags the entry for CBP valuation review; transaction value must still be arm's-length."
                   error={errors[`invoices.${invIdx}.relatedParties`]}
@@ -309,7 +305,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                   required
                   value={inv.currency || 'USD'}
                   onChange={(v) => updateInvoice(invIdx, { currency: v })}
-                  options={CURRENCIES}
+                  options={currencyOptions(inv.currency)}
                   error={errors[`invoices.${invIdx}.currency`]}
                 />
                 <TextField
@@ -365,6 +361,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                 <div className="space-y-4">
                   {((inv.items || []) as PartialItem[]).map((item, itemIdx) => {
                     const hts = (item.htsNumber || '').replace(/\D/g, '');
+                    const units = htsUnits[hts];
                     const itemPath = `invoices.${invIdx}.items.${itemIdx}`;
                     const htsError =
                       errors[`${itemPath}.htsNumber`] ??
@@ -463,7 +460,7 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                                 } as ABIItem['values'],
                               })
                             }
-                            options={CURRENCIES}
+                            options={currencyOptions(item.values?.currency)}
                           />
                           <TextField
                             label="Exchange Rate"
@@ -514,14 +511,32 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                             error={errors[`${itemPath}.values.totalValueOfGoods`]}
                           />
                           <TextField
-                            label="Quantity (Unit 1)"
+                            label={quantityLabel(units, 0)}
                             required
                             value={item.quantity1 || ''}
                             onChange={(v) =>
                               updateItem(invIdx, itemIdx, { quantity1: v })
                             }
+                            maxLength={30}
+                            placeholder={units === null ? '500 KG' : undefined}
+                            hint={units === null
+                              ? "We have no reporting unit for this HTS number. Type CBP's unit code after the quantity."
+                              : 'The unit comes from the HTS number.'}
                             error={errors[`${itemPath}.quantity1`]}
                           />
+                          {(units?.length === 2 || item.quantity2) && (
+                            <TextField
+                              label={quantityLabel(units, 1)}
+                              required={units?.length === 2}
+                              value={item.quantity2 || ''}
+                              onChange={(v) =>
+                                updateItem(invIdx, itemIdx, { quantity2: v || undefined })
+                              }
+                              maxLength={30}
+                              hint="This HTS number is reported in two units."
+                              error={errors[`${itemPath}.quantity2`]}
+                            />
+                          )}
                           <div className="grid grid-cols-2 gap-3">
                             <TextField
                               label="Gross Weight"
@@ -722,162 +737,6 @@ export default function Step5Invoices({ value, onChange, doc, errors = {} }: Pro
                             )}
                           </div>
                         </div>
-
-                        {/* Advanced: trade-compliance fields */}
-                        <Accordion
-                          type="single"
-                          collapsible
-                          className="border-t pt-2"
-                        >
-                          <AccordionItem value="advanced" className="border-0">
-                            <AccordionTrigger className="text-[13px] font-semibold text-muted-foreground py-2 hover:no-underline">
-                              Advanced — trade compliance
-                            </AccordionTrigger>
-                            <AccordionContent>
-                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
-                                <TextField
-                                  label="Aluminum %"
-                                  value={
-                                    item.aluminumPercentage !== undefined
-                                      ? String(item.aluminumPercentage)
-                                      : ''
-                                  }
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      aluminumPercentage:
-                                        v === '' ? undefined : Number(v),
-                                    })
-                                  }
-                                  type="number"
-                                />
-                                <TextField
-                                  label="Steel %"
-                                  value={
-                                    item.steelPercentage !== undefined
-                                      ? String(item.steelPercentage)
-                                      : ''
-                                  }
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      steelPercentage:
-                                        v === '' ? undefined : Number(v),
-                                    })
-                                  }
-                                  type="number"
-                                />
-                                <TextField
-                                  label="Copper %"
-                                  value={
-                                    item.copperPercentage !== undefined
-                                      ? String(item.copperPercentage)
-                                      : ''
-                                  }
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      copperPercentage:
-                                        v === '' ? undefined : Number(v),
-                                    })
-                                  }
-                                  type="number"
-                                />
-                                <SelectField
-                                  label="Cotton Fee Exemption"
-                                  value={item.cottonFeeExemption || ''}
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      cottonFeeExemption: v as 'Y' | 'N',
-                                    })
-                                  }
-                                  options={YES_NO}
-                                />
-                                <SelectField
-                                  label="Auto Parts Exemption"
-                                  value={item.autoPartsExemption || ''}
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      autoPartsExemption: v as 'Y' | 'N',
-                                    })
-                                  }
-                                  options={YES_NO}
-                                />
-                                <SelectField
-                                  label="Non-kitchen Parts"
-                                  value={
-                                    item.otherThanCompletedKitchenParts || ''
-                                  }
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      otherThanCompletedKitchenParts: v as
-                                        | 'Y'
-                                        | 'N',
-                                    })
-                                  }
-                                  options={YES_NO}
-                                />
-                                <SelectField
-                                  label="Informational Materials"
-                                  value={
-                                    item.informationalMaterialsExemption || ''
-                                  }
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      informationalMaterialsExemption: v as
-                                        | 'Y'
-                                        | 'N',
-                                    })
-                                  }
-                                  options={YES_NO}
-                                />
-                                <SelectField
-                                  label="Religious Purposes"
-                                  value={item.religiousPurposes || ''}
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      religiousPurposes: v as 'Y' | 'N',
-                                    })
-                                  }
-                                  options={YES_NO}
-                                />
-                                <SelectField
-                                  label="Agricultural Exemption"
-                                  value={item.agriculturalExemption || ''}
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      agriculturalExemption: v as 'Y' | 'N',
-                                    })
-                                  }
-                                  options={YES_NO}
-                                />
-                                <SelectField
-                                  label="Semiconductor Exemption"
-                                  value={
-                                    item.semiConductorExemption !== undefined && item.semiConductorExemption !== null
-                                      ? String(item.semiConductorExemption)
-                                      : ''
-                                  }
-                                  onChange={(v) =>
-                                    updateItem(invIdx, itemIdx, {
-                                      semiConductorExemption: v === '' ? undefined : (Number(v) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9),
-                                    })
-                                  }
-                                  options={[
-                                    { value: '', label: '— None —' },
-                                    { value: '1', label: '1' },
-                                    { value: '2', label: '2' },
-                                    { value: '3', label: '3' },
-                                    { value: '4', label: '4' },
-                                    { value: '5', label: '5' },
-                                    { value: '6', label: '6' },
-                                    { value: '7', label: '7' },
-                                    { value: '8', label: '8' },
-                                    { value: '9', label: '9' },
-                                  ]}
-                                  hint="1 to 9, or none. 0 is not accepted."
-                                />
-                              </div>
-                            </AccordionContent>
-                          </AccordionItem>
-                        </Accordion>
                       </div>
                     );
                   })}

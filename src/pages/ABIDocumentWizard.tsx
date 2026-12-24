@@ -7,6 +7,7 @@
  *                                              shipment fields from a
  *                                              completed manifest query
  *   /abi-documents/:id/edit                  — edit existing DRAFT
+ *   /abi-documents/:id/edit?step=<step id>   — the same, opened at that step
  *
  * State flow:
  *   - Load or lazy-create the AbiDocument on mount.
@@ -43,6 +44,7 @@ import type {
   ABIDocumentDraft,
   AbiDocument,
   CbpWarning,
+  HtsUnitsByNumber,
 } from '@/api/client';
 import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
 import {
@@ -50,6 +52,7 @@ import {
   useAbiDocumentAutosave,
   useCreateAbiDocument,
   useDutyEstimate,
+  useHtsUnits,
   useSendAbiDocument,
 } from '@/hooks/useAbiDocument';
 
@@ -75,6 +78,7 @@ import Step3Consignee from '@/components/abi-wizard/Step3Consignee';
 import Step4Manifest from '@/components/abi-wizard/Step4Manifest';
 import Step5Invoices from '@/components/abi-wizard/Step5Invoices';
 import Step6Review, { validateAbiDraft } from '@/components/abi-wizard/Step6Review';
+import { saveErrorText } from '@/components/abi-wizard/saveError';
 import { STEP_VALIDATORS } from '@/components/abi-wizard/validators';
 import { isEntryEditable, isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 
@@ -94,6 +98,7 @@ type StepComponent = (p: {
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
   errors?: Record<string, string>;
+  htsUnits?: HtsUnitsByNumber;
 }) => JSX.Element;
 
 const STEP_COMPONENTS: StepComponent[] = [
@@ -136,7 +141,9 @@ export default function ABIDocumentWizard() {
   const [docId, setDocId] = useState<string | undefined>(paramId);
   const isEdit = Boolean(paramId);
 
-  const [step, setStep] = useState(0);
+  // An existing entry can open at any step ("fix this" links); anything else starts at the first.
+  const [step, setStep] = useState(() =>
+    paramId ? Math.max(0, STEPS.findIndex((s) => s.id === searchParams.get('step'))) : 0);
 
   // Local wizard state — merged into the server payload via autosave.
   const [draft, setDraft] = useState<ABIDocumentDraft>({ entryType: '01' });
@@ -227,7 +234,7 @@ export default function ABIDocumentWizard() {
             })
             .catch((err: any) => {
               creatingRef.current = false;
-              toast.error(err?.message ?? 'Failed to create draft');
+              toast.error(saveErrorText(err));
             });
         }
 
@@ -237,16 +244,19 @@ export default function ABIDocumentWizard() {
     [docId, autosave, createMut, fromManifest, fromShipment, navigate],
   );
 
+  // The units each HTS number is reported in: labels in step 5, checks in 5 and 6.
+  const htsUnits = useHtsUnits(draft, isEdit || step >= 4);
+
   // ── Transmit
-  const validation = useMemo(() => validateAbiDraft(draft), [draft]);
+  const validation = useMemo(() => validateAbiDraft(draft, htsUnits), [draft, htsUnits]);
 
   // Per-step error map. We compute it on every draft change so the
   // Next button can gate on it, but we only *show* the errors to the
   // user after they've tried to advance past this step — opening a
   // brand-new step shouldn't shout "Required" at every empty field.
   const stepErrors = useMemo(
-    () => STEP_VALIDATORS[step]?.(draft) ?? {},
-    [draft, step],
+    () => STEP_VALIDATORS[step]?.(draft, htsUnits) ?? {},
+    [draft, step, htsUnits],
   );
   const stepErrorCount = Object.keys(stepErrors).length;
   const canAdvance = stepErrorCount === 0;
@@ -267,8 +277,8 @@ export default function ABIDocumentWizard() {
     // before the send starts (audit FPR-01).
     try {
       await autosave.flush();
-    } catch {
-      toast.error('Your latest changes are not saved yet, so nothing was sent. Check your connection and try again.');
+    } catch (err) {
+      toast.error(`Nothing was sent. ${saveErrorText(err)}`);
       setTransmitOpen(false);
       return;
     }
@@ -299,8 +309,8 @@ export default function ABIDocumentWizard() {
   const handleSaveDraft = async () => {
     try {
       await autosave.flush();
-    } catch {
-      toast.error('Your latest changes could not be saved. Check your connection and try again.');
+    } catch (err) {
+      toast.error(saveErrorText(err));
       return;
     }
     if (docId) navigate(`/abi-documents/${docId}`);
@@ -309,23 +319,25 @@ export default function ABIDocumentWizard() {
 
   // ── Stepper interactions
   const StepComponent = STEP_COMPONENTS[step];
+  const goTo = async (next: number) => {
+    // Entering Review: save first so the estimate and preflight (which
+    // read the SAVED entry) reflect what the user just typed.
+    if (next === STEPS.length - 1 && next !== step) {
+      try {
+        await autosave.flush();
+      } catch (err) {
+        toast.error(`${saveErrorText(err)} The review may not show your latest changes.`);
+      }
+    }
+    setStep(next);
+  };
   // Click handler for Next: if the step is valid, advance. If not, reveal
   // the inline errors for the current step (and stay put) so the user
   // sees what's missing — the older "disabled until valid" pattern just
   // left them staring at a greyed-out button with no guidance.
   const goNext = async () => {
     if (canAdvance) {
-      const next = Math.min(step + 1, STEPS.length - 1);
-      // Entering Review: save first so the estimate and preflight (which
-      // read the SAVED entry) reflect what the user just typed.
-      if (next === STEPS.length - 1) {
-        try {
-          await autosave.flush();
-        } catch {
-          toast.error('Your latest changes could not be saved. The review may not reflect them until they are.');
-        }
-      }
-      setStep(next);
+      await goTo(Math.min(step + 1, STEPS.length - 1));
     } else {
       setErrorsShownForStep((prev) => ({ ...prev, [step]: true }));
     }
@@ -383,6 +395,9 @@ export default function ABIDocumentWizard() {
             </span>
           ) : null}
         </div>
+        {autosave.error && !autosave.isSaving && (
+          <p role="alert" className="mt-1 text-[13px] text-urgent">{saveErrorText(autosave.error)}</p>
+        )}
       </header>
 
       {doc?.manifestQueryId && (
@@ -393,14 +408,20 @@ export default function ABIDocumentWizard() {
       )}
 
       <section aria-labelledby="step-title" className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
-        <StepProgress steps={STEPS} current={step} onSelect={setStep} />
+        <StepProgress
+          steps={STEPS}
+          current={step}
+          onSelect={goTo}
+          anyStep={isEdit}
+          isDone={isEdit ? (i) => i < STEPS.length - 1 && Object.keys(STEP_VALIDATORS[i](draft, htsUnits)).length === 0 : undefined}
+        />
         <div className="border-b border-border/70 px-5 pb-4 pt-5 sm:px-6">
           <p className="text-[12.5px] tabular-nums text-muted-foreground md:hidden">Step {step + 1} of {STEPS.length}</p>
           <h2 id="step-title" className="text-[20px] font-semibold leading-7 tracking-[-0.01em]">{STEPS[step].label}</h2>
           <p className="text-[13.5px] text-muted-foreground">{STEPS[step].desc}</p>
         </div>
         <div className="px-5 py-6 sm:px-6">
-          <StepComponent value={draft} onChange={onChange} doc={doc} errors={visibleStepErrors} />
+          <StepComponent value={draft} onChange={onChange} doc={doc} errors={visibleStepErrors} htsUnits={htsUnits} />
         </div>
 
       {/* Nav bar */}
@@ -470,7 +491,7 @@ export default function ABIDocumentWizard() {
                       )}{' '}
                       {replacing
                         ? 'CBP replaces the entry summary it holds with this version. If CBP rejects the replacement, the version on file stays.'
-                        : 'Once CBP accepts it, the entry can be corrected only by sending a replacement. Confirm the summary before continuing.'}
+                        : 'After CBP accepts it, you can still replace or delete it at CBP while CBP allows it. Check the summary before you send.'}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>

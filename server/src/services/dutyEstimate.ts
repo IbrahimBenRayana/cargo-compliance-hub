@@ -13,8 +13,9 @@
  * the wizard can render "can't estimate yet — here's what's missing".
  */
 import { RecordCodecError } from '../abi-engine/records/codec.js';
-import { migrateV1ToV2 } from '../abi-engine/payload/migrateV1.js';
+import { htsNumbersOf, migrateV1ToV2 } from '../abi-engine/payload/migrateV1.js';
 import { enrichWithDuty, type HtsRateSource } from '../abi-engine/duty/engine.js';
+import type { HtsUnitsMap } from '../abi-engine/refdata/htsUnits.js';
 import { abiDocumentBodyBaseSchema } from '../schemas/abiDocument.js';
 import type { AbiDocumentBody } from './abi/types.js';
 import logger from '../config/logger.js';
@@ -106,6 +107,9 @@ export interface DutyEstimateOptions {
    *  path's converter (convertInvoiceValuesToUsd) so the estimate prices the
    *  same dollars CBP gets. Its refusals come back as issues. */
   convertToUsd?: (body: AbiDocumentBody) => Promise<{ body: AbiDocumentBody }>;
+  /** The tariff's reporting units, so a per-kg rate multiplies the kilograms.
+   *  A line with a unit problem is still priced when its rate allows it. */
+  loadUnits?: (htsNumbers: string[]) => Promise<HtsUnitsMap>;
 }
 
 /**
@@ -146,7 +150,7 @@ export async function estimateDutyForBody(
         return { estimable: false, issues: [{ field: 'values.currency', message: err instanceof Error ? err.message : String(err) }] };
       }
     }
-    const v2 = migrateV1ToV2(v1);
+    const v2 = migrateV1ToV2(v1, { units: await options.loadUnits?.(htsNumbersOf(v1)) });
     const priced = await enrichWithDuty(v2, rateSource, { applicabilityDate });
     const es = priced.entrySummary;
 

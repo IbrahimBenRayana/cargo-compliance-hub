@@ -10,7 +10,7 @@ import {
   CheckCircle2, AlertCircle, FileCheck, Package, Receipt, Scale, Users,
   Landmark, Loader2, RefreshCw,
 } from '@/components/icons';
-import type { ABIDocumentDraft, AbiDocument, DutyEstimateResult } from '@/api/client';
+import type { ABIDocumentDraft, AbiDocument, DutyEstimateResult, HtsUnitsByNumber } from '@/api/client';
 import { useDutyEstimate } from '@/hooks/useAbiDocument';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -18,7 +18,10 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { needsForeignPortOfLading } from './validators';
+import { isPartyNumber, needsForeignPortOfLading } from './validators';
+import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName } from './codeNames';
+import { readBills } from './bills';
+import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
 
 export interface ValidationResult {
@@ -30,7 +33,7 @@ export interface ValidationResult {
  * Lightweight scalar-required validation. Mirrors the required fields in
  * `abiDocumentBodySchema` at server/src/schemas/abiDocument.ts.
  */
-export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
+export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumber = {}): ValidationResult {
   const missing: string[] = [];
 
   if (!draft.entryType) missing.push('Entry Type');
@@ -82,12 +85,8 @@ export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
   if (!c?.name) missing.push('Consignee Name');
   if (!c?.taxId) {
     missing.push('Consignee Tax ID');
-  } else if (
-    !/^(?:[A-Z0-9]{2}-[A-Z0-9]{9}|[A-Z0-9]{3}-[A-Z0-9]{2}-[A-Z0-9]{4}|[A-Z0-9]{6}-[A-Z0-9]{5})$/.test(
-      c.taxId,
-    )
-  ) {
-    missing.push('Consignee Tax ID format (EIN 12-3456789 / SSN 123-45-6789 / CBP-assigned ABCDEF-12345)');
+  } else if (!isPartyNumber(c.taxId)) {
+    missing.push('Consignee Tax ID format, for example 12-3456789');
   }
   if (!c?.address) missing.push('Consignee Address');
   if (!c?.city) missing.push('Consignee City');
@@ -102,6 +101,9 @@ export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
     if (!m.bill?.type) missing.push('Bill Type');
     if (!m.bill?.mBOL) missing.push('Master BOL');
     if (!m.bill?.hBOL) missing.push('House BOL (use Master BOL value if no separate house bill)');
+    const { master, house } = readBills(draft);
+    if (master?.error) missing.push('Master bill issuer (SCAC)');
+    if (house?.error) missing.push('House bill issuer (SCAC)');
     if (!m.carrier?.code) missing.push('Carrier SCAC');
     if (!m.ports?.portOfUnlading) missing.push('Port of Unlading');
     if (!m.ports?.foreignPortOfLading && needsForeignPortOfLading(draft)) missing.push('Foreign Port of Lading');
@@ -145,7 +147,10 @@ export function validateAbiDraft(draft: ABIDocumentDraft): ValidationResult {
             if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
               missing.push(`${ipref}: Exchange Rate must be ≤ 8`);
             }
-            if (!it?.quantity1) missing.push(`${ipref}: Quantity`);
+            const tariffUnits = units[it?.htsNumber ?? ''];
+            const quantities = quantityErrors(it ?? {}, tariffUnits);
+            if (quantities.quantity1) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 0)}`);
+            if (quantities.quantity2) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 1)}`);
             if (!it?.weight?.gross) missing.push(`${ipref}: Gross Weight`);
             if (!(it?.parties?.length)) missing.push(`${ipref}: at least one party`);
           });
@@ -171,10 +176,11 @@ interface Props {
   value: ABIDocumentDraft;
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
+  htsUnits?: HtsUnitsByNumber;
 }
 
-export default function Step6Review({ value, doc }: Props) {
-  const validation = validateAbiDraft(value);
+export default function Step6Review({ value, doc, htsUnits }: Props) {
+  const validation = validateAbiDraft(value, htsUnits);
   const manifest = value.manifest?.[0];
   const invoices = manifest?.invoices ?? [];
 
@@ -264,7 +270,7 @@ export default function Step6Review({ value, doc }: Props) {
             <p className="text-xs text-muted-foreground mt-0.5">
               You&apos;ve declared that buyer and seller are related under 19 CFR
               152.102(g). CBP may review whether the transaction value is
-              acceptable — keep your transfer-pricing support on file.
+              acceptable. Keep your transfer-pricing support on file.
             </p>
           </div>
         </div>
@@ -283,8 +289,8 @@ export default function Step6Review({ value, doc }: Props) {
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">
               All required fields are present. You can save as a draft or transmit this
-              filing to CBP now. Once transmitted, the document cannot be deleted — only
-              replaced or cancelled via amendments.
+              filing to CBP now. After CBP accepts it, you can still replace or delete it at CBP
+              while CBP allows it.
             </p>
           </div>
         </div>
@@ -326,19 +332,19 @@ export default function Step6Review({ value, doc }: Props) {
           <dl className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 text-xs">
             <div>
               <dt className="text-muted-foreground">Entry Type</dt>
-              <dd className="font-medium">{value.entryType ?? '—'}</dd>
+              <dd className="font-medium">{entryTypeName(value.entryType)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Transport</dt>
-              <dd className="font-medium">{value.modeOfTransport ?? '—'}</dd>
+              <dd className="font-medium">{transportName(value.modeOfTransport)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Port of Entry</dt>
-              <dd className="font-medium">{value.location?.portOfEntry ?? '—'}</dd>
+              <dd className="font-medium">{portName(value.location?.portOfEntry)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Destination</dt>
-              <dd className="font-medium">{value.location?.destinationStateUS ?? '—'}</dd>
+              <dd className="font-medium">{stateName(value.location?.destinationStateUS)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Entry Date</dt>
@@ -370,7 +376,7 @@ export default function Step6Review({ value, doc }: Props) {
             </div>
             <div>
               <dt className="text-muted-foreground">Unlading Port</dt>
-              <dd className="font-medium">{manifest?.ports?.portOfUnlading ?? '—'}</dd>
+              <dd className="font-medium">{portName(manifest?.ports?.portOfUnlading)}</dd>
             </div>
           </dl>
         </CardContent>
@@ -394,11 +400,11 @@ export default function Step6Review({ value, doc }: Props) {
             <div className="pt-2 border-t grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
               <div>
                 <dt className="text-muted-foreground">Bond</dt>
-                <dd className="font-medium">{value.bond?.type ?? '—'}</dd>
+                <dd className="font-medium">{bondTypeName(value.bond?.type)}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">Payment</dt>
-                <dd className="font-medium">{value.payment?.typeCode ?? '—'}</dd>
+                <dd className="font-medium">{paymentTypeName(value.payment?.typeCode)}</dd>
               </div>
             </div>
           </CardContent>

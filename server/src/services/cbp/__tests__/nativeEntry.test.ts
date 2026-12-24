@@ -7,12 +7,12 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
     cbpInboundMessage: { findMany: vi.fn(async () => []) },
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
-    htsRateLine: {},
+    htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     cbpTransmission: { findUnique: vi.fn() },
   },
   filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn() },
   engine: {
-    migrateV1ToV2: vi.fn((x) => x), enrichWithDuty: vi.fn(async (x) => x),
+    migrateV1ToV2: vi.fn((x: unknown, _options?: any) => x), enrichWithDuty: vi.fn(async (x) => x),
     toAeEntrySummaryInput: vi.fn(() => ({ districtPortOfEntry: '2704' })),
     validateEntrySummary: vi.fn((_input: unknown): unknown[] => []), buildEntrySummary: vi.fn((_input: any) => ['AE10']),
   },
@@ -22,7 +22,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../filerIdentity.js', () => filer);
-vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: engine.migrateV1ToV2 }));
+vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
 vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: engine.enrichWithDuty }));
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: engine.toAeEntrySummaryInput }));
@@ -39,9 +39,14 @@ vi.mock('../currency.js', async (orig) => ({
 }));
 
 import { transmitEntryNative } from '../nativeEntry.js';
+import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
-const PAYLOAD = { entryNumber: 'ABC-1234567-6', ior: { number: '57-123456789' }, manifest: [{ invoices: [{ items: [{ parties: [SELLER] }] }] }] };
+const FULL = entryBody();
+const PAYLOAD = {
+  ...FULL, entryNumber: 'ABC-1234567-6', ior: { ...FULL.ior, number: '57-123456789' },
+  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER] }] }] }],
+};
 const DOC = { id: 'd1', orgId: 'o1', status: 'DRAFT', entryType: '01', cbpState: 'NOT_ON_FILE', pendingAction: null, entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: false, payload: PAYLOAD };
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1', action: 'ADD' as const };
 
@@ -73,7 +78,7 @@ describe('transmitEntryNative', () => {
     expect(engine.buildEntrySummary.mock.calls[0][0].cargoEntities[1].identifier).toEqual({ qualifier: 'EI', value: '57-123456789' });
 
     vi.clearAllMocks();
-    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { number: '261303-12345' } } });
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, number: '261303-12345' } } });
     prisma.abiDocument.updateMany.mockResolvedValue({ count: 1 });
     transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT' });
     await transmitEntryNative(ARGS);
@@ -171,7 +176,7 @@ describe('transmitEntryNative', () => {
   it('asks first when a replacement changes the declaration CBP holds (896)', async () => {
     const onFile = {
       ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
-      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true } } },
+      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, usImporterOfRecord: true } } },
     };
     prisma.abiDocument.findFirst.mockResolvedValue(onFile);
     prisma.cbpTransmission.findUnique.mockResolvedValue({ createdAt: new Date('2027-01-06T12:00:00Z') });
@@ -189,7 +194,7 @@ describe('transmitEntryNative', () => {
   it('does not ask when CBP never received the first answer (sent before the cutover)', async () => {
     prisma.abiDocument.findFirst.mockResolvedValue({
       ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
-      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true } } },
+      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, usImporterOfRecord: true } } },
     });
     prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
     const before = new Date('2026-12-28T12:00:00Z');
@@ -204,7 +209,7 @@ describe('transmitEntryNative', () => {
   });
 
   it('refuses an unconfirmed U.S. answer sent from the app, and takes it from the API', async () => {
-    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { number: '57-123456789', usImporterOfRecord: true, usIorAttested: true } } });
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, usImporterOfRecord: true, usIorAttested: true } } });
     const out = await transmitEntryNative({ ...ARGS, requireUsAttestation: true });
     expect(out.httpStatus).toBe(422);
     expect(out.body.issues).toMatchObject([{ field: 'ior.usIorAttested' }]);
@@ -245,12 +250,42 @@ describe('transmitEntryNative', () => {
   // ENT-04 (testing week): the entry rules in abiDocumentBodySchema were only
   // enforced on the frozen legacy path; the native send skipped them.
   it('refuses a vessel entry without the foreign port of lading before any claim', async () => {
-    const vessel = { ...PAYLOAD, modeOfTransport: '11', manifest: [{ ports: { portOfUnlading: '2704' }, invoices: [{ countryOfExport: 'CN', items: [{ parties: [SELLER] }] }] }] };
+    const vessel = { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], ports: { portOfUnlading: '2704' } }] };
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: vessel });
     const out = await transmitEntryNative(ARGS);
     expect(out).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
     expect(JSON.stringify(out.body)).toMatch(/foreign port of lading/);
     expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  // Drafts save half-typed, so the build must check every field itself, for a
+  // replacement too (that route never ran the full schema).
+  it.each(['ADD', 'REPLACE'] as const)('refuses an unfinished entry on %s, naming the fields', async (action) => {
+    const item = { ...PAYLOAD.manifest[0].invoices[0].items[0], htsNumber: '8507', description: '' };
+    const payload = { ...PAYLOAD, firms: '', manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [item] }] }] };
+    const onFile = action === 'REPLACE' ? { status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' } : {};
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, ...onFile, payload });
+    const out = await transmitEntryNative({ ...ARGS, action });
+    expect(out).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
+    expect((out.body.issues as { message: string }[]).map((i) => i.message)).toEqual([
+      'FIRMS code: missing', 'Invoice 1, line 1, HTS number: HTS must be 10 digits', 'Invoice 1, line 1, description: missing',
+    ]);
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
+  });
+
+  it("holds every line to the tariff's own reporting units", async () => {
+    prisma.htsRateLine.findMany.mockResolvedValueOnce([{ htsNumber: '8507600030', units: ['No.', 'kg'] }]);
+    await transmitEntryNative(ARGS);
+    const options = engine.migrateV1ToV2.mock.calls[0][1];
+    expect(options.strict).toBe(true);
+    expect(options.units.get('8507600030').map((u: { code: string }) => u.code)).toEqual(['NO', 'KG']);
+  });
+
+  it('deletes an entry without pricing it or checking its units', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
+    expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
+    expect(engine.enrichWithDuty).not.toHaveBeenCalled();
+    expect(engine.migrateV1ToV2.mock.calls[0][1]?.strict).toBeFalsy();
   });
 
   it('refuses a single transaction bond without its amount', async () => {

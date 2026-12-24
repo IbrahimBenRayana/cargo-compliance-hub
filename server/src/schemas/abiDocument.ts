@@ -41,19 +41,13 @@ const abiIORSchema = z.object({
   ctpatStatus: z.enum(CTPAT_STATUSES).optional(),
 });
 
-// IRS / EIN / SSN / CBP-assigned identifier formats used by
-// entryConsignee.taxId. Three valid forms:
-//   • XX-XXXXXXXXX     (EIN-style: 2 chars + dash + 9 chars)
-//   • XXX-XX-XXXX      (SSN-style: 3-2-4)
-//   • XXXXXX-XXXXX     (CBP-assigned: 6-5)
-//
-// CC's published regex is `^A|B|C$` which has an alternation-anchor bug
-// (the middle branch matches the pattern anywhere in the string, so e.g.
-// "SSN 123-45-6789 " is accepted). We anchor the whole alternation in
-// a non-capturing group so our client-side validation is strict even
-// when CC's isn't.
-const CC_TAXID_PATTERN =
-  /^(?:[A-Z0-9]{2}-[A-Z0-9]{9}|[A-Z0-9]{3}-[A-Z0-9]{2}-[A-Z0-9]{4}|[A-Z0-9]{6}-[A-Z0-9]{5})$/;
+// Consignee number formats CBP takes on the 11-Record (Entry Summary
+// Create/Update usage note f, ESF-144): IRS number with an optional
+// 2-character suffix, SSN, or CBP-assigned (YYDDPP-NNNNN). Kept as typed: the
+// codec space-fills the 12-character field.
+const CONSIGNEE_NUMBER_PATTERN = /^(?:\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{3}-\d{2}-\d{4}|\d{6}-\d{5})$/;
+const CONSIGNEE_NUMBER_MESSAGE =
+  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
 
 const abiBondSchema = z.object({
   type: z.enum(['8', '9']), // CC: only "8" continuous or "9" single-transaction
@@ -81,8 +75,8 @@ const abiConsigneeSchema = z.object({
     .min(1)
     .max(50)
     .regex(
-      CC_TAXID_PATTERN,
-      'Tax ID must be in EIN (12-3456789), SSN (123-45-6789), or CBP-assigned (ABCDEF-12345) format',
+      CONSIGNEE_NUMBER_PATTERN,
+      CONSIGNEE_NUMBER_MESSAGE,
     ),
   address: z.string().min(1).max(255),
   city: z.string().min(1).max(100),
@@ -100,6 +94,9 @@ const abiBillSchema = z.object({
   // schema enforces non-empty so we never ship a value CC will reject.
   hBOL: z.string().min(1).max(100),
   groupBOL: z.enum(['Y', 'N']).default('N'),
+  /** Who issued the bills, as SCACs (abi-engine/payload/bills.ts). */
+  issuerCode: z.string().regex(/^[A-Z]{4}$/, 'SCACs are 4 letters').optional(),
+  houseIssuerCode: z.string().regex(/^[A-Z]{4}$/, 'SCACs are 4 letters').optional(),
 });
 
 const abiCarrierSchema = z.object({
@@ -167,7 +164,10 @@ const abiItemSchema = z.object({
     exchangeRate: z.number().positive().max(8),
     totalValueOfGoods: z.number().nonnegative(),
   }),
-  quantity1: z.string().min(1),
+  /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
+  quantity1: z.string().min(1).max(30),
+  /** For a tariff with two reporting units (refdata/htsUnits.ts). */
+  quantity2: z.string().max(30).optional(),
   weight: z.object({
     gross: z.string().min(1),
     uom: z.string().min(1).max(3), // "K" kg, "L" lb
@@ -309,6 +309,93 @@ export const abiDocumentDraftSchema = abiDocumentBodyBaseSchema.deepPartial();
 
 export type ABIDocumentDraft = z.infer<typeof abiDocumentDraftSchema>;
 
+/**
+ * The same shape with the content checks taken off, for saving from the app:
+ * a half-typed entry number or an empty line must not lose the user's work.
+ * Types and known keys still hold; an emptied number or choice is "not
+ * answered". Everything is checked again by abiDocumentBodySchema on send.
+ */
+const unanswered = (v: unknown) => (v === null || v === '' ? undefined : v);
+function lenient(schema: z.ZodTypeAny): z.ZodTypeAny {
+  if (schema instanceof z.ZodObject) {
+    return z.object(Object.fromEntries(Object.entries(schema.shape as z.ZodRawShape).map(([k, v]) => [k, lenient(v)]))).optional();
+  }
+  if (schema instanceof z.ZodArray) return z.array(lenient(schema.element)).optional();
+  if (schema instanceof z.ZodEffects) return lenient(schema.innerType());
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return lenient(schema.unwrap());
+  if (schema instanceof z.ZodDefault) return lenient(schema.removeDefault());
+  if (schema instanceof z.ZodString) return z.string().max(5000, 'Too long to save').nullish().transform((v) => v ?? undefined);
+  if (schema instanceof z.ZodNumber) return z.preprocess(unanswered, z.number().optional());
+  return z.preprocess(unanswered, schema.optional());
+}
+const abiDocumentSaveSchema = lenient(abiDocumentBodyBaseSchema) as unknown as typeof abiDocumentDraftSchema;
+
+// ─── Issues in words ────────────────────────────────────────────────────
+
+const SECTION_WORDS: Record<string, string> = {
+  ior: 'Importer of record', bond: 'Bond', payment: 'Payment', entryConsignee: 'Consignee',
+};
+const LIST_WORDS: Record<string, string> = {
+  manifest: 'Manifest', invoices: 'Invoice', items: 'Line', parties: 'Party', adCvdCases: 'AD/CVD case', additionalHtsNumbers: 'Chapter 99 number',
+};
+const FIELD_WORDS: Record<string, string> = {
+  entryType: 'Entry type', modeOfTransport: 'Mode of transport', entryNumber: 'Entry number', firms: 'FIRMS code',
+  entryDate: 'Entry date', importDate: 'Import date', arrivalDate: 'Arrival date', portOfEntry: 'Port of entry',
+  destinationStateUS: 'Destination state', taxId: 'Tax ID', suretyCode: 'Surety code', stbAmount: 'Bond amount', typeCode: 'Payment type',
+  preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', postalCode: 'Postal code',
+  mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
+  quantityUOM: 'Quantity unit', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date',
+  countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
+  quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
+};
+/** Containers whose child already says enough. */
+const SILENT = new Set(['payload', 'dates', 'location', 'values', 'weight', 'ports', 'bill']);
+
+/** ['manifest',0,'invoices',0,'items',1,'htsNumber'] -> "Invoice 1, line 2, HTS number". */
+function fieldWords(path: (string | number)[]): string {
+  const words: string[] = [];
+  path.forEach((key, i) => {
+    if (typeof key === 'number') return;
+    const next = path[i + 1];
+    if (typeof next === 'number') {
+      // One manifest per entry in the app: its number says nothing.
+      if (key !== 'manifest') words.push(`${LIST_WORDS[key] ?? key} ${next + 1}`);
+    } else if (key === 'origin') words.push('Country of origin');
+    else if (key === 'country' && path[i - 1] === 'origin') return;
+    else if (key === 'carrier') words.push('Carrier');
+    else if (!SILENT.has(key) || next === undefined) {
+      words.push(SECTION_WORDS[key] ?? LIST_WORDS[key] ?? FIELD_WORDS[key] ?? key.charAt(0).toUpperCase() + key.slice(1));
+    }
+  });
+  const keepCase = /^(HTS|FIRMS|SKU|AD\/CVD|Chapter)/;
+  return words.map((w, i) => (i === 0 || keepCase.test(w) ? w : w.charAt(0).toLowerCase() + w.slice(1))).join(', ');
+}
+
+function issueWords(issue: z.ZodIssue): string {
+  if (issue.code === z.ZodIssueCode.custom && issue.path[0] !== undefined) return issue.message;
+  const missing =
+    (issue.code === z.ZodIssueCode.invalid_type && (issue.received === 'undefined' || issue.received === 'null')) ||
+    (issue.code === z.ZodIssueCode.invalid_union && issue.unionErrors.every((u) => u.issues.every((i) => i.code === z.ZodIssueCode.invalid_literal && i.received === undefined))) ||
+    (issue.code === z.ZodIssueCode.too_small && issue.type !== 'number' && issue.minimum === 1);
+  return `${fieldWords(issue.path)}: ${missing ? 'missing' : issue.message === 'Invalid' ? 'not a valid value' : issue.message}`;
+}
+
+/** Why a draft save was refused, for the person typing. */
+export function draftSaveMessage(error: z.ZodError): string {
+  return `Not saved. ${issueWords(error.issues[0])}`;
+}
+
+/**
+ * Everything abiDocumentBodySchema would refuse, in words, plus the
+ * cross-field rules even while other fields are still missing (zod skips
+ * them until the shape is complete).
+ */
+export function entryDataIssues(body: unknown): Array<{ path: (string | number)[]; message: string }> {
+  const parsed = abiDocumentBodyBaseSchema.safeParse(body);
+  const shape = parsed.success ? [] : parsed.error.issues.map((i) => ({ path: i.path, message: issueWords(i) }));
+  return [...shape, ...entryRuleIssues(body)];
+}
+
 // ─── Route payload schemas ──────────────────────────────────────────────
 
 export const createABIDocumentSchema = z.object({
@@ -317,8 +404,11 @@ export const createABIDocumentSchema = z.object({
   filingId: z.string().uuid().optional(),
 });
 
+/** Create and update from the app. The public API keeps the strict create schema: its callers send finished values. */
+export const saveABIDocumentSchema = createABIDocumentSchema.extend({ payload: abiDocumentSaveSchema.default({}) });
+
 export const updateABIDocumentSchema = z.object({
-  payload: abiDocumentDraftSchema,
+  payload: abiDocumentSaveSchema,
 });
 
 export const listABIDocumentsQuerySchema = z.object({

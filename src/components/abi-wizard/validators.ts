@@ -19,14 +19,15 @@
  * there, update the matching validator here so the user sees the gap
  * before they hit Transmit.
  */
-import type { ABIDocumentDraft } from '@/api/client';
+import type { ABIDocumentDraft, HtsUnitsByNumber } from '@/api/client';
+import { readBills } from './bills';
+import { quantityErrors } from './quantities';
 
 export type FieldErrors = Record<string, string>;
 
-const TAXID_RE =
-  /^(?:[A-Z0-9]{2}-[A-Z0-9]{9}|[A-Z0-9]{3}-[A-Z0-9]{2}-[A-Z0-9]{4}|[A-Z0-9]{6}-[A-Z0-9]{5})$/;
-// Importer number formats CBP accepts for the principal on power of
-// attorney (ES usage note f): SSN, EIN with optional suffix, CBP-assigned.
+// Party number formats CBP accepts (ES usage note f), for the consignee and
+// the principal on power of attorney: SSN, EIN with optional suffix,
+// CBP-assigned.
 const IMPORTER_NUMBER_RE = /^(?:\d{3}-\d{2}-\d{4}|\d{2}-\d{7}(?:[A-Z0-9]{2})?|\d{6}-\d{5})$/;
 /** An importer number in CBP's hyphenated form, or null (mirrors the server's canonicalImporterNumber). */
 export function canonicalIorNumber(raw: string): string | null {
@@ -75,8 +76,9 @@ export function brokerAsIorChange(on: boolean): Partial<NonNullable<ABIDocumentD
 
 const ENTRY_NUMBER_RE = /^[A-Z0-9-]{9,13}$/;
 const HTS_RE = /^\d{10}$/;
-const TAXID_HINT =
-  'EIN (12-3456789) / SSN (123-45-6789) / CBP-assigned (ABCDEF-12345)';
+export const TAXID_HINT =
+  'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
+export const isPartyNumber = (value: string) => IMPORTER_NUMBER_RE.test(value);
 
 // ─── Step 1 — Entry & Shipment Info ───────────────────────────
 export function validateStep1(d: ABIDocumentDraft): FieldErrors {
@@ -153,7 +155,7 @@ export function validateStep3(d: ABIDocumentDraft): FieldErrors {
   if (!c?.name) e['entryConsignee.name'] = 'Required';
   if (!c?.taxId) {
     e['entryConsignee.taxId'] = 'Required';
-  } else if (!TAXID_RE.test(c.taxId)) {
+  } else if (!isPartyNumber(c.taxId)) {
     e['entryConsignee.taxId'] = TAXID_HINT;
   }
   if (!c?.address) e['entryConsignee.address'] = 'Required';
@@ -192,6 +194,10 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
   if (!m?.bill?.mBOL) e['bill.mBOL'] = 'Required';
   else if (air && !MASTER_AWB.test(m.bill.mBOL)) e['bill.mBOL'] = 'Use the 11-character master AWB: 3-character airline prefix and 8-digit serial';
   if (!m?.bill?.hBOL) e['bill.hBOL'] = air ? 'Required (use the master AWB if there is no house AWB)' : 'Required (use Master BOL if no separate house bill)';
+  // Until the carrier is typed, its own error is the one to fix.
+  const { master, house } = readBills(d);
+  if (master?.error && (m?.carrier?.code || m?.bill?.issuerCode)) e['bill.issuerCode'] = master.error;
+  if (house?.error) e['bill.houseIssuerCode'] = house.error;
   if (!m?.carrier?.code) e['carrier.code'] = 'Required';
   else if (air && !AIR_CARRIER.test(m.carrier.code)) e['carrier.code'] = 'Use the 2-character IATA airline code';
   if (!m?.ports?.portOfUnlading) e['ports.portOfUnlading'] = 'Required';
@@ -208,7 +214,7 @@ export function validateStep4(d: ABIDocumentDraft): FieldErrors {
 }
 
 // ─── Step 5 — Invoices & Items ───────────────────────────────
-export function validateStep5(d: ABIDocumentDraft): FieldErrors {
+export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {}): FieldErrors {
   const e: FieldErrors = {};
   const m = d.manifest?.[0];
   const invoices = m?.invoices ?? [];
@@ -253,7 +259,7 @@ export function validateStep5(d: ABIDocumentDraft): FieldErrors {
         if (it?.values?.exchangeRate !== undefined && it.values.exchangeRate > 8) {
           e[`${ip}.values.exchangeRate`] = 'Must be ≤ 8';
         }
-        if (!it?.quantity1) e[`${ip}.quantity1`] = 'Required';
+        for (const [field, message] of Object.entries(quantityErrors(it ?? {}, units[it?.htsNumber ?? '']))) e[`${ip}.${field}`] = message;
         if (!it?.weight?.gross) e[`${ip}.weight.gross`] = 'Required';
         if (!(it?.parties?.length)) {
           e[`${ip}.parties`] = 'Add at least one party';
@@ -290,7 +296,7 @@ export function validateStep6(_d: ABIDocumentDraft): FieldErrors {
   return {};
 }
 
-export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft) => FieldErrors> = [
+export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft, units?: HtsUnitsByNumber) => FieldErrors> = [
   validateStep1,
   validateStep2,
   validateStep3,

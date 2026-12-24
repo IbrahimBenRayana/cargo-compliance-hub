@@ -1,6 +1,7 @@
 /** ENT-01 (testing week): CBP needs a "sold to" (Buyer + tax ID) party on each line of a type 01/03 entry. */
 import { describe, it, expect } from 'vitest';
-import { brokerAsIorChange, canonicalIorNumber, iorNumberChange, principalChange, validateStep2, validateStep5 } from '../validators';
+import { brokerAsIorChange, canonicalIorNumber, iorNumberChange, principalChange, validateStep2, validateStep3, validateStep5 } from '../validators';
+import { validateAbiDraft } from '../Step6Review';
 import type { ABIDocumentDraft } from '@/api/client';
 
 const item = (parties: Array<Record<string, string>>) => ({
@@ -97,5 +98,28 @@ describe('broker acting as importer of record', () => {
     for (const on of [true, false]) {
       expect(brokerAsIorChange(on)).toMatchObject({ brokerActingAsIor: on, usImporterOfRecord: undefined, usIorAttested: undefined });
     }
+  });
+});
+
+describe('validateStep3 consignee number', () => {
+  const error = (taxId: string) =>
+    validateStep3({ entryConsignee: { taxId } } as unknown as ABIDocumentDraft)['entryConsignee.taxId'];
+
+  it('accepts every format CBP lists', () => {
+    for (const n of ['12-3456789', '12-345678900', '12-3456789AB', '123-45-6789', '261303-12345']) expect(error(n)).toBeUndefined();
+  });
+
+  it('refuses anything else, and its own examples pass', () => {
+    for (const n of ['123456789', '12-3456789A', 'ABCDEF-12345']) {
+      const examples = error(n)!.match(/\d[\dA-Z]*-[\dA-Z-]+/g)!;
+      expect(examples.length).toBeGreaterThanOrEqual(3);
+      for (const e of examples) expect(error(e)).toBeUndefined();
+    }
+  });
+
+  it('is the same check on the review step', () => {
+    const missing = (taxId: string) => validateAbiDraft({ entryConsignee: { taxId } } as unknown as ABIDocumentDraft).missing;
+    expect(missing('12-3456789').filter((m) => m.startsWith('Consignee Tax ID'))).toEqual([]);
+    expect(missing('123456789').filter((m) => m.startsWith('Consignee Tax ID'))).toHaveLength(1);
   });
 });

@@ -44,7 +44,19 @@ export function uiToYYYYMMDD(v: string | undefined | null): string {
 // ─── US states (inline — no existing helper in the codebase) ──
 // US_STATES, COUNTRIES, CURRENCIES live in src/data/geo.ts — re-exported here
 // so existing imports from this module keep working.
-export { US_STATES, COUNTRIES, CURRENCIES } from '@/data/geo';
+export { US_STATES, COUNTRIES } from '@/data/geo';
+
+/**
+ * Currencies the engine converts at CBP's certified rate (server
+ * services/cbp/currency.ts). Another one already on a draft stays visible.
+ */
+const ENTRY_CURRENCIES = ['USD', 'EUR'];
+export function currencyOptions(current: string | undefined) {
+  const options = ENTRY_CURRENCIES.map((c) => ({ value: c, label: c }));
+  return !current || ENTRY_CURRENCIES.includes(current)
+    ? options
+    : [...options, { value: current, label: `${current} (not supported yet, use USD)` }];
+}
 
 // ─── HintLabel ─────────────────────────────────────────────
 export const HintLabel = memo(function HintLabel({
