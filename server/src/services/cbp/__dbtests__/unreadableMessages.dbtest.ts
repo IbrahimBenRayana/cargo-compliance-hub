@@ -1,0 +1,100 @@
+/** CBP messages we cannot read: their bytes are kept, staff hear about them, and the ones behind them get through. */
+import { randomBytes } from 'node:crypto';
+import { it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
+
+const sendMail = vi.hoisted(() => vi.fn(async (_mail: { to: string; subject: string; text: string; html: string }) => true));
+vi.mock('../../email.js', async (real) => ({ ...(await real<object>()), sendMail }));
+
+import { prisma } from '../../../config/database.js';
+import type { BrowsedMessage } from '../../../abi-engine/transport/contract.js';
+import { alertUnreadableMessages } from '../failingMessages.js';
+import { pullInbound } from '../inbound.js';
+
+beforeEach(async () => {
+  await prisma.cbpUnreadableMessage.updateMany({ data: { staffAlertedAt: new Date() } });
+  sendMail.mockReset().mockResolvedValue(true);
+});
+afterEach(() => { vi.restoreAllMocks(); });
+afterAll(() => prisma.$disconnect());
+
+const msgId = () => randomBytes(24).toString('hex');
+const base64 = (text: string) => Buffer.from(text).toString('base64');
+const good = (): BrowsedMessage => ({ msgId: msgId(), lines: ['GOOD'], raw: base64('GOOD') });
+const garbled = (raw?: string): BrowsedMessage => ({ msgId: msgId(), lines: [], raw, unreadable: { reasonCode: 2119, ccsid: 37 } });
+
+async function pull(...messages: BrowsedMessage[]) {
+  const ack = vi.fn(async (ids: string[]) => ({ acked: ids, missing: [] as string[] }));
+  const run = () => pullInbound({ transport: { browse: async () => ({ messages, emptied: true }), ack }, environment: 'MOCK' });
+  return { run, acked: () => ack.mock.calls.flatMap(([ids]) => ids) };
+}
+const kept = (id: string) => prisma.cbpUnreadableMessage.findUnique({ where: { environment_mqMessageId: { environment: 'MOCK', mqMessageId: id } } });
+const stored = (id: string) => prisma.cbpInboundMessage.findUnique({ where: { environment_mqMessageId: { environment: 'MOCK', mqMessageId: id } } });
+
+it('keeps the bytes of a message MQ could not read once, and leaves it on the queue', async () => {
+  const bad = garbled(base64('\u00c1\u00c2'));
+  const next = good();
+  const { run, acked } = await pull(bad, next);
+  await run();
+  await run();
+  expect(await kept(bad.msgId)).toMatchObject({ reasonCode: 2119, ccsid: 37 });
+  expect(Buffer.from((await kept(bad.msgId))!.raw!).toString('base64')).toBe(bad.raw);
+  expect(acked()).not.toContain(bad.msgId);
+  expect(await stored(bad.msgId)).toBeNull();
+  expect(await stored(next.msgId)).not.toBeNull();
+});
+
+it('keeps the bytes when they come with a later pull', async () => {
+  const bad = garbled();
+  await (await pull(bad)).run();
+  expect((await kept(bad.msgId))!.raw).toBeNull();
+  await (await pull({ ...bad, raw: base64('x') })).run();
+  expect(Buffer.from((await kept(bad.msgId))!.raw!).toString()).toBe('x');
+});
+
+it('still stores the readable ones when the unreadable one cannot be kept', async () => {
+  vi.spyOn(prisma.cbpUnreadableMessage, 'findMany').mockRejectedValue(new Error('down'));
+  const next = good();
+  const { run, acked } = await pull(garbled(base64('x')), next);
+  await run();
+  expect(acked()).toEqual([next.msgId]);
+});
+
+it('stores a message with a character the database refuses, as a blank, with its original bytes', async () => {
+  const odd: BrowsedMessage = { msgId: msgId(), lines: ['A\u0000B'], raw: base64('A\u0000B') };
+  const next = good();
+  const { run, acked } = await pull(odd, next);
+  await run();
+  expect((await stored(odd.msgId))!.rawText).toBe('A B');
+  expect(Buffer.from((await kept(odd.msgId))!.raw!).toString()).toBe('A\u0000B');
+  expect(acked()).toEqual([odd.msgId, next.msgId]);
+});
+
+it('does not take such a message off the queue before its original is kept', async () => {
+  vi.spyOn(prisma.cbpUnreadableMessage, 'findMany').mockRejectedValue(new Error('down'));
+  const odd: BrowsedMessage = { msgId: msgId(), lines: ['A\u0000B'], raw: base64('A\u0000B') };
+  const { run, acked } = await pull(odd);
+  await expect(run()).rejects.toThrow('down');
+  expect(acked()).toEqual([]);
+  expect(await stored(odd.msgId)).toBeNull();
+});
+
+it('tells staff once about each, without its content, and again later when the email failed', async () => {
+  const bad = garbled(base64('SECRET'));
+  await (await pull(bad)).run();
+  sendMail.mockResolvedValueOnce(false);
+  expect(await alertUnreadableMessages('MOCK')).toBe(0);
+  expect(await alertUnreadableMessages('MOCK')).toBe(1);
+  expect(await alertUnreadableMessages('MOCK')).toBe(0);
+  const { text } = sendMail.mock.calls[1][0];
+  expect(text).toContain(bad.msgId);
+  expect(text).toContain('2119');
+  expect(text).not.toMatch(/SECRET|U0VDUkVU/);
+});
+
+it('never deletes or changes what was received', async () => {
+  const bad = garbled(base64('x'));
+  await (await pull(bad)).run();
+  const { id } = (await kept(bad.msgId))!;
+  await expect(prisma.cbpUnreadableMessage.delete({ where: { id } })).rejects.toThrow();
+  await expect(prisma.cbpUnreadableMessage.update({ where: { id }, data: { raw: Buffer.from('y') } })).rejects.toThrow();
+});

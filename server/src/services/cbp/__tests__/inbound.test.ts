@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({ prisma: { cbpInboundMessage: { create: vi.fn() } } }));
+const { prisma } = vi.hoisted(() => ({ prisma: { cbpInboundMessage: { create: vi.fn() }, cbpUnreadableMessage: { findMany: vi.fn(async () => []), createMany: vi.fn() } } }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 
 import { pullInbound, envelopeKeys } from '../inbound.js';

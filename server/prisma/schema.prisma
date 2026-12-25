@@ -1499,6 +1499,22 @@ model CbpInboundMessage {
   @@map("cbp_inbound_messages")
 }
 
+/// The original bytes of CBP messages MQ could not read (those stay on the queue), or that could not be stored as they were.
+model CbpUnreadableMessage {
+  id             String    @id @default(uuid()) @db.Uuid
+  environment    String    @db.VarChar(4)
+  mqMessageId    String    @map("mq_message_id") @db.VarChar(48)
+  /// MQ's reason; none when the text was readable but held characters we cannot store.
+  reasonCode     Int?      @map("reason_code")
+  ccsid          Int?
+  raw            Bytes?
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz()
+  staffAlertedAt DateTime? @map("staff_alerted_at") @db.Timestamptz()
+
+  @@unique([environment, mqMessageId])
+  @@map("cbp_unreadable_messages")
+}
+
 // ─── Per-org CBP identity (native go-live Phase 2; audit BNA-01, FNA-04/07) ──
 // The only source of a client's filer identity. Set by platform admins, never
 // by the client: entries must carry this filer code, and ISF goes out under

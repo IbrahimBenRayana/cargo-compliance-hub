@@ -7,7 +7,8 @@
  * A crash between store and ack re-delivers the message; the unique
  * (environment, MsgId) key turns that into a no-op plus a fresh ack. A DB
  * failure stops the pull and acks only what was already stored. A message MQ
- * could not read stays on the queue, and the ones behind it are still pulled.
+ * could not read stays on the queue, with a copy of its bytes kept here, and
+ * the ones behind it are still pulled.
  *
  * Parsing, correlation and status changes happen later in the dispatcher,
  * from the stored rows, so a bug there can never lose a CBP message.
@@ -15,7 +16,7 @@
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { parseBatch } from '../../abi-engine/envelope/batch.js';
-import type { AbiTransport } from '../../abi-engine/transport/contract.js';
+import type { AbiTransport, BrowsedMessage } from '../../abi-engine/transport/contract.js';
 
 /** Stored environment label: CERT, PROD, or MOCK for the loopback. */
 export type InboundEnvironment = 'CERT' | 'PROD' | 'MOCK';
@@ -33,6 +34,28 @@ export function envelopeKeys(lines: string[]): { application?: string; userDataT
 }
 
 const isUniqueViolation = (err: unknown): boolean => (err as { code?: string })?.code === 'P2002';
+
+/** Postgres text cannot hold this character; one in a message would hold up every message behind it. */
+const hasNul = (m: BrowsedMessage): boolean => (m.text ?? m.lines.join('')).includes('\u0000');
+const blankNul = (text: string): string => text.replaceAll('\u0000', ' ');
+
+/** Keep the original bytes, once. Safe to repeat. */
+async function keepOriginals(environment: InboundEnvironment, messages: BrowsedMessage[]): Promise<void> {
+  if (messages.length === 0) return;
+  const known = new Set((await prisma.cbpUnreadableMessage.findMany({
+    where: { environment, mqMessageId: { in: messages.map((m) => m.msgId) } },
+    select: { mqMessageId: true },
+  })).map((k) => k.mqMessageId));
+  for (const m of messages) {
+    // Without the bytes a readable message still has its text; an unreadable one gets them with a later pull.
+    const raw = m.raw !== undefined ? Buffer.from(m.raw, 'base64') : m.unreadable ? null : Buffer.from(m.text ?? m.lines.join('\n'));
+    if (!known.has(m.msgId)) {
+      await prisma.cbpUnreadableMessage.createMany({ data: { environment, mqMessageId: m.msgId, reasonCode: m.unreadable?.reasonCode, ccsid: m.unreadable?.ccsid, raw }, skipDuplicates: true });
+    } else if (raw) {
+      await prisma.cbpUnreadableMessage.updateMany({ where: { environment, mqMessageId: m.msgId, raw: null }, data: { raw } });
+    }
+  }
+}
 
 export interface PullResult {
   /** The batches that could be read, in queue order (stored or already stored). */
@@ -61,14 +84,18 @@ export async function pullInbound(opts: {
   for (const { msgId, unreadable } of browsed) {
     if (unreadable) logger.error({ msgId, environment: opts.environment, ...unreadable }, '[CBP] A message could not be read; it stays on the queue');
   }
+  await keepOriginals(opts.environment, browsed.filter((m) => m.unreadable)).catch((err) => logger.error({ err, environment: opts.environment }, '[CBP] Could not keep the bytes of a message that cannot be read; will retry'));
   const safeToAck: string[] = [];
   let stored = 0;
   let duplicates = 0;
   let failure: unknown;
 
-  for (const m of messages) {
+  for (const received of messages) {
+    const odd = hasNul(received);
+    const m = odd ? { ...received, text: received.text && blankNul(received.text), lines: received.lines.map(blankNul) } : received;
     const { application, userDataTag } = opts.keysOf ? opts.keysOf(m.lines, m.text) : envelopeKeys(m.lines);
     try {
+      if (odd) await keepOriginals(opts.environment, [received]);
       await prisma.cbpInboundMessage.create({
         data: {
           environment: opts.environment,
