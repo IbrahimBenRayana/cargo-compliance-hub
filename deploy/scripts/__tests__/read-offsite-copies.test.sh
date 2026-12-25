@@ -19,10 +19,11 @@ gpg --batch --quiet --passphrase '' --quick-gen-key copy-test default default ne
 put() { printf '%s' "$2" | gpg --batch --quiet --trust-model always --encrypt -r copy-test > "$STORE/$1.gpg"; }
 for i in 1 2 10; do put "prod/log/$(printf %010d $i)" "{\"number\":$i,\"text\":\"a\\nb\"}"; done
 put staging/log/0000000001 '{"number":99}'
-read_copies() { PATH="$T/bin:$PATH" TMPDIR="$T/tmp" ACCOUNT=x bash "$HERE/../read-offsite-copies.sh" "$1" 2>> "$T/log"; }
+read_copies() { PATH="$T/bin:$PATH" TMPDIR="$T/tmp" ACCOUNT=x bash "$HERE/../read-offsite-copies.sh" "$@" 2>> "$T/log"; }
 
 out="$(read_copies prod)"
 [ "$out" = "$(printf '{"number":%s,"text":"a\\nb"}\n' 1 2 10)" ] || fail "one per line, in order: $out"; ok 'one per line, in order, of this server only'
+[ "$(read_copies prod 2 | grep -c number)" = 2 ] || fail 'starts at the number asked for'; ok 'starts at the number asked for'
 [ -z "$(ls "$T/tmp")" ] || fail 'leaves nothing behind'; ok 'leaves nothing behind'
 if read_copies other > /dev/null; then fail 'says when there are none'; fi; ok 'says when there are none'
 echo broken > "$STORE/prod/log/0000000003.gpg"

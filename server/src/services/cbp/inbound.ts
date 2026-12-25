@@ -141,7 +141,7 @@ export async function pullInbound(opts: {
     // On the queue is the only original until we have its bytes; what we could read is handled meanwhile.
     const canGo = !odd || received.raw !== undefined;
     const { application, userDataTag } = opts.keysOf ? opts.keysOf(m.lines, m.text) : envelopeKeys(m.lines);
-    const data = { environment: opts.environment, mqMessageId: m.msgId, rawText: m.text ?? m.lines.join('\n'), application, userDataTag };
+    const data = { environment: opts.environment, mqMessageId: m.msgId, rawText: m.text ?? m.lines.join('\n'), application, userDataTag, receivedAt: new Date() };
     const toCopy = { ...data, ...(odd && { raw: received.raw }) };
     try {
       if (odd) await keepOriginals(opts.environment, [received]);

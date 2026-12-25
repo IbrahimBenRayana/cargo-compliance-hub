@@ -124,6 +124,9 @@ numbers past the last one assigned. The old server must be off for good, and the
    ACCOUNT=<storage account> bash deploy/scripts/read-offsite-copies.sh prod > copies.jsonl
    ```
 
+   With very many copies, add the number to start from after `prod`. On the restored database:
+   `SELECT next_number FROM offsite_copy_state;`
+
 2. See what is missing. This changes nothing:
 
    ```bash
@@ -139,15 +142,20 @@ numbers past the last one assigned. The old server must be off for good, and the
    | It says | Do |
    |---|---|
    | CHECK IN ACE | Look the filing up. Settle it on the CBP traffic page: CBP has it, or does not |
-   | COULD NOT PUT BACK, NOT IN THE DATABASE | Its organization or user is newer than the backup. Add those, enter the filing from its copy, and do not send it again unless ACE does not have it |
+   | NOT PUT BACK | Usually its organization or user is newer than the backup. Add those, enter the filing from its copy, and do not send it again unless ACE does not have it |
    | NO BLOCK | Add the entry number block again, starting after that number |
    | CHECK IN STRIPE | The card may have been charged already. We never charge it by ourselves: if it was not, do it in Stripe |
+   | SAME SHIPMENT | A draft deleted since the backup is there again, and the shipment was filed. Delete the draft |
+   | LINK LOST | The entry's ISF was never sent, and is lost. Enter it again if it is still needed |
+   | BLOCKED | Unblock the organization once Stripe shows that it paid |
    | READ | Open the messages on the CBP traffic page |
 
 5. Delete `copies.jsonl`: it is readable customer data.
 
 What it cannot bring back: work that was never sent, filings sent through CustomsCity, decisions of our staff,
-and invoices made since the backup (compare those with Stripe). Customers can get a notice a second time.
+and invoices made since the backup (compare those with Stripe). Customers can get a notice a second time,
+and the times at which CBP accepted or refused something since the backup become the time of this run (the
+real ones are on the messages).
 
 ## Test
 

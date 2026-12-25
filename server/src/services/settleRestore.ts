@@ -17,16 +17,18 @@ import { prisma } from '../config/database.js';
 import { keepOriginals, type InboundEnvironment } from './cbp/inbound.js';
 import { dispatchStored, inboundEnvironment } from './cbp/inboundJob.js';
 import { readRecord, writeRecord, type RecordRow } from './cbp/recordCopy.js';
+import { settleAirBill } from './cbp/nativeAirAms.js';
+import { SPLIT } from './cbp/splitAnswers.js';
 import { whatOf } from './cbp/unanswered.js';
 import type { PriorState } from './cbp/unsentRollback.js';
-import { HELD_AFTER_RESTORE } from './shipmentBilling.js';
+import { billShipment, HELD_AFTER_RESTORE } from './shipmentBilling.js';
 
 interface Stamp { number: number; savedAt: string }
 type Transmission = Pick<Prisma.CbpTransmissionUncheckedCreateInput,
   'orgId' | 'environment' | 'application' | 'action' | 'entryNumber' | 'isfTransactionNumber' | 'inbondNumber' | 'reference' | 'awbKey' | 'filerCode' | 'userDataTag' | 'wireText'>
   & { id: string; entityType: string; entityId: string };
-type Sent = Stamp & { kind: 'sent'; priorState: PriorState | null; record: RecordRow[] } & Transmission;
-type Received = Stamp & { kind: 'received'; environment: InboundEnvironment; mqMessageId: string; rawText: string; application?: string; userDataTag?: string; raw?: string };
+type Sent = Stamp & { kind: 'sent'; priorState: PriorState | null; record: RecordRow[]; unhandled: string[] } & Transmission;
+type Received = Stamp & { kind: 'received'; environment: InboundEnvironment; mqMessageId: string; rawText: string; application?: string; userDataTag?: string; receivedAt: string; raw?: string };
 type Assigned = Stamp & { kind: 'entry-number'; orgId: string; blockId: string; entryNumber: string };
 export type Copy = Sent | Received | Assigned;
 
@@ -40,9 +42,11 @@ const billOf = (record?: RecordRow[]) => record?.[0]?.row.house_bol ?? record?.[
 const describe = (t: Transmission & { record?: RecordRow[] }) => `${whatOf(t as never).what} ${billOf(t.record) ?? nameOf(t)}`;
 
 /** The copies, in order. Refuses a set with a hole in it: what is missing could be a filing. */
-export async function readCopies(text: string): Promise<Copy[]> {
+export async function readCopies(lines: AsyncIterable<string> | Iterable<string>): Promise<Copy[]> {
   const byNumber = new Map<number, Copy>();
-  for (const [i, line] of text.split('\n').entries()) {
+  let i = -1;
+  for await (const line of lines) {
+    i++;
     if (!line.trim()) continue;
     let copy: Copy;
     try { copy = JSON.parse(line) as Copy; } catch { throw new SettleError(`Line ${i + 1} is not a copy.`); }
@@ -63,14 +67,22 @@ export async function readCopies(text: string): Promise<Copy[]> {
   return copies;
 }
 
-async function unknownOf(copies: Copy[]): Promise<{ sent: Sent[]; received: Received[]; assigned: Assigned[] }> {
+/** The same thing can be copied twice, when we did not hear that the first was stored. */
+function firsts<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => !seen.has(key(item)) && seen.add(key(item)));
+}
+
+/** `sentSince` also has the sends that an earlier run, which broke off, already stored. */
+async function unknownOf(copies: Copy[]): Promise<{ sent: Sent[]; sentSince: Sent[]; received: Received[]; assigned: Assigned[] }> {
   const { nextNumber } = await prisma.offsiteCopyState.findUniqueOrThrow(one);
-  const sent = copies.filter((c) => c.kind === 'sent');
-  const received = copies.filter((c) => c.kind === 'received');
+  const sent = firsts(copies.filter((c) => c.kind === 'sent'), (c) => c.id);
+  const received = firsts(copies.filter((c) => c.kind === 'received'), (c) => `${c.environment} ${c.mqMessageId}`);
   const sentIds = new Set((await prisma.cbpTransmission.findMany({ select: { id: true } })).map((t) => t.id));
   const messages = new Set((await prisma.cbpInboundMessage.findMany({ where: { part: 0 }, select: { environment: true, mqMessageId: true } })).map((m) => `${m.environment} ${m.mqMessageId}`));
   return {
     sent: sent.filter((c) => !sentIds.has(c.id)),
+    sentSince: sent.filter((c) => c.number >= nextNumber),
     received: received.filter((c) => !messages.has(`${c.environment} ${c.mqMessageId}`)),
     assigned: copies.filter((c) => c.kind === 'entry-number').filter((c) => c.number >= nextNumber),
   };
@@ -98,23 +110,28 @@ export async function settleRestore(copies: Copy[], say: (line: string) => void)
 
   const news = await unknownOf(copies);
   const now = new Date();
-  await prisma.offsiteCopyState.update({ ...one, data: { restoredAt: now, billByHandBefore: now } });
+  // Kept from an earlier run that broke off.
+  const since = (await prisma.offsiteCopyState.findUniqueOrThrow(one)).restoredAt ?? now;
+  await prisma.offsiteCopyState.update({ ...one, data: { restoredAt: since, billByHandBefore: now } });
   // Attempts since the backup are forgotten here, so another one could charge the card again.
   await prisma.shipmentCharge.updateMany({ where: { status: { in: ['processing', 'failed', 'requires_action'] } }, data: { status: 'skipped', lastError: HELD_AFTER_RESTORE } });
   // The sweeper would take these for never sent, and they may have left right after the backup.
   await prisma.$executeRaw`UPDATE cbp_transmissions SET status = 'UNKNOWN', send_started_at = COALESCE(send_started_at, created_at), last_error = ${MAYBE_SENT}, updated_at = now() WHERE status = 'QUEUED'`;
 
+  await settleAirBills();
   await dispatchStored(inboundEnvironment());
   for (const copy of [...news.sent, ...news.received].sort((a, b) => a.number - b.number)) {
     if (copy.kind === 'sent') await putBackSend(copy, say);
     else await putBackMessage(copy);
   }
   await moveBlocks(copies.filter((c) => c.kind === 'entry-number'), news.assigned, say);
-  for (const line of await leftToDo(news)) say(line);
+  await relink(news.sentSince, say);
+  await billMissed(news.sentSince);
+  for (const line of await leftToDo(news, since)) say(line);
 
   const last = copies.at(-1)?.number ?? 0;
   await prisma.$transaction([
-    prisma.auditLog.create({ data: { action: 'offsite.restore_settled', newValue: { lastCopy: last, sends: news.sent.map((c) => c.id), messages: news.received.length, entryNumbers: news.assigned.map((c) => c.entryNumber) } } }),
+    prisma.auditLog.create({ data: { action: 'offsite.restore_settled', newValue: { lastCopy: last, sends: news.sentSince.map((c) => c.id), messages: news.received.length, entryNumbers: news.assigned.map((c) => c.entryNumber) } } }),
     prisma.offsiteCopyState.update({ ...one, data: { nextNumber: last + 1, maybeStored: false, skippedOne: false, restoredAt: null } }),
   ]);
 }
@@ -122,7 +139,7 @@ export async function settleRestore(copies: Copy[], say: (line: string) => void)
 const MAYBE_SENT = 'Sent, or about to be, when the server was lost. CBP may have it.';
 
 async function putBackSend(copy: Sent, say: (line: string) => void): Promise<void> {
-  const { number: _number, savedAt, kind: _kind, priorState, record, ...transmission } = copy;
+  const { number: _number, savedAt, kind: _kind, priorState, record, unhandled, ...transmission } = copy;
   const at = new Date(savedAt);
   const store = async (db: Prisma.TransactionClient, orgId = transmission.orgId) => {
     const prior = priorState?.kind === 'abi_document'
@@ -134,18 +151,25 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
         ...(prior && { priorState: prior as unknown as Prisma.InputJsonValue }),
       },
     });
-    if (priorState) await closeUndone(db, copy, priorState.lastTransmissionId);
+    if (priorState) await closeUndone(db, copy, priorState);
   };
   try {
     await prisma.$transaction(async (db) => {
       // An entry gets this only once the send is over; billing goes by it.
       await writeRecord(db, record.map((r) => (r.table === 'abi_documents' ? { ...r, row: { ...r.row, sent_at: savedAt } } : r)));
       await store(db);
+      // What CBP had said already, but was not in the record yet when it was copied: once more.
+      await db.cbpInboundMessage.updateMany({
+        where: { environment: copy.environment, mqMessageId: { in: unhandled }, OR: [{ matchedEntityType: null }, { matchedEntityType: { not: SPLIT } }] },
+        data: { dispatchedAt: null },
+      });
     });
+    await settleAirBills();
+    if (unhandled.length > 0) await dispatchStored(copy.environment as InboundEnvironment);
   } catch (err) {
     // Not its message: that can hold the whole record.
     const reason = /Code: `(\w+)`/.exec(String(err))?.[1] ?? (err as { code?: string }).code ?? (err as Error).name;
-    say(`COULD NOT PUT BACK: ${describe(copy)}, sent ${savedAt}. Enter it by hand from copy ${copy.number} and do not send it again before checking ACE. (Error ${reason})`);
+    say(`COULD NOT PUT BACK: ${describe(copy)}, sent ${savedAt} (error ${reason})`);
     const org = copy.orgId && (await prisma.organization.findUnique({ where: { id: copy.orgId }, select: { id: true } }));
     await prisma.$transaction((db) => store(db, org ? copy.orgId : null));
   }
@@ -155,20 +179,84 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
  * This send found its record as it was after `previous`. So those in between
  * were undone, by the app or our staff: CBP did not get them.
  */
-async function closeUndone(db: Prisma.TransactionClient, copy: Sent, previous: string | null): Promise<void> {
+async function closeUndone(db: Prisma.TransactionClient, copy: Sent, prior: PriorState): Promise<void> {
+  const previous = prior.lastTransmissionId;
+  // The events of an in-bond take turns with it.
+  const sameRecord = prior.kind === 'inbond'
+    ? { entityType: { in: ['inbond_filing', 'inbond_event'] }, priorState: { path: ['filingId'], equals: prior.filingId } }
+    : { entityType: copy.entityType, entityId: copy.entityId, priorState: { not: Prisma.AnyNull } };
   const since = previous ? (await db.cbpTransmission.findUnique({ where: { id: previous }, select: { createdAt: true } }))?.createdAt : new Date(0);
   if (!since) return;
+  const undone = await db.cbpTransmission.findMany({
+    where: { ...sameRecord, status: 'UNKNOWN', id: { not: copy.id }, createdAt: { gt: since, lt: new Date(copy.savedAt) } },
+    select: { id: true, priorState: true },
+  });
+  for (const { id, priorState } of undone) {
+    const event = (priorState as unknown as { event?: { id: string; status: string; transmissionId: string | null; rejectionReason: string | null; respondedAt: string | null } | null }).event;
+    // Unless it is the one being sent now, again.
+    if (event && event.id !== copy.entityId) await db.inbondEvent.updateMany({ where: { id: event.id, transmissionId: id }, data: { ...event, id: undefined } });
+  }
   await db.cbpTransmission.updateMany({
-    where: { entityType: copy.entityType, entityId: copy.entityId, status: 'UNKNOWN', priorState: { not: Prisma.AnyNull }, createdAt: { gt: since, lt: new Date(copy.savedAt) } },
+    where: { id: { in: undone.map((t) => t.id) } },
     // Settled long ago: nobody has to be told now.
     data: { status: 'NOT_RECEIVED', lastError: 'CBP did not receive this, as was found before the restore.', alertedFor: 'NOT_RECEIVED', staffAlertedFor: 'NOT_RECEIVED' },
   });
 }
 
-async function putBackMessage({ environment, mqMessageId, rawText, application, userDataTag, raw, savedAt }: Received): Promise<void> {
+async function putBackMessage({ environment, mqMessageId, rawText, application, userDataTag, raw, receivedAt }: Received): Promise<void> {
   if (raw !== undefined) await keepOriginals(environment, [{ msgId: mqMessageId, raw }]);
-  await prisma.cbpInboundMessage.create({ data: { environment, mqMessageId, rawText, application, userDataTag, receivedAt: new Date(savedAt) } });
+  await prisma.cbpInboundMessage.create({ data: { environment, mqMessageId, rawText, application, userDataTag, receivedAt } });
   await dispatchStored(environment);
+}
+
+/** The app does this right after a send; an answer waits until it is done. */
+async function settleAirBills(): Promise<void> {
+  for (const bill of await prisma.airHouseWaybill.findMany({ where: { status: 'SENDING', lastTransmissionId: { not: null } }, select: { id: true, lastAction: true, lastTransmissionId: true } })) {
+    await settleAirBill(bill, bill.lastTransmissionId!);
+  }
+}
+
+/** An entry can have been sent before its ISF, and so come back before it. */
+async function relink(sent: Sent[], say: (line: string) => void): Promise<void> {
+  const latest = new Map(sent.filter((c) => c.entityType === 'abi_document' && c.record.length > 0).map((c) => [c.entityId, c]));
+  for (const copy of latest.values()) {
+    const filingId = copy.record[0].row.filing_id as string | null;
+    if (!filingId) continue;
+    if (await prisma.filing.findUnique({ where: { id: filingId }, select: { id: true } })) await prisma.abiDocument.updateMany({ where: { id: copy.entityId, filingId: null }, data: { filingId } });
+    else say(`LINK LOST: ${describe(copy)} was linked to an ISF that was never sent, and is lost.`);
+  }
+}
+
+/** On file with CBP, but the replay came to no charge: it is written down like the others, for a person to look at. */
+async function billMissed(sent: Sent[]): Promise<void> {
+  const of = (entityType: string) => ({ in: sent.filter((c) => c.entityType === entityType).map((c) => c.entityId) });
+  const isfs = await prisma.filing.findMany({ where: { id: of('filing'), cbpState: 'ON_FILE', shipmentCharge: null }, select: { id: true, orgId: true } });
+  const entries = await prisma.abiDocument.findMany({ where: { id: of('abi_document'), status: 'ACCEPTED', shipmentCharge: null }, select: { id: true, orgId: true } });
+  for (const { id, orgId } of isfs) await billShipment({ filingId: id }, orgId);
+  for (const { id, orgId } of entries) await billShipment({ abiDocumentId: id }, orgId);
+}
+
+/** Whether the record is as this send, or a later one, left it. */
+async function isBack(copy: Sent, sent: Sent[]): Promise<boolean> {
+  const [row] = await readRecord(copy.entityType, copy.entityId);
+  if (!row) return false;
+  const pointer = row.row.last_transmission_id;
+  return !copy.priorState || sent.some((c) => c.id === pointer && c.number >= copy.number);
+}
+
+/** Drafts for the same shipment that were never sent: one may have been deleted since the backup, and filed anew. */
+async function sameShipment(copy: Sent): Promise<string[]> {
+  const row = copy.record[0]?.row as Record<string, string | null> | undefined;
+  if (!row || !copy.orgId || copy.action !== 'A') return [];
+  const unsent = { orgId: copy.orgId, id: { not: copy.entityId }, lastTransmissionId: null };
+  if (copy.entityType === 'filing' && (row.house_bol || row.master_bol)) {
+    const bill = row.house_bol ? { houseBol: row.house_bol } : { masterBol: row.master_bol };
+    return (await prisma.filing.findMany({ where: { ...unsent, ...bill, status: 'draft' }, select: { id: true } })).map((r) => r.id);
+  }
+  if (copy.entityType === 'abi_document' && row.mbol_number) {
+    return (await prisma.abiDocument.findMany({ where: { ...unsent, mbolNumber: row.mbol_number, hbolNumber: row.hbol_number, status: 'DRAFT' }, select: { id: true } })).map((r) => r.id);
+  }
+  return [];
 }
 
 /** Every assigned number counts, also one the backup knows: going up twice does no harm. */
@@ -183,14 +271,15 @@ async function moveBlocks(all: Assigned[], news: Assigned[], say: (line: string)
   }
 }
 
-async function leftToDo({ sent, assigned }: Awaited<ReturnType<typeof unknownOf>>): Promise<string[]> {
+async function leftToDo({ sentSince: sent, assigned }: Awaited<ReturnType<typeof unknownOf>>, since: Date): Promise<string[]> {
   const unsettled = await prisma.cbpTransmission.findMany({ where: { status: 'UNKNOWN' }, orderBy: { createdAt: 'asc' } });
   const unmatched = await prisma.cbpInboundMessage.count({ where: { OR: [{ dispatchedAt: null }, { matchedEntityType: null, reviewedAt: null }] } });
-  const held = await prisma.shipmentCharge.findMany({ where: { lastError: HELD_AFTER_RESTORE }, select: { filingId: true, abiDocumentId: true, amountCents: true } });
+  const held = await prisma.shipmentCharge.findMany({ where: { lastError: HELD_AFTER_RESTORE, updatedAt: { gte: since } }, select: { orgId: true, filingId: true, abiDocumentId: true, amountCents: true } });
   const records = new Map(sent.map((c) => [c.id, c.record]));
   const lines = unsettled.map((t) => `CHECK IN ACE: ${describe({ ...(t as Transmission), record: records.get(t.id) })}, sent ${t.createdAt.toISOString()}. CBP may or may not have it. Settle it on the CBP traffic page.`);
   for (const copy of sent) {
-    if (copy.record.length > 0 && (await readRecord(copy.entityType, copy.entityId)).length === 0) lines.push(`NOT IN THE DATABASE: ${describe(copy)}, sent ${copy.savedAt}, copy ${copy.number}.`);
+    if (copy.record.length > 0 && !(await isBack(copy, sent))) lines.push(`NOT PUT BACK: ${describe(copy)}, sent ${copy.savedAt}. Enter it by hand from copy ${copy.number}, and do not send it again before checking ACE.`);
+    for (const id of await sameShipment(copy)) lines.push(`SAME SHIPMENT: draft ${id} is for the shipment of ${describe(copy)}, which was sent. Delete the draft unless it is needed too.`);
   }
   for (const { entryNumber } of assigned) {
     const flat = entryNumber.replace(/-/g, '');
@@ -199,5 +288,7 @@ async function leftToDo({ sent, assigned }: Awaited<ReturnType<typeof unknownOf>
   }
   if (unmatched > 0) lines.push(`READ: ${unmatched} messages from CBP that match no filing, or could not be handled.`);
   lines.push(...held.map((c) => `CHECK IN STRIPE: ${c.filingId ? `ISF ${c.filingId}` : `entry ${c.abiDocumentId}`}, $${(c.amountCents / 100).toFixed(2)}, may have been paid already. We do not charge it.`));
+  const blocked = await prisma.subscription.findMany({ where: { status: 'delinquent', orgId: { in: held.map((c) => c.orgId) } }, select: { orgId: true } });
+  lines.push(...blocked.map(({ orgId }) => `BLOCKED: organization ${orgId} cannot file because of an unpaid charge. Unblock it when Stripe shows it was paid.`));
   return lines;
 }

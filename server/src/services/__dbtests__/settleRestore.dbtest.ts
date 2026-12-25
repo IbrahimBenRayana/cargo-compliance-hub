@@ -1,4 +1,5 @@
 /** The server is lost and yesterday's backup restored: nothing is filed, numbered or charged twice. The backup is a real copy of the database. */
+import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,19 +19,22 @@ vi.mock('../email.js', async (original) => ({ ...(await original<object>()), sen
 import { prisma } from '../../config/database.js';
 import { makeAirBill, makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
 import { MockTransport } from '../../abi-engine/transport/mockTransport.js';
-import { SN_ACCEPTED } from '../cbp/__dbtests__/lateAnswers.js';
+import { AIR_REFUSAL, SN_ACCEPTED } from '../cbp/__dbtests__/lateAnswers.js';
+import { airEnvelopeKeys } from '../cbp/airAmsVerdicts.js';
 import { CbpTransportUnavailableError } from '../cbp/guardedTransport.js';
 import { pullInbound } from '../cbp/inbound.js';
 import * as inboundJob from '../cbp/inboundJob.js';
 import { transmitAirHouse } from '../cbp/nativeAirAms.js';
 import { transmitEntryNative } from '../cbp/nativeEntry.js';
-import { transmitInbondAdd } from '../cbp/nativeInbond.js';
+import { transmitInbondAdd, transmitInbondEvent } from '../cbp/nativeInbond.js';
 import { transmitIsfNative } from '../cbp/nativeIsf.js';
 import * as recordCopy from '../cbp/recordCopy.js';
+import * as responses from '../cbp/responses.js';
 import { STUCK_AFTER_MS, sweepStuckSends } from '../cbp/stuckSends.js';
 import { cbpTransport } from '../cbp/transport.js';
 import { drawEntryNumber } from '../entryNumberBlocks.js';
 import { HELD_AFTER_RESTORE, sweepUnsettledCharges } from '../shipmentBilling.js';
+import { copyOffsite } from '../offsiteCopy.js';
 import { readCopies, reportRestore, settleRestore } from '../settleRestore.js';
 
 const live = new URL(process.env.DATABASE_URL!);
@@ -47,7 +51,7 @@ const loseServerAndRestore = () => onServer(`DROP DATABASE ${name} WITH (FORCE)`
 const copiesNow = async () => (await storage.copies()).map((c) => JSON.stringify(c)).join('\n');
 const settle = async () => {
   const said: string[] = [];
-  await settleRestore(await readCopies(await copiesNow()), (line) => said.push(line));
+  await settleRestore(await readCopies((await copiesNow()).split('\n')), (line) => said.push(line));
   return said;
 };
 const state = () => prisma.offsiteCopyState.findUniqueOrThrow({ where: { id: 1 } });
@@ -71,6 +75,21 @@ async function accept(entityId: string) {
   await inboundJob.dispatchStored('MOCK');
 }
 
+/** A message from CBP, stored and copied as the pull does it; not handled yet. */
+async function comes(message: { application: string; rawText: string; userDataTag?: string }) {
+  const data = { environment: 'MOCK' as const, mqMessageId: randomUUID(), receivedAt: new Date(), ...message };
+  await prisma.cbpInboundMessage.create({ data });
+  await copyOffsite('received', { ...data });
+}
+/** What CBP says of an entry; needs readableAnswers. */
+const entryAnswer = (application: 'AX' | 'SX', { userDataTag, entryNumber }: { userDataTag: string; entryNumber: string | null }) =>
+  comes({ application, userDataTag, rawText: JSON.stringify({ application, verdict: 'ACCEPTED', conditions: [], keys: { entryNumber }, narrative: '' }) });
+const readableAnswers = () => vi.spyOn(responses, 'summarizeResponse').mockImplementation((_app, lines) => JSON.parse(lines.join('\n')));
+const handle = () => inboundJob.dispatchStored('MOCK');
+const sendEntry = (entry: { id: string; orgId: string; userId: string }, action: 'ADD' | 'REPLACE' = 'ADD') =>
+  transmitEntryNative({ docId: entry.id, orgId: entry.orgId, userId: entry.userId, action, acknowledgeWarnings: true });
+const entryNow = (id: string) => prisma.abiDocument.findUniqueOrThrow({ where: { id } });
+
 beforeAll(() => prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 1, maybeStored: false, skippedOne: false, restoredAt: null } }));
 beforeEach(() => { vi.restoreAllMocks(); chargeSavedCard.mockClear(); });
 afterAll(async () => { await onServer(`DROP DATABASE IF EXISTS ${name}_bak`); await storage.stop(); });
@@ -92,6 +111,8 @@ describe('what was sent since the backup', () => {
     expect(await prisma.filing.count({ where: { id } })).toBe(0);
     await settle();
 
+    // Only when the answers come between the sends, as they did: a changed ISF is billed for its first acceptance.
+    expect(await prisma.shipmentCharge.findUnique({ where: { filingId: id } })).toMatchObject({ lastError: HELD_AFTER_RESTORE });
     const when = expect.any(Date);
     expect(await isfNow(id)).toEqual({ ...before, acceptedAt: when, amendedAt: when, updatedAt: when });
     expect((await sendsOf(id)).map(({ id: tx, status, wireText }) => ({ tx, status, wireText }))).toEqual(sends.map(({ id: tx, status, wireText }) => ({ tx, status, wireText })));
@@ -169,7 +190,7 @@ describe('what was sent since the backup', () => {
     expect(await sendIsf(isf)).toMatchObject({ httpStatus: 202 });
     await loseServerAndRestore();
     expect(await sendsOf(isf.id)).toMatchObject([{ status: 'QUEUED', sendStartedAt: null }]);
-    expect(await reportRestore(await readCopies(await copiesNow()))).toContainEqual(expect.stringContaining('Being sent when the backup was made'));
+    expect(await reportRestore(await readCopies((await copiesNow()).split('\n')))).toContainEqual(expect.stringContaining('Being sent when the backup was made'));
     await settle();
     await sweepStuckSends(new Date(Date.now() + STUCK_AFTER_MS + 60_000));
     expect(await sendsOf(isf.id)).toMatchObject([{ status: 'UNKNOWN', sendStartedAt: expect.any(Date) }]);
@@ -182,11 +203,11 @@ describe('what was sent since the backup', () => {
     const inbond = await makeInbond(org.id, user.id);
     const bill = await makeAirBill(org.id, user.id);
     expect(await transmitInbondAdd({ filingId: inbond.id, orgId: org.id, userId: user.id, isPlatformAdmin: true })).toMatchObject({ httpStatus: 202 });
-    expect(await transmitAirHouse({ billId: bill.id, orgId: org.id, userId: user.id, isPlatformAdmin: true } as never, 'FRI')).toMatchObject({ httpStatus: 202 });
+    expect(await transmitAirHouse({ waybillId: bill.id, orgId: org.id, userId: user.id, isPlatformAdmin: true } as never, 'FRI')).toMatchObject({ httpStatus: 202 });
     await loseServerAndRestore();
     await settle();
     expect(await prisma.inbondFiling.findUniqueOrThrow({ where: { id: inbond.id } })).toMatchObject({ pendingAction: 'ADD' });
-    expect(await prisma.airHouseWaybill.findUniqueOrThrow({ where: { id: bill.id } })).toMatchObject({ status: 'SENDING', aceRecord: true });
+    expect(await prisma.airHouseWaybill.findUniqueOrThrow({ where: { id: bill.id } })).toMatchObject({ status: 'SENT', aceRecord: true });
   });
 
   it('is kept and reported when its organization is not in the backup', async () => {
@@ -197,8 +218,8 @@ describe('what was sent since the backup', () => {
     await loseServerAndRestore();
     const said = await settle();
     expect(await sendsOf(isf.id)).toMatchObject([{ status: 'UNKNOWN', orgId: null }]);
-    expect(said).toContainEqual(expect.stringMatching(new RegExp(`COULD NOT PUT BACK: ISF ${isf.houseBol}.*\\(Error 23503\\)$`)));
-    expect(said).toContainEqual(expect.stringMatching(new RegExp(`NOT IN THE DATABASE: ISF ${isf.houseBol}`)));
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`COULD NOT PUT BACK: ISF ${isf.houseBol}.*\\(error 23503\\)$`)));
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`NOT PUT BACK: ISF ${isf.houseBol}`)));
   });
 });
 
@@ -255,12 +276,202 @@ describe('the lock', () => {
     await accept(isf.id);
     await loseServerAndRestore();
     const before = await state();
-    const said = await reportRestore(await readCopies(await copiesNow()));
+    const said = await reportRestore(await readCopies((await copiesNow()).split('\n')));
     expect(said[0]).toContain('does not know 1 sends, 1 messages from CBP and 0 entry numbers');
     expect(said).toContainEqual(expect.stringMatching(new RegExp(`Send .* ISF ${isf.houseBol}, CBP answered`)));
     expect(await state()).toEqual(before);
     expect(await sendsOf(isf.id)).toHaveLength(0);
     await settle();
+  });
+});
+
+describe('harder cases', () => {
+  it('an entry leaving at the backup is not charged twice', async () => {
+    const { org, user, filerCode } = await payingOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    vi.spyOn(cbpTransport, 'send').mockImplementationOnce(async () => { await backUp(); return { messageId: 'm' }; });
+    await sendEntry(entry);
+    readableAnswers();
+    const [tx] = await sendsOf(entry.id);
+    await entryAnswer('AX', tx);
+    await entryAnswer('SX', tx);
+    await handle();
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`CHECK IN STRIPE: entry ${entry.id}`));
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+    expect(await entryNow(entry.id)).toMatchObject({ status: 'ACCEPTED' });
+  });
+
+  it('CBP refusing the first air report is not taken for an answer to the second', async () => {
+    const { org, user } = await makeOrg();
+    const bill = await makeAirBill(org.id, user.id);
+    const caller = { waybillId: bill.id, orgId: org.id, userId: user.id, isPlatformAdmin: true };
+    await backUp();
+    await transmitAirHouse(caller, 'FRI');
+    const rawText = AIR_REFUSAL(`999-12345675-${bill.hawbNumber}`);
+    await comes({ rawText, application: airEnvelopeKeys(rawText.split('\n'), rawText).application! });
+    await handle();
+    expect(await transmitAirHouse(caller, 'FRI')).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    await settle();
+    expect((await sendsOf(bill.id)).map((t) => t.status)).toEqual(['REJECTED', 'UNKNOWN']);
+    expect(await transmitAirHouse(caller, 'FRI')).toMatchObject({ httpStatus: 409 });
+  });
+
+  it('a send and an answer that were each copied twice are put back once', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await backUp();
+    storage.faults.push('stores-then-drops');
+    await sendIsf(isf);
+    storage.faults.push('stores-then-drops');
+    await accept(isf.id);
+    await loseServerAndRestore();
+    expect((await settle()).filter((l) => l.includes('PUT BACK'))).toEqual([]);
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'accepted' });
+  });
+
+  it('a repeated run still says what could not be put back', async () => {
+    await backUp();
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id, { houseBol: 'LOSTORG' });
+    await sendIsf(isf);
+    await accept(isf.id);
+    await loseServerAndRestore();
+    const once = vi.spyOn(prisma.cbpInboundMessage, 'create').mockRejectedValueOnce(new Error('gone') as never);
+    await expect(settle()).rejects.toThrow('gone');
+    once.mockRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining('NOT PUT BACK: ISF LOSTORG'));
+  });
+
+  it('a draft deleted since, and filed anew under the same number, cannot be sent', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const deleted = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    await prisma.abiDocument.delete({ where: { id: deleted.id } });
+    const { id: _id, ...same } = deleted;
+    const filed = await prisma.abiDocument.create({ data: same as never });
+    await sendEntry(filed);
+    await loseServerAndRestore();
+    await settle();
+    expect(await entryNow(filed.id)).toMatchObject({ entryNumber: filed.entryNumber, pendingAction: 'ADD' });
+    expect((await sendEntry(deleted)).httpStatus).toBeGreaterThanOrEqual(400);
+    expect(await sendsOf(deleted.id)).toHaveLength(0);
+  });
+
+  it('a draft ISF for a shipment that was filed is pointed out', async () => {
+    const { org, user } = await makeOrg();
+    const draft = await makeIsf(org.id, user.id, { houseBol: 'FILEDANEW' });
+    await backUp();
+    await sendIsf(await makeIsf(org.id, user.id, { houseBol: 'FILEDANEW' }));
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`SAME SHIPMENT: draft ${draft.id}`));
+  });
+
+  it('an answer that came before a change, but was handled after it, still counts', async () => {
+    const { org, user, filerCode } = await payingOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    readableAnswers();
+    await sendEntry(entry);
+    const [first] = await sendsOf(entry.id);
+    await entryAnswer('AX', first);
+    await handle();
+    await entryAnswer('SX', first);
+    expect(await sendEntry(entry, 'REPLACE')).toMatchObject({ httpStatus: 202 });
+    await handle();
+    const second = (await sendsOf(entry.id))[1];
+    await entryAnswer('AX', second);
+    await entryAnswer('SX', second);
+    await handle();
+    const before = await entryNow(entry.id);
+    expect(before).toMatchObject({ status: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' });
+    await loseServerAndRestore();
+    await settle();
+    const { status, cargoReleaseStatus, entrySummaryStatus, cbpState, pendingAction } = before;
+    expect(await entryNow(entry.id)).toMatchObject({ status, cargoReleaseStatus, entrySummaryStatus, cbpState, pendingAction });
+  });
+
+  it('an entry CBP cancelled while a change was leaving stays cancelled', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    readableAnswers();
+    await sendEntry(entry);
+    const [tx] = await sendsOf(entry.id);
+    await entryAnswer('AX', tx);
+    await handle();
+    await comes({ application: 'SO', rawText: JSON.stringify({ application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: tx.entryNumber }, notices: [{ code: '23', narrative: 'ENTRY CANCELLED', date: '122526', time: '0101' }] }) });
+    expect(await sendEntry(entry, 'REPLACE')).toMatchObject({ httpStatus: 202 });
+    await handle();
+    const cancelled = { status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED', pendingAction: null };
+    expect(await entryNow(entry.id)).toMatchObject(cancelled);
+    await loseServerAndRestore();
+    await settle();
+    expect(await entryNow(entry.id)).toMatchObject(cancelled);
+  });
+
+  it('an acceptance copied only after a later change is still listed as perhaps paid', async () => {
+    const { org, user } = await payingOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await backUp();
+    await sendIsf(isf);
+    const transport = new MockTransport();
+    transport.prime(SN_ACCEPTED((await sendsOf(isf.id))[0].userDataTag).split('\n'));
+    storage.faults.push('refuses');
+    await pullInbound({ transport, environment: 'MOCK' });
+    await handle();
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+    await sendIsf(await isfNow(isf.id), 'REPLACE', { vesselName: 'X' });
+    await pullInbound({ transport, environment: 'MOCK' });
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`CHECK IN STRIPE: ISF ${isf.id}`));
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('an entry sent before its ISF is linked to it again', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    await backUp();
+    const [isf, unsent] = [await makeIsf(org.id, user.id), await makeIsf(org.id, user.id)];
+    const linked = await makeEntry(org.id, user.id, filerCode, { filingId: isf.id });
+    const lost = await makeEntry(org.id, user.id, filerCode, { filingId: unsent.id });
+    await sendEntry(linked);
+    await sendEntry(lost);
+    await sendIsf(isf);
+    await loseServerAndRestore();
+    const said = await settle();
+    expect(await entryNow(linked.id)).toMatchObject({ filingId: isf.id });
+    expect(said.filter((l) => l.startsWith('LINK LOST'))).toEqual([expect.stringContaining((await sendsOf(lost.id))[0].entryNumber!)]);
+  });
+
+  it('an in-bond event that was refused, and followed by another, can be sent again', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const inbond = await makeInbond(org.id, user.id, { status: 'AUTHORIZED', cbpState: 'ON_FILE', filerCode });
+    const event = () => prisma.inbondEvent.create({ data: { filingId: inbond.id, action: '1', payload: {}, wireText: 'WP10', occurredAt: new Date() } });
+    const [refused, sent] = [await event(), await event()];
+    await backUp();
+    const caller = { filingId: inbond.id, orgId: org.id, userId: user.id, isPlatformAdmin: true };
+    vi.spyOn(cbpTransport, 'send').mockRejectedValueOnce(new CbpTransportUnavailableError('refused'));
+    await transmitInbondEvent({ ...caller, eventId: refused.id });
+    expect(await transmitInbondEvent({ ...caller, eventId: sent.id })).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    await settle();
+    const statusOf = async (id: string) => (await prisma.inbondEvent.findUniqueOrThrow({ where: { id } })).status;
+    expect([await statusOf(refused.id), await statusOf(sent.id)]).toEqual(['RECORDED', 'SENT']);
+    expect(await sendsOf(refused.id)).toMatchObject([{ status: 'NOT_RECEIVED' }]);
+  });
+
+  it('a customer who cannot file because of a charge we no longer try is listed', async () => {
+    const { org, user } = await payingOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await prisma.shipmentCharge.create({ data: { orgId: org.id, filingId: isf.id, planId: 'test', amountCents: 4500, status: 'failed', attemptCount: 1 } });
+    await prisma.subscription.update({ where: { orgId: org.id }, data: { status: 'delinquent' } });
+    await backUp();
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`BLOCKED: organization ${org.id}`));
+    // Those of an earlier restore are not listed again.
+    expect((await settle()).filter((l) => /STRIPE|BLOCKED/.test(l))).toEqual([]);
   });
 });
 
@@ -274,11 +485,11 @@ describe('the copies', () => {
     ['a line is not a copy', () => '{"error":1}', 'Line 1 is not a copy'],
   ])('are refused when %s', async (_what, text, error) => {
     await prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 10 } });
-    await expect(readCopies(text(10))).rejects.toThrow(error);
+    await expect(readCopies(text(10).split('\n'))).rejects.toThrow(error);
   });
 
   it('can start before the backup, in any order', async () => {
     await prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 10 } });
-    expect((await readCopies(some(11, 9, 10, 8, 9))).map((c) => c.number)).toEqual([8, 9, 10, 11]);
+    expect((await readCopies(some(11, 9, 10, 8, 9).split('\n'))).map((c) => c.number)).toEqual([8, 9, 10, 11]);
   });
 });

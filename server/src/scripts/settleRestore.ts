@@ -6,14 +6,16 @@
  *
  * copies.jsonl comes from deploy/scripts/read-offsite-copies.sh.
  */
-import { text } from 'node:stream/consumers';
-import { prisma } from '../config/database.js';
-import { readCopies, reportRestore, SettleError, settleRestore } from '../services/settleRestore.js';
+import { createInterface } from 'node:readline';
+
+process.env.PRISMA_LOG = 'off'; // before the database is loaded
+const { prisma } = await import('../config/database.js');
+const { readCopies, reportRestore, SettleError, settleRestore } = await import('../services/settleRestore.js');
 
 const say = (line: string) => console.log(line);
 
 async function main() {
-  const copies = await readCopies(await text(process.stdin));
+  const copies = await readCopies(createInterface({ input: process.stdin, crlfDelay: Infinity }));
   (await reportRestore(copies)).forEach(say);
   if (!process.argv.includes('--apply')) return say('\nNothing was changed. Read this, then run it again with --apply.');
   say('');

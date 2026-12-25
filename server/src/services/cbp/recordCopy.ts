@@ -40,8 +40,19 @@ export async function writeRecord(db: Prisma.TransactionClient, rows: RecordRow[
     if (!Object.values(TABLES).includes(table)) throw new Error(`Not a table of records: ${table}`);
     const [now] = await readRow(db, table, row.id);
     const values: RecordRow['row'] = { ...row };
-    // The stored answers have new ids here; replaying them set this.
-    if (table === 'abi_documents') values.release_answer_id = now?.row.release_answer_id ?? null;
+    if (table === 'abi_documents') {
+      // The stored answers have new ids here; replaying them set this. Not when the copy is from before that answer was applied.
+      const sameRelease = now?.row.cargo_release_status === values.cargo_release_status;
+      values.release_answer_id = sameRelease ? now?.row.release_answer_id ?? null : null;
+      // Another draft had this number at the backup, so it was deleted or got another one since. It cannot be sent without.
+      await db.$executeRaw`UPDATE abi_documents SET entry_number = NULL, payload = payload - 'entryNumber', updated_at = now()
+        WHERE entry_number = ${values.entry_number as string} AND id <> ${row.id}::uuid AND last_transmission_id IS NULL AND status = 'DRAFT'`;
+    }
+    if (table === 'air_house_waybills') {
+      // The same, but a waybill is nothing without its number.
+      await db.$executeRaw`DELETE FROM air_house_waybills WHERE org_id = ${values.org_id as string}::uuid AND mawb_prefix = ${values.mawb_prefix as string} AND mawb_serial = ${values.mawb_serial as string}
+        AND hawb_number = ${values.hawb_number as string} AND id <> ${row.id}::uuid AND last_transmission_id IS NULL`;
+    }
     for (const [column, other] of Object.entries(OPTIONAL_LINKS[table] ?? {})) {
       if (values[column] && (await readRow(db, other, String(values[column]))).length === 0) values[column] = null;
     }

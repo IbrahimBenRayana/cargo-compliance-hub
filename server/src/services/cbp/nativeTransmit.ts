@@ -93,6 +93,12 @@ export async function afterSend(transmissionId: string, record: () => Promise<un
   }
 }
 
+/** The messages from CBP whose effect the record does not show yet. Read before the record: one handled in between is applied twice, never lost. */
+async function unhandled(environment: string): Promise<string[]> {
+  const rows = await prisma.cbpInboundMessage.findMany({ where: { environment, dispatchedAt: null }, select: { mqMessageId: true }, distinct: ['mqMessageId'] });
+  return rows.map((r) => r.mqMessageId);
+}
+
 class NotClaimed extends Error {}
 
 const NEVER_STARTED = 'The send could not be started. Nothing was transmitted.';
@@ -145,7 +151,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
 
   try {
     // With the record as it is now: after a restore it can be put back, also one made after the backup.
-    await copyOffsite('sent', async () => ({ ...row, priorState: claim?.prior ?? null, record: await readRecord(input.entityType, input.entityId) }));
+    await copyOffsite('sent', async () => ({ ...row, priorState: claim?.prior ?? null, unhandled: await unhandled(input.environment), record: await readRecord(input.entityType, input.entityId) }));
   } catch (err) {
     if (!(err instanceof OffsiteCopyError)) throw err;
     const message = err.forCustomer('Nothing was sent to CBP');

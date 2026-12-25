@@ -160,7 +160,9 @@ async function sentBeforeRestore({ filingId, abiDocumentId }: { filingId?: strin
   const sentAt = filingId
     ? (await prisma.filing.findUnique({ where: { id: filingId }, select: { submittedAt: true } }))?.submittedAt
     : (await prisma.abiDocument.findUnique({ where: { id: abiDocumentId }, select: { sentAt: true } }))?.sentAt;
-  return !!sentAt && sentAt < before;
+  if (sentAt) return sentAt < before;
+  // An entry gets its time only once the send is over; the server can be lost before that.
+  return (await prisma.cbpTransmission.count({ where: { entityId: filingId ?? abiDocumentId, createdAt: { lt: before } } })) > 0;
 }
 
 async function insertCharge(opts: {
