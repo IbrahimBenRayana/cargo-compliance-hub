@@ -54,7 +54,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
     }
     if (tx.entityType === 'abi_document' && tx.entityId) {
       if (summary.application === 'SX') await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
-      else await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
+      else await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary, receivedAt: row.receivedAt });
     }
     if ((tx.entityType === 'inbond_filing' || tx.entityType === 'inbond_event') && tx.entityId) {
       await applyInbondVerdict({ entityType: tx.entityType, entityId: tx.entityId, transmissionId: tx.id, summary });

@@ -7,8 +7,8 @@
  * still belongs to this transmission.
  *
  * CBP can answer the cargo release of the summary it already holds while a
- * change to that entry is being sent. That answer is kept, never put back, and
- * one that waited for the change is applied in the same transaction.
+ * change to that entry is being sent. The entry goes back to what it was, and
+ * the stored answers are then applied to that in the same transaction.
  *
  * Two callers: the sender itself, which knows the bridge refused, and the
  * sweeper, which may only act on a row whose send never began.
@@ -16,8 +16,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { afterSettling, isRefusedChange, settleRelease } from './entryVerdicts.js';
-import { deriveEntryStatus } from './entryLifecycle.js';
+import { afterSettling, settleRelease } from './entryVerdicts.js';
 
 /** What to write back, stored on the transmission when the record is claimed. Dates are ISO strings (JSON). */
 export type PriorState =
@@ -38,6 +37,7 @@ export type PriorState =
       heldTransmissionId: string | null;
       entrySummaryStatus: string | null;
       cargoReleaseStatus: string | null;
+      releaseAnswerId: string | null;
       releaseRequested: boolean;
       lastError: string | null;
     };
@@ -75,20 +75,18 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
     return null;
   }
   const doc = await tx.abiDocument.findUniqueOrThrow({ where: { id: row.entityId } });
-  // The claim cleared lastError, so a reason here is CBP's, from the same release answer.
-  const released = prior.heldTransmissionId !== null && doc.cbpState === 'ON_FILE' && (doc.cargoReleaseStatus !== prior.cargoReleaseStatus || doc.lastError !== null);
   const restored = await tx.abiDocument.update({
     where: { id: doc.id },
-    data: released
-      ? {
-          status: deriveEntryStatus({ ...doc, status: prior.status }),
-          // An old release rejection is answered by the new verdict; any other earlier reason still stands.
-          lastError: doc.lastError ?? (prior.cargoReleaseStatus === 'REJECTED' && !isRefusedChange(prior.lastError) ? null : prior.lastError),
-        }
+    data: {
+      status: prior.status,
+      // CBP cancelling the entry clears pendingAction, so it never gets here.
+      cargoReleaseStatus: prior.cargoReleaseStatus,
+      releaseAnswerId: prior.releaseAnswerId,
       // Our send error stays on the transmission; here it would read as CBP's.
-      : { status: prior.status, cargoReleaseStatus: prior.cargoReleaseStatus, lastError: prior.lastError },
+      lastError: prior.lastError,
+    },
   });
-  const settled = await settleRelease(tx, restored);
+  const settled = await settleRelease(tx, restored, { before: doc });
   return () => afterSettling(doc.id, settled);
 }
 

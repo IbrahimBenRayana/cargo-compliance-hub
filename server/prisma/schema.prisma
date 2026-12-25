@@ -969,6 +969,8 @@ model AbiDocument {
   // CC-assigned sub-statuses returned from /api/abi/documents
   entrySummaryStatus String? @map("entry_summary_status") @db.VarChar(20)
   cargoReleaseStatus String? @map("cargo_release_status") @db.VarChar(20)
+  /** The CBP message (cbp_inbound_messages) that set cargoReleaseStatus; null before this was kept. */
+  releaseAnswerId    String? @map("release_answer_id") @db.Uuid
 
   // Entry identifiers
   entryType       String  @map("entry_type") @db.VarChar(2) // 01 | 11

@@ -4,7 +4,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const { prisma, n, w, b, log } = vi.hoisted(() => ({
   prisma: {
     abiDocument: { findUnique: vi.fn(), update: vi.fn() },
-    cbpInboundMessage: { findMany: vi.fn(), update: vi.fn() },
+    cbpInboundMessage: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    shipmentCharge: { findUnique: vi.fn() },
     cbpTransmission: { findMany: vi.fn(), updateMany: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),

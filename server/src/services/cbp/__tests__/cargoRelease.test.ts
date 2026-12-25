@@ -1,14 +1,14 @@
 /** Which stored cargo release answer counts for the summary CBP holds. */
 import { describe, it, expect } from 'vitest';
-import { releaseForHeld, type ReleaseAnswer } from '../cargoRelease.js';
+import { releaseOnFile, type ReleaseAnswer } from '../cargoRelease.js';
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 25, 10, minute));
 const sent = (id: string, minute: number, status = 'SENT') => ({ id, status, createdAt: at(minute) });
 let n = 0;
 const sx = (verdict: string, minute: number, about: string | null = null): ReleaseAnswer => ({ id: `m${n++}`, verdict, about, receivedAt: at(minute) });
 const HELD = sent('held', 0, 'ACCEPTED');
-const of = (over: Partial<Parameters<typeof releaseForHeld>[0]>) =>
-  releaseForHeld({ heldId: 'held', pendingId: null, current: null, transmissions: [HELD], answers: [], ...over })?.verdict ?? null;
+const of = (over: Partial<Parameters<typeof releaseOnFile>[0]>) =>
+  releaseOnFile({ versions: ['held'], pendingId: null, current: null, transmissions: [HELD], answers: [], ...over }).answer?.verdict ?? null;
 
 describe('an answer with our tag', () => {
   it('counts for the held summary only', () => {
@@ -73,4 +73,36 @@ it('the newest answer counts, whatever order they are listed in', () => {
 
 it('an informational message is not an answer', () => {
   expect(of({ answers: [sx('INFO', 1, 'held')] })).toBeNull();
+});
+
+it('two answers of the same moment always give the same result', () => {
+  const [a, b] = [sx('REJECTED', 1, 'held'), sx('ACCEPTED', 1, 'held')];
+  expect(of({ answers: [a, b] })).toBe(of({ answers: [b, a] }));
+});
+
+describe('a replacement CBP has not answered the release of', () => {
+  const versions = ['held', 'before', 'first'];
+  const transmissions = [sent('first', -20), sent('before', -10), HELD];
+
+  it('keeps the release of the version before it, not a rejection', () => {
+    expect(of({ versions, transmissions, answers: [sx('ACCEPTED', -5, 'before')] })).toBe('ACCEPTED');
+    expect(of({ versions, transmissions, answers: [sx('REJECTED', -5, 'before')] })).toBeNull();
+    expect(of({ versions, transmissions, answers: [sx('ACCEPTED', -15, 'first'), sx('REJECTED', -5, 'before')] })).toBeNull();
+  });
+
+  it('has its own answer count over any of them', () => {
+    expect(of({ versions, transmissions, answers: [sx('REJECTED', 1, 'held'), sx('ACCEPTED', 2, 'before')] })).toBe('REJECTED');
+  });
+
+  it('a rejection that may be about a refused change does not undo the release it keeps', () => {
+    const withRefused = [...transmissions, sent('refused', 2, 'REJECTED')];
+    // As when it was handled first: the entry then says rejected, which must not matter.
+    for (const current of [null, 'ACCEPTED', 'REJECTED']) {
+      expect(of({ versions, transmissions: withRefused, current, answers: [sx('REJECTED', 3), sx('ACCEPTED', -5, 'before')] })).toBe('ACCEPTED');
+    }
+  });
+
+  it('still says which version CBP once released', () => {
+    expect(releaseOnFile({ versions, pendingId: null, current: null, transmissions, answers: [sx('ACCEPTED', -5, 'before'), sx('REJECTED', 1, 'held')] })).toMatchObject({ version: 'held', released: 'before' });
+  });
 });

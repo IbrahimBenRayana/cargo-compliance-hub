@@ -49,7 +49,9 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
         return { count: 1 };
       }),
     },
+    shipmentCharge: { findUnique: vi.fn(async () => null) },
     cbpInboundMessage: {
+      findFirst: vi.fn(async () => null),
       findMany: vi.fn(async ({ where }: any) => db.inbound.filter((m) => m.application === where.application)),
       update: vi.fn(async ({ where, data }: any) => Object.assign(db.inbound.find((m) => m.id === where.id), data)),
     },
@@ -111,7 +113,7 @@ const VERSION = { payload: PAYLOAD, releaseRequested: true, transmissionId: OLD 
 const HELD_ENTRY = {
   id: 'd1', orgId: 'o1', status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, entrySummaryStatus: 'ACCEPTED',
   cargoReleaseStatus: 'ACCEPTED', releaseRequested: true, lastTransmissionId: OLD, entryType: '01', entryNumber: 'ABC12345676',
-  mbolNumber: 'M', payload: EDITED, acceptedVersion: VERSION, rejectedPayload: null, lastError: null, respondedAt: null,
+  mbolNumber: 'M', payload: EDITED, acceptedVersion: VERSION, rejectedPayload: null, releaseAnswerId: null, lastError: null, respondedAt: null,
 };
 const HELD_ISF = {
   id: 'f1', orgId: 'o1', createdById: 'u1', status: 'accepted', cbpState: 'ON_FILE', pendingAction: null, lastTransmissionId: OLD,

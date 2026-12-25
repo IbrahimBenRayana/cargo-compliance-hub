@@ -7,6 +7,9 @@ ALTER TABLE "cbp_transmissions"
   ADD COLUMN "prior_state" JSONB,
   ADD COLUMN "acceptance_owed" BOOLEAN NOT NULL DEFAULT false;
 
+-- Which stored CBP message set an entry's release status.
+ALTER TABLE "abi_documents" ADD COLUMN "release_answer_id" UUID;
+
 -- The sweeper looks for rows still waiting to be sent, oldest first.
 CREATE INDEX "cbp_transmissions_status_created_at_idx" ON "cbp_transmissions" ("status", "created_at");
 

@@ -30,6 +30,7 @@ export interface InboundRow {
   application: string | null;
   userDataTag: string | null;
   lines: string[];
+  receivedAt?: Date;
 }
 
 export interface InboundMatch {
@@ -58,7 +59,7 @@ export async function dispatchPending(opts: {
     where: { environment: opts.environment, dispatchedAt: null, ...scopeWhere(opts.scope) },
     orderBy: { receivedAt: 'asc' },
     take: opts.limit ?? 100,
-    select: { id: true, environment: true, application: true, userDataTag: true, rawText: true },
+    select: { id: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true },
   });
   const result: DispatchResult = { dispatched: 0, matched: 0, unmatched: 0, failed: 0 };
 
@@ -69,6 +70,7 @@ export async function dispatchPending(opts: {
       application: r.application,
       userDataTag: r.userDataTag,
       lines: r.rawText.split('\n'),
+      receivedAt: r.receivedAt,
     };
     try {
       let match: InboundMatch | null = null;

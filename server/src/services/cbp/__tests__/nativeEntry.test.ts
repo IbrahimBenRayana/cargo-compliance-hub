@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   prisma: {
     abiDocument: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
-    cbpInboundMessage: { findMany: vi.fn(async () => []) },
+    cbpInboundMessage: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
     htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
