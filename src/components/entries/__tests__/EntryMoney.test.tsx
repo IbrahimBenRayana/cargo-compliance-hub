@@ -15,7 +15,7 @@ const line = (lineNumber: number, tariffs: Array<[string, number, number]>, valu
 });
 const priced: Extract<DutyEstimateResult, { estimable: true }> = {
   estimable: true,
-  applicabilityDate: '2026-12-01',
+  applicabilityDate: '20261201',
   conversions: [],
   totals: {
     valueDollars: 13600, dutyCents: 382500, mpfCents: 3464, hmfCents: 1250, adCvdCents: 0, totalCents: 387214,
@@ -35,6 +35,11 @@ const row = (label: string | RegExp) => within(screen.getByText(label).closest('
 beforeEach(() => { estimateDuty.mockReset(); });
 
 describe('dutyByKind', () => {
+  it('writes the rate date out, as the server sends it (YYYYMMDD)', async () => {
+    show(priced);
+    expect(await screen.findByText(/the rates for Dec 1, 2026/)).toBeInTheDocument();
+  });
+
   it('adds up each kind of duty over the lines', () => {
     expect(dutyByKind(priced)).toEqual([
       { label: 'Regular duty', cents: 42500 },

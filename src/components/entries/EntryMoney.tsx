@@ -7,7 +7,7 @@ import { dutyByKind, type PricedEntry } from './money';
 const usd = (cents: number) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 function rateDate(raw: string): string {
-  const d = new Date(`${raw.slice(0, 10)}T12:00:00`);
+  const d = new Date(`${raw.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3').slice(0, 10)}T12:00:00`);
   return Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 

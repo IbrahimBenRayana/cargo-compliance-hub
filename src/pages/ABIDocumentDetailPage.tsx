@@ -16,6 +16,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { formatHtsCode } from '@/lib/htsFormat';
 import { cn } from '@/lib/utils';
 import {
   useAbiDocument,
@@ -104,10 +105,10 @@ function LabeledValue({
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-muted-foreground">{label}</dt>
-      <dd className={cn('mt-0.5 truncate text-[13.5px] font-medium', mono && 'font-mono text-[13px]')}>
+      <dd className={cn('mt-0.5 break-words text-[13.5px] font-medium', mono && 'font-mono text-[13px]')}>
         {value || <span className="font-sans text-[13.5px] font-normal text-muted-foreground">Not provided</span>}
       </dd>
-      {sub && <dd className="truncate text-[12.5px] text-muted-foreground">{sub}</dd>}
+      {sub && <dd className="break-words text-[12.5px] text-muted-foreground">{sub}</dd>}
     </div>
   );
 }
@@ -139,7 +140,7 @@ function ItemsTable({ items }: { items: ABIItem[] }) {
           {items.map((item, i) => (
             <TableRow key={i}>
               <TableCell className="font-mono text-xs">{item.sku ?? ''}</TableCell>
-              <TableCell className="font-mono text-xs">{item.htsNumber ?? ''}</TableCell>
+              <TableCell className="font-mono text-xs">{[...(item.additionalHtsNumbers ?? []), item.htsNumber].filter(Boolean).map((h) => <span key={h} className="block whitespace-nowrap">{formatHtsCode(h)}</span>)}</TableCell>
               <TableCell className="text-xs max-w-[240px]">
                 <span className="block truncate" title={item.description}>
                   {item.description ?? ''}
@@ -156,7 +157,7 @@ function ItemsTable({ items }: { items: ABIItem[] }) {
               </TableCell>
               <TableCell className="text-xs text-right tabular-nums">
                 {item.weight?.gross
-                  ? `${item.weight.gross} ${item.weight.uom ?? ''}`.trim()
+                  ? `${item.weight.gross} ${{ K: 'kg', L: 'lb' }[item.weight.uom as string] ?? item.weight.uom ?? ''}`.trim()
                   : ''}
               </TableCell>
             </TableRow>
@@ -194,7 +195,7 @@ function InvoiceCard({ invoice, index }: { invoice: ABIInvoice; index: number })
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
             <LabeledValue label="Export date" value={formatYYYYMMDD(invoice.exportDate)} />
             <LabeledValue label="Country of export" value={invoice.countryOfExport} />
-            <LabeledValue label="Related parties" value={invoice.relatedParties} />
+            <LabeledValue label="Related parties" value={invoice.relatedParties && (invoice.relatedParties === 'Y' ? 'Yes' : 'No')} />
             <LabeledValue label="Currency" value={invoice.currency} />
           </dl>
           <ItemsTable items={invoice.items ?? []} />
