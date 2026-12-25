@@ -27,6 +27,7 @@ const ANSWERS: Record<string, Answers> = {
   SA: { starts: /^SA10/ },
   QT: { starts: /^10/ },
   WT: { starts: /^10/ },
+  UC: { starts: /^E1/ },
   NS: { starts: /^(05|10)/, about: (lines) => { const h = parseInbondStatus(lines)[0]?.header; return h?.kind === 'inbond' ? h.inBondNumber : undefined; } },
 };
 

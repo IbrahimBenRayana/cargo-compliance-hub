@@ -17,7 +17,7 @@ import { SF90_MESSAGE_TYPES, SA_DISPOSITION_CODES } from '../../abi-engine/isf/r
 import { NARRATIVE_MESSAGE_TYPES } from '../../abi-engine/inbond/recordDefs.js';
 import { SO60_DISPOSITION_CODES } from '../../abi-engine/cargoRelease/recordDefs.js';
 
-export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status' | 'cargo-release' | 'cargo-release-status';
+export type ConditionSource = 'entry-summary' | 'batch' | 'isf' | 'isf-advisory' | 'inbond' | 'inbond-status' | 'cargo-release' | 'cargo-release-status' | 'entry-summary-status';
 
 /** AX condition severities (AE output E0/E1 records). */
 export const SEVERITY_LABELS: Record<string, string> = {
@@ -105,7 +105,7 @@ function normaliseAeCode(code: string): string {
 }
 
 export function describeCondition(input: {
-  source: ConditionSource;
+  source: Exclude<ConditionSource, 'entry-summary-status'>; // summaryStatus.ts
   code: string;
   severity?: string;
   narrative?: string;

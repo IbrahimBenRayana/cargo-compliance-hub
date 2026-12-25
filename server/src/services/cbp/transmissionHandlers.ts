@@ -20,7 +20,7 @@ import { summarizeResponse, type ResponseSummary } from './responses.js';
 import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict } from './entryVerdicts.js';
-import { applyEntryStatusNotice } from './entryStatusNotices.js';
+import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 /**
@@ -120,8 +120,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   const tx = await latestSend({ environment: row.environment, ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber }) });
   if (!tx) return null;
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
-  // A cargo release response (SX) may come without our tag. Other unsolicited
-  // messages are recorded only.
+  // A cargo release response (SX) may come without our tag.
   let transmissionId = tx.id;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     transmissionId = await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
@@ -129,6 +128,10 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   // Cargo release status notices (holds, documents, CBP cancelling the entry).
   if (summary.application === 'SO' && tx.entityType === 'abi_document' && tx.entityId) {
     await applyEntryStatusNotice({ docId: tx.entityId, summary });
+  }
+  // What CBP did to the entry summary since: documents it wants, a rejection, a detention.
+  if (summary.application === 'UC' && tx.entityType === 'abi_document' && tx.entityId) {
+    await applySummaryStatusNotice({ docId: tx.entityId, summary });
   }
   return {
     entityType: tx.entityType ?? 'cbp_transmission',

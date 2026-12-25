@@ -8,6 +8,9 @@
  * only source of the release verdict. Everything else that needs the filer
  * alerts once (deduped on entry, code and CBP's date and time). The notices
  * themselves stay on the entry's CBP record (the matched inbound row).
+ *
+ * Entry summary status notices (UC) are handled here too: they never change the
+ * entry, and summaryStatus.ts says which ones its people hear about.
  */
 import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
@@ -20,6 +23,29 @@ const DOCUMENT = new Set(['84', '85', '96']);
 const REQUEST_REJECTED = new Set(['86', '87']);
 const PROBLEM = new Set(['71', '74', '75', '76', '79', '80', '81', '82', '89']);
 
+const hash = (words: string[]) => createHash('sha256').update(JSON.stringify(words)).digest('hex').slice(0, 16);
+
+/** Tells the entry's people what CBP did to its summary (UC), once. Throws when that cannot be stored, so the message is handled again. */
+export async function applySummaryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
+  const [n] = opts.summary.notices ?? [];
+  if (!n?.title) return;
+  const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
+  if (!doc) return;
+  const text = opts.summary.conditions[0].guidance ?? n.narrative;
+  const on = cbpDate(n.date);
+  await notifyOrThrow({
+    kind: 'entry_cbp_notice',
+    audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+    title: n.title,
+    message: `${text}${doc.mbolNumber ? ` Bill ${doc.mbolNumber}.` : ''}${on ? ` Dated ${formatCbpDate(on)}.` : ''}`,
+    linkUrl: `/abi-documents/${doc.id}`,
+    metadata: { entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
+    abiDocumentId: doc.id,
+    // CBP sends a courtesy copy of some requests.
+    dedupeKey: `uc_${doc.id}_${n.code}_${n.date}_${hash([text])}`,
+  });
+}
+
 export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
   const notices = opts.summary.notices ?? [];
   if (notices.length === 0) return;
@@ -31,7 +57,7 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
   /** CBP can send the same code twice in a minute, about different things. Only what people get to read counts. */
-  const wording = (n: StatusNotice) => createHash('sha256').update(JSON.stringify([DOCUMENT.has(n.code) ? n.documentType ?? '' : '', n.code === '25' ? '' : n.narrative, REQUEST_REJECTED.has(n.code) ? opts.summary.reason ?? '' : ''])).digest('hex').slice(0, 16);
+  const wording = (n: StatusNotice) => hash([DOCUMENT.has(n.code) ? n.documentType ?? '' : '', n.code === '25' ? '' : n.narrative, REQUEST_REJECTED.has(n.code) ? opts.summary.reason ?? '' : '']);
   // A notice that cannot be stored throws: the message is then handled again, and each notice is stored once.
   const notice = (n: StatusNotice, title: string, message: string): NotifyEvent => ({
     kind: 'entry_cbp_notice',

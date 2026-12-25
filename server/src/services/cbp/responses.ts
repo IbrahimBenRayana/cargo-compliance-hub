@@ -19,6 +19,8 @@ import {
   type InbondStructureReject,
 } from '../../abi-engine/inbond/responseParser.js';
 import type { ParsedCondition } from '../../abi-engine/envelope/batch.js';
+import { parseUcNotificationBatch } from '../../abi-engine/apps/uc/parser.js';
+import { describeSummaryStatus } from './summaryStatus.js';
 import { describeCondition, type CbpConditionView } from './conditions.js';
 
 export type ResponseVerdict = 'ACCEPTED' | 'REJECTED' | 'CONDITIONAL' | 'INFO';
@@ -38,15 +40,17 @@ export function cbpDate(mmddyy: string): Date | undefined {
 
 export const formatCbpDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
-/** One CBP cargo release status notice (SO60), in CBP's words. */
+/** One CBP status notice, on a cargo release (SO60) or an entry summary (UC), in CBP's words. */
 export interface StatusNotice {
   code: string;
-  /** MMDDYY and HHMM, as CBP sent them. */
+  /** MMDDYY and HHMM, as CBP sent them; a UC has no time. */
   date: string;
   time: string;
   narrative: string;
   documentType?: string;
   releaseDate?: string;
+  /** UC only: what to tell the entry's people; none when there is nothing for them to do. */
+  title?: string;
 }
 
 export interface ResponseSummary {
@@ -56,7 +60,7 @@ export interface ResponseSummary {
   keys: { entryNumber?: string; isfTransactionNumber?: string; inbondNumber?: string };
   /** CBP's disposition text, when there is one. */
   narrative?: string;
-  /** SO only: CBP's status notices, in the order CBP sent them. */
+  /** SO and UC: CBP's status notices, in the order CBP sent them. */
   notices?: StatusNotice[];
   /** SO only: CBP's reason (SO20 RSN/CMT) when it rejects a request. */
   reason?: string;
@@ -157,6 +161,16 @@ function summarize(app: string, lines: string[]): ResponseSummary {
         return on ? { ...c, explanation: [c.explanation, `From CBP, ${formatCbpDate(on)}`].filter(Boolean).join('. ') } : c;
       });
       return { application: app, verdict: 'INFO', conditions, keys: { entryNumber }, notices, ...(reason && { reason }) };
+    }
+    case 'UC': {
+      const r = parseUcNotificationBatch(lines);
+      if (r.batchRejected) return { application: app, verdict: 'INFO', conditions: envelopeConditions(r.envelopeConditions), keys: {} };
+      const n = r.notifications[0];
+      const entryNumber = n?.entryFilerCode && n.entryNumber ? `${n.entryFilerCode}${n.entryNumber}` : undefined;
+      if (!entryNumber) return { application: app, verdict: 'INFO', conditions: [], keys: {} };
+      const { condition, title } = describeSummaryStatus(n, entryNumber);
+      const notice: StatusNotice = { code: condition.code, date: n.dateOfAction ?? '', time: '', narrative: condition.narrative, ...(title && { title }) };
+      return { application: app, verdict: 'INFO', conditions: [condition], keys: { entryNumber }, notices: [notice] };
     }
     case 'QT': {
       const r = parseInbondResponseBatch(lines);

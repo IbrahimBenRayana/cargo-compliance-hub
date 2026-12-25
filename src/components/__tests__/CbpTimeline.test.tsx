@@ -139,6 +139,16 @@ describe('EntryCbpTimeline', () => {
     expect(await view.findByText('Accepted, then cancelled by CBP')).toBeInTheDocument();
   });
 
+  it('explains what CBP did to an accepted summary, also when the page explains another error above', async () => {
+    const e1 = 'E141110003102926'.padEnd(50) + 'S7P  00006102';
+    const parsed = summarizeResponse('UC', ['A1101S7P', 'B1101S7P  UC', e1.padEnd(80), 'E3SEND THE CORRECT CLASS'.padEnd(80), 'Y1101S7P  UC', 'Z1101S7P']);
+    entryActivity.mockReset().mockResolvedValue(activityOf({ status: 'ACCEPTED' }, [{ id: 'm1', application: 'UC', receivedAt: '2026-10-30T08:00:00Z', parsed }], 'ACCEPTED'));
+    const view = render(<QueryClientProvider client={new QueryClient()}><EntryCbpTimeline entryId="d1" explainedAbove /></QueryClientProvider>);
+    expect(await view.findByText('Entry summary rejected/PSC rejected')).toBeInTheDocument();
+    expect(view.getByText(/2 working days.*Classification.*SEND THE CORRECT CLASS/)).toBeInTheDocument();
+    expect(view.getByText('Oct 29, 2026')).toBeInTheDocument();
+  });
+
   it('explains a warning on an accepted entry in plain words', async () => {
     const parsed = { application: 'AX', verdict: 'ACCEPTED', keys: {}, conditions: [{ source: 'entry-summary', code: '897', severity: 'I', narrative: 'BROKER NOT CTPAT', explanation: 'record 15 pos 3', blocking: false, audience: 'filer' }] };
     const view = showActivity(activityOf({ status: 'ACCEPTED' }, [{ id: 'm1', application: 'AX', receivedAt: '2026-10-25T08:00:00Z', parsed }], 'ACCEPTED'));

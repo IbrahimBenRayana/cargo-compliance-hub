@@ -47,6 +47,8 @@ type StatusNotice = { code: string; date: string; time: string };
 interface DatedCondition { c: CbpConditionView; when: string; iso: string }
 
 const DAY = 86_400_000;
+/** What CBP writes on its own, about something else than the error at the top of the page. */
+const NOTICES = ['cargo-release-status', 'entry-summary-status'];
 
 /** CBP's answers newest first: a notice by the date CBP put on it, anything else by when it reached us. */
 function datedConditions(t: CbpTransmissionView): DatedCondition[] {
@@ -207,7 +209,7 @@ function CbpActivityCard({
                 {conditions.length > 0 && (
                   <ul className="mt-3 space-y-2">
                     {conditions.map((row, k) => (
-                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && row.c.source !== 'cargo-release-status'} />
+                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && !NOTICES.includes(row.c.source ?? '')} />
                     ))}
                   </ul>
                 )}
