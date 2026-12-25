@@ -13,6 +13,8 @@
 import type { OpenAI } from 'openai';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { parseRejectionReason, sanitizeErrorMessage } from '../errorTranslator.js';
+import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
 import type { ChatSurface } from './knowledge/index.js';
 
 type ToolDef = OpenAI.Chat.Completions.ChatCompletionTool;
@@ -62,7 +64,7 @@ const searchFilingsTool: ToolDef = {
   function: {
     name: 'search_user_filings',
     description:
-      "Search the signed-in user's OWN organization's shipments/ISF filings. Use to answer 'show my recent filings', 'which of my shipments were rejected', etc. Returns up to 10 matches.",
+      "Search the signed-in user's OWN organization's shipments/ISF filings. ISFs only: entries (7501/3461) are in search_user_entries. For a question about filings in general, use both. Returns up to 10 matches.",
     parameters: {
       type: 'object',
       properties: {
@@ -100,6 +102,25 @@ const getFilingStatusTool: ToolDef = {
   },
 };
 
+const ENTRY_STATUSES = ['DRAFT', 'SENDING', 'SENT', 'ACCEPTED', 'REJECTED', 'CANCELLED'];
+
+const searchEntriesTool: ToolDef = {
+  type: 'function',
+  function: {
+    name: 'search_user_entries',
+    description:
+      "Search the signed-in user's OWN organization's customs entries (entry summary 7501 and cargo release 3461), with CBP's reasons for a rejection. Use for any question about entries or an entry number, and before saying that nothing is rejected. Returns up to 10 matches.",
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional: entry number, bill of lading number or importer name.' },
+        status: { type: 'string', enum: ENTRY_STATUSES, description: 'Optional status filter.' },
+      },
+      additionalProperties: false,
+    },
+  },
+};
+
 const escalateTool: ToolDef = {
   type: 'function',
   function: {
@@ -123,7 +144,7 @@ const escalateTool: ToolDef = {
 /** Tools available on a given surface. */
 export function toolsForSurface(surface: ChatSurface): ToolDef[] {
   if (surface === 'app') {
-    return [getDeeplinkTool, searchFilingsTool, getFilingStatusTool, escalateTool];
+    return [getDeeplinkTool, searchFilingsTool, getFilingStatusTool, searchEntriesTool, escalateTool];
   }
   return [escalateTool]; // marketing: no data/deeplink access
 }
@@ -230,6 +251,38 @@ export async function dispatchTool(
         return { content: JSON.stringify({ found: false, reference: ref }) };
       }
       return { content: JSON.stringify({ found: true, filing }) };
+    }
+
+    case 'search_user_entries': {
+      if (ctx.surface !== 'app' || !ctx.orgId) {
+        return { content: 'No account data is available in this context.' };
+      }
+      const q = typeof args.query === 'string' ? args.query.trim() : '';
+      const status = typeof args.status === 'string' ? args.status.trim().toUpperCase() : '';
+      const rows = await prisma.abiDocument.findMany({
+        where: {
+          orgId: ctx.orgId, // scope is forced, never from the model
+          ...(ENTRY_STATUSES.includes(status) && { status }),
+          ...(q && {
+            OR: [
+              // Stored with or without hyphens.
+              ...[...new Set([q, q.replace(/[-\s]/g, ''), canonicaliseEntryNumber(q)])].filter(Boolean).map((n) => ({ entryNumber: { contains: n, mode: 'insensitive' as const } })),
+              { mbolNumber: { contains: q, mode: 'insensitive' as const } },
+              { iorName: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }),
+        },
+        // Never the importer number: for a person it is their SSN.
+        select: { entryNumber: true, status: true, cbpState: true, cargoReleaseStatus: true, entryType: true, mbolNumber: true, iorName: true, portOfEntry: true, entryDate: true, sentAt: true, respondedAt: true, lastError: true },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      });
+      const entries = rows.map(({ lastError, entryNumber, ...row }) => {
+        const said = parseRejectionReason(lastError);
+        const reasons = [...new Set(said.errors.filter((e) => e.severity === 'critical').map((e) => `${e.fieldLabel ? `${e.fieldLabel}: ` : ''}${e.message}`))];
+        return { entryNumber: entryNumber ? canonicaliseEntryNumber(entryNumber) : null, ...row, ...(lastError && { cbpReasons: (reasons.length ? reasons : [said.summary ?? said.fallbackRaw ?? '']).slice(0, 8).map(sanitizeErrorMessage) }) };
+      });
+      return { content: JSON.stringify({ count: entries.length, entries }) };
     }
 
     case 'escalate_to_human': {
