@@ -55,6 +55,7 @@ describe('buildSummary', () => {
 
   it('says there is no bill number yet instead of showing an internal id', () => {
     const s = buildSummary(data({ filings: [filing({ houseBol: null })], entries: [entry({ entryNumber: null })] }), opts);
+    expect(JSON.stringify(buildSummary(data({ entries: [entry({ entryNumber: 'XYZ12345678' })] }), opts))).toContain('"XYZ-1234567-8"');
     expect(s.actions.items.map((i) => i.ref).sort()).toEqual(['No bill yet', 'No entry number']);
   });
 
