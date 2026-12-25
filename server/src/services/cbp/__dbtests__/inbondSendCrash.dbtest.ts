@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 import { prisma } from '../../../config/database.js';
 import { makeInbond, makeOrg } from '../../../__dbtests__/fixtures.js';
 import { transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../nativeInbond.js';
+import { applyInbondVerdict } from '../inbondVerdicts.js';
 import { cbpTransport } from '../transport.js';
 import { CbpTransportUnavailableError } from '../guardedTransport.js';
 import { STUCK_AFTER_MS, sweepStuckSends } from '../stuckSends.js';
@@ -15,12 +16,15 @@ const inbondNow = (id: string) => prisma.inbondFiling.findUniqueOrThrow({ where:
 const eventNow = (id: string) => prisma.inbondEvent.findUniqueOrThrow({ where: { id } });
 const rowsFor = (entityId: string) => prisma.cbpTransmission.findMany({ where: { entityId } });
 
-const REJECTED_BEFORE = { status: 'REJECTED', rejectionReason: '{"summary":"CBP SAYS NO"}', respondedAt: new Date('2026-12-02') };
-const ON_FILE = { status: 'AUTHORIZED', cbpState: 'ON_FILE' };
+// Earlier transmissions, so putting back is not the same as clearing.
+const EARLIER = '11111111-1111-4111-8111-111111111111';
+const EARLIER_EVENT = '22222222-2222-4222-8222-222222222222';
+const REJECTED_BEFORE = { transmissionId: EARLIER_EVENT, status: 'REJECTED', rejectionReason: '{"summary":"CBP SAYS NO"}', respondedAt: new Date('2026-12-02') };
+const ON_FILE = { status: 'AUTHORIZED', cbpState: 'ON_FILE', filerCode: 'QQQ', lastTransmissionId: EARLIER };
 
 async function setup(over: Record<string, unknown> = {}) {
-  const { org, user, filerCode } = await makeOrg();
-  const inbond = await makeInbond(org.id, user.id, { ...(over.cbpState ? { filerCode } : {}), ...over });
+  const { org, user } = await makeOrg();
+  const inbond = await makeInbond(org.id, user.id, over);
   const caller = { filingId: inbond.id, orgId: org.id, userId: user.id, isPlatformAdmin: true };
   return { inbond, caller };
 }
@@ -30,7 +34,7 @@ const recordEvent = (filingId: string, over: Record<string, unknown> = {}) =>
 /** Each way to send, and everything that must be back afterwards. */
 const SENDS = {
   add: async () => {
-    const was = { status: 'READY', filerCode: null, submittedAt: new Date('2026-12-01'), rejectedAt: new Date('2026-12-02'), rejectionReason: 'CBP SAYS NO' };
+    const was = { status: 'READY', filerCode: 'QQQ', lastTransmissionId: EARLIER, submittedAt: new Date('2026-12-01'), rejectedAt: new Date('2026-12-02'), rejectionReason: 'CBP SAYS NO' };
     const { inbond, caller } = await setup(was);
     return { inbond, was, entityId: inbond.id, run: () => transmitInbondAdd(caller), event: null };
   },
@@ -58,9 +62,23 @@ describe.each(Object.keys(SENDS) as Array<keyof typeof SENDS>)('%s', (kind) => {
     const { inbond, was, entityId, run, event } = await SENDS[kind]();
     vi.spyOn(cbpTransport, 'send').mockRejectedValue(new CbpTransportUnavailableError('down'));
     expect((await run()).httpStatus).toBe(502);
-    expect(await inbondNow(inbond.id)).toMatchObject({ ...was, pendingAction: null, lastTransmissionId: null });
-    if (event) expect(await eventNow(event.id)).toMatchObject({ ...REJECTED_BEFORE, transmissionId: null });
+    expect(await inbondNow(inbond.id)).toMatchObject({ ...was, pendingAction: null });
+    if (event) expect(await eventNow(event.id)).toMatchObject(REJECTED_BEFORE);
     expect((await rowsFor(entityId))[0].status).toBe('FAILED');
+  });
+
+  it('keeps CBP\'s answer when it settled before we could put anything back', async () => {
+    const { inbond, entityId, run, event } = await SENDS[kind]();
+    let settled: unknown;
+    vi.spyOn(cbpTransport, 'send').mockImplementation(async () => {
+      const row = (await rowsFor(entityId))[0];
+      await applyInbondVerdict({ entityType: row.entityType!, entityId, transmissionId: row.id, summary: { application: 'QT', verdict: 'ACCEPTED', conditions: [], keys: {}, narrative: '' } as never });
+      settled = [await inbondNow(inbond.id), event && await eventNow(event.id)];
+      throw new CbpTransportUnavailableError('down');
+    });
+    await run();
+    expect([await inbondNow(inbond.id), event && await eventNow(event.id)]).toEqual(settled);
+    expect((await inbondNow(inbond.id)).pendingAction).toBeNull();
   });
 
   it('is put back exactly when the server dies before the send begins', async () => {
@@ -70,8 +88,8 @@ describe.each(Object.keys(SENDS) as Array<keyof typeof SENDS>)('%s', (kind) => {
     await vi.waitFor(async () => expect(await rowsFor(entityId)).toHaveLength(1), { timeout: 5000 });
     vi.mocked(prisma.cbpTransmission.updateMany).mockRestore();
     await sweepStuckSends(later());
-    expect(await inbondNow(inbond.id)).toMatchObject({ ...was, pendingAction: null, lastTransmissionId: null });
-    if (event) expect(await eventNow(event.id)).toMatchObject({ ...REJECTED_BEFORE, transmissionId: null });
+    expect(await inbondNow(inbond.id)).toMatchObject({ ...was, pendingAction: null });
+    if (event) expect(await eventNow(event.id)).toMatchObject(REJECTED_BEFORE);
     expect((await run()).httpStatus).toBe(202);
   });
 
@@ -122,6 +140,6 @@ it('an event that is no longer sendable leaves the in-bond untouched', async () 
     return real(fn);
   }) as never);
   expect((await transmitInbondEvent({ ...caller, eventId: event.id })).httpStatus).toBe(409);
-  expect(await inbondNow(inbond.id)).toMatchObject({ pendingAction: null, lastTransmissionId: null });
+  expect(await inbondNow(inbond.id)).toMatchObject({ pendingAction: null, lastTransmissionId: EARLIER });
   expect((await eventNow(event.id)).status).toBe('ACCEPTED');
 });
