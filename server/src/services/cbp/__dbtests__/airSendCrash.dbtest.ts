@@ -4,7 +4,9 @@ import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 import { prisma } from '../../../config/database.js';
 import { makeAirBill, makeOrg } from '../../../__dbtests__/fixtures.js';
 import { transmitAirHouse } from '../nativeAirAms.js';
-import { airAmsHandler } from '../airAmsVerdicts.js';
+import { airAmsHandler, applyAirMessage } from '../airAmsVerdicts.js';
+import { readMessages } from '../../../abi-engine/airAms/codec.js';
+import { parseCamirMessage } from '../../../abi-engine/airAms/parser.js';
 import { dispatchPending } from '../dispatcher.js';
 import { FSN_GENERAL_EXAM } from '../../../abi-engine/__tests__/fixtures/camirAirAppendixB.js';
 import { startNativeManifestQuery } from '../nativeManifestQuery.js';
@@ -56,8 +58,8 @@ const onFile = (hawb: string) => envelope(['FSC', 'JFKXYZ', awb(hawb), 'ARR/XYZ1
 
 /** Stored as the queue reader leaves it, for the dispatcher to hand out. */
 let received = Date.now();
-const receive = (application: string, rawText: string) =>
-  prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application, rawText, mqMessageId: randomUUID(), receivedAt: new Date(received++) } });
+const receive = (application: string, rawText: string, receivedAt = new Date(received++)) =>
+  prisma.cbpInboundMessage.create({ data: { receivedAt, environment: 'MOCK', application, rawText, mqMessageId: randomUUID() } });
 const rowOf = async (application: string, text: string) => ({ ...(await receive(application, text)), lines: text.split('\n') });
 const answer = (hawb: string, ...bodies: string[][]) => rowOf('FER', errorReport(hawb, ...bodies));
 const dispatchAir = () => {
@@ -241,6 +243,27 @@ describe('an answer that lands during a send', () => {
     await sweepStuckSends(later());
     expect(await dispatchAir()).toMatchObject({ matched: 2 });
     expect((await billNow(bill.id)).status).toBe('REJECTED');
+  });
+
+  it.each([['holds later answers back when it fails', 1, 2], ['stops holding them back after an hour', 61, 1]])('%s', async (_what, minutesOld, failed) => {
+    const { bill } = await amending();
+    await receive('FER', errorReport(bill.hawbNumber, REFUSED), new Date(Date.now() - minutesOld * 60_000));
+    await receive('FSN', customsStatus(bill.hawbNumber));
+    vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('connection lost'));
+    expect(await dispatchAir()).toMatchObject({ failed });
+    vi.restoreAllMocks();
+    await dispatchAir();
+    const kinds = (await prisma.airWaybillEvent.findMany({ where: { waybillId: bill.id, inboundMessageId: { not: null } }, orderBy: { createdAt: 'asc' } })).map((e) => e.kind);
+    expect(kinds).toEqual(minutesOld > 60 ? ['FSN', 'FER'] : ['FER', 'FSN']);
+  });
+
+  it('is not credited to a message found not to have left while it was being applied', async () => {
+    const { bill, first } = await amending();
+    await prisma.cbpTransmission.update({ where: { id: first.id }, data: { status: 'FAILED' } });
+    const row = await answer(bill.hawbNumber, REFUSED);
+    const msg = parseCamirMessage(readMessages(row.lines.join('\n'))[0].lines);
+    await expect(prisma.$transaction((db) => applyAirMessage(db, { waybillId: bill.id, transmissionId: first.id, inboundMessageId: row.id, msg }))).rejects.toThrow(/being sent/);
+    expect((await billNow(bill.id)).status).toBe('SENT');
   });
 
   it('is applied whole or not at all', async () => {

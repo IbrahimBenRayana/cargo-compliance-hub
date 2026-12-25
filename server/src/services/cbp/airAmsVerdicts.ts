@@ -152,6 +152,9 @@ function carrierDetailFrom(msg: CamirMessage): Record<string, unknown> | null {
 
 /** Leaves the row pending; the dispatcher offers it again on its next run. */
 class StillSendingError extends Error {}
+class AlreadyAppliedError extends Error {}
+/** An answer that keeps failing must not hold back its shipment for good. */
+const HOLDS_BACK_MS = 60 * 60_000;
 const stillSending = (key: string) => new StillSendingError(`A message for ${key} is still being sent; this answer waits until it is settled`);
 
 /** Apply one parsed message to one bill. Exported for tests. */
@@ -185,6 +188,9 @@ export async function applyAirMessage(db: Prisma.TransactionClient, input: {
     },
   });
   if (updated.count === 0) throw stillSending(bill.hawbNumber); // claimed since we read it
+  // Found not to have left since it was matched: the bill is back on the message before, so match again.
+  const matched = await db.cbpTransmission.findUnique({ where: { id: input.transmissionId }, select: { status: true } });
+  if (matched?.status === 'FAILED') throw stillSending(bill.hawbNumber);
   const fields = eventFields(input.msg, effect);
   await db.airWaybillEvent.create({
     data: {
@@ -218,7 +224,8 @@ export async function airAmsHandler(row: InboundRow, waiting: Set<string> = new 
     if (behind) throw stillSending(behind);
     return await applyRow(row, messages);
   } catch (err) {
-    if (err instanceof StillSendingError) orderKeys.forEach((k) => waiting.add(k));
+    const recent = !row.receivedAt || Date.now() - row.receivedAt.getTime() < HOLDS_BACK_MS;
+    if (err instanceof StillSendingError || (recent && !(err instanceof AlreadyAppliedError))) orderKeys.forEach((k) => waiting.add(k));
     throw err;
   }
 }
@@ -260,7 +267,7 @@ function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMat
       where: { id: row.id, dispatchedAt: null },
       data: { dispatchedAt: new Date(), matchedEntityType: match.entityType, matchedEntityId: match.entityId, transmissionId: match.transmissionId, parsed: match.parsed },
     });
-    if (marked.count === 0) throw new Error('Another server already applied this answer');
+    if (marked.count === 0) throw new AlreadyAppliedError('Another server already applied this answer');
     return match;
   }, { timeout: 60_000 }); // one row can hold an answer for every house of a master
 }

@@ -10,7 +10,7 @@ const { prisma } = vi.hoisted(() => {
     $transaction: (run: (db: unknown) => Promise<unknown>) => run(prisma),
     airHouseWaybill: { findUnique: vi.fn(), updateMany: vi.fn() },
     airWaybillEvent: { create: vi.fn() },
-    cbpTransmission: { findFirst: vi.fn(), updateMany: vi.fn() },
+    cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
     cbpInboundMessage: { updateMany: vi.fn() },
   };
   return { prisma };
