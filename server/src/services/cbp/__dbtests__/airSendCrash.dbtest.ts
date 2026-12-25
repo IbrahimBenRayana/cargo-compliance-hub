@@ -331,6 +331,11 @@ describe('a bill an earlier version left "sending"', () => {
     expect(await settled()).toMatchObject({ status: 'DRAFT', aceRecord: false, lastTransmissionId: null });
   });
 
+  it('is not waiting for a cancellation CBP already refused when the next change never left', async () => {
+    const { settled } = await left(null, { aceRecord: true, lastAction: 'FRX' }, 'FRX');
+    expect((await settled()).status).toBe('SENT');
+  });
+
   it('is back to its earlier message when only the change never left', async () => {
     const { before, settled } = await left('FAILED', { aceRecord: true, lastAction: 'FRI' });
     expect(await settled()).toMatchObject({ status: 'SENT', aceRecord: true, lastAction: 'FRI', lastTransmissionId: before!.id });
