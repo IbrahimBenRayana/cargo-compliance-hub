@@ -256,10 +256,11 @@ function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMat
     if (!first) return null;
     const match = { ...(first as InboundMatch), parsed: { messages: applied } };
     // Marked here too, so an applied answer is never offered again and credited to a newer message.
-    await db.cbpInboundMessage.updateMany({
-      where: { id: row.id },
+    const marked = await db.cbpInboundMessage.updateMany({
+      where: { id: row.id, dispatchedAt: null },
       data: { dispatchedAt: new Date(), matchedEntityType: match.entityType, matchedEntityId: match.entityId, transmissionId: match.transmissionId, parsed: match.parsed },
     });
+    if (marked.count === 0) throw new Error('Another server already applied this answer');
     return match;
   }, { timeout: 60_000 }); // one row can hold an answer for every house of a master
 }

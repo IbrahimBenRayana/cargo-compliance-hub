@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prisma.airHouseWaybill.findUnique.mockResolvedValue(SENT);
   prisma.airHouseWaybill.updateMany.mockResolvedValue({ count: 1 });
+  prisma.cbpInboundMessage.updateMany.mockResolvedValue({ count: 1 });
   prisma.cbpTransmission.findFirst.mockResolvedValue({ id: 't1', entityId: 'w1' });
   prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 1 });
 });

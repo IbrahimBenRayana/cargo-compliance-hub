@@ -12,7 +12,11 @@ import { cbpAirTransport, cbpTransport } from '../transport.js';
 import { CbpTransportUnavailableError } from '../guardedTransport.js';
 import { STUCK_AFTER_MS, sweepStuckSends } from '../stuckSends.js';
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  // An answer one test left waiting must not reach the next one's dispatcher.
+  await prisma.cbpInboundMessage.updateMany({ where: { dispatchedAt: null }, data: { dispatchedAt: new Date() } });
+});
 afterAll(() => prisma.$disconnect());
 
 const later = () => new Date(Date.now() + STUCK_AFTER_MS + 1000);
@@ -44,18 +48,18 @@ async function setup(over: Record<string, unknown> = {}) {
 }
 
 const envelope = (lines: string[]) => `\r\n\x01QK ABCDEFG\r\n.WASUSCR 01120000\r\n\x02${lines.join('\r\n')}\r\n\x03`;
-const rowOf = (text: string) => ({ id: '33333333-3333-4333-8333-333333333333', environment: 'MOCK', application: 'FER', userDataTag: null, lines: text.split('\n') });
 const awb = (hawb: string) => `999-12345675-${hawb}`;
 /** Error reports, a customs status and the answer to a status question, all naming this bill. */
 const errorReport = (hawb: string, ...bodies: string[][]) => bodies.map((b) => envelope(['FER', 'ERF/FRI 01120000', awb(hawb), ...b])).join('');
 const customsStatus = (hawb: string) => envelope(FSN_GENERAL_EXAM.map((l) => (/^\d{3}-\d{8}/.test(l) ? awb(hawb) : l)));
 const onFile = (hawb: string) => envelope(['FSC', 'JFKXYZ', awb(hawb), 'ARR/XYZ123/25OCT', 'FSC/10', 'WBL/NRT/T10/K2.125/WIDGETS']);
-const answer = (hawb: string, ...bodies: string[][]) => rowOf(errorReport(hawb, ...bodies));
 
 /** Stored as the queue reader leaves it, for the dispatcher to hand out. */
 let received = Date.now();
 const receive = (application: string, rawText: string) =>
   prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application, rawText, mqMessageId: randomUUID(), receivedAt: new Date(received++) } });
+const rowOf = async (application: string, text: string) => ({ ...(await receive(application, text)), lines: text.split('\n') });
+const answer = (hawb: string, ...bodies: string[][]) => rowOf('FER', errorReport(hawb, ...bodies));
 const dispatchAir = () => {
   const waiting = new Set<string>();
   return dispatchPending({ environment: 'MOCK', scope: 'air', handlers: [(row) => airAmsHandler(row, waiting)] });
@@ -160,7 +164,7 @@ describe('an answer that lands during a send', () => {
 
   it('waits, and is then credited to the message CBP really has', async () => {
     const { bill, first, amend } = await amending();
-    const late = answer(bill.hawbNumber, REFUSED);
+    const late = await answer(bill.hawbNumber, REFUSED);
     vi.spyOn(cbpAirTransport, 'send').mockImplementation(async () => {
       await expect(airAmsHandler(late)).rejects.toThrow(/being sent/);
       throw new CbpTransportUnavailableError('down');
@@ -177,9 +181,9 @@ describe('an answer that lands during a send', () => {
     void amend();
     await until(async () => (await rowsFor(bill.id))[1]?.status === 'SENT');
     vi.restoreAllMocks();
-    await expect(airAmsHandler(answer(bill.hawbNumber, WARNED))).rejects.toThrow(/being sent/);
+    await expect(airAmsHandler(await answer(bill.hawbNumber, WARNED))).rejects.toThrow(/being sent/);
     await sweepStuckSends(later());
-    await airAmsHandler(answer(bill.hawbNumber, WARNED));
+    await airAmsHandler(await answer(bill.hawbNumber, WARNED));
     expect(await billNow(bill.id)).toMatchObject({ status: 'WARNINGS', lastAction: 'FRC' });
   });
 
@@ -188,7 +192,7 @@ describe('an answer that lands during a send', () => {
     vi.spyOn(cbpAirTransport, 'send').mockImplementation(dies);
     void transmitAirHouse(caller, 'FSQ', { fsqCode: '05' });
     await until(async () => Boolean((await rowsFor(bill.id))[1]?.sendStartedAt));
-    await expect(airAmsHandler(answer(bill.hawbNumber, ['ERR/999', 'ERR/075']))).rejects.toThrow(/being sent/);
+    await expect(airAmsHandler(await answer(bill.hawbNumber, ['ERR/999', 'ERR/075']))).rejects.toThrow(/being sent/);
   });
 
   it('waits when the send takes the bill while the answer is being applied', async () => {
@@ -196,7 +200,7 @@ describe('an answer that lands during a send', () => {
     let applying!: Promise<unknown>;
     await prisma.$transaction(async (tx) => {
       await tx.airHouseWaybill.update({ where: { id: bill.id }, data: { status: 'SENDING' } });
-      applying = airAmsHandler(answer(bill.hawbNumber, REFUSED)).then(() => 'applied', (err: Error) => err.message);
+      applying = airAmsHandler(await answer(bill.hawbNumber, REFUSED)).then(() => 'applied', (err: Error) => err.message);
       // The answer has read the old status once it is waiting for our lock.
       await until(async () => (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).length > 0);
     });
@@ -216,6 +220,15 @@ describe('an answer that lands during a send', () => {
     expect(await billNow(bill.id)).toMatchObject({ status: 'SENT', aceRecord: true });
   });
 
+  it('is applied once when two servers pick it up', async () => {
+    const { bill } = await amending();
+    const before = (await eventsFor(bill.id)).length;
+    const row = await answer(bill.hawbNumber, WARNED);
+    await Promise.allSettled([airAmsHandler(row), airAmsHandler(row)]);
+    await airAmsHandler(row).catch(() => {});
+    expect(await eventsFor(bill.id)).toHaveLength(before + 1);
+  });
+
   it('keeps later answers for the same shipment waiting behind it', async () => {
     const { bill, caller, amend } = await amending();
     await amend();
@@ -233,7 +246,7 @@ describe('an answer that lands during a send', () => {
   it('is applied whole or not at all', async () => {
     const { bill } = await amending();
     const before = (await eventsFor(bill.id)).length;
-    const run = answer(bill.hawbNumber, WARNED, WARNED);
+    const run = await answer(bill.hawbNumber, WARNED, WARNED);
     await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_one_event() RETURNS trigger AS $$ BEGIN
       IF (SELECT count(*) FROM air_waybill_events WHERE waybill_id = NEW.waybill_id AND kind = 'FER') >= 1 THEN RAISE EXCEPTION 'database went away'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`);
     await prisma.$executeRawUnsafe('CREATE TRIGGER test_one_event BEFORE INSERT ON air_waybill_events FOR EACH ROW EXECUTE FUNCTION test_one_event()');
@@ -269,14 +282,14 @@ describe('a refusal the sender learns of after the sweeper gave up on it', () =>
   });
 
   it('leaves a bill CBP has answered alone', async () => {
-    const after = await lateRefusal((s) => airAmsHandler(answer(s.bill.hawbNumber, WARNED)));
+    const after = await lateRefusal(async (s) => airAmsHandler(await answer(s.bill.hawbNumber, WARNED)));
     expect(after).toMatchObject({ status: 'WARNINGS', aceRecord: true });
   });
 
   it('leaves a bill CBP reported on through a status question alone', async () => {
     const after = await lateRefusal(async (s) => {
       await transmitAirHouse(s.caller, 'FSQ', { fsqCode: '05' });
-      await airAmsHandler(rowOf(onFile(s.bill.hawbNumber)));
+      await airAmsHandler(await rowOf('FSC', onFile(s.bill.hawbNumber)));
     });
     expect(after).toMatchObject({ status: 'ON_FILE', aceRecord: true });
   });
@@ -317,8 +330,8 @@ describe('a bill an earlier version left "sending"', () => {
   }
 
   it('is sent when its first report left', async () => {
-    const { sent, settled } = await left('SENT');
-    expect(await settled()).toMatchObject({ status: 'SENT', aceRecord: true, lastAction: 'FRI', lastTransmissionId: sent!.id });
+    const { sent, settled } = await left('SENT', { status: 'REJECTED', lastAction: 'FRI', lastErrors: [{ code: '021' }], wireText: 'EARLIER', sentAt: new Date('2026-12-01') });
+    expect(await settled()).toMatchObject({ status: 'SENT', aceRecord: true, lastAction: 'FRI', lastTransmissionId: sent!.id, lastErrors: null, wireText: null, sentAt: sent!.createdAt });
   });
 
   it('is waiting for its cancellation when that left, or may have', async () => {
@@ -326,7 +339,7 @@ describe('a bill an earlier version left "sending"', () => {
     expect(await settled()).toMatchObject({ status: 'CANCEL_SENT', aceRecord: true, lastAction: 'FRX', lastTransmissionId: sent!.id });
   });
 
-  it.each(['FAILED', null])('is a draft again when nothing ever left (%s)', async (status) => {
+  it.each(['FAILED', 'REJECTED', null])('is a draft again when nothing is with CBP (%s)', async (status) => {
     const { settled } = await left(status);
     expect(await settled()).toMatchObject({ status: 'DRAFT', aceRecord: false, lastTransmissionId: null });
   });

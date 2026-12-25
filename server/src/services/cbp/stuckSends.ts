@@ -9,7 +9,7 @@
  * It also announces accepted entries whose announcement a crash interrupted,
  * ends SENDING on air bills whose message left, and closes CBP lookups nobody is waiting for.
  */
-import type { AirHouseWaybill } from '@prisma/client';
+import { Prisma, type AirHouseWaybill } from '@prisma/client';
 import { stateOnSent, type HouseAction } from '../../abi-engine/airAms/status.js';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
@@ -87,7 +87,8 @@ async function settleSentAirBills(cutoff: Date): Promise<void> {
 
 /**
  * A bill claimed before protocol 2: only its status was written, so it still
- * names the message before. The newest transmission says whether one left.
+ * names the message before. The newest transmission says whether one left; a
+ * rejection always ended SENDING, so a rejected one is not what it waits for.
  */
 async function settleOldAirBill(bill: AirHouseWaybill): Promise<void> {
   const newest = await prisma.cbpTransmission.findFirst({
@@ -95,11 +96,11 @@ async function settleOldAirBill(bill: AirHouseWaybill): Promise<void> {
     orderBy: { createdAt: 'desc' },
   });
   if (newest?.status === 'QUEUED') return; // not settled yet
-  const left = newest && newest.id !== bill.lastTransmissionId && newest.status !== 'FAILED' ? newest : null;
+  const left = newest && newest.id !== bill.lastTransmissionId && !['FAILED', 'REJECTED'].includes(newest.status) ? newest : null;
   await prisma.airHouseWaybill.updateMany({
     where: { id: bill.id, status: 'SENDING', lastTransmissionId: bill.lastTransmissionId },
     data: left
-      ? { ...stateOnSent({ status: 'SENDING', aceRecord: bill.aceRecord, lastAction: null }, left.application as HouseAction), lastTransmissionId: left.id }
+      ? { ...stateOnSent({ status: 'SENDING', aceRecord: bill.aceRecord, lastAction: null }, left.application as HouseAction), lastTransmissionId: left.id, lastErrors: Prisma.DbNull, wireText: null, sentAt: left.sentAt ?? left.createdAt }
       : { status: bill.aceRecord ? 'SENT' : 'DRAFT' }, // what it said before was not kept
   });
 }
