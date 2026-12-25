@@ -39,6 +39,9 @@ function manifest(filing: Filing, q: LinkedQuery | null): RelatedItem {
   }
 }
 
+/** An entry can be prepared once the ISF is sent; CBP does not tie one to the other's answer. */
+const CAN_START_ENTRY = new Set<string>(['submitted', 'pending_cbp', 'accepted', 'amended']);
+
 export function relatedItems({ filing, linkedAbi, linkedMq, canFileEntry }: {
   filing: Filing; linkedAbi: LinkedEntry | null; linkedMq: LinkedQuery | null; canFileEntry: boolean;
 }): RelatedItem[] {
@@ -49,7 +52,7 @@ export function relatedItems({ filing, linkedAbi, linkedMq, canFileEntry }: {
   if (linkedAbi) {
     const state = ENTRY[linkedAbi.status] ?? { text: linkedAbi.status.toLowerCase(), tone: 'calm' as Tone };
     items.push({ key: 'entry', title: 'Entry', ...state, at: linkedAbi.updatedAt, action: { label: 'Open entry', to: `/abi-documents/${linkedAbi.id}` } });
-  } else if (canFileEntry && filing.filingType === 'ISF-10' && (filing.status === 'accepted' || filing.status === 'amended')) {
+  } else if (canFileEntry && filing.filingType === 'ISF-10' && CAN_START_ENTRY.has(filing.status)) {
     items.push({ key: 'entry', title: 'Entry', text: 'Not filed yet', tone: 'calm', at: null, action: { label: 'File entry', to: `/abi-documents/new?fromShipment=${filing.id}` } });
   }
   return items;
