@@ -42,7 +42,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
-import { answeredPayload, standingError, type EntryStepId } from '@/components/entries/cbpErrors';
+import { answeredPayload, standingError, type EntryStepId, shownStatus } from '@/components/entries/cbpErrors';
 import { EntryMoney } from '@/components/entries/EntryMoney';
 import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
@@ -410,7 +410,7 @@ export default function ABIDocumentDetailPage() {
             <h1 className={cn('text-[24px] font-semibold leading-8 tracking-[-0.01em]', doc.entryNumber && 'font-mono')}>
               {entryNumber || 'Draft entry'}
             </h1>
-            <EntryStatusPill status={doc.status} />
+            <EntryStatusPill status={shownStatus(doc)} />
           </div>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             {[typeLabel, doc.iorName ?? ior?.name].filter(Boolean).join(' \u00b7 ') || 'Entry summary'}

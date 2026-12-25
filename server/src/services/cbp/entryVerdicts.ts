@@ -16,7 +16,8 @@
  * that the entry was accepted. After a rejected delete the summary stays on
  * file. After a rejected replace we cannot know: CBP deletes it while it is in
  * Trade Control and keeps it once under CBP Control (AE/AX guide v1.14,
- * response usage note c, the "implicit" delete). Sending again as R works
+ * response usage note c, the "implicit" delete; seen on CERT Dec 25 2026:
+ * the next replace came back ADDED, not REPLACED). Sending again as R works
  * either way, since R adds or replaces (10-record).
  *
  * The entry's payload can hold unsent edits, so each accepted summary is kept
