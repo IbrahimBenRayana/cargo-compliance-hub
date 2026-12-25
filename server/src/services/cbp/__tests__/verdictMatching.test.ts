@@ -35,6 +35,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     abiDocument: table('doc'),
     filing: table('filing'),
     filingStatusHistory: { create: vi.fn() },
+    auditLog: { create: vi.fn() },
     cbpTransmission: {
       create: vi.fn(async ({ data }: any) => { db.tx.set(data.id, { createdAt: new Date(), ...data }); return data; }),
       findUniqueOrThrow: vi.fn(async ({ where }: any) => db.tx.get(where.id)),

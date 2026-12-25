@@ -228,6 +228,10 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
             wireText: bill.wireText,
             sentAt: bill.sentAt?.toISOString() ?? null,
           },
+          audit: { userId: caller.userId, action: `air_ams.native_${action.toLowerCase()}`, details: {
+            ...(opts.amendment && { amendmentCode: opts.amendment.code }),
+            ...(built.warnings.length > 0 && { sentDespite: built.warnings.map(({ field, cbpError }) => ({ field, cbpError })) }),
+          } },
         }
       : undefined,
   });

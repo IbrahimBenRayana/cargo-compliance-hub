@@ -32,7 +32,6 @@ import { buildEntrySummary, type AeCargoEntity } from '../../abi-engine/ae/build
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
 import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
-import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
 import { heldTransmissionId } from './entryVerdicts.js';
 import { checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
@@ -298,8 +297,10 @@ export async function transmitEntryNative(opts: {
   orgId: string;
   userId: string;
   action: EntryAction;
-  /** The user saw the warnings and chose to send anyway (audit-logged). */
+  /** The user saw the warnings and chose to send anyway (kept in the audit log). */
   acknowledgeWarnings?: boolean;
+  /** The API key that asked for it, when it was not a person in the app. */
+  apiKeyId?: string;
   requireUsAttestation?: boolean;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
@@ -312,13 +313,6 @@ export async function transmitEntryNative(opts: {
       httpStatus: 409,
       body: { error: 'Check these warnings before sending. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: built.warnings },
     };
-  }
-  if (built.warnings.length > 0) {
-    writeAuditLog({
-      orgId: opts.orgId, userId: opts.userId,
-      action: 'entry.send_anyway', entityType: 'abi_document', entityId: opts.docId,
-      newValue: { action: opts.action, warnings: built.warnings.map((w) => w.code) },
-    });
   }
   const { doc, body, lines, districtPort, releaseRequested, conversions } = built;
   const filer = { filerCode: built.filerCode };
@@ -371,6 +365,15 @@ export async function transmitEntryNative(opts: {
         releaseRequested: doc.releaseRequested,
         lastError: doc.lastError,
       },
+      audit: {
+        userId: opts.userId,
+        action: `entry.native_${opts.action.toLowerCase()}`,
+        details: {
+          releaseRequested, currencyConversions: conversions,
+          ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
+          ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
+        },
+      },
     },
   });
 
@@ -390,11 +393,6 @@ export async function transmitEntryNative(opts: {
       data: { lastError: result.lastError },
     }));
   }
-  writeAuditLog({
-    orgId: opts.orgId, userId: opts.userId,
-    action: `entry.native_${opts.action.toLowerCase()}`, entityType: 'abi_document', entityId: doc.id,
-    newValue: { transmissionId: result.id, outcome: result.status, filerCode: filer.filerCode, releaseRequested, currencyConversions: conversions },
-  });
   return {
     httpStatus: 202,
     body: { transmissionId: result.id, outcome: result.status, filerCode: filer.filerCode, status: started.status, pendingAction: started.pendingAction, releaseRequested },

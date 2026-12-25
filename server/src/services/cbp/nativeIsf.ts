@@ -41,6 +41,10 @@ export async function transmitIsfNative(opts: {
   action: IsfAction;
   /** REPLACE only: the fields to change. */
   edits?: IsfEdits;
+  /** Codes of the warnings it is sent with (kept in the audit log). */
+  sentDespite?: string[];
+  /** The API key that asked for it, when it was not a person in the app. */
+  apiKeyId?: string;
 }): Promise<IsfTransmitOutcome> {
   // A production server not connected to CBP must say so, never pretend.
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
@@ -125,6 +129,11 @@ export async function transmitIsfNative(opts: {
         rejectionReason: filing.rejectionReason,
         dropPendingChanges: Boolean(opts.edits),
       },
+      audit: { userId: opts.userId, action: `filing.native_${opts.action.toLowerCase()}`, details: {
+        ...(opts.edits && { changedFields: Object.keys(opts.edits) }),
+        ...(opts.sentDespite?.length && { sentDespite: opts.sentDespite }),
+        ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
+      } },
     },
   });
 

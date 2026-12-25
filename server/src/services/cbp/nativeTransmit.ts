@@ -3,8 +3,9 @@
  *
  * 1. Allocate the transmission id and its correlation tag, and build the wire
  *    with the tag in the B-record user data (CBP echoes it back). Claim the
- *    record and store the row as QUEUED in one database transaction, before
- *    anything is sent: a claimed record always has its transmission.
+ *    record, store the row as QUEUED and write who sent it to the audit log in
+ *    one database transaction, before anything is sent: a claimed record always
+ *    has its transmission, and nothing leaves without an audit entry.
  * 2. Mark the send as begun, then send. Success -> SENT with the MQ MsgId.
  *    A row that never began can be undone safely if we crash (stuckSends).
  *    An answer can land before the send returns, so these writes only move a
@@ -59,9 +60,14 @@ export interface NativeTransmitInput {
    * messages, which change no record. `take` runs in the transaction that
    * stores the row and returns false when someone else has the record; nothing
    * is stored or sent then. `prior` is what the record goes back to if the
-   * send never leaves.
+   * send never leaves. `audit` says who is sending, and what else to keep; how
+   * the send ended is on the transmission.
    */
-  claim?: { take: (tx: Prisma.TransactionClient, transmissionId: string) => Promise<boolean>; prior: PriorState };
+  claim?: {
+    take: (tx: Prisma.TransactionClient, transmissionId: string) => Promise<boolean>;
+    prior: PriorState;
+    audit: { userId: string; action: string; details?: Record<string, unknown> };
+  };
 }
 
 export interface NativeTransmitResult {
@@ -117,6 +123,15 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
       await tx.cbpTransmission.create({
         data: { ...row, sendProtocol: 2, ...(claim && { priorState: claim.prior as unknown as Prisma.InputJsonValue }) },
       });
+      if (claim) {
+        await tx.auditLog.create({
+          data: {
+            orgId: input.orgId, userId: claim.audit.userId, action: claim.audit.action,
+            entityType: input.entityType, entityId: input.entityId,
+            newValue: { transmissionId: id, filerCode: input.filerCode, ...claim.audit.details } as Prisma.InputJsonValue,
+          },
+        });
+      }
     });
   } catch (err) {
     if (err instanceof NotClaimed) return { id, userDataTag, status: 'NOT_CLAIMED' };

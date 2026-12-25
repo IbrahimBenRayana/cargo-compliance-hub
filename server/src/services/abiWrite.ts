@@ -169,6 +169,8 @@ export async function sendAbiDocumentToCBP(params: {
   orgId: string;
   userId: string;
   requestMeta?: AuditMeta;
+  /** The API key that asked for it, when it was not a person in the app. */
+  apiKeyId?: string;
   /** Send despite CTPAT warnings (native only; spec §4 R4/R5). */
   acknowledgeWarnings?: boolean;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). */
@@ -255,7 +257,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (((await loadOrgCbpConfig(orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
     // Keep the list columns (entry number, MBOL, ports) in step with the payload.
     await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation });
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
     // CBP has it: failing to read our copy back must not look like a failed send.

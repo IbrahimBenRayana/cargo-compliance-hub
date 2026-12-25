@@ -198,6 +198,7 @@ async function claimAndSend(c: Send): Promise<InbondTransmitOutcome> {
             }
           : null,
       },
+      audit: { userId: c.userId, action: `inbond.native_${c.action.toLowerCase()}`, details: { inbondNumber: filing.inbondNumber, ...(event && { filingId: filing.id, eventAction: c.actionCode }) } },
     },
   });
 
