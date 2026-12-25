@@ -5,7 +5,8 @@ Every night the server sends an encrypted copy of the database, new uploaded doc
 nothing else.
 
 **Status (Dec 25 2026): storage created, not locked. Both tokens' limits and one restore of test data were
-proven on Azure. Installed on production; restoring a production backup is still to be done.**
+proven on Azure. Installed on production, and its first backup was restored: every table had the same number
+of rows (43 tables, under a minute). The daily check is not active yet.**
 
 | | |
 |---|---|
@@ -48,8 +49,8 @@ worth doing.
    ```
    30 3 * * * /opt/mycargolens/scripts/backup-offsite.sh >> /var/log/mycargolens-backup.log 2>&1
    ```
-4. **Watch it from elsewhere**: run `check-offsite-backup.sh` daily with `BACKUP_URL` and
-   `BACKUP_LIST_SAS`, somewhere that emails when it fails. Delete `backup-tokens` after this.
+4. **Watch it from elsewhere**: `.github/workflows/offsite-backup-check.yml` runs `check-offsite-backup.sh`
+   daily once it is on `main` and the repository has the secrets `BACKUP_URL` and `BACKUP_LIST_SAS`. Delete `backup-tokens` after this.
 5. **Check that the server's token cannot overwrite, read, list or delete**, by trying each.
 6. **Restore once** (below). Only then lock the storage. **Locking cannot be undone**; the period can only
    be made longer, and the storage account cannot be deleted while it holds files that are still protected.

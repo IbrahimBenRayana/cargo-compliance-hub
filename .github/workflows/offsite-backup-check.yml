@@ -1,0 +1,27 @@
+name: Off-site Backup Watch
+
+# Looks from OUTSIDE the server for a complete backup from last night, with a
+# token that can only list file names. A failed run emails the repo owner, as
+# with the TLS watch. See docs/ops/OFFSITE_BACKUP.md.
+
+on:
+  schedule:
+    # 06:20 UTC daily. The server sends its backup at 03:30 its own time (01:30 or 02:30 UTC).
+    - cron: '20 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check last night's backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Look for a complete backup
+        env:
+          BACKUP_URL: ${{ secrets.BACKUP_URL }}
+          BACKUP_LIST_SAS: ${{ secrets.BACKUP_LIST_SAS }}
+        run: bash deploy/scripts/check-offsite-backup.sh
