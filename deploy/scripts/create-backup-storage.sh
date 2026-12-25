@@ -8,6 +8,7 @@
 # Deletion stays possible until lock-backup-storage in OFFSITE_BACKUP.md is run.
 set -euo pipefail
 umask 077
+[ -e backup-tokens ] && { echo "./backup-tokens exists already" >&2; exit 1; }
 : "${ACCOUNT:?}" "${SUBSCRIPTION:?}"
 GROUP="${GROUP:-mycargolens-backup}"
 LOCATION="${LOCATION:-eastus2}"     # data stays in the U.S., and so does its second copy (Central US)
@@ -16,11 +17,17 @@ KEEP_DAYS="${KEEP_DAYS:-35}"
 EXPIRY="${EXPIRY:?the moment both tokens stop working, e.g. 2028-01-01T00:00Z}"
 az() { command az "$@" --subscription "$SUBSCRIPTION" --only-show-errors; }
 
-[ -e backup-tokens ] && { echo "./backup-tokens exists already" >&2; exit 1; }
 az group create --name "$GROUP" --location "$LOCATION" --output none
 az storage account create --name "$ACCOUNT" --resource-group "$GROUP" --location "$LOCATION" \
   --kind StorageV2 --sku Standard_GRS --access-tier Cool \
   --https-only true --min-tls-version TLS1_2 --allow-blob-public-access false --output none
+# Where Defender for Storage covers the whole subscription it bills each account (about $10 a month).
+# DEFENDER=off leaves it out for this account only; the subscription setting is not touched.
+if [ "${DEFENDER:-}" = off ]; then
+  command az rest --method put --output none --only-show-errors \
+    --url "https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$GROUP/providers/Microsoft.Storage/storageAccounts/$ACCOUNT/providers/Microsoft.Security/defenderForStorageSettings/current?api-version=2022-12-01-preview" \
+    --body '{"properties": {"isEnabled": false, "overrideSubscriptionLevelSettings": true}}'
+fi
 KEY="$(az storage account keys list --account-name "$ACCOUNT" --resource-group "$GROUP" --query '[0].value' --output tsv)"
 export AZURE_STORAGE_KEY="$KEY" # not as an argument: those are visible to other processes
 

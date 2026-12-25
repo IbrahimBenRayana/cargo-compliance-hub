@@ -4,7 +4,8 @@ Every night the server sends an encrypted copy of the database, new uploaded doc
 (`.env`, `docker-compose.yml`) and the CBP keystore to storage in the U.S. that it can add to, and
 nothing else.
 
-**Status: scripts tested against a stand-in for the storage. Not installed, and never run against Azure.**
+**Status (Dec 25 2026): storage created, not locked. Both tokens' limits and one restore of test data were
+proven on Azure. Not installed on the server yet, so nothing real is backed up.**
 
 | | |
 |---|---|
@@ -31,7 +32,8 @@ worth doing.
    Keep `backup-private.asc` and its passphrase in the password manager and in one place offline.
    **Without them every backup is unreadable.** Then delete the file from the computer.
 2. **Create the storage** with `deploy/scripts/create-backup-storage.sh` (see its header). In the Azure
-   portal, also set a monthly budget alert.
+   portal, also set a monthly budget alert. If Microsoft Defender for Storage covers the subscription, it
+   bills about $10 a month per account; `DEFENDER=off` leaves it out for this account only.
 3. **Install on the server**, as root: `backup-offsite.sh` in `/opt/mycargolens/scripts` (mode 0750), the
    public key in `/etc/mycargolens-backup.asc`, and `/etc/mycargolens-backup.conf` (mode 0600) with the
    first two lines of `backup-tokens` plus:
