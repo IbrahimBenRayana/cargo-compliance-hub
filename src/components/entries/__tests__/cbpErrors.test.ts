@@ -103,7 +103,9 @@ describe('explainCondition: importer of record declaration', () => {
 
 describe('our wording against CBP dictionary', () => {
   it('covers only codes CBP publishes', () => {
-    expect(Object.keys(ENTRY_SUMMARY_HELP).filter((code) => !AE_ERROR_DICTIONARY[code])).toEqual([]);
+    // Census warnings are in their own table (Entry Summary Create/Update, Census warning codes), not the dictionary.
+    const census = ['27J'];
+    expect(Object.keys(ENTRY_SUMMARY_HELP).filter((code) => !AE_ERROR_DICTIONARY[code] && !census.includes(code))).toEqual([]);
   });
   it('uses no em-dash', () => {
     expect(JSON.stringify(ENTRY_SUMMARY_HELP)).not.toMatch(/\u2014/);
