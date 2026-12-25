@@ -53,3 +53,16 @@ export async function makeEntry(orgId: string, userId: string, filer: string, ov
     data: { orgId, userId, status: 'DRAFT', entryType: '01', modeOfTransport: '11', entryNumber, payload, ...over } as never,
   });
 }
+
+export async function makeInbond(orgId: string, userId: string, over: Record<string, unknown> = {}) {
+  return prisma.inbondFiling.create({
+    data: {
+      orgId, createdById: userId, status: 'READY', entryType: '61', inbondNumber: '123456782', carrierCode: 'ABCD',
+      payload: {
+        entryType: '61', inBondNumber: '123456782', carrierCode: 'ABCD', usPortOfDestination: '2704', valueDollars: 25000,
+        bondedCarrierId: '12-3456789', btaIndicator: 'N', bills: [{ issuerCode: 'ABCD', billNumber: 'BILL00000001' }],
+      },
+      ...over,
+    } as never,
+  });
+}

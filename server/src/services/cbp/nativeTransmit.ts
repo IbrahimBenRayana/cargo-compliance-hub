@@ -61,8 +61,6 @@ export interface NativeTransmitInput {
    * send never leaves.
    */
   claim?: { take: (tx: Prisma.TransactionClient, transmissionId: string) => Promise<boolean>; prior: PriorState };
-  /** Callers that still claim before calling: the id they claimed the record with. */
-  id?: string;
 }
 
 export interface NativeTransmitResult {
@@ -83,10 +81,12 @@ export async function afterSend(transmissionId: string, record: () => Promise<un
   }
 }
 
+class NotClaimed extends Error {}
+
 const NEVER_STARTED = 'The send could not be started. Nothing was transmitted.';
 
 export async function transmitNative(input: NativeTransmitInput): Promise<NativeTransmitResult> {
-  const id = input.id ?? randomUUID();
+  const id = randomUUID();
   const userDataTag = correlationTag(id);
   const lines = input.buildWire(userDataTag);
   const row: Prisma.CbpTransmissionUncheckedCreateInput = {
@@ -110,12 +110,16 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
 
   const { claim } = input;
   if (claim) {
-    const claimed = await prisma.$transaction(async (tx) => {
-      if (!(await claim.take(tx, id))) return false;
-      await tx.cbpTransmission.create({ data: { ...row, sendProtocol: 2, priorState: claim.prior as unknown as Prisma.InputJsonValue } });
-      return true;
-    });
-    if (!claimed) return { id, userDataTag, status: 'NOT_CLAIMED' };
+    try {
+      await prisma.$transaction(async (tx) => {
+        // Thrown, not returned: a claim refused halfway must leave no trace.
+        if (!(await claim.take(tx, id))) throw new NotClaimed();
+        await tx.cbpTransmission.create({ data: { ...row, sendProtocol: 2, priorState: claim.prior as unknown as Prisma.InputJsonValue } });
+      });
+    } catch (err) {
+      if (err instanceof NotClaimed) return { id, userDataTag, status: 'NOT_CLAIMED' };
+      throw err;
+    }
 
     // Only the caller that marks the send as begun may send. The sweeper
     // closes rows that never began, so the two can never both win.

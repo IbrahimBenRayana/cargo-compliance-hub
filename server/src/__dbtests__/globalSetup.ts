@@ -35,6 +35,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     // Test values: the loopback transport never reaches CBP.
     process.env.ABI_TRANSPORT = 'mock';
     process.env.NODE_ENV = 'test';
+    process.env.INBOND_NATIVE = 'staff';
     process.env.CBP_SENDER_SITE = '1303';
     process.env.CBP_SENDER_ID = 'S7P';
     process.env.CBP_SENDER_PASSWORD = 'TEST';

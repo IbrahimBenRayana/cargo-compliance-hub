@@ -12,7 +12,6 @@ import {
   canReopenInbond,
   inbondStateOnStart,
   inbondStateOnVerdict,
-  inbondStateOnSendFailed,
   INBOND_EDITABLE_STATUSES,
 } from '../inbondLifecycle.js';
 
@@ -144,17 +143,6 @@ describe('inbondStateOnVerdict', () => {
 
   it('a late or duplicate response with nothing pending changes nothing', () => {
     expect(inbondStateOnVerdict(authorized, 'REJECTED')).toEqual(authorized);
-  });
-});
-
-describe('inbondStateOnSendFailed', () => {
-  it('an add that never reached CBP goes back to ready', () => {
-    expect(inbondStateOnSendFailed({ status: 'TRANSMITTED', cbpState: 'NOT_ON_FILE', pendingAction: 'ADD' }))
-      .toEqual({ status: 'READY', cbpState: 'NOT_ON_FILE', pendingAction: null });
-  });
-
-  it('a delete or event that never reached CBP just clears the pending action', () => {
-    expect(inbondStateOnSendFailed({ ...authorized, pendingAction: 'DELETE' })).toEqual(authorized);
   });
 });
 

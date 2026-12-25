@@ -30,6 +30,18 @@ export type PriorState =
       dropPendingChanges: boolean;
     }
   | {
+      kind: 'inbond';
+      filingId: string;
+      status: string;
+      lastTransmissionId: string | null;
+      filerCode: string | null;
+      submittedAt: string | null;
+      rejectedAt: string | null;
+      rejectionReason: string | null;
+      /** The event this send was for; the transmission's entity is then the event, not the in-bond. */
+      event: { id: string; status: string; transmissionId: string | null; rejectionReason: string | null; respondedAt: string | null } | null;
+    }
+  | {
       kind: 'abi_document';
       status: string;
       lastTransmissionId: string | null;
@@ -62,6 +74,30 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
       },
     });
     if (count === 0) logMovedOn(row);
+    return null;
+  }
+
+  if (prior.kind === 'inbond') {
+    const { count } = await tx.inbondFiling.updateMany({
+      where: { ...where, id: prior.filingId },
+      data: {
+        status: prior.status,
+        pendingAction: null,
+        lastTransmissionId: prior.lastTransmissionId,
+        filerCode: prior.filerCode,
+        submittedAt: toDate(prior.submittedAt),
+        rejectedAt: toDate(prior.rejectedAt),
+        rejectionReason: prior.rejectionReason,
+      },
+    });
+    if (count === 0) logMovedOn(row);
+    if (count > 0 && prior.event) {
+      const { id, status, transmissionId, rejectionReason, respondedAt } = prior.event;
+      await tx.inbondEvent.updateMany({
+        where: { id, transmissionId: row.id },
+        data: { status, transmissionId, rejectionReason, respondedAt: toDate(respondedAt) },
+      });
+    }
     return null;
   }
 

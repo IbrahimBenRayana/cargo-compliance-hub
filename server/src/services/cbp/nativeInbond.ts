@@ -12,11 +12,13 @@
  *   4. add only: our filer on every bill as second notify party, or CBP
  *      sends us no status notifications (CATAIR In-Bond, QP32 Note 1, INB-29)
  *   5. build; engine issues come back as a 422 with fields
- *   6. atomic claim carrying the new transmission id, so only a response to
- *      this send can settle it (inbondVerdicts)
- *   7. transmitNative: FAILED rolls back, UNKNOWN and SENT wait for CBP
+ *   6. transmitNative claims the in-bond (and its event) and stores the
+ *      transmission row in one transaction, so only a response to this send
+ *      can settle it (inbondVerdicts)
+ *   7. then it sends: FAILED has already put everything back, UNKNOWN and
+ *      SENT wait for CBP
  */
-import { randomUUID } from 'node:crypto';
+import type { InbondEvent, InbondFiling, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { buildInbond, type InbondAddInput, type InbondBill, type InbondInput } from '../../abi-engine/inbond/builder.js';
@@ -27,13 +29,12 @@ import {
   canStartInbondAdd,
   canStartInbondDelete,
   canStartInbondEvent,
-  inbondStateOnSendFailed,
   inbondStateOnStart,
   type InbondAction,
   type InbondLifecycleState,
 } from './inbondLifecycle.js';
 import { loadOrgCbpConfig, resolveInbondFiler } from './filerIdentity.js';
-import { transmitNative } from './nativeTransmit.js';
+import { afterSend, transmitNative } from './nativeTransmit.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { cbpSenderFromEnv, requireCbpSender } from './sender.js';
 
@@ -129,34 +130,32 @@ function buildOrIssues(input: InbondInput): { lines: string[] } | InbondTransmit
   }
 }
 
-interface Claimed {
-  filing: InbondLifecycleState & { id: string; orgId: string; lastTransmissionId: string | null; inbondNumber: string | null };
+interface Send {
+  filing: InbondFiling;
   action: InbondAction;
   started: InbondLifecycleState;
-  transmissionId: string;
   application: 'QP' | 'WP';
   actionCode: string;
   filerCode: string;
   transactionLines: string[];
-  entityType: 'inbond_filing' | 'inbond_event';
-  entityId: string;
   userId: string;
-  /** Undo anything beyond the filing claim (the event's SENT mark) when the send never left. */
-  rollbackExtra?: () => Promise<void>;
+  /** Claim fields only an add changes. */
+  claimData?: Prisma.InbondFilingUpdateManyMutationInput;
+  /** The event being sent, claimed together with its in-bond. */
+  event?: InbondEvent;
 }
 
-/** Send a claimed action; roll the claim back when it provably never left. */
-async function sendClaimed(c: Claimed): Promise<InbondTransmitOutcome> {
+async function claimAndSend(c: Send): Promise<InbondTransmitOutcome> {
   const sender = requireCbpSender();
+  const { filing, event } = c;
   const result = await transmitNative({
-    id: c.transmissionId,
     transport: cbpTransport,
     orgId: c.filing.orgId,
     environment: transportEnvironment(),
     application: c.application,
     action: c.actionCode,
-    entityType: c.entityType,
-    entityId: c.entityId,
+    entityType: event ? 'inbond_event' : 'inbond_filing',
+    entityId: event?.id ?? filing.id,
     filerCode: c.filerCode,
     inbondNumber: c.filing.inbondNumber ?? undefined,
     buildWire: (userDataTag) =>
@@ -165,32 +164,58 @@ async function sendClaimed(c: Claimed): Promise<InbondTransmitOutcome> {
         appId: c.application,
         blocks: [{ port: sender.siteCode, filerCode: c.filerCode, userData: userDataTag, transactionLines: c.transactionLines }],
       }),
+    claim: {
+      take: async (tx, transmissionId) => {
+        const claimed = await tx.inbondFiling.updateMany({
+          where: {
+            id: filing.id, pendingAction: null, status: filing.status, lastTransmissionId: filing.lastTransmissionId,
+            // An edit landing after the build must not go out unsent.
+            ...(c.action === 'ADD' && { payload: { equals: filing.payload as Prisma.InputJsonValue } }),
+          },
+          data: { ...c.claimData, status: c.started.status, pendingAction: c.started.pendingAction, lastTransmissionId: transmissionId },
+        });
+        if (claimed.count === 0) return false;
+        if (!event) return true;
+        const claimedEvent = await tx.inbondEvent.updateMany({
+          where: { id: event.id, status: event.status },
+          data: { status: 'SENT', transmissionId, rejectionReason: null, respondedAt: null },
+        });
+        return claimedEvent.count === 1;
+      },
+      prior: {
+        kind: 'inbond',
+        filingId: filing.id,
+        status: filing.status,
+        lastTransmissionId: filing.lastTransmissionId,
+        filerCode: filing.filerCode,
+        submittedAt: filing.submittedAt?.toISOString() ?? null,
+        rejectedAt: filing.rejectedAt?.toISOString() ?? null,
+        rejectionReason: filing.rejectionReason,
+        event: event
+          ? {
+              id: event.id, status: event.status, transmissionId: event.transmissionId,
+              rejectionReason: event.rejectionReason, respondedAt: event.respondedAt?.toISOString() ?? null,
+            }
+          : null,
+      },
+    },
   });
 
+  if (result.status === 'NOT_CLAIMED') return ALREADY_PENDING;
+
   if (result.status === 'FAILED') {
-    const back = inbondStateOnSendFailed(c.started);
-    await prisma.inbondFiling.update({
-      where: { id: c.filing.id },
-      data: {
-        status: back.status,
-        pendingAction: back.pendingAction,
-        // CBP never saw this one; its responses still belong to the previous.
-        lastTransmissionId: c.filing.lastTransmissionId,
-      },
-    });
-    await c.rollbackExtra?.();
     return { httpStatus: 502, body: { error: 'Nothing was sent to CBP; you can try again.', detail: result.lastError } };
   }
 
   const what = c.action === 'ADD' ? 'In-bond' : c.action === 'DELETE' ? 'In-bond cancellation' : `In-bond event ${c.actionCode}`;
-  await prisma.inbondStatusHistory.create({
+  await afterSend(result.id, () => prisma.inbondStatusHistory.create({
     data: {
       filingId: c.filing.id,
       status: c.started.status,
       message: `${what} transmitted to CBP under filer ${c.filerCode}` + (result.status === 'UNKNOWN' ? ' (outcome unknown; awaiting CBP)' : ''),
       changedById: c.userId,
     },
-  });
+  }));
   return {
     httpStatus: 202,
     body: { transmissionId: result.id, outcome: result.status, filerCode: c.filerCode, status: c.started.status, pendingAction: c.started.pendingAction },
@@ -223,24 +248,10 @@ export async function transmitInbondAdd(caller: Caller): Promise<InbondTransmitO
   if (!('lines' in built)) return built;
 
   const started = inbondStateOnStart(filing, 'ADD');
-  const transmissionId = randomUUID();
-  const claimed = await prisma.inbondFiling.updateMany({
-    where: { id: filing.id, pendingAction: null, status: filing.status },
-    data: {
-      status: started.status,
-      pendingAction: started.pendingAction,
-      lastTransmissionId: transmissionId,
-      filerCode,
-      submittedAt: new Date(),
-      rejectionReason: null,
-      rejectedAt: null,
-    },
-  });
-  if (claimed.count === 0) return ALREADY_PENDING;
-
-  return sendClaimed({
-    filing, action: 'ADD', started, transmissionId, application: 'QP', actionCode: 'A', filerCode,
-    transactionLines: built.lines, entityType: 'inbond_filing', entityId: filing.id, userId: caller.userId,
+  return claimAndSend({
+    filing, action: 'ADD', started, application: 'QP', actionCode: 'A', filerCode,
+    transactionLines: built.lines, userId: caller.userId,
+    claimData: { filerCode, submittedAt: new Date(), rejectionReason: null, rejectedAt: null },
   });
 }
 
@@ -260,16 +271,9 @@ export async function transmitInbondDelete(caller: Caller): Promise<InbondTransm
   if (!('lines' in built)) return built;
 
   const started = inbondStateOnStart(filing, 'DELETE');
-  const transmissionId = randomUUID();
-  const claimed = await prisma.inbondFiling.updateMany({
-    where: { id: filing.id, pendingAction: null, status: filing.status },
-    data: { pendingAction: started.pendingAction, lastTransmissionId: transmissionId },
-  });
-  if (claimed.count === 0) return ALREADY_PENDING;
-
-  return sendClaimed({
-    filing, action: 'DELETE', started, transmissionId, application: 'QP', actionCode: 'D', filerCode: filing.filerCode,
-    transactionLines: built.lines, entityType: 'inbond_filing', entityId: filing.id, userId: caller.userId,
+  return claimAndSend({
+    filing, action: 'DELETE', started, application: 'QP', actionCode: 'D', filerCode: filing.filerCode,
+    transactionLines: built.lines, userId: caller.userId,
   });
 }
 
@@ -294,27 +298,10 @@ export async function transmitInbondEvent(caller: Caller & { eventId: string }):
   }
 
   const started = inbondStateOnStart(filing, 'EVENT');
-  const transmissionId = randomUUID();
-  const claimed = await prisma.inbondFiling.updateMany({
-    where: { id: filing.id, pendingAction: null, status: filing.status },
-    data: { pendingAction: started.pendingAction, lastTransmissionId: transmissionId },
-  });
-  if (claimed.count === 0) return ALREADY_PENDING;
-  await prisma.inbondEvent.updateMany({
-    where: { id: event.id },
-    data: { status: 'SENT', transmissionId, rejectionReason: null, respondedAt: null },
-  });
-
-  return sendClaimed({
-    filing, action: 'EVENT', started, transmissionId, application: 'WP', actionCode: event.action, filerCode: filing.filerCode,
+  return claimAndSend({
+    filing, action: 'EVENT', started, application: 'WP', actionCode: event.action, filerCode: filing.filerCode,
     // The event's wire was built and validated by the engine when it was recorded.
     transactionLines: event.wireText.split('\n'),
-    entityType: 'inbond_event', entityId: event.id, userId: caller.userId,
-    rollbackExtra: async () => {
-      await prisma.inbondEvent.update({
-        where: { id: event.id },
-        data: { status: event.status, transmissionId: event.transmissionId, rejectionReason: event.rejectionReason },
-      });
-    },
+    userId: caller.userId, event,
   });
 }

@@ -12,7 +12,7 @@ const { prisma, transmit, filer, cfg, envMock } = vi.hoisted(() => ({
     inbondEvent: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     inbondStatusHistory: { create: vi.fn() },
   },
-  transmit: { transmitNative: vi.fn() },
+  transmit: { transmitNative: vi.fn(), afterSend: async (_id: string, record: () => Promise<unknown>) => { await record(); } },
   filer: { loadOrgCbpConfig: vi.fn(), resolveInbondFiler: vi.fn() },
   cfg: { transport: 'mqipt', environment: 'CERT' },
   envMock: { INBOND_NATIVE: 'staff', INBOND_PROD_ENABLED: false, NODE_ENV: 'test' },
@@ -40,6 +40,11 @@ const READY = { id: 'b1', orgId: 'o1', status: 'READY', cbpState: 'NOT_ON_FILE',
 const AUTHORIZED = { ...READY, status: 'AUTHORIZED', cbpState: 'ON_FILE', filerCode: 'ABC', lastTransmissionId: 't0' };
 const STAFF = { filingId: 'b1', orgId: 'o1', userId: 'u1', isPlatformAdmin: true };
 
+/** The sender takes the record inside its own transaction; this stands in for it. */
+const sendReturns = (result: Record<string, unknown>) =>
+  transmit.transmitNative.mockImplementation(async (input: any) =>
+    (await input.claim.take(prisma, 't1')) ? { id: 't1', userDataTag: 'MCLX', ...result } : { id: 't1', userDataTag: 'MCLX', status: 'NOT_CLAIMED' });
+
 beforeEach(() => {
   vi.clearAllMocks();
   cfg.transport = 'mqipt';
@@ -52,7 +57,7 @@ beforeEach(() => {
   prisma.inbondFiling.updateMany.mockResolvedValue({ count: 1 });
   prisma.inbondEvent.updateMany.mockResolvedValue({ count: 1 });
   filer.resolveInbondFiler.mockReturnValue({ ok: true, filerCode: 'ABC' });
-  transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT' });
+  sendReturns({ status: 'SENT' });
 });
 
 describe('switches', () => {
@@ -118,16 +123,13 @@ describe('transmitInbondAdd', () => {
   it('refuses when another send claimed it first', async () => {
     prisma.inbondFiling.updateMany.mockResolvedValue({ count: 0 });
     expect((await transmitInbondAdd(STAFF)).body).toMatchObject({ code: 'INBOND_ALREADY_PENDING' });
-    expect(transmit.transmitNative).not.toHaveBeenCalled();
   });
 
-  it('goes back to ready when the send provably never left', async () => {
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'FAILED', lastError: 'bridge down' });
+  it('says so when the send provably never left, and hands over what to put back', async () => {
+    sendReturns({ status: 'FAILED', lastError: 'bridge down' });
     const out = await transmitInbondAdd(STAFF);
     expect(out.httpStatus).toBe(502);
-    expect(prisma.inbondFiling.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'READY', pendingAction: null, lastTransmissionId: null }),
-    }));
+    expect(transmit.transmitNative.mock.calls[0][0].claim.prior).toMatchObject({ kind: 'inbond', filingId: 'b1', status: 'READY', lastTransmissionId: null, filerCode: null });
   });
 });
 

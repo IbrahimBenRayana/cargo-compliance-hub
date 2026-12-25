@@ -52,13 +52,6 @@ describe('transmitNative', () => {
     expect(out.status).toBe('SENT');
   });
 
-  it('uses the id the caller claimed the filing with', async () => {
-    const transport = { send: vi.fn(async () => ({ messageId: 'm1' })) };
-    const out = await transmitNative({ ...base, id: '0f8fad5b-d9cb-469f-a165-70867728950e', transport });
-    expect(out.id).toBe('0f8fad5b-d9cb-469f-a165-70867728950e');
-    expect(prisma.cbpTransmission.create.mock.calls[0][0].data.id).toBe('0f8fad5b-d9cb-469f-a165-70867728950e');
-  });
-
   it('keeps an answer that landed during the send, and still records the MsgId', async () => {
     prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 0 });
     const transport = { send: vi.fn(async () => ({ messageId: 'm1' })) };
