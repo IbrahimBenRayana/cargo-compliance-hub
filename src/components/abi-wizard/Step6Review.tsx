@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { InvoiceSummary, declaredTotal } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { manufacturerProblem, currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
+import { manufacturerProblem, sellerComplete, currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
 import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName, unitName } from './codeNames';
 import { readBills, vesselNameError } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
@@ -159,6 +159,11 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
         }
       });
     }
+  }
+
+  const allItems = (draft.manifest ?? []).flatMap((x) => (x?.invoices ?? []).flatMap((inv) => inv?.items ?? []));
+  if (draft.entryType !== '86' && allItems.length > 0 && !sellerComplete(allItems as Parameters<typeof sellerComplete>[0])) {
+    missing.push('Seller with its name, street, city and country');
   }
 
   return { valid: missing.length === 0, missing };

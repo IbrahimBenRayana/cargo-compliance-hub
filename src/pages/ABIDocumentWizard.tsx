@@ -184,6 +184,9 @@ export default function ABIDocumentWizard() {
   // ── Stable onChange that merges + autosaves.
   // New-flow: if we don't have an id yet, lazy-create on first change.
   const creatingRef = useRef(false);
+  // The draft can come back after the filer has left the page: keep it, but do not pull them back.
+  const mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   // Edits made while the draft is being created. The new id swaps the route
   // (/new -> /:id/edit), which remounts the wizard from the server copy, so
   // these must reach the server first or they are lost (ENT-01: a drawn
@@ -226,11 +229,16 @@ export default function ABIDocumentWizard() {
               // This wizard created the draft, so what is on screen is newer
               // than any later fetch: skip hydration, and lay the server's
               // prefill (manifestQueryId / filingId) under local edits.
+              if (!mountedRef.current) return;
               hydratedRef.current = true;
               docIdRef.current = newId;
               creatingRef.current = false;
               setDocId(newId);
-              if (res.data.payload) setDraft((prev) => mergeDraft(res.data.payload as ABIDocumentDraft, prev));
+              if (res.data.payload) {
+                const saved = res.data.payload as ABIDocumentDraft;
+                // An earlier draft can come back: its entry type stands unless the filer just changed it.
+                setDraft((prev) => mergeDraft(saved, prev.entryType === next.entryType ? { ...prev, entryType: saved.entryType ?? prev.entryType } : prev));
+              }
               navigate(`/abi-documents/${newId}/edit`, { replace: true });
             })
             .catch((err: any) => {

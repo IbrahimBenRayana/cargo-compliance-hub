@@ -2339,6 +2339,8 @@ export interface AbiDocument {
   cargoReleaseStatus: string | null;
   /** Native lifecycle: what CBP holds, and what is waiting for its answer. */
   cbpState?: 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
+  /** ON_FILE, but CBP rejected a replacement since and may have deleted it. */
+  onFileUncertain?: boolean;
   pendingAction?: 'ADD' | 'REPLACE' | 'DELETE' | null;
   /** Set once the entry went through the native engine. */
   lastTransmissionId?: string | null;
@@ -2383,6 +2385,8 @@ export interface AbiDocumentListParams {
   status?: AbiDocumentStatus | string;
   mbolNumber?: string;
   entryNumber?: string;
+  /** The ISF the entry was made from. */
+  filingId?: string;
   skip?: number;
   take?: number;
 }

@@ -177,6 +177,10 @@ describe('classifyEntry', () => {
     const e = entry({ status: 'ACCEPTED', cbpState: 'ON_FILE', lastTransmissionId: 't1', lastError: 'Line 3 invalid' });
     expect(classifyEntry(e, {}, NOW)).toMatchObject({ kind: 'entry_change_rejected', lane: 'now' });
   });
+  it('a rejected replace outranks a release rejected before it, and a failed resend', () => {
+    const e = entry({ status: 'REJECTED', cbpState: 'ON_FILE', onFileUncertain: true, cargoReleaseStatus: 'REJECTED', lastTransmissionId: 't1', lastError: 'Not sent' });
+    expect(classifyEntry(e, {}, NOW)).toMatchObject({ kind: 'entry_change_rejected', lane: 'now' });
+  });
   it('an accepted entry raises nothing', () => {
     expect(classifyEntry(entry({ status: 'ACCEPTED', cbpState: 'ON_FILE', lastTransmissionId: 't1' }), {}, NOW)).toBeNull();
   });

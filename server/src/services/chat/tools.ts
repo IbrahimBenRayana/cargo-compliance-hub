@@ -275,13 +275,13 @@ export async function dispatchTool(
           }),
         },
         // Never the importer number: for a person it is their SSN.
-        select: { entryNumber: true, status: true, cbpState: true, cargoReleaseStatus: true, entryType: true, mbolNumber: true, iorName: true, portOfEntry: true, entryDate: true, sentAt: true, respondedAt: true, lastError: true },
+        select: { entryNumber: true, status: true, cbpState: true, onFileUncertain: true, cargoReleaseStatus: true, entryType: true, mbolNumber: true, iorName: true, portOfEntry: true, entryDate: true, sentAt: true, respondedAt: true, lastError: true },
         orderBy: { createdAt: 'desc' },
         take: 10,
       });
-      const entries = rows.map(({ lastError, entryNumber, ...row }) => {
+      const entries = rows.map(({ lastError, entryNumber, onFileUncertain, ...row }) => {
         const said = parseRejectionReason(lastError);
-        const replaceRejected = row.cbpState === 'ON_FILE' && !!lastError?.includes('"action":"REPLACE"');
+        const replaceRejected = row.cbpState === 'ON_FILE' && onFileUncertain;
         const reasons = [...new Set(said.errors.filter((e) => e.severity === 'critical').map((e) => `${e.fieldLabel ? `${e.fieldLabel}: ` : ''}${e.message}`))];
         return { entryNumber: entryNumber ? canonicaliseEntryNumber(entryNumber) : null, ...row, ...(replaceRejected && { note: 'CBP rejected the last replacement and may have deleted the version it accepted before. It must be fixed and sent again, or checked in ACE.' }), ...(lastError && { cbpReasons: (reasons.length ? reasons : [said.summary ?? said.fallbackRaw ?? '']).slice(0, 8).map(sanitizeErrorMessage) }) };
       });

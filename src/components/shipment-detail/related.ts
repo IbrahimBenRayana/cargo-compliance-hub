@@ -4,9 +4,11 @@
  * ISFs alone never sees entry steps it cannot take.
  */
 import type { Tone } from '@/components/dashboard/tones';
+import type { AbiDocument } from '@/api/client';
+import { shownStatus } from '@/components/entries/cbpErrors';
 import type { Filing } from '@/types/shipment';
 
-export interface LinkedEntry { id: string; filingId: string | null; status: string; updatedAt: string }
+export interface LinkedEntry { id: string; filingId: string | null; status: string; updatedAt: string; cbpState?: AbiDocument['cbpState']; pendingAction?: AbiDocument['pendingAction']; onFileUncertain?: boolean }
 export interface LinkedQuery { id: string; bolNumber: string; status: string; createdAt: string; completedAt: string | null }
 
 export interface RelatedItem {
@@ -25,6 +27,7 @@ const ENTRY: Record<string, { text: string; tone: Tone }> = {
   SENT: { text: 'Sent, waiting for CBP', tone: 'info' },
   ACCEPTED: { text: 'Accepted by CBP', tone: 'done' },
   REJECTED: { text: 'Rejected by CBP', tone: 'urgent' },
+  REPLACEMENT_REJECTED: { text: 'Replacement rejected by CBP', tone: 'urgent' },
 };
 
 function manifest(filing: Filing, q: LinkedQuery | null): RelatedItem {
@@ -50,7 +53,7 @@ export function relatedItems({ filing, linkedAbi, linkedMq, canFileEntry }: {
   if (filing.masterBol) items.push(manifest(filing, linkedMq));
 
   if (linkedAbi) {
-    const state = ENTRY[linkedAbi.status] ?? { text: linkedAbi.status.toLowerCase(), tone: 'calm' as Tone };
+    const state = ENTRY[shownStatus(linkedAbi as AbiDocument)] ?? { text: linkedAbi.status.toLowerCase(), tone: 'calm' as Tone };
     items.push({ key: 'entry', title: 'Entry', ...state, at: linkedAbi.updatedAt, action: { label: 'Open entry', to: `/abi-documents/${linkedAbi.id}` } });
   } else if (canFileEntry && filing.filingType === 'ISF-10' && CAN_START_ENTRY.has(filing.status)) {
     items.push({ key: 'entry', title: 'Entry', text: 'Not filed yet', tone: 'calm', at: null, action: { label: 'File entry', to: `/abi-documents/new?fromShipment=${filing.id}` } });

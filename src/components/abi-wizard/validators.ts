@@ -90,7 +90,7 @@ export function manufacturerProblem(parties: Array<{ type?: string; name?: strin
 }
 
 /** The seller CBP needs to release the goods (SE30 to SE36): the first one named, as the server reads it. */
-function sellerComplete(items: Array<{ parties?: Parameters<typeof manufacturerProblem>[0] } | undefined>): boolean {
+export function sellerComplete(items: Array<{ parties?: Parameters<typeof manufacturerProblem>[0] } | undefined>): boolean {
   const seller = items.flatMap((it) => it?.parties ?? []).find((p) => p?.type === 'seller' && p.name);
   return !!(seller?.name?.trim() && seller.address?.trim() && seller.city?.trim() && seller.country?.trim());
 }

@@ -989,6 +989,8 @@ model AbiDocument {
   // ── Native lifecycle (native go-live Phase 4) ──
   /** What CBP holds for the summary: NOT_ON_FILE | ON_FILE | DELETED. */
   cbpState           String  @default("NOT_ON_FILE") @map("cbp_state") @db.VarChar(12)
+  /** ON_FILE, but CBP rejected a replacement since and may have deleted it. Cleared by the next accepted summary or delete. */
+  onFileUncertain    Boolean @default(false) @map("on_file_uncertain")
   /** The entry transaction in flight: ADD | REPLACE | DELETE; null when none. */
   pendingAction      String? @map("pending_action") @db.VarChar(8)
   /** The latest native transmission for this entry (cbp_transmissions). */

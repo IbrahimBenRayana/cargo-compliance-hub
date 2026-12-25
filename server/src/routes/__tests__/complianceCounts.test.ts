@@ -105,7 +105,7 @@ describe('rejected entries', () => {
     expect((await get('/health-narrative')).narrative).toMatch(/^1 entry rejected by CBP/);
   });
   it('counts a rejected replacement, since CBP may have deleted the entry', async () => {
-    answer({ cbpState: 'ON_FILE', lastError: JSON.stringify({ action: 'REPLACE', errors: [] }) });
+    answer({ cbpState: 'ON_FILE', onFileUncertain: true, lastError: 'Not sent' });
     const [card] = (await get('/action-queue')).actionQueue;
     expect(card.title).toMatch(/^Entry replacement rejected/);
     expect(card.context).toContain('may have deleted');
