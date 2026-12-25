@@ -168,6 +168,27 @@ describe('an answer that lands during a send', () => {
     expect(await billNow(bill.id)).toMatchObject({ status: 'WARNINGS', lastAction: 'FRC' });
   });
 
+  it('waits during a status question too', async () => {
+    const { bill, caller } = await amending();
+    vi.spyOn(cbpAirTransport, 'send').mockImplementation(dies);
+    void transmitAirHouse(caller, 'FSQ', { fsqCode: '05' });
+    await until(async () => Boolean((await rowsFor(bill.id))[1]?.sendStartedAt));
+    await expect(airAmsHandler(answer(bill.hawbNumber, ['ERR/999', 'ERR/075']))).rejects.toThrow(/being sent/);
+  });
+
+  it('waits when the send takes the bill while the answer is being applied', async () => {
+    const { bill } = await amending();
+    let applying!: Promise<unknown>;
+    await prisma.$transaction(async (tx) => {
+      await tx.airHouseWaybill.update({ where: { id: bill.id }, data: { status: 'SENDING' } });
+      applying = airAmsHandler(answer(bill.hawbNumber, REFUSED)).then(() => 'applied', (err: Error) => err.message);
+      // The answer has read the old status once it is waiting for our lock.
+      await until(async () => (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).length > 0);
+    });
+    expect(await applying).toMatch(/being sent/);
+    expect((await billNow(bill.id)).status).toBe('SENDING');
+  });
+
   it('is applied whole or not at all', async () => {
     const { bill } = await amending();
     const before = (await eventsFor(bill.id)).length;
@@ -184,6 +205,62 @@ describe('an answer that lands during a send', () => {
     expect(await eventsFor(bill.id)).toHaveLength(before);
     await airAmsHandler(run);
     expect(await eventsFor(bill.id)).toHaveLength(before + 2);
+  });
+});
+
+describe('a refusal the sender learns of after the sweeper gave up on it', () => {
+  /** The send hangs past the cutoff, the sweeper takes it for sent, then `meanwhile` happens and the bridge says no. */
+  async function lateRefusal(meanwhile: (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown> = async () => {}) {
+    const s = await setup(REJECTED);
+    vi.spyOn(cbpAirTransport, 'send').mockImplementationOnce(async () => {
+      await sweepStuckSends(later());
+      expect((await billNow(s.bill.id)).status).toBe('SENT');
+      await meanwhile(s);
+      throw new CbpTransportUnavailableError('down');
+    });
+    await transmitAirHouse(s.caller, 'FRI');
+    expect((await rowsFor(s.bill.id))[0].status).toMatch(/FAILED|CONDITIONAL/);
+    return billNow(s.bill.id);
+  }
+
+  it('still puts the bill back', async () => {
+    expect(await lateRefusal()).toMatchObject(REJECTED);
+  });
+
+  it('leaves a bill CBP has answered alone', async () => {
+    const after = await lateRefusal((s) => airAmsHandler(answer(s.bill.hawbNumber, WARNED)));
+    expect(after).toMatchObject({ status: 'WARNINGS', aceRecord: true });
+  });
+
+  it('leaves a bill with a newer message alone', async () => {
+    const after = await lateRefusal((s) => transmitAirHouse(s.caller, 'FRC', { amendment: { code: '03' } }));
+    expect(after).toMatchObject({ status: 'SENT', lastAction: 'FRC' });
+  });
+});
+
+describe('the sweeper leaves alone', () => {
+  const LONG_AGO = new Date(Date.now() - 10 * 60_000);
+
+  it('a send that began only now, however old its row is', async () => {
+    const { bill, caller } = await setup();
+    vi.spyOn(cbpAirTransport, 'send').mockImplementation(dies);
+    void transmitAirHouse(caller, 'FRI');
+    await until(async () => Boolean((await rowsFor(bill.id))[0]?.sendStartedAt));
+    await prisma.cbpTransmission.updateMany({ where: { entityId: bill.id }, data: { createdAt: LONG_AGO } });
+    await prisma.airHouseWaybill.update({ where: { id: bill.id }, data: { updatedAt: LONG_AGO } });
+    await sweepStuckSends();
+    expect((await rowsFor(bill.id))[0].status).toBe('QUEUED');
+    expect((await billNow(bill.id)).status).toBe('SENDING');
+  });
+
+  it('a bill claimed by an earlier version, which still names the message before it', async () => {
+    const { org, bill } = await setup();
+    const old = await prisma.cbpTransmission.create({
+      data: { orgId: org.id, environment: 'MOCK', application: 'FRI', entityType: 'air_house_waybill', entityId: bill.id, filerCode: 'QQQ', userDataTag: `OLD${bill.hawbNumber}`, wireText: 'X', status: 'SENT' } as never,
+    });
+    await prisma.airHouseWaybill.update({ where: { id: bill.id }, data: { status: 'SENDING', lastTransmissionId: old.id } });
+    await sweepStuckSends(later());
+    expect((await billNow(bill.id)).status).toBe('SENDING');
   });
 });
 
@@ -226,6 +303,18 @@ describe('a bill lookup whose server went away', () => {
     expect(await queryNow(query.id)).toMatchObject({ status: 'timeout' });
     await sweepStuckSends(later());
     expect(await noticesFor(query.id)).toBe(1);
+  });
+
+  it('does not close a lookup that is still being sent', async () => {
+    const { query, run } = await lookup();
+    vi.spyOn(cbpTransport, 'send').mockImplementation(dies);
+    void run();
+    await until(async () => Boolean((await rowsFor(query.id))[0]?.sendStartedAt));
+    const longAgo = new Date(Date.now() - 10 * 60_000);
+    await prisma.cbpTransmission.updateMany({ where: { entityId: query.id }, data: { createdAt: longAgo } });
+    await prisma.manifestQuery.update({ where: { id: query.id }, data: { createdAt: longAgo } });
+    await sweepStuckSends();
+    expect((await queryNow(query.id)).status).toBe('pending');
   });
 
   it('leaves a recent lookup, and one sent through the gateway, alone', async () => {
