@@ -12,7 +12,7 @@
  *
  * A message with several answers is first cut into one row per answer.
  */
-import type { CbpInboundMessage } from '@prisma/client';
+import { Prisma, type CbpInboundMessage } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
@@ -77,7 +77,7 @@ export async function dispatchPending(opts: {
   const pending = { environment: opts.environment, dispatchedAt: null, ...scopeWhere(opts.scope) };
   const select = { id: true, part: true, mqMessageId: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true, failingSince: true };
   const [fresh, triedBefore] = await Promise.all([
-    prisma.cbpInboundMessage.findMany({ where: { ...pending, triedAt: null }, orderBy: { receivedAt: 'asc' }, take: limit, select }),
+    prisma.cbpInboundMessage.findMany({ where: { ...pending, triedAt: null }, orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], take: limit, select }),
     prisma.cbpInboundMessage.findMany({
       where: { ...pending, triedAt: { not: null } },
       orderBy: { triedAt: 'asc' }, // in turn, when there are more than fit
@@ -88,7 +88,7 @@ export async function dispatchPending(opts: {
   ]);
   // In the order CBP sent them. When an earlier run had no time for all, those it did try come last.
   const turn = new Map(triedBefore.map((r) => [r.id, opts.scope === 'air' || r.triedAt!.getTime() === triedBefore[0].triedAt!.getTime() ? 0 : r.triedAt!.getTime()]));
-  const rows = [...fresh, ...triedBefore].sort((a, b) => (turn.get(a.id) ?? 0) - (turn.get(b.id) ?? 0) || a.receivedAt.getTime() - b.receivedAt.getTime());
+  const rows = [...fresh, ...triedBefore].sort((a, b) => (turn.get(a.id) ?? 0) - (turn.get(b.id) ?? 0) || a.receivedAt.getTime() - b.receivedAt.getTime() || a.part - b.part);
   const result: DispatchResult = { dispatched: 0, matched: 0, unmatched: 0, failed: 0 };
 
   let retrying = 0;
@@ -103,7 +103,7 @@ export async function dispatchPending(opts: {
       }
     } catch (err) {
       logger.error({ err, inboundId: r.id }, '[CBP] Could not cut a message into its answers; will retry');
-      await prisma.cbpInboundMessage.update({ where: { id: r.id }, data: { parseError: 'Could not be cut into its answers', triedAt: now, failingSince: r.failingSince ?? now } });
+      await prisma.cbpInboundMessage.updateMany({ where: { id: r.id, dispatchedAt: null }, data: { parseError: 'Could not be cut into its answers', triedAt: now, failingSince: r.failingSince ?? now } });
       result.failed++;
       continue;
     }
@@ -160,13 +160,13 @@ async function split(whole: Pending): Promise<Pending[] | null> {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.cbpInboundMessage.updateMany({
       where: { id: whole.id, dispatchedAt: null },
-      data: { dispatchedAt: new Date(), parseError: null, failingSince: null, matchedEntityType: SPLIT, matchedEntityId: whole.id },
+      // Not linked to a send, also when it was once handled in part: its answers are.
+      data: { dispatchedAt: new Date(), parseError: null, failingSince: null, matchedEntityType: SPLIT, matchedEntityId: whole.id, transmissionId: null, parsed: Prisma.DbNull },
     });
     if (count === 0) return []; // another run was first
     const { environment, mqMessageId, application, receivedAt } = whole;
     return tx.cbpInboundMessage.createManyAndReturn({
-      // A moment apart, so that everything that goes by time keeps CBP's order.
-      data: answers.map((a, i) => ({ environment, mqMessageId, application, part: i + 1, rawText: a.lines.join('\n'), userDataTag: a.userDataTag, receivedAt: new Date(receivedAt.getTime() + i) })),
+      data: answers.map((a, i) => ({ environment, mqMessageId, application, part: i + 1, rawText: a.lines.join('\n'), userDataTag: a.userDataTag, receivedAt })),
     });
   });
 }

@@ -60,9 +60,21 @@ it('one answer that fails does not hold back the other, and is tried again alone
   expect((await entryNow(b.id)).entrySummaryStatus).toBe('ACCEPTED');
   const [first, second] = await partsOf(whole);
   expect([first.dispatchedAt, second.dispatchedAt]).toEqual([null, expect.any(Date)]);
-  expect(second.receivedAt.getTime()).toBeGreaterThan(first.receivedAt.getTime()); // CBP's order, also in a later run
+  // As received: an answer never counts as newer than the next message.
+  expect([first.receivedAt, second.receivedAt]).toEqual([whole.receivedAt, whole.receivedAt]);
   await run();
   expect((await entryNow(a.id)).entrySummaryStatus).toBe('ACCEPTED');
+});
+
+it('answers left for a later run are handled in the order CBP gave them', async () => {
+  const whole = await arrives('AX', ...Array.from({ length: 12 }, (_, i) => ({ transactionLines: answer(`S7P${10000000 + i}`, true) })));
+  const seen: number[] = [];
+  const handlers = [async (row: { id: string }) => { seen.push((await prisma.cbpInboundMessage.findUniqueOrThrow({ where: { id: row.id } })).part); throw new Error('blip'); }];
+  await dispatchPending({ environment: 'MOCK', scope: 'abi', handlers });
+  await dispatchPending({ environment: 'MOCK', scope: 'abi', handlers });
+  const order = Array.from({ length: 12 }, (_, i) => i + 1);
+  expect(seen).toEqual([...order, ...order]);
+  await prisma.cbpInboundMessage.updateMany({ where: { mqMessageId: whole.mqMessageId }, data: { dispatchedAt: new Date() } });
 });
 
 it('a crash while it is cut leaves it whole, and it is cut in the next run', async () => {
@@ -100,17 +112,49 @@ it('an answer about another entry under our tag is not ours', async () => {
   expect(await partsOf(whole)).toMatchObject([{ matchedEntityId: null, dispatchedAt: expect.any(Date) }, { matchedEntityId: e.id }]);
 });
 
-it('an ISF send never takes an answer when it cannot tell which one is its own', async () => {
+it.each([
+  ['a send that waits', { status: 'SENT', sentAt: new Date() }, { status: 'SENT' }],
+  ['one we took for not sent: CBP has it', { status: 'FAILED', lastError: 'x' }, { status: 'SENT', lastError: null }],
+  ['one staff marked as not received: they hear of it', { status: 'NOT_RECEIVED' }, { status: 'NOT_RECEIVED', alertedFor: 'LATE' }],
+])('an ISF send never takes an answer when it cannot tell which one is its own (%s)', async (_name, before, after) => {
   const { org: o, user } = await org;
   const isf = await makeIsf(o.id, user.id);
-  const tag = `MCL${randomUUID().replaceAll('-', '').slice(0, 17)}`;
-  const tx = await prisma.cbpTransmission.create({ data: { orgId: o.id, environment: 'MOCK', application: 'SF', action: 'A', entityType: 'filing', entityId: isf.id, filerCode: 'S7P', userDataTag: tag, wireText: 'A', status: 'SENT', sentAt: new Date() } });
+  const tag = `MCL${randomUUID().replaceAll('-', '').slice(0, 17).toUpperCase()}`;
+  const tx = await prisma.cbpTransmission.create({ data: { orgId: o.id, environment: 'MOCK', application: 'SF', action: 'A', entityType: 'filing', entityId: isf.id, filerCode: 'S7P', userDataTag: tag, wireText: 'A', ...before } });
   const sn = (n: string, ok: boolean) => [
     writeRecord(SF10, { isfSubmissionType: '1', shipmentTypeCode: '01', actionCode: 'A', isfImporterNumberQualifier: 'EI', isfImporterNumber: '56-123456789', isfTransactionNumber: n }),
     writeRecord(SF90, { messageTypeCode: ok ? '02' : '01', narrativeMessageText: 'X' })];
   await arrives('SN', { userData: tag, transactionLines: [...sn('S7P-1', true), ...sn('S7P-2', false)] });
   expect(await run()).toMatchObject({ unmatched: 2 });
-  expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: tx.id } })).status).toBe('SENT');
+  await flagUnansweredTransmissions({ abi: true, air: true });
+  expect(await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: tx.id } })).toMatchObject({ respondedAt: null, ...after });
+  expect(await prisma.notification.count({ where: { filingId: isf.id } })).toBe(0);
+});
+
+it('an answer that names another entry never changes ours, though it came alone under our tag', async () => {
+  const [a, b] = [await sentEntry(), await sentEntry()];
+  const whole = await arrives('AX', { userData: a.tx.userDataTag, transactionLines: answer('S7P99999999', false) }, block(b, true));
+  await run();
+  expect(await entryNow(a.id)).toMatchObject({ status: 'SENT', entrySummaryStatus: null });
+  expect((await entryNow(b.id)).entrySummaryStatus).toBe('ACCEPTED');
+  expect((await partsOf(whole))[0]).toMatchObject({ matchedEntityId: null, dispatchedAt: expect.any(Date) });
+});
+
+it('CBP naming an entry twice is one answer', async () => {
+  const [a, b] = [await sentEntry(), await sentEntry()];
+  const [name, verdict] = answer(a.tx.entryNumber!, true);
+  await arrives('AX', { userData: a.tx.userDataTag, transactionLines: [name, name, verdict] }, block(b, true));
+  await run();
+  expect((await entryNow(a.id)).entrySummaryStatus).toBe('ACCEPTED');
+});
+
+it('a message already linked to a send is not shown next to its answers', async () => {
+  const [a, b] = [await sentEntry(), await sentEntry()];
+  const whole = await arrives('AX', block(a, true), block(b, true));
+  await prisma.cbpInboundMessage.update({ where: { id: whole.id }, data: { transmissionId: a.tx.id, parsed: { application: 'AX' } } });
+  await run();
+  expect(await prisma.cbpInboundMessage.findUniqueOrThrow({ where: { id: whole.id } })).toMatchObject({ transmissionId: null, parsed: null });
+  expect(await prisma.cbpInboundMessage.count({ where: { transmissionId: a.tx.id } })).toBe(1);
 });
 
 it('a send whose tag came back with only other filings still gets reported as unanswered', async () => {

@@ -66,7 +66,7 @@ router.get('/inbound', async (req: AuthRequest, res: Response): Promise<void> =>
   };
   const rows = await prisma.cbpInboundMessage.findMany({
     where,
-    orderBy: { receivedAt: 'desc' },
+    orderBy: [{ receivedAt: 'desc' }, { part: 'asc' }],
     take: take(req.query.take),
     select: {
       id: true, application: true, userDataTag: true, receivedAt: true, dispatchedAt: true,

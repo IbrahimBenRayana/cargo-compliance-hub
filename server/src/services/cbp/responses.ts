@@ -87,13 +87,16 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const r = parseAeResponseBatch(lines);
       if (r.batchRejected) return { application: app, verdict: 'REJECTED', conditions: envelopeConditions(r.envelopeConditions), keys: {} };
       const s = r.summaries[0];
-      const conditions: ConditionWithPointers[] = (s?.conditions ?? []).map((c) => ({
+      // CBP can name an entry more than once: all of that is one answer.
+      const all = r.summaries.filter((x) => x === s || (x.entryNumber && x.entryNumber === s.entryNumber && x.entryFilerCode === s.entryFilerCode));
+      const disposition = all.map((x) => x.disposition).filter(Boolean).pop();
+      const conditions: ConditionWithPointers[] = all.flatMap((x) => x.conditions).map((c) => ({
         ...describeCondition({ source: 'entry-summary', code: c.conditionCode, severity: c.severity, narrative: c.narrative }),
         pointers: c.references.map((ref) => ({ type: ref.type, text: ref.text })),
       }));
-      const verdict: ResponseVerdict = !s?.disposition ? 'CONDITIONAL' : s.disposition.accepted ? 'ACCEPTED' : 'REJECTED';
+      const verdict: ResponseVerdict = !disposition ? 'CONDITIONAL' : disposition.accepted ? 'ACCEPTED' : 'REJECTED';
       const entryNumber = s?.entryFilerCode && s.entryNumber ? `${s.entryFilerCode}${s.entryNumber}` : undefined;
-      return { application: app, verdict, conditions, keys: { entryNumber }, narrative: s?.disposition?.narrative };
+      return { application: app, verdict, conditions, keys: { entryNumber }, narrative: disposition?.narrative };
     }
     case 'SN': {
       const r = parseIsfResponseBatch(lines);

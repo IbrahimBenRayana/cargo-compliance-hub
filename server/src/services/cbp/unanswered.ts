@@ -6,7 +6,7 @@
  *   UNKNOWN   CBP may or may not have received it: told at once
  *   NOT_SENT  it never left, so it can be sent again
  *   NOT_RECEIVED  our staff found that CBP does not have it (resolveSend.ts), so it can be sent again
- *   LATE      CBP answered one of those after all: only staff are told
+ *   LATE      CBP has one of those after all: only staff are told
  *   UNCLEAR   CBP answered with neither yes nor no: only staff are told
  *
  * Staff get one email per batch, then the organization is told in the app and
@@ -90,7 +90,7 @@ function whereOf(reason: Exclude<Reason, 'RELEASE'>, cutoff: Date): Prisma.CbpTr
   const answered: Prisma.CbpTransmissionWhereInput = { OR: [{ inbound: { some: { matchedEntityType: 'cbp_transmission' } } }, { lastError: ANSWERED_AFTER_ALL }] };
   const notYet = (...told: Reason[]): Prisma.CbpTransmissionWhereInput => ({ OR: [{ alertedFor: null }, { alertedFor: { notIn: told } }] });
   if (reason === 'NOT_RECEIVED') return { orgId, status: 'NOT_RECEIVED', AND: [{ inbound: { none: { matchedEntityType: 'cbp_transmission' } } }, { OR: [{ lastError: null }, { lastError: { not: ANSWERED_AFTER_ALL } }] }, notYet('NOT_RECEIVED', 'LATE')] };
-  if (reason === 'LATE') return { orgId, status: 'NOT_RECEIVED', AND: [answered, notYet('LATE')] };
+  if (reason === 'LATE') return { orgId, OR: [{ status: 'NOT_RECEIVED', AND: [answered, notYet('LATE')] }, { status: { in: ['ACCEPTED', 'CONDITIONAL'] }, alertedFor: 'NOT_SENT' }] };
   // Air has warnings instead, and sends from before protocol 2 are history.
   if (reason === 'UNCLEAR') return { orgId, status: 'CONDITIONAL', sendProtocol: 2, application: { notIn: AIR_MESSAGES }, ...notYet('UNCLEAR') };
   // Called unknown or not sent first, and CBP turned out to have it after all.
@@ -301,7 +301,7 @@ async function tellCustomer({ tx, reason }: { tx: CbpTransmission; reason: Exclu
 
 /** CBP answers an entry twice; whether we hold the one about its release. */
 const holdsRelease = async (tx: CbpTransmission): Promise<boolean> => tx.application === 'AE'
-  && !!(await prisma.cbpInboundMessage.findFirst({ where: { environment: tx.environment, userDataTag: tx.userDataTag, application: 'SX' }, select: { id: true } }));
+  && !!(await prisma.cbpInboundMessage.findFirst({ where: { environment: tx.environment, transmissionId: tx.id, application: 'SX' }, select: { id: true } }));
 
 /** Where the notice leads. A deleted draft leaves its transmissions behind, so the record may be gone. */
 async function targetOf(tx: CbpTransmission): Promise<{ exists: boolean; linkUrl: string; filingId?: string; abiDocumentId?: string }> {
@@ -344,11 +344,16 @@ const SILENCE_WORDS: Record<Silence, string> = {
 async function tellStaff(alerts: Alert[], silence: Map<Alert, Silence>): Promise<boolean> {
   const orgs = await prisma.organization.findMany({ where: { id: { in: alerts.map((a) => a.tx.orgId!) } }, select: { id: true, name: true } });
   const nameOf = new Map(orgs.map((o) => [o.id, o.name]));
+  // CBP has them, though we said they never left.
+  const notSent = alerts.filter((a) => a.tx.alertedFor === 'NOT_SENT').map((a) => a.tx.id);
+  const toldTo = new Set((await prisma.notification.findMany({ where: { dedupeKey: { in: notSent.map((id) => `cbp-no-answer:${id}:NOT_SENT`) } }, select: { dedupeKey: true } })).map((n) => n.dedupeKey));
   const lines = alerts.map((alert) => {
     const { tx, reason } = alert;
     logger.error({ transmissionId: tx.id, orgId: tx.orgId, application: tx.application, action: tx.action, filerCode: tx.filerCode, reason, silence: silence.get(alert) }, '[CBP] A send to CBP needs attention');
-    const again = reason === 'ANSWER' && tx.alertedFor === 'NOT_SENT' ? ', but CBP has it, and the customer was told to send it again. Check for a double filing' : '';
-    return `${nameOf.get(tx.orgId!) ?? tx.orgId}: ${whatOf(tx).what}, ${STAFF_WORDS[reason]}${again}${SILENCE_WORDS[silence.get(alert)!]}. `
+    const words = tx.alertedFor !== 'NOT_SENT' ? STAFF_WORDS[reason]
+      : `${reason === 'LATE' ? 'CBP has answered it' : `${STAFF_WORDS[reason]}, but CBP has it`}, though we took it for not sent`
+        + `${toldTo.has(`cbp-no-answer:${tx.id}:NOT_SENT`) ? ' and told the customer to send it again' : ''}. Check for a double filing`;
+    return `${nameOf.get(tx.orgId!) ?? tx.orgId}: ${whatOf(tx).what}, ${words}${SILENCE_WORDS[silence.get(alert)!]}. `
       + `Filer ${tx.filerCode}, ${tx.environment}, started ${tx.createdAt.toISOString()}, transmission ${tx.id}`;
   });
   const sent = await sendMail({

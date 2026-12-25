@@ -24,6 +24,8 @@ export interface ReleaseAnswer {
   /** The transmission our tag names; null when it came without one. */
   about: string | null;
   receivedAt: Date;
+  /** Its place among the answers of one message. */
+  part?: number;
 }
 
 export interface EntryTransmission { id: string; status: string; createdAt: Date }
@@ -83,7 +85,7 @@ function answersAbout<A extends ReleaseAnswer>(
 }
 
 const compare = (a: ReleaseAnswer, b: ReleaseAnswer) =>
-  a.receivedAt.getTime() - b.receivedAt.getTime() || (a.id > b.id ? 1 : -1);
+  a.receivedAt.getTime() - b.receivedAt.getTime() || (a.part ?? 0) - (b.part ?? 0) || (a.id > b.id ? 1 : -1);
 
 const newest = <A extends ReleaseAnswer>(answers: A[]): A | null =>
   answers.reduce<A | null>((best, a) => (best && compare(best, a) > 0 ? best : a), null);

@@ -115,17 +115,17 @@ describe('CBP answered without saying yes or no', () => {
 });
 
 describe('CBP answered the release of an entry, but not its summary', () => {
-  async function released(over: Record<string, unknown> = {}, doc: Record<string, unknown> = {}) {
+  async function released(over: Record<string, unknown> = {}, doc: Record<string, unknown> = {}, answer: Record<string, unknown> = {}) {
     const { org: o, user, filerCode } = await org();
     const entry = await makeEntry(o.id, user.id, filerCode);
     const tx = await sent({ entityType: 'abi_document', entityId: entry.id, application: 'AE', ...over });
     await prisma.abiDocument.update({ where: { id: entry.id }, data: { status: 'SENT', pendingAction: 'ADD', lastTransmissionId: tx.id, ...doc } as never });
-    await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SX', mqMessageId: randomUUID(), rawText: 'x', userDataTag: tx.userDataTag, transmissionId: tx.id, matchedEntityType: 'abi_document', matchedEntityId: entry.id, dispatchedAt: now, parsed: { application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: {} } } });
+    await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SX', mqMessageId: randomUUID(), rawText: 'x', userDataTag: tx.userDataTag, transmissionId: tx.id, matchedEntityType: 'abi_document', matchedEntityId: entry.id, dispatchedAt: now, parsed: { application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: {} }, ...answer } as never });
     return { tx, orgId: o.id };
   }
 
-  it('says exactly that', async () => {
-    const { tx, orgId } = await released();
+  it.each([['with our tag', {}], ['without it', { userDataTag: null }]])('says exactly that (%s)', async (_name, answer) => {
+    const { tx, orgId } = await released({}, {}, answer);
     await check();
     const [notice] = await noticesOf(tx.id);
     expect(notice.title).toBe('No answer from CBP for your entry summary');
@@ -134,7 +134,14 @@ describe('CBP answered the release of an entry, but not its summary', () => {
     expect((await loadTransmissionLog(orgId, [tx.id])).get(tx.id)).toMatchObject({ overdue: true, problem: expect.stringContaining('not the entry summary') });
   });
 
-  it('warns staff when the customer had been told to send it again', async () => {
+  it('does not say so of a release answer that is about another entry', async () => {
+    const { tx, orgId } = await released({}, {}, { transmissionId: null, matchedEntityType: null, matchedEntityId: null });
+    await check();
+    expect((await noticesOf(tx.id))[0].message).not.toContain('answered the cargo release');
+    expect((await loadTransmissionLog(orgId, [tx.id])).get(tx.id)?.problem).not.toContain('answered the cargo release');
+  });
+
+  it('warns staff of a double filing when we had called it not sent', async () => {
     const { tx } = await released({ alertedFor: 'NOT_SENT' });
     await check();
     expect(staffMail()).toContain(tx.id);
@@ -449,6 +456,25 @@ it('tells the customer an interrupted send never left, and does not bother staff
   expect(notices[0].message).toContain('send it again');
   expect(await noticesOf(refused.id)).toHaveLength(0);
   expect(sendMail).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['ACCEPTED', 'true', true],
+  ['CONDITIONAL', 'true', true],
+  ['ACCEPTED', 'false', false],
+  ['REJECTED', 'true', null], // nothing on file to double
+] as const)('staff hear of a send CBP answers though we called it not sent (%s, customers told: %s)', async (status, customers, told) => {
+  env.CBP_ALERT_CUSTOMERS = customers;
+  const tx = await isfSent({ status: 'FAILED', sentAt: null, sendStartedAt: null, lastError: SEND_INTERRUPTED });
+  await check();
+  sendMail.mockClear();
+  await prisma.cbpTransmission.update({ where: { id: tx.id }, data: { status, respondedAt: now, lastError: null } });
+  await check();
+  await check();
+  const about = staffMail().split('\n').filter((l) => l.includes(tx.id) && l.includes('double filing'));
+  expect(about).toHaveLength(told === null ? 0 : 1);
+  if (told !== null) expect(about[0].includes('told the customer to send it again')).toBe(told);
+  expect(await noticesOf(tx.id)).toHaveLength(customers === 'true' ? 1 : 0);
 });
 
 it('tells only staff while customer alerts are switched off', async () => {

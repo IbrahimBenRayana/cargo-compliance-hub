@@ -78,7 +78,9 @@ describe('a message that stays whole', () => {
   });
 
   it('two groups of conditions about one entry', () => {
-    expect(splitAnswers('AX', message('AX', ['MCLONE', summary('11111111'), summary('11111111'), settled(true)]))).toBeNull();
+    const lines = message('AX', ['MCLONE', summary('11111111'), summary('11111111'), settled(true)]);
+    expect(splitAnswers('AX', lines)).toBeNull();
+    expect(summarizeResponse('AX', lines)).toMatchObject({ verdict: 'ACCEPTED', keys: { entryNumber: 'S7P11111111' } });
   });
 
   it('answers to a certification scenario', () => {

@@ -68,6 +68,13 @@ describe('an answer without our tag', () => {
   });
 });
 
+it('of two answers in one message the last one counts', () => {
+  const answers = [{ ...sx('REJECTED', 5), part: 12 }, { ...sx('ACCEPTED', 5), part: 3 }];
+  for (const listed of [answers, [...answers].reverse()]) {
+    expect(releaseOnFile({ versions: ['v'], pendingId: null, current: null, transmissions: [{ id: 'v', status: 'ACCEPTED', createdAt: at(0) }], answers: listed }).answer?.verdict).toBe('REJECTED');
+  }
+});
+
 it('the newest answer counts, whatever order they are listed in', () => {
   const older = sx('REJECTED', 1, 'held');
   const newer = sx('ACCEPTED', 2, 'held');

@@ -85,7 +85,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
     select: {
       id: true, environment: true, application: true, action: true, entityType: true, entityId: true, filerCode: true,
       entryNumber: true, inbondNumber: true, reference: true, awbKey: true, status: true, sentAt: true, respondedAt: true, createdAt: true, lastError: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, receivedAt: true, parsed: true, matchedEntityType: true } },
+      inbound: { orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { id: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type && r.entityId).map((r) => r.entityId!))];

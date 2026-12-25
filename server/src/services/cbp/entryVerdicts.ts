@@ -217,14 +217,14 @@ export async function settleRelease(
   });
   const stored = await tx.cbpInboundMessage.findMany({
     where: { matchedEntityType: 'abi_document', matchedEntityId: doc.id, application: 'SX' },
-    select: { id: true, parsed: true, receivedAt: true, userDataTag: true, transmissionId: true },
+    select: { id: true, parsed: true, receivedAt: true, part: true, userDataTag: true, transmissionId: true },
   });
   const answers: StoredAnswer[] = [];
   for (const m of stored) {
     const summary = m.parsed as unknown as ResponseSummary | null;
     if (!summary) continue;
     const about = m.userDataTag ? transmissions.find((t) => t.userDataTag === m.userDataTag)?.id ?? null : null;
-    answers.push({ id: m.id, verdict: summary.verdict, about, receivedAt: m.receivedAt, summary, filedUnder: m.transmissionId });
+    answers.push({ id: m.id, verdict: summary.verdict, about, receivedAt: m.receivedAt, part: m.part, summary, filedUnder: m.transmissionId });
   }
   const { answer, version, released } = releaseOnFile({
     versions: [heldId, ...(versionOf(doc)?.replaced ?? [])],
