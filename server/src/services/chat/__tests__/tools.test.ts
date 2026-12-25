@@ -20,6 +20,7 @@ const appCtx: ToolContext = { surface: 'app', orgId: 'ORG_A', escalate: vi.fn() 
 beforeEach(() => {
   prisma.filing.findMany.mockReset();
   prisma.filing.findFirst.mockReset();
+  prisma.abiDocument.findMany.mockReset().mockResolvedValue([]);
 });
 
 describe('toolsForSurface', () => {
@@ -106,5 +107,15 @@ describe('escalate_to_human', () => {
     const res = await dispatchTool('escalate_to_human', JSON.stringify({ reason: 'help' }), { surface: 'marketing', orgId: null, escalate });
     expect(escalate).toHaveBeenCalledWith('help');
     expect(res.escalated).toBe(true);
+  });
+});
+
+describe('get_filing_status', () => {
+  it('finds an entry by its number when no shipment matches', async () => {
+    prisma.filing.findFirst.mockResolvedValue(null);
+    prisma.abiDocument.findMany.mockResolvedValue([{ entryNumber: 'XYZ12345678', status: 'ACCEPTED', lastError: null }]);
+    const res = JSON.parse((await dispatchTool('get_filing_status', JSON.stringify({ reference: 'XYZ-1234567-8' }), appCtx)).content);
+    expect(res).toMatchObject({ found: true, entries: [{ entryNumber: 'XYZ-1234567-8', status: 'ACCEPTED' }] });
+    expect(prisma.abiDocument.findMany.mock.calls.at(-1)![0].where.orgId).toBe('ORG_A');
   });
 });
