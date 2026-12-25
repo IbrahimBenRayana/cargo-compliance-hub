@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
-  prisma: { filing: { findMany: vi.fn(), findFirst: vi.fn() } },
+  prisma: { filing: { findMany: vi.fn(), findFirst: vi.fn() }, abiDocument: { findMany: vi.fn() } },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -51,6 +51,33 @@ describe('search_user_filings org scoping', () => {
     const res = await dispatchTool('search_user_filings', '{}', { surface: 'marketing', orgId: null, escalate: vi.fn() });
     expect(prisma.filing.findMany).not.toHaveBeenCalled();
     expect(res.content).toMatch(/no account data/i);
+  });
+});
+
+describe('search_user_entries', () => {
+  const LAST_ERROR = JSON.stringify({ summary: 'SE DATA REJECTED', errors: [{ code: '038', narrative: 'MISSING MANUFACTURER', blocking: true }, { code: '038', narrative: 'MISSING MANUFACTURER', blocking: true }, { code: '27J', narrative: 'CENSUS', blocking: false }] });
+  beforeEach(() => prisma.abiDocument.findMany.mockReset());
+
+  it('stays in the actor org, finds a hyphenated number, and never asks for the importer number', async () => {
+    prisma.abiDocument.findMany.mockResolvedValue([]);
+    await dispatchTool('search_user_entries', JSON.stringify({ query: 'XYZ-1234567-8', status: 'rejected', orgId: 'ORG_EVIL' }), appCtx);
+    const arg = prisma.abiDocument.findMany.mock.calls[0][0];
+    expect(arg.where).toMatchObject({ orgId: 'ORG_A', status: 'REJECTED' });
+    expect(JSON.stringify(arg.where)).toContain('XYZ12345678');
+    expect(JSON.stringify(arg.where)).not.toContain('ORG_EVIL');
+    expect(arg.select).not.toHaveProperty('iorNumber');
+    expect(arg.select).not.toHaveProperty('payload');
+  });
+
+  it("gives CBP's blocking reasons once each", async () => {
+    prisma.abiDocument.findMany.mockResolvedValue([{ entryNumber: 'XYZ12345678', status: 'REJECTED', lastError: LAST_ERROR }]);
+    const { entries } = JSON.parse((await dispatchTool('search_user_entries', '{}', appCtx)).content);
+    expect(entries).toEqual([{ entryNumber: 'XYZ-1234567-8', status: 'REJECTED', cbpReasons: ['CBP code 038: MISSING MANUFACTURER'] }]);
+  });
+
+  it('returns no data on the marketing surface', async () => {
+    await dispatchTool('search_user_entries', '{}', { surface: 'marketing', orgId: null, escalate: vi.fn() });
+    expect(prisma.abiDocument.findMany).not.toHaveBeenCalled();
   });
 });
 
