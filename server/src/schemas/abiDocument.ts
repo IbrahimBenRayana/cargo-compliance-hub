@@ -174,6 +174,8 @@ const abiItemSchema = z.object({
     gross: z.string().min(1),
     uom: z.string().min(1).max(3), // "K" kg, "L" lb
   }),
+  /** Freight, insurance and other costs without duty, whole U.S. dollars (AE usage note v; 7501 block 36B). */
+  chargesUsd: z.number().int('Charges are whole dollars').nonnegative().max(9_999_999_999).optional(),
   aluminumPercentage: z.number().min(0).max(100).optional().default(0),
   steelPercentage: z.number().min(0).max(100).optional().default(0),
   copperPercentage: z.number().min(0).max(100).optional().default(0),
@@ -349,7 +351,7 @@ const FIELD_WORDS: Record<string, string> = {
   mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
   quantityUOM: 'Quantity unit', vesselName: 'Vessel name', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date', relatedParties: 'Related parties',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
-  quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', caseNumber: 'Case number', spiClaimCode: 'Trade program',
+  quantity1: 'Quantity', quantity2: 'Second quantity', gross: 'Gross weight', chargesUsd: 'Freight and insurance charges', caseNumber: 'Case number', spiClaimCode: 'Trade program',
 };
 /** Containers whose child already says enough. */
 const SILENT = new Set(['payload', 'dates', 'location', 'values', 'weight', 'ports', 'bill']);

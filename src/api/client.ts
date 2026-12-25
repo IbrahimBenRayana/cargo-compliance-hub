@@ -2256,6 +2256,8 @@ export interface ABIItem {
   /** For a tariff with two reporting units. */
   quantity2?: string;
   weight: { gross: string; uom: string };
+  /** Freight, insurance and other costs without duty, whole U.S. dollars. */
+  chargesUsd?: number;
   aluminumPercentage?: number;
   steelPercentage?: number;
   copperPercentage?: number;

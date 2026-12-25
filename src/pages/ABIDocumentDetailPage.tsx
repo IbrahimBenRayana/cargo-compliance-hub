@@ -151,6 +151,7 @@ function ItemsTable({ items }: { items: ABIItem[] }) {
                 {item.values?.totalValueOfGoods != null
                   ? `${item.values.currency ?? ''} ${item.values.totalValueOfGoods.toLocaleString()}`
                   : ''}
+                {item.chargesUsd !== undefined && <span className="block text-muted-foreground">Charges ${item.chargesUsd.toLocaleString()}</span>}
               </TableCell>
               <TableCell className="text-xs text-right tabular-nums">
                 {item.quantity1 ?? ''}

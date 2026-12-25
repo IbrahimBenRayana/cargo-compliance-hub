@@ -362,6 +362,11 @@ paths:
         tariff with two units needs `quantity2` as well, for example `"80 KG"`.
 
 
+        - `chargesUsd` on a line is the freight, insurance and other costs
+        without duty, in whole U.S. dollars. CBP asks for it on lines over
+        $1,250 of formal entries, and receives 0 when it is left out.
+
+
         - `ior.number` is written with CBP's hyphens, `relatedParties` is `Y` or
         `N` with no default, and an invoice and its lines share one currency
         (422 CURRENCY_NOT_CONVERTIBLE otherwise). Foreign values are converted at CBP's certified rate; `exchangeRate` is
