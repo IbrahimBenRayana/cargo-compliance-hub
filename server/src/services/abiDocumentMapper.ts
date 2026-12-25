@@ -51,7 +51,7 @@ export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
     m.quantityUOM.length < 3 ||
     m.invoices.some((inv) =>
       foreign(inv.currency) ||
-      inv.items.some((it) => foreign(it.values.currency) || (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2)
+      inv.items.some((it) => foreign(it.values.currency) || (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2 || it.chargesUsd !== undefined)
     )
   );
 }
@@ -61,7 +61,7 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, a foreign currency or a two-letter unit code.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, freight charges, a foreign currency or a two-letter unit code.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
@@ -73,7 +73,7 @@ export function mapABIDocumentToCC(
       invoices: m.invoices.map((inv) => ({
         ...inv,
         exchangeRate: inv.exchangeRate ?? 1,
-        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, ...item }) => ({
+        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, chargesUsd: _charges, ...item }) => ({
           ...item,
           values: { ...item.values, exchangeRate: item.values.exchangeRate ?? 1 },
         })),
@@ -189,11 +189,12 @@ const partyNumber = (raw: string | null | undefined) => canonicalImporterNumber(
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
  * consignee, master/house BOL and its issuer, carrier (SCAC), vessel, bond type,
- * estimated arrival date, and one invoice line per ISF commodity (HTS,
+ * estimated arrival date, U.S. port of unlading, vessel transport mode when the
+ * ISF lists containers, and one invoice line per ISF commodity (HTS,
  * country, description, manufacturer, seller, buyer). Bond type is translated from the ISF enum
  * ("continuous" | "single") to the ABI enum ("8" | "9"). Fields the user
  * still has to fill: bond.taxId, payment, firms, location.portOfEntry,
- * destinationStateUS, dates.entryDate / importDate, manifest.ports,
+ * destinationStateUS, dates.entryDate / importDate, the foreign port of lading,
  * quantity / quantityUOM, the invoice's own details, each line's value,
  * quantities and weight (the ISF's are estimates), and the filer-assigned
  * entryNumber.
@@ -242,6 +243,14 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
       ...(filing.scacCode && { code: filing.scacCode }),
       ...(filing.vesselName && { vesselName: filing.vesselName }),
     };
+  }
+  // Despite its name, the ISF's U.S. port of arrival (4-digit CBP code).
+  if (/^\d{4}$/.test(filing.foreignPortOfUnlading ?? '')) {
+    manifestEntry.ports = { portOfUnlading: filing.foreignPortOfUnlading };
+  }
+  // An ISF is always vessel cargo; only a listed container says it is containerized (11).
+  if (Array.isArray(filing.containers) && filing.containers.some((c: any) => c?.number)) {
+    prefill.modeOfTransport = '11';
   }
   const invoices = invoicesFromFiling(filing);
   if (invoices) manifestEntry.invoices = invoices;

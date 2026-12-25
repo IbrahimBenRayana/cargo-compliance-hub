@@ -36,6 +36,15 @@ describe('prefillFromFiling', () => {
     expect([p.ior?.number, p.bond?.taxId]).toEqual(['12-3456789', '12-3456789']);
   });
 
+  it('carries the U.S. port and the container mode, and guesses neither', () => {
+    const p = prefillFromFiling(filing({ foreignPortOfUnlading: '1303', containers: [{ number: 'ABCU1234567', type: 'CN' }] })) as any;
+    expect([p.modeOfTransport, p.manifest[0].ports]).toEqual(['11', { portOfUnlading: '1303' }]);
+    expect(p.location).toBeUndefined();
+    expect(saveABIDocumentSchema.safeParse({ payload: p }).success).toBe(true);
+    const none = prefillFromFiling(filing({ foreignPortOfUnlading: 'LAX', containers: [] })) as any;
+    expect([none.modeOfTransport, none.manifest[0].ports]).toEqual([undefined, undefined]);
+  });
+
   it('keeps a number it cannot read as typed', () => {
     expect(prefillFromFiling(filing({ consigneeNumber: 'PENDING' })).entryConsignee?.taxId).toBe('PENDING');
   });

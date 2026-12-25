@@ -30,6 +30,14 @@ describe('Step 5 lines', () => {
     expect((screen.getByLabelText(/^Second quantity/) as HTMLInputElement).value).toBe('1150');
   });
 
+  it('says CBP asks for freight charges on a line over $1,250 until they are filled in', () => {
+    render(<Harness item={{ ...ITEM, values: { currency: 'USD', totalValueOfGoods: 10000 } }} />);
+    expect(screen.getByText(/CBP asks for this on lines over \$1,250/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^Freight and Insurance Charges/), { target: { value: '400' } });
+    expect(latest.manifest?.[0].invoices?.[0].items?.[0].chargesUsd).toBe(400);
+    expect(screen.queryByText(/CBP asks for this on lines over/)).not.toBeInTheDocument();
+  });
+
   it('asks about a number saved without a unit, and changes nothing until answered', () => {
     const quantity = () => latest.manifest?.[0].invoices?.[0].items?.[0].quantity1;
     const units = { '8507600030': [{ code: 'KG', name: 'kilograms' }] };

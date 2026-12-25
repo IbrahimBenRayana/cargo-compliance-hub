@@ -142,13 +142,14 @@ describe('the order we handle answers in never changes the result', () => {
     };
   }
 
-  /** The news that must be out by the end: the release that counts, and a refused change. */
+  const refusesChange = ([app, verdict]: Event) => app === 'AX' && verdict === 'REJECTED';
+  /** The news that must be out by the end: the release that counts, and a refused change, after which CBP may have deleted the entry. */
   const endsWith = (events: Event[], answer: number) => events.flatMap(([app, verdict], i) =>
     app === 'AX' && verdict === 'REJECTED' ? [`entry_rejected: REASON ${i}`]
-      : i === answer ? [verdict === 'ACCEPTED' ? 'entry_accepted: ' : `entry_rejected: REASON ${i}`] : []);
+      : i !== answer ? [] : verdict === 'REJECTED' ? [`entry_rejected: REASON ${i}`] : events.some(refusesChange) ? [] : ['entry_accepted: ']);
   /** A release answer about a change CBP refused says nothing about the entry. */
   const neverTrue = (events: Event[]) => {
-    const refused = events.some(([app, verdict]) => app === 'AX' && verdict === 'REJECTED');
+    const refused = events.some(refusesChange);
     return events.flatMap(([app, , about], i) => (refused && app === 'SX' && about === 'change' ? [`entry_rejected: REASON ${i}`] : []));
   };
 
@@ -174,7 +175,7 @@ describe('the order we handle answers in never changes the result', () => {
       const expected = await outcome(await make(), events, asSent);
       // With an earlier rejection, "still waiting" after a refused change means "still rejected".
       if (start !== 'an entry whose earlier release CBP rejected') expect(expected.now).toMatchObject(result);
-      if (expected.now.status === 'ACCEPTED') expect(expected.told.filter((t) => t.includes('accepted'))).toHaveLength(1);
+      if (expected.now.status === 'ACCEPTED') expect(expected.told.filter((t) => t.includes('accepted'))).toHaveLength(events.some(refusesChange) ? 0 : 1);
       // The reason shown is CBP's latest: why it refused the change, or why it rejected the release.
       const refusal = events.findIndex(([app, verdict]) => app === 'AX' && verdict === 'REJECTED');
       const rejection = expected.now.status === 'REJECTED' ? expected.now.answer : -1;
@@ -298,14 +299,16 @@ describe('a release around a change that never left', () => {
 });
 
 describe('announcing an acceptance', () => {
-  it('waits while a change is waiting, then happens even though CBP refused the change', async () => {
+  it('waits while a change is waiting, and does not happen once CBP refused it: it may have deleted the entry', async () => {
     const e = await heldEntry();
     const change = await e.change();
     await answers(e.id, { app: 'SX', verdict: 'ACCEPTED', about: e.held });
     await sweepStuckSends(later());
     expect(await notices(e.id, 'accepted')).toBe(0);
     await answers(e.id, { app: 'AX', verdict: 'REJECTED', about: change });
-    expect(await notices(e.id, 'accepted')).toBe(1);
+    expect(await entryNow(e.id)).toMatchObject({ status: 'ACCEPTED', onFileUncertain: true });
+    expect(await notices(e.id, 'accepted')).toBe(0);
+    expect(await billed(e.id), 'CBP did accept it').toBe(1);
     expect(await notices(e.id, 'rejected'), 'the refused change').toBe(1);
   });
 

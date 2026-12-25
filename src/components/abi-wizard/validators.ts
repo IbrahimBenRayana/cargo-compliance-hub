@@ -81,6 +81,20 @@ export const TAXID_HINT =
   'Use an EIN (12-3456789, or 12-3456789AB with a suffix), an SSN (123-45-6789) or a CBP-assigned number (261303-12345), with the hyphens';
 export const isPartyNumber = (value: string) => IMPORTER_NUMBER_RE.test(value);
 
+/** What CBP needs about a line's maker to release the goods (SE50 to SE56); null when it is all there. */
+export function manufacturerProblem(parties: Array<{ type?: string; name?: string; address?: string; city?: string; country?: string; postalCode?: string } | undefined> = []): string | null {
+  const maker = parties.find((p) => p?.type === 'manufacturer' && p.name?.trim());
+  if (!maker?.address?.trim() || !maker.city?.trim() || !maker.country?.trim()) return 'Add a manufacturer with its name, street, city and country';
+  if (maker.country.trim().toUpperCase() === 'CN' && !/^\d{6}$/.test((maker.postalCode ?? '').replace(/\s/g, ''))) return "Add the manufacturer's 6-digit postal code. CBP requires it for China";
+  return null;
+}
+
+/** The seller CBP needs to release the goods (SE30 to SE36): the first one named, as the server reads it. */
+export function sellerComplete(items: Array<{ parties?: Parameters<typeof manufacturerProblem>[0] } | undefined>): boolean {
+  const seller = items.flatMap((it) => it?.parties ?? []).find((p) => p?.type === 'seller' && p.name);
+  return !!(seller?.name?.trim() && seller.address?.trim() && seller.city?.trim() && seller.country?.trim());
+}
+
 // ─── Step 1 — Entry & Shipment Info ───────────────────────────
 export function validateStep1(d: ABIDocumentDraft): FieldErrors {
   const e: FieldErrors = {};
@@ -236,6 +250,9 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
     return e;
   }
 
+  // One seller for the whole entry; asked for on the first line. Not for Type 86, which has no certified release.
+  const needsSeller = d.entryType !== '86' && !sellerComplete((d.manifest ?? []).flatMap((x) => (x?.invoices ?? []).flatMap((inv) => inv?.items ?? [])) as Parameters<typeof sellerComplete>[0]);
+
   invoices.forEach((inv, i) => {
     const p = `invoices.${i}`;
     if (!inv?.purchaseOrder) e[`${p}.purchaseOrder`] = 'Required';
@@ -267,12 +284,17 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
         }
         for (const [field, message] of Object.entries(quantityErrors(it ?? {}, units[it?.htsNumber ?? '']))) e[`${ip}.${field}`] = message;
         if (!it?.weight?.gross) e[`${ip}.weight.gross`] = 'Required';
+        if (it?.chargesUsd !== undefined && !(Number.isInteger(it.chargesUsd) && it.chargesUsd >= 0)) e[`${ip}.chargesUsd`] = 'Whole dollars, 0 or more';
         if (!(it?.parties?.length)) {
           e[`${ip}.parties`] = 'Add at least one party';
         } else if ((d.entryType === '01' || d.entryType === '03')
           && !it.parties.some((p) => p?.type === 'buyer' && p.taxId?.trim())) {
           // CBP's "sold to" party (ESF-134): mandatory on 01/03 lines.
           e[`${ip}.parties`] = 'Add a Buyer party with its tax ID (CBP needs the "sold to" party on this entry type)';
+        } else {
+          const maker = manufacturerProblem(it.parties);
+          if (maker) e[`${ip}.parties`] = maker;
+          else if (needsSeller && i === 0 && j === 0) e[`${ip}.parties`] = 'Add a seller with its name, street, city and country. CBP needs it to release the goods';
         }
         if (d.entryType === '03') {
           (it?.adCvdCases ?? []).forEach((c, k) => {
@@ -310,3 +332,8 @@ export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft, units?: HtsUnitsByNumb
   validateStep5,
   validateStep6,
 ];
+
+/** CBP asks for freight and insurance on lines over $1,250 of formal entries (AE usage note v). */
+export function chargesExpected(entryType: string | undefined, item: { values?: { totalValueOfGoods?: number } }): boolean {
+  return entryType !== '11' && (item.values?.totalValueOfGoods ?? 0) > 1250;
+}

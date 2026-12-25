@@ -42,7 +42,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
-import { answeredPayload, standingError, type EntryStepId } from '@/components/entries/cbpErrors';
+import { answeredPayload, standingError, type EntryStepId, shownStatus } from '@/components/entries/cbpErrors';
 import { EntryMoney } from '@/components/entries/EntryMoney';
 import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
@@ -151,6 +151,7 @@ function ItemsTable({ items }: { items: ABIItem[] }) {
                 {item.values?.totalValueOfGoods != null
                   ? `${item.values.currency ?? ''} ${item.values.totalValueOfGoods.toLocaleString()}`
                   : ''}
+                {item.chargesUsd !== undefined && <span className="block text-muted-foreground">Charges ${item.chargesUsd.toLocaleString()}</span>}
               </TableCell>
               <TableCell className="text-xs text-right tabular-nums">
                 {item.quantity1 ?? ''}
@@ -394,7 +395,7 @@ export default function ABIDocumentDetailPage() {
 
   const entryNumber = formatEntryNumber(doc.entryNumber);
   const summary = summarizeEntry(doc);
-  const { icon: StatusIcon } = entryStatusOf(doc.status);
+  const { icon: StatusIcon } = entryStatusOf(shownStatus(doc));
   const typeLabel = lookupLabel(ENTRY_TYPES, doc.entryType);
 
   return (
@@ -409,7 +410,7 @@ export default function ABIDocumentDetailPage() {
             <h1 className={cn('text-[24px] font-semibold leading-8 tracking-[-0.01em]', doc.entryNumber && 'font-mono')}>
               {entryNumber || 'Draft entry'}
             </h1>
-            <EntryStatusPill status={doc.status} />
+            <EntryStatusPill status={shownStatus(doc)} />
           </div>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             {[typeLabel, doc.iorName ?? ior?.name].filter(Boolean).join(' \u00b7 ') || 'Entry summary'}
@@ -781,7 +782,7 @@ export default function ABIDocumentDetailPage() {
             <AlertDialogDescription>
               {cbpAction === 'DELETE'
                 ? 'CBP is asked to delete the entry summary it holds for this entry number. CBP only allows this before the entry is scheduled for a statement or liquidation; if it refuses, the summary stays on file.'
-                : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, the version on file stays.'}
+                : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, it may also delete the version on file, so you would need to fix the entry and send it again right away.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

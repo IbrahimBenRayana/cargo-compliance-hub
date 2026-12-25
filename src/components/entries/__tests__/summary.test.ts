@@ -1,3 +1,4 @@
+import { shownStatus } from '../cbpErrors';
 import { describe, it, expect } from 'vitest';
 import type { AbiDocument } from '@/api/client';
 import { stamp } from '@/components/shipment-detail/summary';
@@ -17,6 +18,15 @@ describe('summarizeEntry', () => {
   it('says accepted, and what CBP said about each part', () => {
     const s = summarizeEntry(doc({ status: 'ACCEPTED', respondedAt: T, entrySummaryStatus: 'ACCEPTED', releaseRequested: true, cargoReleaseStatus: 'ACCEPTED' }));
     expect(s).toEqual({ tone: 'done', title: 'CBP accepted this entry.', detail: `Accepted ${stamp(T)}. Entry summary accepted, cargo release accepted.` });
+  });
+  it('never calls an entry accepted after CBP rejected its replacement', () => {
+    const lastError = JSON.stringify({ action: 'REPLACE', errors: [{ code: '771', narrative: 'X', blocking: true, source: 'entry-summary' }] });
+    const s = summarizeEntry(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', onFileUncertain: true, lastError }));
+    expect(s).toMatchObject({ tone: 'urgent', title: 'CBP rejected your replacement.' });
+    expect(s.detail).toContain('may have deleted');
+    // Whatever the next send leaves in lastError.
+    for (const e of [lastError, 'Not sent', null]) expect(shownStatus(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', onFileUncertain: true, lastError: e }))).toBe('REPLACEMENT_REJECTED');
+    expect(shownStatus(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE' }))).toBe('ACCEPTED');
   });
   it('does not mention a release that was never requested', () => {
     expect(summarizeEntry(doc({ status: 'ACCEPTED', respondedAt: T, entrySummaryStatus: 'ACCEPTED' })).detail).toBe(`Accepted ${stamp(T)}. Entry summary accepted.`);

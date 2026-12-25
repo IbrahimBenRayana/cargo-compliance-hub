@@ -2,6 +2,7 @@
  * Turns the loaded rows into the dashboard response. Counts, rows and stages all
  * come from one pass over the same shipments, so they cannot disagree.
  */
+import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
 import logger from '../../config/logger.js';
 import { isOverdue } from '../cbp/unanswered.js';
 import { REJECTED_KINDS, classifyEntry, classifyFiling, compareActions, isfCutoff, stageOf } from './rules.js';
@@ -71,7 +72,7 @@ interface Shipment {
 }
 
 const refOfFiling = (f: FilingRow) => f.houseBol || f.masterBol || 'No bill yet';
-const refOfEntry = (e: EntryRow) => e.entryNumber || e.mbolNumber || 'No entry number';
+const refOfEntry = (e: EntryRow) => canonicaliseEntryNumber(e.entryNumber ?? '') || e.mbolNumber || 'No entry number';
 // One shared formatter: building one per row took most of the request at 120,000 filings.
 const SHORT_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const shortDate = (d: Date) => SHORT_DATE.format(d);

@@ -135,6 +135,8 @@ export interface AbiItem {
   /** For a tariff with two reporting units; native engine only. */
   quantity2?: string;
   weight: AbiItemWeight;
+  /** Freight, insurance and other costs without duty, whole U.S. dollars; native engine only. */
+  chargesUsd?: number;
   aluminumPercentage?: number;
   steelPercentage?: number;
   copperPercentage?: number;

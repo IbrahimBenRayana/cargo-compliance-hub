@@ -34,7 +34,8 @@ info:
     When CBP rejects a change to something it already holds (an ISF amendment or
     delete, an entry replace or delete), `filing.rejected` and `entry.rejected`
     carry `action` (`REPLACE` or `DELETE`) and `onFile: true`: the earlier version
-    stays on file at CBP.
+    stays on file at CBP. For a rejected entry replace `onFile` is `null`: CBP may
+    have deleted the earlier version, so correct the entry and send it again.
     When CBP accepts the delete of an ISF, `filing.accepted` carries
     `action: DELETE` and `onFile: false`: the ISF is no longer on file at CBP.
 servers:
@@ -360,6 +361,11 @@ paths:
         the unit must be the one the HTS number is reported in. A number without
         a unit is refused, with the unit the tariff needs in the message. A
         tariff with two units needs `quantity2` as well, for example `"80 KG"`.
+
+
+        - `chargesUsd` on a line is the freight, insurance and other costs
+        without duty, in whole U.S. dollars. CBP asks for it on lines over
+        $1,250 of formal entries, and receives 0 when it is left out.
 
 
         - `ior.number` is written with CBP's hyphens, `relatedParties` is `Y` or

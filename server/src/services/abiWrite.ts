@@ -53,6 +53,14 @@ export async function createAbiDocumentForOrg(params: {
   const { data, orgId, userId } = params;
   const { payload: providedPayload, manifestQueryId, filingId } = data;
 
+  // "File entry" opened again: go on with the draft it made. Only from the app, and only
+  // when nothing was typed yet; an API client may file several entries for one ISF.
+  const source = filingId ? { filingId } : manifestQueryId ? { manifestQueryId } : null;
+  if (source && params.attestedBy && Object.keys(providedPayload ?? {}).every((k) => k === 'entryType')) {
+    const open = await prisma.abiDocument.findFirst({ where: { orgId, status: 'DRAFT', ...source }, orderBy: { createdAt: 'desc' } });
+    if (open) return { httpStatus: 200, body: { data: open } };
+  }
+
   let initialPayload: any = providedPayload ?? {};
 
   // Optional pre-fill from a linked ISF filing (same org). Runs first so a
@@ -270,7 +278,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (hasNativeOnlyData(bodyResult.data)) {
     return {
       httpStatus: 422,
-      body: { error: 'The legacy filing route cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, a foreign currency or a two-letter unit code. Transmit this entry through the native engine.', code: 'NATIVE_ONLY_DATA' },
+      body: { error: 'The legacy filing route cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, freight charges, a foreign currency or a two-letter unit code. Transmit this entry through the native engine.', code: 'NATIVE_ONLY_DATA' },
     };
   }
 

@@ -23,7 +23,7 @@ const FILING_COLUMNS = {
 } as const;
 
 const ENTRY_COLUMNS = {
-  id: true, filingId: true, status: true, cbpState: true, pendingAction: true, lastTransmissionId: true,
+  id: true, filingId: true, status: true, cbpState: true, onFileUncertain: true, pendingAction: true, lastTransmissionId: true,
   entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, lastError: true,
   respondedAt: true, updatedAt: true, sentAt: true, entryNumber: true, mbolNumber: true, iorName: true, userId: true,
 } as const;

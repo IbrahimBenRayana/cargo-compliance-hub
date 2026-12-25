@@ -21,9 +21,14 @@
  * cancelled the entry before we could say so; billing is idempotent at the
  * database.
  *
- * A rejected replace or delete is the exception: the entry keeps its status
- * because the accepted summary stays on file, but people still hear that CBP
- * refused the change, in those words, and never that the entry was accepted.
+ * A rejected replace or delete is the exception: the entry keeps its status,
+ * but people still hear that CBP refused the change, in those words, and never
+ * that the entry was accepted. After a rejected delete the summary stays on
+ * file. After a rejected replace we cannot know: CBP deletes it while it is in
+ * Trade Control and keeps it once under CBP Control (AE/AX guide v1.14,
+ * response usage note c, the "implicit" delete; seen on CERT Dec 25 2026:
+ * the next replace came back ADDED, not REPLACED). Sending again as R works
+ * either way, since R adds or replaces (10-record).
  *
  * The entry's payload can hold unsent edits, so each accepted summary is kept
  * as acceptedVersion. A rejected replace falls back to it and keeps the edits
@@ -174,6 +179,7 @@ async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId
       entrySummaryStatus: next.entrySummaryStatus,
       ...(from.cargoReleaseStatus !== before.cargoReleaseStatus && { cargoReleaseStatus: null, releaseAnswerId: null }),
       respondedAt: new Date(),
+      onFileUncertain: refusedChange === 'REPLACE' || (before.onFileUncertain && summary.verdict === 'REJECTED'),
       // The entry page needs to know when it was a change that CBP refused, not the entry.
       // An accepted summary settles whatever an unconfirmed send left here.
       lastError: summary.verdict === 'REJECTED' ? reasonOf(summary, refusedChange ? { action: refusedChange, at: (opts.receivedAt ?? new Date()).toISOString() } : {}) : null,
@@ -316,8 +322,8 @@ async function announceNow(docId: string): Promise<void> {
   if (doc?.pendingAction) return;
   let news: string | null = null;
   if (doc) {
-    // CBP can have cancelled or rejected it since, or taken a newer version.
-    const held = doc.status === 'ACCEPTED' ? await heldTransmissionId(doc) : null;
+    // CBP can have cancelled, rejected or perhaps deleted it since, or taken a newer version.
+    const held = doc.status === 'ACCEPTED' && !doc.onFileUncertain ? await heldTransmissionId(doc) : null;
     news = held && owed.some((t) => t.id === held) ? held : null;
     // Neither waits for the other; what fails stays owed, and the sweeper calls again.
     const told = !news || (await notifyEntryAccepted(doc, news).then(() => true, (err) => {
@@ -347,8 +353,13 @@ async function announceRejected(tx: Tx, doc: AbiDocument, sourceId: string, summ
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: change ? `Entry ${change} Rejected by CBP` : 'Entry Rejected by CBP',
     message: change
-      ? `CBP rejected the ${change.toLowerCase()} of entry ${ref}: ${reasons}. The accepted entry stays on file at CBP, so the change is not in effect.`
+      ? `CBP rejected the ${change.toLowerCase()} of entry ${ref}: ${reasons}. ${refusedChange === 'REPLACE'
+        ? 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.'
+        : doc.onFileUncertain
+          ? 'CBP may have deleted it already, when it rejected your last replacement. Check it in ACE.'
+          : 'The accepted entry stays on file at CBP, so the change is not in effect.'}`
       : `Entry ${ref} was rejected by CBP: ${reasons}.`,
+    ...(refusedChange === 'REPLACE' && { severity: 'critical' as const }),
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber },
     abiDocumentId: doc.id,
@@ -358,7 +369,7 @@ async function announceRejected(tx: Tx, doc: AbiDocument, sourceId: string, summ
     publish();
     emitWebhook(doc.orgId, 'entry.rejected', {
       abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
-      ...(refusedChange && { action: refusedChange, onFile: true }),
+      ...(refusedChange && { action: refusedChange, onFile: refusedChange === 'DELETE' && !doc.onFileUncertain ? true : null }),
     });
   };
 }

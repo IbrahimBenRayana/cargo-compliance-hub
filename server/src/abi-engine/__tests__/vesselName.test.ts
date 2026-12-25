@@ -34,6 +34,16 @@ describe('vessel name', () => {
   it.each(['10', '11'])('is required for mode %s', (mode) => {
     for (const blank of [undefined, ' ']) expect(problems(blank, mode)).toEqual(['CBP needs the vessel name for a vessel entry. Fill it in on the Manifest step.']);
   });
+  it('sends freight and insurance charges in whole dollars, columns 27-36 of the line record', async () => {
+    const line40 = async (chargesUsd?: number) => {
+      const b = entry('EXAMPLE STAR');
+      b.manifest[0].invoices[0].items[0].chargesUsd = chargesUsd;
+      const priced = await enrichWithDuty(migrateV1ToV2(b, SEND), new StaticRateSource({ '8507600030': '3.4%' }), { applicabilityDate: '20260820' });
+      return buildEntrySummary(toAeEntrySummaryInput(priced, 'A')).find((l) => l.startsWith('40'))!.slice(26, 36);
+    };
+    expect(await line40(400)).toBe('0000000400');
+    expect(await line40()).toBe('0000000000');
+  });
   it.each(['CTN', 'PLT', 'DRM', 'SET'])('stops a draft saved with the old packaging unit %s', (unit) => {
     const b = entry('EXAMPLE STAR');
     b.manifest[0].quantityUOM = unit;

@@ -2273,6 +2273,8 @@ export interface ABIItem {
   /** For a tariff with two reporting units. */
   quantity2?: string;
   weight: { gross: string; uom: string };
+  /** Freight, insurance and other costs without duty, whole U.S. dollars. */
+  chargesUsd?: number;
   aluminumPercentage?: number;
   steelPercentage?: number;
   copperPercentage?: number;
@@ -2354,6 +2356,8 @@ export interface AbiDocument {
   cargoReleaseStatus: string | null;
   /** Native lifecycle: what CBP holds, and what is waiting for its answer. */
   cbpState?: 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
+  /** ON_FILE, but CBP rejected a replacement since and may have deleted it. */
+  onFileUncertain?: boolean;
   pendingAction?: 'ADD' | 'REPLACE' | 'DELETE' | null;
   /** Set once the entry went through the native engine. */
   lastTransmissionId?: string | null;
@@ -2398,6 +2402,8 @@ export interface AbiDocumentListParams {
   status?: AbiDocumentStatus | string;
   mbolNumber?: string;
   entryNumber?: string;
+  /** The ISF the entry was made from. */
+  filingId?: string;
   skip?: number;
   take?: number;
 }
@@ -3059,6 +3065,7 @@ export interface HealthNarrativeResponse {
     pscClosingSoon:  number;
     liquidatingSoon: number;
     awaitingCbp:     number;
+    entriesRejected: number;
   };
   generatedAt: string;
   cached: boolean;

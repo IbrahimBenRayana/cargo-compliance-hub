@@ -41,7 +41,7 @@ import {
 import { ImportLinesDialog } from './ImportLinesDialog';
 import { AdCvdCasesEditor } from './AdCvdCasesEditor';
 import { QuantityField } from './QuantityField';
-import { currencyDiffers } from './validators';
+import { chargesExpected, currencyDiffers } from './validators';
 import { Ch99Picker } from './Ch99Picker';
 
 interface Props {
@@ -183,9 +183,10 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
 
   const addParty = (invIdx: number, itemIdx: number) => {
     const item = (invoices[invIdx]?.items?.[itemIdx] || {}) as PartialItem;
-    const parties = ((item.parties || []) as PartialParty[]).concat([
-      { type: 'manufacturer', name: '' } as PartialParty,
-    ]);
+    const current = (item.parties || []) as PartialParty[];
+    // Offer the next party CBP asks for on a line.
+    const type = (['manufacturer', 'seller', 'buyer'] as const).find((t) => !current.some((p) => p?.type === t)) ?? 'manufacturer';
+    const parties = current.concat([{ type, name: '' } as PartialParty]);
     updateItem(invIdx, itemIdx, { parties: parties as ABIParty[] });
   };
 
@@ -471,6 +472,15 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             hint={`In ${item.values?.currency || 'USD'}.`}
                             note={item.values?.totalValueOfGoods === 0 ? 'CBP will receive a value of $0 for this line.' : undefined}
                             error={errors[`${itemPath}.values.totalValueOfGoods`]}
+                          />
+                          <TextField
+                            label="Freight and Insurance Charges"
+                            value={item.chargesUsd !== undefined ? String(item.chargesUsd) : ''}
+                            onChange={(v) => updateItem(invIdx, itemIdx, { chargesUsd: v === '' ? undefined : Number(v) })}
+                            type="number"
+                            hint="Freight, insurance and other costs for this line, without duty. Whole U.S. dollars."
+                            note={chargesExpected(value.entryType, item) && item.chargesUsd === undefined ? 'CBP asks for this on lines over $1,250. If you leave it blank, CBP receives $0.' : undefined}
+                            error={errors[`${itemPath}.chargesUsd`]}
                           />
                           <QuantityField
                             index={0}

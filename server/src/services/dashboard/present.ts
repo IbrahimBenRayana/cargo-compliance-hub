@@ -36,8 +36,9 @@ export function titleFor(c: Classification, reason: string | null, arrived: bool
   switch (c.kind) {
     case 'isf_rejected': return reason ? `Rejected: ${reason}` : 'ISF rejected';
     case 'entry_rejected': return reason ? `Entry rejected: ${reason}` : 'Entry rejected';
-    case 'isf_change_rejected':
-    case 'entry_change_rejected': return CHANGE_REJECTED;
+    case 'isf_change_rejected': return CHANGE_REJECTED;
+    // After a rejected replace CBP may no longer hold the entry (cbp/entryVerdicts).
+    case 'entry_change_rejected': return 'Entry change rejected by CBP';
     case 'entry_release_rejected': return 'Cargo release rejected';
     case 'isf_overdue': return 'ISF cutoff passed';
     case 'isf_due': return 'ISF due';

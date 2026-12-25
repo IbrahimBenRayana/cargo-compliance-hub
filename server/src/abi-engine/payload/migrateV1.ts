@@ -9,7 +9,8 @@
  * into a native filing. Unmappable values throw rather than degrade
  * silently.
  */
-import { RecordCodecError, type CodecIssue } from '../records/codec.js';
+import { wireText } from './wireText.js';
+import { RecordCodecError, notEnglish, type CodecIssue } from '../records/codec.js';
 import type { AbiDocumentBody, AbiItem, AbiInvoice } from '../../services/abi/types.js';
 import { parseAbiPayloadV2, type AbiPayloadV2, type EntrySummaryV2, type LineV2 } from './schemaV2.js';
 import { deriveMid } from './mid.js';
@@ -60,12 +61,18 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
     // ACE remains the authority — the $I application verifies/corrects a
     // derived MID once connected.
     if (party.type === 'manufacturer' && party.name) {
+      // The ID below keeps only A-Z and 0-9, so it would drop these letters without a word.
+      for (const field of ['name', 'address', 'city'] as const) {
+        const problem = notEnglish(wireText(party[field]));
+        if (problem) fail(`manufacturer.${field}`, `Manufacturer: ${problem}`);
+      }
       parties.push({
         type: 'M',
         identifier: deriveMid({
-          name: party.name,
-          address: party.address,
-          city: party.city,
+          // The text SE50 sends: CBP matches the two (ESF-89).
+          name: wireText(party.name),
+          address: wireText(party.address),
+          city: wireText(party.city),
           countryCode: (party.country || item.origin.country || '').toUpperCase(),
           stateOrProvince: party.state,
         }),
@@ -83,8 +90,9 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
     spiClaimCode: item.spiClaimCode || undefined,
     adCvdCases: item.adCvdCases?.length ? item.adCvdCases.map((c) => adCvdCase(c, item)) : undefined,
     foreignPortOfLading: foreignPortOfLading || undefined,
+    chargesDollars: item.chargesUsd,
     grossWeightKg: toKilograms(item.weight.gross, item.weight.uom),
-    descriptions: item.description ? [item.description.slice(0, 70)] : undefined,
+    descriptions: wireText(item.description) ? [wireText(item.description).slice(0, 70)] : undefined,
     parties: parties.length > 0 ? parties : undefined,
     tariffs: buildTariffs(item, quantities),
   };

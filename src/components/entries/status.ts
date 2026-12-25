@@ -14,6 +14,7 @@ export const ENTRY_STATUS: Record<string, { word: string; tone: Tone; icon: Icon
   SENT: { word: 'Sent', tone: 'info', icon: Send },
   ACCEPTED: { word: 'Accepted', tone: 'done', icon: CheckCircle2 },
   REJECTED: { word: 'Rejected', tone: 'urgent', icon: XCircle },
+  REPLACEMENT_REJECTED: { word: 'Replacement rejected', tone: 'urgent', icon: XCircle },
   CANCELLED: { word: 'Cancelled', tone: 'calm', icon: Ban },
 };
 

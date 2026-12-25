@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { InvoiceSummary, declaredTotal } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
+import { manufacturerProblem, sellerComplete, currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
 import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName, unitName } from './codeNames';
 import { readBills, vesselNameError } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
@@ -154,10 +154,16 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
             if (quantities.quantity2) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 1)}`);
             if (!it?.weight?.gross) missing.push(`${ipref}: Gross Weight`);
             if (!(it?.parties?.length)) missing.push(`${ipref}: at least one party`);
+            else if (manufacturerProblem(it.parties)) missing.push(`${ipref}: ${manufacturerProblem(it.parties)}`);
           });
         }
       });
     }
+  }
+
+  const allItems = (draft.manifest ?? []).flatMap((x) => (x?.invoices ?? []).flatMap((inv) => inv?.items ?? []));
+  if (draft.entryType !== '86' && allItems.length > 0 && !sellerComplete(allItems as Parameters<typeof sellerComplete>[0])) {
+    missing.push('Seller with its name, street, city and country');
   }
 
   return { valid: missing.length === 0, missing };
@@ -273,12 +279,11 @@ export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
           <CheckCircle2 className="h-5 w-5 text-done mt-0.5 shrink-0" />
           <div>
             <p className="text-sm font-semibold text-done">
-              Ready to transmit
+              Every field is filled in
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              All required fields are present. You can save as a draft or transmit this
-              filing to CBP now. After CBP accepts it, you can still replace or delete it at CBP
-              while CBP allows it.
+              The check against CBP&apos;s rules is at the top of this page. After CBP accepts it,
+              you can still replace or delete it at CBP while CBP allows it.
             </p>
           </div>
         </div>

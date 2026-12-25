@@ -104,6 +104,15 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   res.status(outcome.httpStatus).json(outcome.body);
 });
 
+/** An accepted entry whose replacement CBP rejected lists as rejected: CBP may no longer hold it. */
+function entryStatusWhere(statuses: string[]) {
+  const plain = { status: { in: statuses } };
+  const [accepted, rejected] = [statuses.includes('ACCEPTED'), statuses.includes('REJECTED')];
+  if (accepted === rejected) return plain;
+  const uncertain = { status: 'ACCEPTED', onFileUncertain: true };
+  return accepted ? { ...plain, NOT: uncertain } : { OR: [plain, uncertain] };
+}
+
 // ── GET / — List with filters + pagination ─────────────
 
 router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
@@ -113,9 +122,10 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
 
-  const { status, mbolNumber, entryNumber, skip, take } = parsed.data;
+  const { status, mbolNumber, entryNumber, filingId, skip, take } = parsed.data;
   const where: any = { orgId: req.user!.orgId };
-  if (status) where.status = status.length === 1 ? status[0] : { in: status };
+  if (status) Object.assign(where, entryStatusWhere(status));
+  if (filingId) where.filingId = filingId;
   if (mbolNumber) where.mbolNumber = { contains: mbolNumber, mode: 'insensitive' };
   if (entryNumber) where.entryNumber = { contains: entryNumber, mode: 'insensitive' };
 
@@ -151,8 +161,13 @@ router.get('/facets', async (req: AuthRequest, res: Response): Promise<void> => 
   const where: any = { orgId: req.user!.orgId };
   if (mbolNumber) where.mbolNumber = { contains: mbolNumber, mode: 'insensitive' };
   if (entryNumber) where.entryNumber = { contains: entryNumber, mode: 'insensitive' };
-  const rows = await prisma.abiDocument.groupBy({ by: ['status'], where, _count: { _all: true } });
-  res.set('Cache-Control', 'private, no-store').json({ status: Object.fromEntries(rows.map((r) => [r.status, r._count._all])) });
+  const rows = await prisma.abiDocument.groupBy({ by: ['status', 'onFileUncertain'], where, _count: { _all: true } });
+  const status: Record<string, number> = {};
+  for (const r of rows) {
+    const shown = r.status === 'ACCEPTED' && r.onFileUncertain ? 'REJECTED' : r.status;
+    status[shown] = (status[shown] ?? 0) + r._count._all;
+  }
+  res.set('Cache-Control', 'private, no-store').json({ status });
 });
 
 // ── GET /overlay-hts?q= — Chapter 99 overlay subheading lookup ─────
