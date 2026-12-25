@@ -212,6 +212,7 @@ describe('an entry whose cargo release CBP has not answered', () => {
   it.each([
     ['CBP answered it', { cargoReleaseStatus: 'ACCEPTED' }, {}],
     ['no release was asked for', { releaseRequested: false }, {}],
+    ['CBP ended the entry', { status: 'CANCELLED', entrySummaryStatus: 'CANCELLED' }, {}],
     ['a change is waiting, which is watched itself', { pendingAction: 'REPLACE' }, {}],
     ['it was accepted under an earlier version of the app', {}, { sendProtocol: null }],
     ['it was sent less than 20 minutes ago', {}, { createdAt: ago(10) }],

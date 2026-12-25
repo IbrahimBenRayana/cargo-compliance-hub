@@ -52,6 +52,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     },
     shipmentCharge: { findUnique: vi.fn(async () => null) },
     cbpInboundMessage: {
+      updateMany: vi.fn(),
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async ({ where }: any) => db.inbound.filter((m) => m.application === where.application)),
       update: vi.fn(async ({ where, data }: any) => Object.assign(db.inbound.find((m) => m.id === where.id), data)),

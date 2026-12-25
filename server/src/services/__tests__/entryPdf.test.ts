@@ -92,7 +92,7 @@ function extractPdfText(raw: string): string {
 
 type Filer = Parameters<typeof renderEntry7501Pdf>[0]['filer'];
 
-async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer) {
+async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer?: Filer, onFileUncertain = false) {
   const body = completeBody();
   edit?.(body);
   const estimate = await estimateDutyForBody(body, RATES);
@@ -100,6 +100,7 @@ async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer
     doc: {
       id: 'doc-1',
       status,
+      onFileUncertain,
       entryNumber: 'SP7-2000001-0',
       sentAt: status === 'DRAFT' ? null : new Date('2026-08-20T12:00:00Z'),
     },
@@ -114,6 +115,12 @@ async function render(status: string, edit?: (b: AbiDocumentBody) => void, filer
 }
 
 describe('renderEntry7501Pdf', () => {
+  it('never calls an entry accepted after a rejected replacement', async () => {
+    const pdf = await render('ACCEPTED', undefined, undefined, true);
+    expect(pdf).toContain('REPLACEMENT REJECTED, CHECK ACE');
+    expect(pdf).not.toMatch(/MyCargoLens . ACCEPTED/);
+  });
+
   it('renders the 7501 header blocks with entry identity', async () => {
     const pdf = await render('ACCEPTED');
     expect(pdf).toContain('ENTRY SUMMARY');
@@ -158,7 +165,7 @@ describe('renderEntry7501Pdf', () => {
     };
     const estimate = await estimateDutyForBody(body, new StaticRateSource(texts));
     const buffer = await renderEntry7501Pdf({
-      doc: { id: 'doc-1', status: 'ACCEPTED', entryNumber: 'SP7-2000001-0', sentAt: new Date('2026-08-20T12:00:00Z') },
+      doc: { id: 'doc-1', status: 'ACCEPTED', onFileUncertain: false, entryNumber: 'SP7-2000001-0', sentAt: new Date('2026-08-20T12:00:00Z') },
       body,
       estimate,
       rateText: async (hts) => texts[hts] ?? null,
@@ -201,7 +208,7 @@ describe('renderEntry7501Pdf', () => {
   it('leaves amounts out when the estimate is unavailable', async () => {
     const body = completeBody();
     const buffer = await renderEntry7501Pdf({
-      doc: { id: 'doc-1', status: 'DRAFT', entryNumber: 'SP7-2000001-0', sentAt: null },
+      doc: { id: 'doc-1', status: 'DRAFT', onFileUncertain: false, entryNumber: 'SP7-2000001-0', sentAt: null },
       body,
       estimate: { estimable: false, issues: [{ field: 'x', message: 'missing' }] },
       rateText: async () => null,

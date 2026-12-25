@@ -544,7 +544,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
     };
 
     const buffer = await renderEntry7501Pdf({
-      doc: { id: doc.id, status: doc.status, entryNumber: doc.entryNumber, sentAt: doc.sentAt },
+      doc: { id: doc.id, status: doc.status, onFileUncertain: doc.onFileUncertain, entryNumber: doc.entryNumber, sentAt: doc.sentAt },
       body: pdfBody,
       estimate,
       rateText,
@@ -629,7 +629,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     where: { id: String(req.params.id), orgId: req.user!.orgId },
     select: {
       id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true,
-      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true,
+      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, onFileUncertain: true,
     },
   });
   if (!entry) {

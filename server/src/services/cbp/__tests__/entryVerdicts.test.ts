@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const { prisma, n, w, b, log } = vi.hoisted(() => ({
   prisma: {
     abiDocument: { findUnique: vi.fn(), update: vi.fn() },
-    cbpInboundMessage: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
+    cbpInboundMessage: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     shipmentCharge: { findUnique: vi.fn() },
     cbpTransmission: { findMany: vi.fn(), updateMany: vi.fn() },
     $queryRaw: vi.fn(),
@@ -193,7 +193,7 @@ describe('applyEntryVerdict', () => {
       given({ ...IN_FLIGHT, rejectedPayload: { iorName: 'OLDER ATTEMPT' } });
       await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: ax('ACCEPTED') as never });
       const data = prisma.abiDocument.update.mock.calls[0][0].data;
-      expect(data.acceptedVersion).toEqual({ payload: EDITED_PAYLOAD, releaseRequested: true, transmissionId: 't1' });
+      expect(data.acceptedVersion).toEqual({ payload: EDITED_PAYLOAD, releaseRequested: true, transmissionId: 't1', acceptedAt: expect.any(String) });
       expect(data.rejectedPayload).toBe(Prisma.DbNull);
       expect(data).not.toHaveProperty('payload');
     });
@@ -201,7 +201,7 @@ describe('applyEntryVerdict', () => {
     it('an accepted add is the first version to fall back to', async () => {
       given({ ...SENT, payload: ACCEPTED_PAYLOAD });
       await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: ax('ACCEPTED') as never });
-      expect(prisma.abiDocument.update.mock.calls[0][0].data.acceptedVersion).toEqual({ payload: ACCEPTED_PAYLOAD, releaseRequested: true, transmissionId: 't1' });
+      expect(prisma.abiDocument.update.mock.calls[0][0].data.acceptedVersion).toEqual({ payload: ACCEPTED_PAYLOAD, releaseRequested: true, transmissionId: 't1', acceptedAt: expect.any(String) });
     });
 
     it('a rejected add stores no accepted version', async () => {

@@ -388,8 +388,9 @@ export type CbpTransmissionView = FilingCbpActivity['transmissions'][number] & {
 
 export interface EntryCbpActivity {
   entry: {
-    id: string; status: string; cbpState: string; pendingAction: string | null; entryNumber: string | null;
+    id: string; status: AbiDocumentStatus; cbpState: AbiDocument['cbpState']; pendingAction: AbiDocument['pendingAction']; entryNumber: string | null;
     entrySummaryStatus: string | null; cargoReleaseStatus: string | null; releaseRequested: boolean;
+    onFileUncertain?: boolean;
   };
   transmissions: CbpTransmissionView[];
 }

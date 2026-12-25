@@ -53,7 +53,7 @@ export function summarizeEntry(doc: AbiDocument): Summary {
           detail: join(reason ? `CBP's reason: ${reason}.` : null, 'It cannot be changed. File a new entry if the goods still need one.'),
         };
       }
-      if (summaryEndedByCbp(doc)) {
+      if (doc.cbpState !== 'DELETED' && summaryEndedByCbp(doc)) {
         return {
           tone: 'urgent', title: `CBP ${doc.entrySummaryStatus === 'INACTIVATED' ? 'inactivated' : 'cancelled'} this entry.`,
           detail: 'CBP does this when the filer asks for it. If you did not, contact CBP. The entry cannot be changed. File a new entry if the goods still need one.',

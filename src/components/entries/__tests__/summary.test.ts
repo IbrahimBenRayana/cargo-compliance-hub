@@ -59,6 +59,9 @@ describe('summarizeEntry', () => {
     expect(s).toMatchObject({ tone: 'urgent', title });
     expect(s.detail).toContain('cannot be changed');
   });
+  it('does not blame CBP for an entry the filer deleted', () => {
+    expect(summarizeEntry(doc({ status: 'CANCELLED', cbpState: 'DELETED', entrySummaryStatus: 'CANCELLED' }))?.title).not.toContain('CBP cancelled');
+  });
   it('does not call the entry rejected when CBP holds the summary and refused the release', () => {
     expect(summarizeEntry(doc({ status: 'REJECTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'REJECTED' }))).toEqual({
       tone: 'urgent', title: 'CBP rejected the cargo release request.',

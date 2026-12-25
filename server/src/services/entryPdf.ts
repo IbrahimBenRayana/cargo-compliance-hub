@@ -20,7 +20,7 @@ export interface Entry7501DocMeta {
   id: string;
   status: string;
   /** CBP rejected a replacement and may have deleted the accepted summary. */
-  onFileUncertain?: boolean;
+  onFileUncertain: boolean;
   entryNumber: string | null;
   sentAt: Date | null;
 }

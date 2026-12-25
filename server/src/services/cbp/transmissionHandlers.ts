@@ -70,18 +70,23 @@ async function cbpHasIt(tx: CbpTransmission): Promise<void> {
   await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'NOT_RECEIVED' }, data: { lastError: ANSWERED_AFTER_ALL } });
 }
 
-/** What CBP writes about an entry on its own. About a send we took for not received, a UC is told but changes nothing. */
-async function applyNotices(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<void> {
-  if (tx.entityType !== 'abi_document' || !tx.entityId) return;
+/**
+ * What CBP writes about an entry on its own. About a send we took for not
+ * received, a UC is told but changes nothing. Returns the transmission it is about.
+ */
+async function applyNotices(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<string> {
+  if (tx.entityType !== 'abi_document' || !tx.entityId) return tx.id;
   // Cargo release status notices: holds, documents, CBP cancelling the entry.
   if (summary.application === 'SO' && tx.status !== 'NOT_RECEIVED') await applyEntryStatusNotice({ docId: tx.entityId, summary });
-  if (summary.application !== 'UC') return;
+  if (summary.application !== 'UC') return tx.id;
+  let about: string | null = null;
   // What CBP did to the entry summary since: documents it wants, a rejection, a detention.
   if (tx.status !== 'NOT_RECEIVED') {
     await store(row, tx.id, tx.entityId, summary);
-    await applySummaryRevocation(tx.entityId);
+    about = await applySummaryRevocation(tx.entityId, row.receivedAt ?? new Date());
   }
   await applySummaryStatusNotice({ docId: tx.entityId, summary });
+  return about ?? tx.id;
 }
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
@@ -93,7 +98,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   const ours = namesOurs(tx, summary, row.lines);
   await cbpHasIt(tx);
   if (ours === false || (ours === null && row.sharesTag)) return null;
-  await applyNotices(row, tx, summary);
+  const about = await applyNotices(row, tx, summary);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   // CBP answers an entry twice: AX for the summary, SX for its release. Only
   // AX settles the send, or nobody would notice when that one never comes.
@@ -124,7 +129,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
-    transmissionId: tx.id,
+    transmissionId: about,
     parsed: summary,
   };
 };
@@ -135,10 +140,10 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   if (!isfTransactionNumber && !entryNumber) return null;
   const tx = await latestSend({ environment: row.environment, ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber }) });
   if (!tx) return null;
-  await applyNotices(row, tx, summary);
+  const about = await applyNotices(row, tx, summary);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   // A cargo release response (SX) may come without our tag.
-  let transmissionId = tx.id;
+  let transmissionId = about;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     transmissionId = await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
   }

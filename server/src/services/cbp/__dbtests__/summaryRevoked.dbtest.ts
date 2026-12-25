@@ -1,5 +1,6 @@
 /** CBP rejects, inactivates or cancels a summary after accepting it (UC 4, 5, 6): what the entry says from then on. */
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { prisma } from '../../../config/database.js';
 import { makeEntry, makeOrg } from '../../../__dbtests__/fixtures.js';
@@ -9,6 +10,7 @@ import { CbpTransportUnavailableError } from '../guardedTransport.js';
 import { businessKeyHandler, taggedTransmissionHandler } from '../transmissionHandlers.js';
 import * as responses from '../responses.js';
 import * as webhooks from '../../webhooks.js';
+import * as billing from '../../shipmentBilling.js';
 
 beforeEach(() => {
   // A stored message holds its summary, so a test says what CBP sent in one line.
@@ -107,7 +109,36 @@ describe.each([['5', 'INACTIVATED'], ['6', 'CANCELLED']])('a summary CBP ends (%
   });
 });
 
+describe('an end is final', () => {
+  it.each([['6', '4'], ['4', '6']])('whatever notice comes with it (%s, then %s)', async (first, second) => {
+    const e = await acceptedEntry();
+    await e.says(5, { app: 'UC', code: first });
+    await e.says(6, { app: 'UC', code: second });
+    expect(await entryNow(e.id)).toMatchObject(CANCELLED);
+    expect((await e.send('REPLACE')).outcome.httpStatus).toBe(409);
+  });
+});
+
 describe('while a change is waiting', () => {
+  it.each(['4', '6'])('the status does not move, also after a rejected release (%s)', async (code) => {
+    const e = await acceptedEntry();
+    await e.says(3, { app: 'SX', verdict: 'REJECTED', about: e.held });
+    await e.send('REPLACE');
+    await e.says(5, { app: 'UC', code });
+    expect(await entryNow(e.id)).toMatchObject({ status: 'SENT', pendingAction: 'REPLACE' });
+  });
+
+  it('never says a rejected entry stands when CBP refuses to delete it', async () => {
+    const e = await acceptedEntry();
+    await e.says(5, { app: 'UC', code: '4' });
+    const { id } = await e.send('DELETE');
+    await e.says(6, { app: 'AX', verdict: 'REJECTED', about: id });
+    expect(await entryNow(e.id)).toMatchObject(REJECTED);
+    const refusal = (await told(e.id)).find((t) => t.startsWith('entry_rejected'));
+    expect(refusal).toContain('needs a corrected replacement');
+    expect(refusal).not.toContain('accepted entry stays on file');
+  });
+
   it('keeps waiting, and says so once CBP refused the change', async () => {
     const e = await acceptedEntry();
     const { id } = await e.send('REPLACE');
@@ -152,6 +183,48 @@ it('does not send a change that was built before CBP rejected the summary', asyn
   expect(await entryNow(e.id)).toMatchObject(REJECTED);
 });
 
+describe('the webhook for a rejection after acceptance', () => {
+  const rejections = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([, event]) => event === 'entry.rejected').map(([, , body]) => (body as { onFile: boolean | null }).onFile);
+
+  it.each([
+    ['the acceptance is handled first', ['ax', 'uc'], false],
+    ['the notice is handled first', ['uc', 'ax'], false],
+    ['the notice is handled first, after an earlier rejection', ['uc', 'ax'], true],
+  ])('goes out once per rejection: %s', async (_why, order, rejectedBefore) => {
+    const e = await acceptedEntry();
+    if (rejectedBefore) await e.says(3, { app: 'UC', code: '4' });
+    const { id } = await e.send('REPLACE');
+    const messages: Record<string, string> = { ax: await e.arrives(5, { app: 'AX', verdict: 'ACCEPTED', about: id }), uc: await e.arrives(6, { app: 'UC', code: '4' }) };
+    const hooks = vi.spyOn(webhooks, 'emitWebhook');
+    for (const m of order) await handle(messages[m]);
+    expect(await entryNow(e.id)).toMatchObject(REJECTED);
+    expect(rejections(hooks)).toEqual([true]);
+  });
+
+  it('does not claim the entry is on file after a refused replacement', async () => {
+    const e = await acceptedEntry();
+    const { id } = await e.send('REPLACE');
+    await e.says(4, { app: 'AX', verdict: 'REJECTED', about: id });
+    const hooks = vi.spyOn(webhooks, 'emitWebhook');
+    await e.says(5, { app: 'UC', code: '4' });
+    expect(rejections(hooks)).toEqual([null]);
+  });
+});
+
+it('bills an entry without a release request that CBP rejected before we handled its acceptance', async () => {
+  const e = await acceptedEntry();
+  const { id } = await e.send('REPLACE');
+  await prisma.shipmentCharge.deleteMany({ where: { abiDocumentId: e.id } });
+  await prisma.cbpInboundMessage.updateMany({ where: { matchedEntityId: e.id, application: 'SX' }, data: { matchedEntityId: null } }); // as if no release was ever answered
+  await prisma.abiDocument.update({ where: { id: e.id }, data: { releaseRequested: false, cargoReleaseStatus: null } });
+  const taken = await e.arrives(5, { app: 'AX', verdict: 'ACCEPTED', about: id });
+  await e.says(6, { app: 'UC', code: '4' });
+  const bill = vi.spyOn(billing, 'billShipment');
+  await handle(taken);
+  expect(bill).toHaveBeenCalledOnce();
+  expect((await told(e.id)).filter((t) => /^entry_accepted/.test(t)).length, 'no second acceptance').toBeLessThanOrEqual(1);
+});
+
 describe('only what CBP said last counts', () => {
   it('a notice from before the version CBP holds, handled late, changes nothing', async () => {
     const e = await acceptedEntry();
@@ -181,6 +254,40 @@ describe('only what CBP said last counts', () => {
     await e.says(6, { app: 'UC', code: '4' });
     expect(await entryNow(e.id)).toEqual(before);
     expect(before).toMatchObject({ status: 'CANCELLED', cbpState: 'DELETED' });
+  });
+
+  it('an old rejection stays in the past when the new acceptance was applied but not filed (a crash)', async () => {
+    const e = await acceptedEntry();
+    await e.says(5, { app: 'UC', code: '4' });
+    const { id } = await e.send('REPLACE');
+    const taken = await e.arrives(6, { app: 'AX', verdict: 'ACCEPTED', about: id });
+    await handle(taken);
+    await e.says(6, { app: 'SX', verdict: 'ACCEPTED', about: id });
+    await prisma.cbpInboundMessage.update({ where: { id: taken }, data: { dispatchedAt: null, transmissionId: null, matchedEntityType: null, matchedEntityId: null, parsed: Prisma.DbNull } });
+    const hooks = vi.spyOn(webhooks, 'emitWebhook');
+    await e.says(5, { app: 'UC', code: '4' }); // from before the acceptance, handled late
+    await e.says(7, { app: 'UC', code: '1' });
+    await handle(taken);
+    expect(await entryNow(e.id)).toMatchObject(ACCEPTED);
+    expect(hooks.mock.calls.filter(([, event]) => event === 'entry.rejected')).toHaveLength(0);
+  });
+
+  it('files a notice under the version it is about, not the last one sent', async () => {
+    const e = await acceptedEntry();
+    const refused = await e.send('REPLACE');
+    await e.says(4, { app: 'AX', verdict: 'REJECTED', about: refused.id });
+    const old = await e.arrives(5, { app: 'UC', code: '4' });
+    await handle(old);
+    const filed = (id: string) => prisma.cbpInboundMessage.findUniqueOrThrow({ where: { id } });
+    expect((await filed(old)).transmissionId).toBe(e.held);
+
+    const { id } = await e.send('REPLACE');
+    const taken = await e.arrives(6, { app: 'AX', verdict: 'ACCEPTED', about: id });
+    const early = await e.arrives(7, { app: 'UC', code: '4' });
+    await handle(early);
+    await handle(taken);
+    expect((await filed(early)).transmissionId).toBe(id);
+    expect((await filed(old)).transmissionId).toBe(e.held);
   });
 
   it('other notices do not touch the status', async () => {

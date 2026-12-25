@@ -160,7 +160,7 @@ router.get('/entries', requireScope('entries:read'), async (req: ApiRequest, res
     orderBy: { createdAt: 'desc' },
     take: clampLimit(req.query.limit),
     select: {
-      id: true, status: true, entryType: true, entryNumber: true, mbolNumber: true,
+      id: true, status: true, onFileUncertain: true, entryType: true, entryNumber: true, mbolNumber: true,
       sentAt: true, createdAt: true, updatedAt: true,
     },
   });

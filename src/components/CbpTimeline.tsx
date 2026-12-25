@@ -4,7 +4,7 @@ import { CheckCircle2, XCircle, Clock, Loader2, Send, AlertTriangle, Info } from
 import { TINT, type Tone } from '@/components/dashboard/tones';
 import { abiDocumentsApi, filingsApi } from '@/api/client';
 import type { ABIDocumentDraft, CbpConditionView, CbpResponseSummary, CbpTransmissionView, EntryCbpActivity, FilingCbpActivity } from '@/api/client';
-import { explainCondition } from '@/components/entries/cbpErrors';
+import { explainCondition, replacementRejected } from '@/components/entries/cbpErrors';
 import { summaryEndedByCbp } from '@/lib/entryLifecycle';
 import { cn } from '@/lib/utils';
 
@@ -115,7 +115,7 @@ function Condition({ row, entry, payload, brief }: {
   );
 }
 
-/** What CBP can do to a summary it accepted, by the code of its notice (server: cbp/entryVerdicts.ts). */
+/** What CBP can do to a summary it accepted, by the code of its notice; an end is final (server: cbp/entryVerdicts.ts). */
 const UNDONE: Record<string, string> = { 4: 'rejected', 5: 'inactivated', 6: 'cancelled' };
 
 /** What became of a message: CBP's answer, or what CBP did to the entry later. */
@@ -128,7 +128,7 @@ function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: bool
   }
   const acceptedAt = t.status === 'ACCEPTED' && t.inbound.find((m) => m.parsed?.application === 'AX' && m.parsed.verdict === 'ACCEPTED')?.receivedAt;
   const since = acceptedAt ? t.inbound.filter((m) => m.parsed?.application === 'UC' && m.receivedAt >= acceptedAt).flatMap((m) => m.parsed!.conditions) : [];
-  const undone = since.map((c) => UNDONE[c.code]).filter(Boolean).pop();
+  const undone = [6, 5, 4].filter((code) => since.some((c) => c.code === String(code))).map((code) => UNDONE[code])[0];
   if (undone) return { text: `Accepted, then ${undone} by CBP`, look: STATUS_LOOK.REJECTED };
   if (t.answeredAfterAll) return { text: 'Not received, but CBP wrote about it. Do not send again yet', look: STATUS_LOOK.UNKNOWN };
   if (closed && unanswered) return { text: 'Sent, not answered', look };
@@ -303,7 +303,9 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
       explainedAbove={explainedAbove}
       badges={
         <>
-          {entry.entrySummaryStatus && (
+          {replacementRejected(entry) ? (
+            <span className={cn(PILL, 'bg-muted text-foreground')}>Summary may be deleted</span>
+          ) : entry.entrySummaryStatus && (
             <span className={cn(PILL, 'bg-muted text-foreground')}>Summary {PART_TEXT[entry.entrySummaryStatus] ?? entry.entrySummaryStatus.toLowerCase()}</span>
           )}
           {entry.releaseRequested && entry.cargoReleaseStatus && (

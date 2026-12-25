@@ -108,7 +108,7 @@ async function releaseIds(cutoff: Date, after: string | null, only: string | nul
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT t.id FROM abi_documents d
     JOIN cbp_transmissions t ON t.entity_type = 'abi_document' AND t.entity_id = d.id AND t.id::text = d.accepted_version->>'transmissionId'
-    WHERE d.cbp_state = 'ON_FILE' AND d.release_requested AND d.cargo_release_status IS NULL AND d.pending_action IS NULL
+    WHERE d.cbp_state = 'ON_FILE' AND d.release_requested AND d.cargo_release_status IS NULL AND d.status <> 'CANCELLED' AND d.pending_action IS NULL
       AND t.org_id IS NOT NULL AND t.send_protocol = 2 AND t.created_at < ${cutoff} AND t.responded_at < ${cutoff}
       AND t.alerted_for IS DISTINCT FROM 'RELEASE'
       AND (${after}::uuid IS NULL OR t.id > ${after}::uuid) AND (${only}::uuid IS NULL OR t.id = ${only}::uuid)

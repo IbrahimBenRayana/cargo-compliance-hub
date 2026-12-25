@@ -105,6 +105,9 @@ components:
       properties:
         id: { type: string, format: uuid }
         status: { type: string, example: SENT }
+        onFileUncertain:
+          type: boolean
+          description: CBP rejected a replacement of this entry and may have deleted the version it accepted before. Do not rely on an ACCEPTED status while this is true.
         entryType: { type: string, example: "01" }
         entryNumber: { type: string, nullable: true }
         mbolNumber: { type: string, nullable: true }

@@ -147,6 +147,13 @@ describe('EntryCbpTimeline', () => {
       expect(await view.findByText(`Accepted, then ${text} by CBP`)).toBeInTheDocument();
       view.unmount();
     }
+    const ended = showActivity(activityOf({ entrySummaryStatus: 'CANCELLED' }, [ax, uc('6', '2026-10-26T10:00:00Z'), uc('4', '2026-10-27T10:00:00Z')], 'ACCEPTED'));
+    expect(await ended.findByText('Accepted, then cancelled by CBP')).toBeInTheDocument();
+    ended.unmount();
+    const uncertain = showActivity(activityOf({ status: 'ACCEPTED', onFileUncertain: true }, [ax], 'ACCEPTED'));
+    expect(await uncertain.findByText('Summary may be deleted')).toBeInTheDocument();
+    expect(uncertain.queryByText('Summary accepted')).not.toBeInTheDocument();
+    uncertain.unmount();
     const view = showActivity(activityOf({}, [uc('4', '2026-10-24T10:00:00Z'), ax], 'ACCEPTED'));
     expect(await view.findByText('Accepted by CBP')).toBeInTheDocument();
   });
