@@ -6,7 +6,7 @@
  * (or a responder is installed), queues it for the next receive().
  */
 import { randomUUID } from 'node:crypto';
-import type { AbiTransport, BrowsedMessage, SendReceipt } from './contract.js';
+import type { AbiTransport, BrowsedMessage, BrowseResult, SendReceipt } from './contract.js';
 
 export type MockResponder = (sentLines: string[]) => string[] | undefined;
 
@@ -42,8 +42,9 @@ export class MockTransport implements AbiTransport {
     return this.inbox.splice(0, max);
   }
 
-  async browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowsedMessage[]> {
-    return this.queue.slice(0, opts?.max ?? this.queue.length).map((m) => ({ msgId: m.msgId, lines: [...m.lines] }));
+  async browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowseResult> {
+    const messages = this.queue.slice(0, opts?.max ?? this.queue.length).map((m) => ({ msgId: m.msgId, lines: [...m.lines] }));
+    return { messages, emptied: messages.length === this.queue.length };
   }
 
   async ack(msgIds: string[]): Promise<{ acked: string[]; missing: string[] }> {

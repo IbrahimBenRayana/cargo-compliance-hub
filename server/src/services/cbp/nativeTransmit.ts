@@ -12,7 +12,7 @@
  *    row that is still QUEUED and never overwrite CBP's verdict.
  * 3. Failure is classified, never retried here:
  *    - FAILED: provably never left (environment guard refusal, bridge
- *      unreachable), so the record goes back to what it was in the same
+ *      unreachable, no connection to CBP, queue refused it), so the record goes back to what it was in the same
  *      transaction (unsentRollback) and may be sent again;
  *    - UNKNOWN: it may have reached CBP. A blind retry could file twice, so
  *      the outcome is settled from CBP's response or by a person.
@@ -34,7 +34,7 @@ export function correlationTag(transmissionId: string): string {
 function provablyNotSent(err: unknown): boolean {
   if (err instanceof CbpEnvironmentMismatchError || err instanceof CbpTransportUnavailableError) return true;
   // MqiptTransport: fetch rejected before any request reached the bridge.
-  // MqiptTransport: the bridge refused the channel before any MQ call.
+  // MqiptTransport: the bridge or the queue manager said the message was not taken.
   return err instanceof Error && (err.message.startsWith('mq-bridge unreachable') || err.message.startsWith(BRIDGE_REFUSED));
 }
 

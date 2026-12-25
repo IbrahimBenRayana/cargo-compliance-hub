@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MqiptTransport } from '../mqiptTransport.js';
+import { BRIDGE_REFUSED, MqiptTransport } from '../mqiptTransport.js';
 import { createTransport } from '../index.js';
 
 interface RecordedRequest {
@@ -172,4 +172,38 @@ describe('MqiptTransport air channel (docs/specs/air-ams-native.md)', () => {
     const t = new MqiptTransport({ bridgeUrl: baseUrl, channel: 'air' });
     await expect(t.send(['FRI'], { correlationId: 'MCLX' })).rejects.toThrow(/^mq-bridge refused before sending: air queues/);
   });
+});
+
+describe('a send the bridge reports as failed', () => {
+  const failing = async (body: object, status = 502) => {
+    respond = () => ({ status, body: { error: 'MQ said no', ...body } });
+    return new MqiptTransport({ bridgeUrl: baseUrl }).send(['A']).then(() => 'sent', (err: Error) => err.message);
+  };
+  const NOT_SENT = `${BRIDGE_REFUSED}: MQ said no`;
+
+  it.each(['request', 'connect', 'open'])('never left when it got no further than %s', async (phase) => {
+    expect(await failing({ phase, reasonCode: 2009, completionCode: 2 })).toBe(NOT_SENT);
+  });
+
+  it.each([2030, 2031, 2051, 2053])('never left when the queue refused it (%i)', async (reasonCode) => {
+    expect(await failing({ phase: 'put', reasonCode, completionCode: 2 })).toBe(NOT_SENT);
+    expect(await failing({ phase: 'put', reasonCode, completionCode: 1 }), 'only a warning').toBe('MQ said no');
+  });
+
+  it.each([2009, 2549, 2102, undefined])('may have left when the put failed any other way (%s)', async (reasonCode) => {
+    expect(await failing({ phase: 'put', reasonCode, completionCode: 2 })).toBe('MQ said no');
+  });
+
+  it('may have left when the bridge does not say how far it got', async () => {
+    expect(await failing({ reasonCode: 2053, completionCode: 2 })).toBe('MQ said no');
+    expect(await failing({}, 401)).toBe('MQ said no');
+  });
+});
+
+it('browse marks a message MQ could not read, next to the ones it could', async () => {
+  respond = () => ({ status: 200, body: { messages: [{ msgId: 'a', lines: ['A'], raw: 'QQ==' }], unreadable: [{ msgId: 'b', raw: 'wQ==', reasonCode: 2119, ccsid: 37 }] } });
+  expect(await new MqiptTransport({ bridgeUrl: baseUrl }).browse()).toEqual({ emptied: false, messages: [
+    { msgId: 'a', lines: ['A'], raw: 'QQ==' },
+    { msgId: 'b', lines: [], raw: 'wQ==', unreadable: { reasonCode: 2119, ccsid: 37 } },
+  ] });
 });

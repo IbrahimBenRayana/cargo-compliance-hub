@@ -6,12 +6,14 @@
  * cbp_inbound_messages, and only then acks those MsgIds, which removes them.
  * A crash between store and ack re-delivers the message; the unique
  * (environment, MsgId) key turns that into a no-op plus a fresh ack. A DB
- * failure stops the pull and acks only what was already stored.
+ * failure stops the pull and acks only what was already stored. A message MQ
+ * could not read stays on the queue, and the ones behind it are still pulled.
  *
  * Parsing, correlation and status changes happen later in the dispatcher,
  * from the stored rows, so a bug there can never lose a CBP message.
  */
 import { prisma } from '../../config/database.js';
+import logger from '../../config/logger.js';
 import { parseBatch } from '../../abi-engine/envelope/batch.js';
 import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 
@@ -33,9 +35,13 @@ export function envelopeKeys(lines: string[]): { application?: string; userDataT
 const isUniqueViolation = (err: unknown): boolean => (err as { code?: string })?.code === 'P2002';
 
 export interface PullResult {
-  /** The browsed batches, in queue order (stored or already stored). */
+  /** The batches that could be read, in queue order (stored or already stored). */
   batches: string[][];
   received: number;
+  /** Left on the queue because MQ could not read them. */
+  unreadable: number;
+  /** Everything waiting on the queue was seen. */
+  emptied: boolean;
   stored: number;
   duplicates: number;
   acked: number;
@@ -50,7 +56,11 @@ export async function pullInbound(opts: {
   /** How to read application and tag; ABI envelope by default (air: airAmsVerdicts.airEnvelopeKeys). */
   keysOf?: (lines: string[], text?: string) => { application?: string; userDataTag?: string };
 }): Promise<PullResult> {
-  const messages = await opts.transport.browse({ max: opts.max ?? 25, timeoutMs: opts.timeoutMs ?? 0 });
+  const { messages: browsed, emptied } = await opts.transport.browse({ max: opts.max ?? 25, timeoutMs: opts.timeoutMs ?? 0 });
+  const messages = browsed.filter((m) => !m.unreadable);
+  for (const { msgId, unreadable } of browsed) {
+    if (unreadable) logger.error({ msgId, environment: opts.environment, ...unreadable }, '[CBP] A message could not be read; it stays on the queue');
+  }
   const safeToAck: string[] = [];
   let stored = 0;
   let duplicates = 0;
@@ -89,5 +99,5 @@ export async function pullInbound(opts: {
     missing = result.missing.length;
   }
   if (failure) throw failure;
-  return { batches: messages.map((m) => m.lines), received: messages.length, stored, duplicates, acked, missing };
+  return { batches: messages.map((m) => m.lines), received: messages.length, unreadable: browsed.length - messages.length, emptied, stored, duplicates, acked, missing };
 }

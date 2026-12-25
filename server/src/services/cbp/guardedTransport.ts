@@ -11,7 +11,7 @@
  *
  * The mock loopback cannot reach CBP and passes through untouched.
  */
-import type { AbiTransport, BrowsedMessage, SendReceipt, TransportHealth } from '../../abi-engine/transport/contract.js';
+import type { AbiTransport, BrowseResult, SendReceipt, TransportHealth } from '../../abi-engine/transport/contract.js';
 import { expectedQueueManager, type CbpEnvironment } from './environment.js';
 
 export class CbpEnvironmentMismatchError extends Error {
@@ -136,7 +136,7 @@ export function guardTransport(inner: Verifiable, opts: GuardOptions): GuardedTr
       guarded('traffic', () => inner.send(lines, sendOpts)),
     receive: (receiveOpts?: { timeoutMs?: number; max?: number }): Promise<string[][]> =>
       guarded('traffic', () => inner.receive(receiveOpts)),
-    browse: (browseOpts?: { timeoutMs?: number; max?: number }): Promise<BrowsedMessage[]> =>
+    browse: (browseOpts?: { timeoutMs?: number; max?: number }): Promise<BrowseResult> =>
       guarded('traffic', () => inner.browse(browseOpts)),
     ack: (ids: string[]) => guarded('traffic', () => inner.ack(ids)),
     verify: (): Promise<VerifyResult> => guarded('probe', runVerify),

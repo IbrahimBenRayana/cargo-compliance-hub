@@ -6,11 +6,11 @@ describe('MockTransport browse/ack', () => {
   it('returns the same message again until it is acked', async () => {
     const t = new MockTransport();
     t.prime(['A1', 'Z1']);
-    const first = await t.browse();
-    const again = await t.browse();
+    const { messages: first } = await t.browse();
+    const { messages: again } = await t.browse();
     expect(again[0].msgId).toBe(first[0].msgId);
     await t.ack([first[0].msgId]);
-    expect(await t.browse()).toEqual([]);
+    expect(await t.browse()).toEqual({ messages: [], emptied: true });
   });
 
   it('reports ids that are already gone as missing', async () => {
