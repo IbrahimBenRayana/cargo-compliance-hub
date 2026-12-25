@@ -153,16 +153,17 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
 
   /** Whether a message shows that CBP has this send; null when it is about something else. */
   function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
+    // "Not on file", "deleted" or "not authorized", in answer to a status query.
+    const notOnFile = air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText);
     if (row.transmissionId && earlier.includes(row.transmissionId)) {
       // Refused then, or about the version before this change: that says nothing about this send.
-      return change || refused(row.parsed) ? 'unclear' : 'has it';
+      return change || notOnFile || refused(row.parsed) ? 'unclear' : 'has it';
     }
     if (row.userDataTag && others.has(row.userDataTag)) return null;
     if (row.userDataTag === tx.userDataTag || !row.dispatchedAt) return 'has it';
     const linked = row.transmissionId === tx.id;
     if (linked || named(row.rawText)) {
-      // "Not on file", "deleted" or "not authorized", in answer to a status query.
-      if (air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText)) return 'unclear';
+      if (notOnFile) return 'unclear';
       // CBP writes about a record it already had whether or not the change to it arrived; an ABI answer to the change has our tag.
       const mayBeOlder = change && (!air || !linked || UNSOLICITED.includes((row.application ?? '').trim()));
       return mayBeOlder ? 'unclear' : 'has it';
@@ -177,7 +178,7 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
 /** Whether what we stored of an answer says CBP refused it: one verdict for ABI, one effect for each air message. */
 function refused(parsed: Prisma.JsonValue): boolean {
   const { verdict, messages } = (parsed ?? {}) as { verdict?: string; messages?: Array<{ effect?: string }> };
-  return verdict === 'REJECTED' || (!!messages?.length && messages.every((m) => m.effect === 'rejected'));
+  return verdict === 'REJECTED' || (!!messages?.length && messages.every((m) => m.effect === 'rejected' || m.effect === 'query_rejected'));
 }
 
 async function putBack(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<(() => Promise<void>) | null> {

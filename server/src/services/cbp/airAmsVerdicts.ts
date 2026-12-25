@@ -276,6 +276,11 @@ function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMat
       }
       if (!tx?.entityId) continue;
       if (tx.status === 'QUEUED') throw stillSending(key);
+      if (effect.kind === 'condition' && effect.onFile) {
+        // CBP says it has the waybill: so it did receive the filing, when that is the last one we made.
+        const filing = await latestSend({ awbKey: key, environment: row.environment, entityType: { in: AIR_ENTITIES } }, db);
+        if (filing?.status === 'NOT_RECEIVED' && filing.application !== 'FSQ' && !isChange(filing)) await markAnsweredAfterAll(db, filing);
+      }
       if (tx.status === 'NOT_RECEIVED') {
         // CBP answers a send our staff found it did not have: nothing changes, and they are alerted (unanswered.ts).
         await markAnsweredAfterAll(db, tx);

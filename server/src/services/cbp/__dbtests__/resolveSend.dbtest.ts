@@ -349,6 +349,29 @@ describe('air waybills', () => {
     expect(await prisma.cbpInboundMessage.findUniqueOrThrow({ where: { id: hold.id } })).toMatchObject({ transmissionId: filed.id, matchedEntityType: 'air_house_waybill' });
   });
 
+  it('a late "on file" answer to a query flags the filing too, and "not on file" does not block it', async () => {
+    const { bill, key, send } = await waybill();
+    const query = () => unconfirmed({ entityType: 'air_house_waybill', entityId: bill.id, awbKey: key, application: 'FSQ', priorState: undefined });
+    const fsc = async (code: string) => {
+      await answer({ application: 'FSC', rawText: ['FSC', 'JFKXYZ', key, 'ARR/XYZ123/25OCT', `FSC/${code}`, ...(code === '10' ? ['WBL/NRT/T10/K2.125/WIDGETS'] : [])].join('\r\n') });
+      await dispatch();
+    };
+    const filed = await send({ createdAt: ago(70), sendStartedAt: ago(70) });
+    await settle((await query()).row.id);
+    await fsc('00');
+    expect(await settle(filed.id)).toMatchObject({ ok: false, code: 'REVIEW_MESSAGES' });
+    const read = (await prisma.cbpInboundMessage.findMany({ where: { rawText: { contains: key } } })).map((m) => m.id);
+    expect(await settle(filed.id, { reviewed: read })).toMatchObject({ ok: true });
+    const problem = async () => (await loadTransmissionLog(filed.orgId!, [filed.id])).get(filed.id)?.problem;
+    await fsc('00');
+    expect(await problem()).toContain('It can be sent again');
+    await fsc('10');
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect(sendMail.mock.calls.map(([m]) => m.text).join()).toContain(filed.id);
+    expect(await notices(filed.id)).toHaveLength(0);
+    expect(await problem()).toContain('Do not send it again');
+  });
+
   it('an earlier send that CBP refused after all does not block the next for good', async () => {
     const { key, send } = await waybill();
     const first = await send({ createdAt: ago(300), sendStartedAt: ago(300) });

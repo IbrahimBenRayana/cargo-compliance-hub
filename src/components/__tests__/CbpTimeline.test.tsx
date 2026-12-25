@@ -35,7 +35,11 @@ describe('CbpTimeline (ISF)', () => {
 
   it('says whether a send CBP did not receive can be trusted to be missing', async () => {
     const tx = (id: string, inbound: object[]) => ({ id, environment: 'PROD', application: 'SF', action: 'A', status: 'NOT_RECEIVED', sentAt: null, respondedAt: null, createdAt: '2026-12-25T10:00:00Z', lastError: null, filerCode: 'S7P', userDataTag: id, inbound });
-    cbpActivity.mockReset().mockResolvedValue({ ...activity(null, 'draft'), transmissions: [tx('a', []), tx('b', [{ id: 'm', application: 'SN', receivedAt: '2026-12-25T12:00:00Z', parsed: null }])] });
+    cbpActivity.mockReset().mockResolvedValue({ ...activity(null, 'draft'), transmissions: [
+      // Linked before our staff decided: about the version CBP already had.
+      tx('a', [{ id: 'm1', application: 'SA', receivedAt: '2026-12-25T10:30:00Z', parsed: null, matchedEntityType: 'filing' }]),
+      tx('b', [{ id: 'm2', application: 'SN', receivedAt: '2026-12-25T12:00:00Z', parsed: null, matchedEntityType: 'cbp_transmission' }]),
+    ] });
     const { findByText } = render(<QueryClientProvider client={new QueryClient()}><CbpTimeline filingId="f1" /></QueryClientProvider>);
     expect(await findByText('CBP did not receive this')).toBeInTheDocument();
     expect(await findByText(/Do not send again yet/)).toBeInTheDocument();

@@ -627,7 +627,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, environment: true, application: true, action: true, filerCode: true, status: true,
       sentAt: true, respondedAt: true, createdAt: true, lastError: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
+      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   // A cancelled entry is no longer waiting for an answer.

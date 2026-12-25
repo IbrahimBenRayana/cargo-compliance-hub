@@ -513,7 +513,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, environment: true, action: true, filerCode: true, status: true,
       sentAt: true, respondedAt: true, createdAt: true, lastError: true, isfTransactionNumber: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
+      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   res.json({

@@ -375,7 +375,7 @@ export interface FilingCbpActivity {
     createdAt: string;
     lastError: string | null;
     isfTransactionNumber: string | null;
-    inbound: Array<{ id: string; application: string | null; receivedAt: string; parsed: CbpResponseSummary | null }>;
+    inbound: Array<{ id: string; application: string | null; receivedAt: string; parsed: CbpResponseSummary | null; /** 'cbp_transmission': it came after our staff found that CBP did not have this send. */ matchedEntityType?: string | null }>;
     /** Sent, and CBP hasn't answered within the expected time (BUG-022). */
     overdue?: boolean;
   }>;
