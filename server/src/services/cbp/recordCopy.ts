@@ -34,8 +34,9 @@ export async function readRecord(entityType: string, entityId: string, db: Prism
   return parent ? [...(await readRow(db, 'inbond_filings', String(parent))), ...rows] : rows;
 }
 
-/** Puts the rows back as they were. Throws when the database cannot hold them, such as for a user or organization it does not know. */
-export async function writeRecord(db: Prisma.TransactionClient, rows: RecordRow[]): Promise<void> {
+/** Puts the rows back as they were. Throws when the database cannot hold them, such as for a user or organization it does not know. Returns the drafts that had to give up their number. */
+export async function writeRecord(db: Prisma.TransactionClient, rows: RecordRow[]): Promise<string[]> {
+  const gaveUp: Array<{ id: string }> = [];
   for (const { table, row } of rows) {
     if (!Object.values(TABLES).includes(table)) throw new Error(`Not a table of records: ${table}`);
     const [now] = await readRow(db, table, row.id);
@@ -45,13 +46,13 @@ export async function writeRecord(db: Prisma.TransactionClient, rows: RecordRow[
       const sameRelease = now?.row.cargo_release_status === values.cargo_release_status;
       values.release_answer_id = sameRelease ? now?.row.release_answer_id ?? null : null;
       // Another draft had this number at the backup, so it was deleted or got another one since. It cannot be sent without.
-      await db.$executeRaw`UPDATE abi_documents SET entry_number = NULL, payload = payload - 'entryNumber', updated_at = now()
-        WHERE entry_number = ${values.entry_number as string} AND id <> ${row.id}::uuid AND last_transmission_id IS NULL AND status = 'DRAFT'`;
+      gaveUp.push(...await db.$queryRaw<Array<{ id: string }>>`UPDATE abi_documents SET entry_number = NULL, payload = payload - 'entryNumber', updated_at = now()
+        WHERE entry_number = ${values.entry_number as string} AND id <> ${row.id}::uuid AND last_transmission_id IS NULL AND status = 'DRAFT' RETURNING id`);
     }
     if (table === 'air_house_waybills') {
       // The same, but a waybill is nothing without its number.
-      await db.$executeRaw`DELETE FROM air_house_waybills WHERE org_id = ${values.org_id as string}::uuid AND mawb_prefix = ${values.mawb_prefix as string} AND mawb_serial = ${values.mawb_serial as string}
-        AND hawb_number = ${values.hawb_number as string} AND id <> ${row.id}::uuid AND last_transmission_id IS NULL`;
+      gaveUp.push(...await db.$queryRaw<Array<{ id: string }>>`DELETE FROM air_house_waybills WHERE org_id = ${values.org_id as string}::uuid AND mawb_prefix = ${values.mawb_prefix as string} AND mawb_serial = ${values.mawb_serial as string}
+        AND hawb_number = ${values.hawb_number as string} AND id <> ${row.id}::uuid AND last_transmission_id IS NULL RETURNING id`);
     }
     for (const [column, other] of Object.entries(OPTIONAL_LINKS[table] ?? {})) {
       if (values[column] && (await readRow(db, other, String(values[column]))).length === 0) values[column] = null;
@@ -64,4 +65,5 @@ export async function writeRecord(db: Prisma.TransactionClient, rows: RecordRow[
       SELECT ${Prisma.raw(columns.join(', '))} FROM jsonb_populate_record(NULL::${Prisma.raw(table)}, ${JSON.stringify(values)}::jsonb)
       ON CONFLICT (id) DO UPDATE SET ${Prisma.raw(columns.map((c) => `${c} = EXCLUDED.${c}`).join(', '))}`;
   }
+  return gaveUp.map((r) => r.id);
 }

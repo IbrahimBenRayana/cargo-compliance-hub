@@ -151,7 +151,9 @@ export async function pullInbound(opts: {
     } catch (err) {
       if (isUniqueViolation(err)) {
         duplicates++;
-        if (canGo) storedNow.push(toCopy);
+        // It came earlier, when it could not be copied.
+        const earlier = canGo && await prisma.cbpInboundMessage.findFirst({ where: { environment: opts.environment, mqMessageId: m.msgId, part: 0 }, select: { receivedAt: true } });
+        if (canGo) storedNow.push({ ...toCopy, ...(earlier && earlier) });
         continue;
       }
       failure = err;

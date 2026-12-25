@@ -125,7 +125,7 @@ numbers past the last one assigned. The old server must be off for good, and the
    ```
 
    With very many copies, add the number to start from after `prod`. On the restored database:
-   `SELECT next_number FROM offsite_copy_state;`
+   `SELECT next_number - 1 FROM offsite_copy_state;`
 
 2. See what is missing. This changes nothing:
 
@@ -146,7 +146,8 @@ numbers past the last one assigned. The old server must be off for good, and the
    | NO BLOCK | Add the entry number block again, starting after that number |
    | CHECK IN STRIPE | The card may have been charged already. We never charge it by ourselves: if it was not, do it in Stripe |
    | SAME SHIPMENT | A draft deleted since the backup is there again, and the shipment was filed. Delete the draft |
-   | LINK LOST | The entry's ISF was never sent, and is lost. Enter it again if it is still needed |
+   | SAME NUMBER | The same, but the draft no longer has the number. An air waybill draft was removed |
+   | LINK LOST | The entry's ISF was never sent, or its bill lookup is lost. Enter it again if it is still needed |
    | BLOCKED | Unblock the organization once Stripe shows that it paid |
    | READ | Open the messages on the CBP traffic page |
 

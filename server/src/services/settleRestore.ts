@@ -41,6 +41,17 @@ const nameOf = (t: Partial<Transmission>) => t.entryNumber ?? t.isfTransactionNu
 const billOf = (record?: RecordRow[]) => record?.[0]?.row.house_bol ?? record?.[0]?.row.master_bol;
 const describe = (t: Transmission & { record?: RecordRow[] }) => `${whatOf(t as never).what} ${billOf(t.record) ?? nameOf(t)}`;
 
+/** Not readline: that also ends a line at two characters that can be in a customer's text. */
+export async function* linesOf(chunks: AsyncIterable<string>): AsyncGenerator<string> {
+  let rest = '';
+  for await (const chunk of chunks) {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop()!;
+    yield* lines;
+  }
+  yield rest;
+}
+
 /** The copies, in order. Refuses a set with a hole in it: what is missing could be a filing. */
 export async function readCopies(lines: AsyncIterable<string> | Iterable<string>): Promise<Copy[]> {
   const byNumber = new Map<number, Copy>();
@@ -121,12 +132,16 @@ export async function settleRestore(copies: Copy[], say: (line: string) => void)
   await settleAirBills();
   await dispatchStored(inboundEnvironment());
   for (const copy of [...news.sent, ...news.received].sort((a, b) => a.number - b.number)) {
-    if (copy.kind === 'sent') await putBackSend(copy, say);
-    else await putBackMessage(copy);
+    if (copy.kind === 'received') {
+      await putBackMessage(copy);
+      continue;
+    }
+    await putBackSend(copy, say);
+    if (copy.entityType === 'filing') await relink(news.sentSince); // before an answer bills the entry
   }
   await moveBlocks(copies.filter((c) => c.kind === 'entry-number'), news.assigned, say);
   await relink(news.sentSince, say);
-  await billMissed(news.sentSince);
+  await billMissed(news.sentSince, say);
   for (const line of await leftToDo(news, since)) say(line);
 
   const last = copies.at(-1)?.number ?? 0;
@@ -153,10 +168,11 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
     });
     if (priorState) await closeUndone(db, copy, priorState);
   };
+  let gaveUp: string[] = [];
   try {
     await prisma.$transaction(async (db) => {
       // An entry gets this only once the send is over; billing goes by it.
-      await writeRecord(db, record.map((r) => (r.table === 'abi_documents' ? { ...r, row: { ...r.row, sent_at: savedAt } } : r)));
+      gaveUp = await writeRecord(db, record.map((r) => (r.table === 'abi_documents' ? { ...r, row: { ...r.row, sent_at: savedAt } } : r)));
       await store(db);
       // What CBP had said already, but was not in the record yet when it was copied: once more.
       await db.cbpInboundMessage.updateMany({
@@ -164,15 +180,17 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
         data: { dispatchedAt: null },
       });
     });
-    await settleAirBills();
-    if (unhandled.length > 0) await dispatchStored(copy.environment as InboundEnvironment);
   } catch (err) {
     // Not its message: that can hold the whole record.
     const reason = /Code: `(\w+)`/.exec(String(err))?.[1] ?? (err as { code?: string }).code ?? (err as Error).name;
     say(`COULD NOT PUT BACK: ${describe(copy)}, sent ${savedAt} (error ${reason})`);
     const org = copy.orgId && (await prisma.organization.findUnique({ where: { id: copy.orgId }, select: { id: true } }));
     await prisma.$transaction((db) => store(db, org ? copy.orgId : null));
+    return;
   }
+  for (const id of gaveUp) say(`SAME NUMBER: draft ${id} had the number of ${describe(copy)}, which was sent. It lost that number: delete it if it is for the same shipment.`);
+  await settleAirBills();
+  if (unhandled.length > 0) await dispatchStored(copy.environment as InboundEnvironment);
 }
 
 /**
@@ -217,27 +235,34 @@ async function settleAirBills(): Promise<void> {
 }
 
 /** An entry can have been sent before its ISF, and so come back before it. */
-async function relink(sent: Sent[], say: (line: string) => void): Promise<void> {
+async function relink(sent: Sent[], say?: (line: string) => void): Promise<void> {
   const latest = new Map(sent.filter((c) => c.entityType === 'abi_document' && c.record.length > 0).map((c) => [c.entityId, c]));
   for (const copy of latest.values()) {
-    const filingId = copy.record[0].row.filing_id as string | null;
+    const { filing_id: filingId, manifest_query_id: lookup } = copy.record[0].row as unknown as { filing_id: string | null; manifest_query_id: string | null };
+    if (say && lookup && !(await prisma.manifestQuery.findUnique({ where: { id: lookup }, select: { id: true } }))) say(`LINK LOST: the bill lookup of ${describe(copy)} is lost.`);
     if (!filingId) continue;
     if (await prisma.filing.findUnique({ where: { id: filingId }, select: { id: true } })) await prisma.abiDocument.updateMany({ where: { id: copy.entityId, filingId: null }, data: { filingId } });
-    else say(`LINK LOST: ${describe(copy)} was linked to an ISF that was never sent, and is lost.`);
+    else say?.(`LINK LOST: ${describe(copy)} was linked to an ISF that was never sent, and is lost.`);
   }
 }
 
 /** On file with CBP, but the replay came to no charge: it is written down like the others, for a person to look at. */
-async function billMissed(sent: Sent[]): Promise<void> {
+async function billMissed(sent: Sent[], say: (line: string) => void): Promise<void> {
   const of = (entityType: string) => ({ in: sent.filter((c) => c.entityType === entityType).map((c) => c.entityId) });
-  const isfs = await prisma.filing.findMany({ where: { id: of('filing'), cbpState: 'ON_FILE', shipmentCharge: null }, select: { id: true, orgId: true } });
-  const entries = await prisma.abiDocument.findMany({ where: { id: of('abi_document'), status: 'ACCEPTED', shipmentCharge: null }, select: { id: true, orgId: true } });
-  for (const { id, orgId } of isfs) await billShipment({ filingId: id }, orgId);
-  for (const { id, orgId } of entries) await billShipment({ abiDocumentId: id }, orgId);
+  const isfs = () => prisma.filing.findMany({ where: { id: of('filing'), cbpState: 'ON_FILE', shipmentCharge: null }, select: { id: true, orgId: true } });
+  const entries = () => prisma.abiDocument.findMany({ where: { id: of('abi_document'), status: 'ACCEPTED', shipmentCharge: null }, select: { id: true, orgId: true } });
+  for (const { id, orgId } of await isfs()) await billShipment({ filingId: id }, orgId);
+  for (const { id, orgId } of await entries()) await billShipment({ abiDocumentId: id }, orgId);
+  // Such as for a customer who chose a plan after the backup.
+  const none = 'was accepted, and there is no charge on record. It may have been paid.';
+  for (const { id } of await isfs()) say(`CHECK IN STRIPE: ISF ${id} ${none}`);
+  for (const { id } of await entries()) say(`CHECK IN STRIPE: entry ${id} ${none}`);
 }
 
 /** Whether the record is as this send, or a later one, left it. */
 async function isBack(copy: Sent, sent: Sent[]): Promise<boolean> {
+  // This database knows that it never reached CBP: the record was put back then.
+  if (await prisma.cbpTransmission.count({ where: { id: copy.id, status: { in: ['FAILED', 'NOT_RECEIVED'] } } })) return true;
   const [row] = await readRecord(copy.entityType, copy.entityId);
   if (!row) return false;
   const pointer = row.row.last_transmission_id;
@@ -255,6 +280,9 @@ async function sameShipment(copy: Sent): Promise<string[]> {
   }
   if (copy.entityType === 'abi_document' && row.mbol_number) {
     return (await prisma.abiDocument.findMany({ where: { ...unsent, mbolNumber: row.mbol_number, hbolNumber: row.hbol_number, status: 'DRAFT' }, select: { id: true } })).map((r) => r.id);
+  }
+  if (copy.entityType === 'inbond_filing' && row.inbond_number) {
+    return (await prisma.inbondFiling.findMany({ where: { ...unsent, inbondNumber: row.inbond_number }, select: { id: true } })).map((r) => r.id);
   }
   return [];
 }

@@ -35,7 +35,7 @@ import { cbpTransport } from '../cbp/transport.js';
 import { drawEntryNumber } from '../entryNumberBlocks.js';
 import { HELD_AFTER_RESTORE, sweepUnsettledCharges } from '../shipmentBilling.js';
 import { copyOffsite } from '../offsiteCopy.js';
-import { readCopies, reportRestore, settleRestore } from '../settleRestore.js';
+import { linesOf, readCopies, reportRestore, settleRestore } from '../settleRestore.js';
 
 const live = new URL(process.env.DATABASE_URL!);
 const name = live.pathname.slice(1);
@@ -354,7 +354,7 @@ describe('harder cases', () => {
     const filed = await prisma.abiDocument.create({ data: same as never });
     await sendEntry(filed);
     await loseServerAndRestore();
-    await settle();
+    expect(await settle()).toContainEqual(expect.stringContaining(`SAME NUMBER: draft ${deleted.id}`));
     expect(await entryNow(filed.id)).toMatchObject({ entryNumber: filed.entryNumber, pendingAction: 'ADD' });
     expect((await sendEntry(deleted)).httpStatus).toBeGreaterThanOrEqual(400);
     expect(await sendsOf(deleted.id)).toHaveLength(0);
@@ -445,6 +445,26 @@ describe('harder cases', () => {
     expect(said.filter((l) => l.startsWith('LINK LOST'))).toEqual([expect.stringContaining((await sendsOf(lost.id))[0].entryNumber!)]);
   });
 
+  it('an entry sent before its ISF is listed at the price for the two together', async () => {
+    const { org, user, filerCode } = await payingOrg();
+    await backUp();
+    readableAnswers();
+    const isf = await makeIsf(org.id, user.id);
+    const entry = await makeEntry(org.id, user.id, filerCode, { filingId: isf.id });
+    await sendEntry(entry);
+    await sendIsf(isf);
+    const [tx] = await sendsOf(entry.id);
+    await entryAnswer('AX', tx);
+    await entryAnswer('SX', tx);
+    await handle();
+    const chargeNow = () => prisma.shipmentCharge.findUniqueOrThrow({ where: { abiDocumentId: entry.id }, select: { kind: true, linkedFilingId: true, amountCents: true } });
+    const before = await chargeNow();
+    expect(before).toMatchObject({ kind: 'entry_linked' });
+    await loseServerAndRestore();
+    await settle();
+    expect(await chargeNow()).toEqual(before);
+  });
+
   it('an in-bond event that was refused, and followed by another, can be sent again', async () => {
     const { org, user, filerCode } = await makeOrg();
     const inbond = await makeInbond(org.id, user.id, { status: 'AUTHORIZED', cbpState: 'ON_FILE', filerCode });
@@ -460,6 +480,52 @@ describe('harder cases', () => {
     const statusOf = async (id: string) => (await prisma.inbondEvent.findUniqueOrThrow({ where: { id } })).status;
     expect([await statusOf(refused.id), await statusOf(sent.id)]).toEqual(['RECORDED', 'SENT']);
     expect(await sendsOf(refused.id)).toMatchObject([{ status: 'NOT_RECEIVED' }]);
+  });
+
+  it('a draft in-bond that was deleted and filed anew is pointed out', async () => {
+    const { org, user } = await makeOrg();
+    const draft = await makeInbond(org.id, user.id);
+    await backUp();
+    const filed = await makeInbond(org.id, user.id);
+    await transmitInbondAdd({ filingId: filed.id, orgId: org.id, userId: user.id, isPlatformAdmin: true });
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`SAME SHIPMENT: draft ${draft.id}`));
+  });
+
+  it('a charge is listed for a customer who chose a plan after the backup', async () => {
+    const { org, user } = await makeOrg();
+    await backUp();
+    await prisma.plan.upsert({ where: { id: 'test' }, update: {}, create: { id: 'test', name: 'Test', perFilingCents: 100, capabilities: [], features: [] } });
+    await prisma.subscription.create({ data: { orgId: org.id, planId: 'test', status: 'card_on_file', stripeCustomerId: org.id, defaultPaymentMethodId: 'pm', isfCents: 4500 } });
+    const isf = await makeIsf(org.id, user.id);
+    await sendIsf(isf);
+    await accept(isf.id);
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`CHECK IN STRIPE: ISF ${isf.id} was accepted`));
+  });
+
+  it('a send that never left, and was undone before the backup, is not to be entered by hand', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id, { houseBol: 'NEVERLEFT' });
+    // The copy is stored, but we do not hear so, and the next try fails.
+    storage.faults.push('stores-then-drops', 'down');
+    expect(await sendIsf(isf)).toMatchObject({ httpStatus: 502 });
+    await backUp();
+    await loseServerAndRestore();
+    expect((await settle()).filter((l) => l.includes('NEVERLEFT'))).toEqual([]);
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'draft', pendingAction: null });
+  });
+
+  it('a message that is copied late keeps the time it came', async () => {
+    const transport = new MockTransport();
+    transport.prime(['A3001S7P LATE']);
+    storage.faults.push('refuses');
+    await pullInbound({ transport, environment: 'MOCK' });
+    const { receivedAt } = await prisma.cbpInboundMessage.findFirstOrThrow({ where: { rawText: 'A3001S7P LATE' } });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await pullInbound({ transport, environment: 'MOCK' });
+    expect((await storage.copies()).at(-1)).toMatchObject({ rawText: 'A3001S7P LATE', receivedAt: receivedAt.toISOString() });
   });
 
   it('a customer who cannot file because of a charge we no longer try is listed', async () => {
@@ -486,6 +552,14 @@ describe('the copies', () => {
   ])('are refused when %s', async (_what, text, error) => {
     await prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 10 } });
     await expect(readCopies(text(10).split('\n'))).rejects.toThrow(error);
+  });
+
+  it('are cut at line ends only, wherever the text was split on its way', async () => {
+    const text = `{"a":"one\u2028two\u2029"}\n{"b":1}\n`;
+    async function* pieces() { yield text.slice(0, 9); yield text.slice(9, 20); yield text.slice(20); }
+    const lines: string[] = [];
+    for await (const line of linesOf(pieces())) lines.push(line);
+    expect(lines).toEqual([...text.split('\n')]);
   });
 
   it('can start before the backup, in any order', async () => {
