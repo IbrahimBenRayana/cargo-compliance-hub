@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { cbpTrafficApi, type ResolveOutcome, type ResolveRefusal } from '@/api/client';
 import { Button } from '@/components/ui/button';
@@ -22,8 +22,8 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
   const [reviewed, setReviewed] = useState(false);
   const queryClient = useQueryClient();
 
-  const resolve = useMutation<{ status: string }, Error & { body?: ResolveRefusal }>({
-    mutationFn: () => cbpTrafficApi.resolve(transmissionId, { outcome: outcome!, reason, checkedWhere, reviewed }),
+  const resolve = useMutation<{ status: string }, Error & { body?: ResolveRefusal }, string[]>({
+    mutationFn: (read) => cbpTrafficApi.resolve(transmissionId, { outcome: outcome!, reason, checkedWhere, reviewed: read }),
     onSuccess: ({ status }) => {
       toast.success(status === 'NOT_RECEIVED' ? 'Settled. The filing can be sent again.' : 'Settled. Waiting for the answer from CBP.');
       return queryClient.invalidateQueries({ queryKey: ['cbp'] });
@@ -32,6 +32,8 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
     onError: () => setReviewed(false),
   });
   const refusal = resolve.error?.body;
+  const messages = refusal?.messages ?? [];
+  const texts = useQueries({ queries: messages.map(({ id }) => ({ queryKey: ['cbp', 'inbound', id], queryFn: () => cbpTrafficApi.inboundMessage(id) })) });
   const toReview = outcome === 'NOT_RECEIVED' && refusal?.code === 'REVIEW_MESSAGES';
   const ready = !!outcome && reason.trim().length >= 10 && checkedWhere.trim().length >= 3 && (!toReview || reviewed);
 
@@ -40,7 +42,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
       className="space-y-4 rounded-md border p-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready && !resolve.isPending) resolve.mutate();
+        if (ready && !resolve.isPending) resolve.mutate(toReview ? messages.map((m) => m.id) : []);
       }}
     >
       <div>
@@ -73,27 +75,25 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
       {resolve.error && (
         <div role="alert" className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
           <p>{refusal?.error ?? resolve.error.message}</p>
-          {refusal?.messages?.map((m) => <HeldMessage key={m.id} {...m} />)}
+          {messages.map((m, i) => (
+            <div key={m.id}>
+              <p className="text-xs font-medium">{m.application ?? 'Unknown type'}, received {new Date(m.receivedAt).toLocaleString()}</p>
+              <pre className="mt-1 max-h-48 overflow-auto rounded border bg-background p-2 font-mono text-[11px] text-foreground">
+                {texts[i]?.data?.message.rawText ?? (texts[i]?.isError ? 'Could not load this message.' : 'Loading…')}
+              </pre>
+              {texts[i]?.isError && <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => texts[i].refetch()}>Try again</Button>}
+            </div>
+          ))}
         </div>
       )}
       {toReview && (
         <div className="flex items-start gap-2">
-          <Checkbox id="resolve-reviewed" className="mt-0.5" checked={reviewed} onCheckedChange={(v) => setReviewed(v === true)} />
+          <Checkbox id="resolve-reviewed" className="mt-0.5" checked={reviewed} disabled={!texts.every((q) => q.data)} onCheckedChange={(v) => setReviewed(v === true)} />
           <Label htmlFor="resolve-reviewed" className="leading-snug">I read these messages, and none of them is about this send</Label>
         </div>
       )}
 
       <Button type="submit" disabled={!ready || resolve.isPending}>{resolve.isPending ? 'Checking the CBP queue…' : 'Settle this send'}</Button>
     </form>
-  );
-}
-
-function HeldMessage({ id, application, receivedAt }: { id: string; application: string | null; receivedAt: string }) {
-  const { data, isError } = useQuery({ queryKey: ['cbp', 'inbound', id], queryFn: () => cbpTrafficApi.inboundMessage(id) });
-  return (
-    <div>
-      <p className="text-xs font-medium">{application ?? 'Unknown type'}, received {new Date(receivedAt).toLocaleString()}</p>
-      <pre className="mt-1 max-h-48 overflow-auto rounded border bg-background p-2 font-mono text-[11px] text-foreground">{data?.message.rawText ?? (isError ? 'Could not load this message.' : 'Loading…')}</pre>
-    </div>
   );
 }

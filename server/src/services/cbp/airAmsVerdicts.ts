@@ -26,7 +26,7 @@
  * Cert messages (airAmsCert.ts) have no bill: CBP's answer settles the
  * transmission and is kept on the inbound row.
  */
-import type { Prisma } from '@prisma/client';
+import type { CbpTransmission, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { readMessages, isSmi } from '../../abi-engine/airAms/codec.js';
 import { parseCamirMessage, type CamirMessage } from '../../abi-engine/airAms/parser.js';
@@ -40,6 +40,7 @@ import {
   type HouseStatus,
 } from '../../abi-engine/airAms/status.js';
 import type { InboundMatch, InboundRow } from './dispatcher.js';
+import { isChange, latestSend } from './latestSend.js';
 
 export const AIR_ENTITY = 'air_house_waybill';
 /** Cert messages (services/cbp/airAmsCert.ts): a transmission with no bill behind it. */
@@ -71,9 +72,22 @@ async function findTransmission(db: Prisma.TransactionClient, environment: strin
     });
     if (tx) return tx;
   }
-  // A notice is about what CBP holds: not a send our staff found it did not receive, unless there is no other.
-  return (await db.cbpTransmission.findFirst({ where: { ...base, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, orderBy: { createdAt: 'desc' } }))
-    ?? db.cbpTransmission.findFirst({ where: base, orderBy: { createdAt: 'desc' } });
+  return latestSend({ awbKey: key, environment, entityType: { in: AIR_ENTITIES } }, db);
+}
+
+/**
+ * CBP wrote about this waybill after our staff had found that it did not have
+ * a send for it. `lastError` tells unanswered.ts to alert them: the stored row
+ * can be filed under one waybill only, and an air refusal does not say which
+ * of two sends it refuses.
+ */
+export const ANSWERED_AFTER_ALL = 'CBP wrote about this after it was marked as not received.';
+
+async function markAnsweredAfterAll(db: Prisma.TransactionClient, tx: CbpTransmission) {
+  await db.cbpTransmission.updateMany({
+    where: { awbKey: tx.awbKey, environment: tx.environment, entityType: tx.entityType, status: 'NOT_RECEIVED', createdAt: { lte: tx.createdAt }, application: { not: 'FSQ' } },
+    data: { lastError: ANSWERED_AFTER_ALL },
+  });
 }
 
 /** The key a message is matched on: the AWB line, or for an FER on an FDM the flight it names. */
@@ -262,10 +276,12 @@ function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMat
       if (tx.status === 'QUEUED') throw stillSending(key);
       if (tx.status === 'NOT_RECEIVED') {
         // CBP answers a send our staff found it did not have: nothing changes, and they are alerted (unanswered.ts).
+        await markAnsweredAfterAll(db, tx);
         applied.push({ smi: String(msg.smi), awbKey: key, status: 'NOT_RECEIVED', effect: effect.kind });
         first ??= { entityType: 'cbp_transmission', entityId: tx.id, transmissionId: tx.id };
         continue;
       }
+      if (effect.kind === 'rejected' && !isChange(tx)) await markAnsweredAfterAll(db, tx); // it may refuse the earlier one
       if (tx.entityType === AIR_CERT_ENTITY) {
         await settle(db, tx.id, effect);
         applied.push({ smi: String(msg.smi), awbKey: key, status: 'CERT', effect: effect.kind });

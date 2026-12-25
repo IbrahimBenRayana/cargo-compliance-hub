@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, env, notify, loadOrgCbpConfig } = vi.hoisted(() => ({
   prisma: {
-    cbpTransmission: { findUnique: vi.fn(), update: vi.fn() },
+    cbpTransmission: { findUnique: vi.fn(), updateMany: vi.fn() },
     manifestQuery: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   },
   env: { MANIFEST_QUERY_NATIVE: 'off' as 'off' | 'staff' | 'all', NODE_ENV: 'test' },
@@ -84,8 +84,8 @@ describe('manifestQueryHandler', () => {
   it('completes the query from the tagged reply and tells the asker', async () => {
     const match = await manifestQueryHandler(row(ON_FILE));
     expect(prisma.cbpTransmission.findUnique).toHaveBeenCalledWith({ where: { userDataTag: 'MCLABC' } });
-    expect(prisma.cbpTransmission.update).toHaveBeenCalledWith({
-      where: { id: 't1' },
+    expect(prisma.cbpTransmission.updateMany).toHaveBeenCalledWith({
+      where: { id: 't1', status: { not: 'NOT_RECEIVED' } },
       data: { status: 'ACCEPTED', respondedAt: expect.any(Date) },
     });
     const update = prisma.manifestQuery.update.mock.calls[0][0];
@@ -98,7 +98,7 @@ describe('manifestQueryHandler', () => {
 
   it('fails the query with CBP\'s words when CBP refuses it', async () => {
     await manifestQueryHandler(row(reply(rec([1, 'WSA'], [16, 'MAEU'], [20, '123456789'], [32, 'X17'], [35, 'FILER NOT AUTHORIZED']))));
-    expect(prisma.cbpTransmission.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'REJECTED' }) }));
+    expect(prisma.cbpTransmission.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'REJECTED' }) }));
     expect(prisma.manifestQuery.update).toHaveBeenCalledWith({
       where: { id: 'q1' },
       data: { status: 'failed', errorMessage: 'CBP answered: X17-FILER NOT AUTHORIZED' },

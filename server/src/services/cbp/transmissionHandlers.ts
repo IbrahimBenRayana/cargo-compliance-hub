@@ -12,10 +12,10 @@
  * number, without changing its status; the filing-level verdict logic decides
  * what they mean.
  */
-import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import type { InboundHandler, InboundRow } from './dispatcher.js';
 import { summarizeResponse, type ResponseSummary } from './responses.js';
+import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict } from './entryVerdicts.js';
 import { applyEntryStatusNotice } from './entryStatusNotices.js';
@@ -40,12 +40,6 @@ async function storeAndApplyRelease(row: InboundRow, transmissionId: string, doc
  */
 const answeredAfterAll = (transmissionId: string, summary: ResponseSummary) =>
   ({ entityType: 'cbp_transmission', entityId: transmissionId, transmissionId, parsed: summary });
-
-/** The latest send CBP could be writing about; one found not to have arrived only when there is no other. */
-async function latestSend(where: Prisma.CbpTransmissionWhereInput) {
-  return (await prisma.cbpTransmission.findFirst({ where: { ...where, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, orderBy: { createdAt: 'desc' } }))
-    ?? prisma.cbpTransmission.findFirst({ where: { ...where, status: 'NOT_RECEIVED' }, orderBy: { createdAt: 'desc' } });
-}
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
   if (!row.userDataTag?.startsWith('MCL')) return null;

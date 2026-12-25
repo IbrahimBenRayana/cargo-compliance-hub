@@ -23,7 +23,9 @@ import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
 import { escapeHtml, sendMail } from '../email.js';
 import { notifyOrThrow } from '../notifications.js';
-import { AIR_ENTITY, AIR_UNREADABLE } from './airAmsVerdicts.js';
+import { AIR_ENTITY, AIR_UNREADABLE, ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
+import { scopeWhere } from './dispatcher.js';
+import { isChange } from './latestSend.js';
 import { SEND_INTERRUPTED } from './stuckSends.js';
 
 export const NO_ANSWER_MINUTES = 20;
@@ -70,9 +72,10 @@ function whereOf(reason: Exclude<Reason, 'RELEASE'>, cutoff: Date): Prisma.CbpTr
   // Called unknown first, then the server that sent it reported that it never left.
   if (reason === 'NOT_SENT') return { orgId, status: 'FAILED', OR: [{ lastError: SEND_INTERRUPTED, alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
   // Matched to the send itself, not its record: it came after our staff had decided.
-  const answered = { matchedEntityType: 'cbp_transmission' };
-  if (reason === 'NOT_RECEIVED') return { orgId, status: 'NOT_RECEIVED', inbound: { none: answered }, OR: [{ alertedFor: null }, { alertedFor: { notIn: ['NOT_RECEIVED', 'LATE'] } }] };
-  if (reason === 'LATE') return { orgId, status: 'NOT_RECEIVED', inbound: { some: answered }, OR: [{ alertedFor: null }, { alertedFor: { not: 'LATE' } }] };
+  const answered: Prisma.CbpTransmissionWhereInput = { OR: [{ inbound: { some: { matchedEntityType: 'cbp_transmission' } } }, { lastError: ANSWERED_AFTER_ALL }] };
+  const notYet = (...told: Reason[]): Prisma.CbpTransmissionWhereInput => ({ OR: [{ alertedFor: null }, { alertedFor: { notIn: told } }] });
+  if (reason === 'NOT_RECEIVED') return { orgId, status: 'NOT_RECEIVED', AND: [{ inbound: { none: { matchedEntityType: 'cbp_transmission' } } }, { OR: [{ lastError: null }, { lastError: { not: ANSWERED_AFTER_ALL } }] }, notYet('NOT_RECEIVED', 'LATE')] };
+  if (reason === 'LATE') return { orgId, status: 'NOT_RECEIVED', AND: [answered, notYet('LATE')] };
   // Called unknown first, then the bridge confirmed it after all.
   return { orgId, status: 'SENT', sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
 }
@@ -148,13 +151,25 @@ export const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
 export const isAir = (tx: { application: string }): boolean => AIR_MESSAGES.includes(tx.application);
 
 async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): Promise<Silence> {
-  if (CAN_SEND_AGAIN.includes(reason) || reason === 'LATE') return 'SILENT';
+  if (reason === 'NOT_SENT' || reason === 'LATE') return 'SILENT';
+  if (reason === 'NOT_RECEIVED') return (await mayHaveAnswered(tx, read, now)) ? 'UNREAD' : 'SILENT';
   if (await holdsAnswer({ tx, reason })) return 'UNAPPLIED';
   if (reason === 'UNKNOWN') return 'SILENT'; // told at once
   const air = isAir(tx);
   if (!(air ? read.air : read.abi)) return 'UNREAD';
   if (now.getTime() - tx.createdAt.getTime() > UNPLACED_HOURS * 3_600_000) return 'SILENT';
   return (await holdsUnplaced(tx, reason, air)) ? 'UNREAD' : 'SILENT';
+}
+
+/** Before "you can send it again": CBP may have answered since our staff decided, in something not read or not handled yet. */
+async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date): Promise<boolean> {
+  const air = isAir(tx);
+  if (!(air ? read.air : read.abi)) return true;
+  if (now.getTime() - tx.updatedAt.getTime() > UNPLACED_HOURS * 3_600_000) return false;
+  return !!(await prisma.cbpInboundMessage.findFirst({
+    where: { environment: tx.environment, dispatchedAt: null, receivedAt: { gte: tx.createdAt }, AND: [scopeWhere(air ? 'air' : 'abi'), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }] },
+    select: { id: true },
+  }));
 }
 
 /** An answer of the right kind that is not applied to anything, or one too garbled to say what it is (such as the refusal of a whole batch). */
@@ -212,9 +227,10 @@ const WHAT: Record<string, string> = {
 /** What was sent, and whether it was about something CBP already holds. */
 export function whatOf(tx: CbpTransmission): { what: string; change: boolean } {
   const what = WHAT[tx.application] ?? 'filing';
-  if (['SF', 'AE', 'QP'].includes(tx.application) && tx.action === 'R') return { what: `${what} change`, change: true };
-  if (['SF', 'AE', 'QP'].includes(tx.application) && tx.action === 'D') return { what: `${what} cancellation`, change: true };
-  return { what, change: ['FRC', 'FRX', 'WP'].includes(tx.application) };
+  const change = isChange(tx);
+  if (change && tx.action === 'R') return { what: `${what} change`, change };
+  if (change && tx.action === 'D') return { what: `${what} cancellation`, change };
+  return { what, change };
 }
 
 async function tellCustomer({ tx, reason }: { tx: CbpTransmission; reason: Exclude<Reason, 'LATE'> }, staffKnow: boolean, now: Date): Promise<void> {

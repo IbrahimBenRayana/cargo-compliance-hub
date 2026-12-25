@@ -38,6 +38,10 @@ describe('an answer without our tag', () => {
     expect(of({ transmissions, pendingId: 'change', answers: [sx('ACCEPTED', 1)] }), 'came before the change').toBe('ACCEPTED');
   });
 
+  it('a rejection is about the held summary when CBP did not receive the change', () => {
+    expect(of({ transmissions: [HELD, sent('change', 2, 'NOT_RECEIVED')], current: 'ACCEPTED', answers: [sx('ACCEPTED', 1), sx('REJECTED', 3)] })).toBe('REJECTED');
+  });
+
   it('is about the held summary when the change never left', () => {
     const transmissions = [HELD, sent('unsent', 2, 'FAILED')];
     expect(of({ transmissions, answers: [sx('REJECTED', 3)] })).toBe('REJECTED');

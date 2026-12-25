@@ -36,13 +36,14 @@ it('stands behind the staff check, before any route', () => {
 describe('POST /transmissions/:id/resolve', () => {
   it('passes on who decided, and what they said', async () => {
     expect((await post(BODY)).body).toEqual({ status: 'NOT_RECEIVED' });
-    expect(resolveSend).toHaveBeenCalledWith({ id: ID, ...BODY, reviewed: false, userId: 'u1', ipAddress: '10.0.0.1', userAgent: 'test' });
+    expect(resolveSend).toHaveBeenCalledWith({ id: ID, ...BODY, reviewed: [], userId: 'u1', ipAddress: '10.0.0.1', userAgent: 'test' });
   });
 
   it.each([
     ['no reason', { ...BODY, reason: '   ' }],
     ['a reason that says nothing', { ...BODY, reason: 'ok' }],
     ['no place where it was checked', { ...BODY, checkedWhere: '' }],
+    ['a tick instead of the messages that were read', { ...BODY, reviewed: true }],
     ['another outcome', { ...BODY, outcome: 'SENT' }],
     ['someone else named as the decider', { ...BODY, userId: 'u2' }],
   ])('refuses %s', async (_what, body) => {

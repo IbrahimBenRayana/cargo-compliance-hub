@@ -42,7 +42,7 @@ describe('ResolveSendForm', () => {
   it('sends the decision', async () => {
     fill('CBP does not have it');
     fireEvent.click(settle());
-    await waitFor(() => expect(api.resolve).toHaveBeenCalledWith('t1', { outcome: 'NOT_RECEIVED', reason: 'No record of this ISF', checkedWhere: 'ACE Portal', reviewed: false }));
+    await waitFor(() => expect(api.resolve).toHaveBeenCalledWith('t1', { outcome: 'NOT_RECEIVED', reason: 'No record of this ISF', checkedWhere: 'ACE Portal', reviewed: [] }));
   });
 
   it('shows the messages to read, and waits until they are', async () => {
@@ -53,7 +53,18 @@ describe('ResolveSendForm', () => {
     expect(settle()).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /I read these messages/ }));
     fireEvent.click(settle());
-    await waitFor(() => expect(api.resolve).toHaveBeenLastCalledWith('t1', expect.objectContaining({ reviewed: true })));
+    await waitFor(() => expect(api.resolve).toHaveBeenLastCalledWith('t1', expect.objectContaining({ reviewed: ['m1'] })));
+  });
+
+  it('cannot confirm a message that did not load', async () => {
+    api.inboundMessage.mockRejectedValueOnce(new Error('down'));
+    api.resolve.mockRejectedValueOnce(refused({ code: 'REVIEW_MESSAGES', error: 'Read them before you decide.', messages: [{ id: 'm1', application: 'SN', receivedAt: '2026-12-25T10:00:00Z' }] }));
+    fill('CBP does not have it');
+    fireEvent.click(settle());
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 3000 }));
+    expect(screen.getByRole('checkbox', { name: /I read these messages/ })).toBeDisabled();
+    expect(await screen.findByText('RAW CBP TEXT')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /I read these messages/ })).toBeEnabled();
   });
 
   it('offers no way past an answer CBP already gave', async () => {

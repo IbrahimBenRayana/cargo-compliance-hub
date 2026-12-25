@@ -94,8 +94,9 @@ export const manifestQueryHandler: InboundHandler = async (row) => {
     bolNumber: query.bolNumber,
     bolType: query.bolType === 'AWBNUMBER' ? 'AWBNUMBER' : 'BOLNUMBER',
   });
-  await prisma.cbpTransmission.update({
-    where: { id: tx.id },
+  // One our staff settled stays settled; the asker still gets the answer.
+  await prisma.cbpTransmission.updateMany({
+    where: { id: tx.id, status: { not: 'NOT_RECEIVED' } },
     data: { status: answer.status === 'completed' ? 'ACCEPTED' : 'REJECTED', respondedAt: new Date() },
   });
   // First reply wins; one that arrives after the wait gave up still counts.

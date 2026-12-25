@@ -64,7 +64,7 @@ function answersAbout<A extends ReleaseAnswer>(
   entry: { pendingId: string | null; transmissions: EntryTransmission[]; answers: A[] },
 ): { certain: A[]; doubtful: A[] } {
   const since = entry.transmissions.find((t) => t.id === versionId)?.createdAt.getTime() ?? 0;
-  const laterChanges = entry.transmissions.filter((t) => t.id !== versionId && t.status !== 'FAILED' && t.createdAt.getTime() >= since);
+  const laterChanges = entry.transmissions.filter((t) => t.id !== versionId && !['FAILED', 'NOT_RECEIVED'].includes(t.status) && t.createdAt.getTime() >= since);
 
   const certain: A[] = [];
   const doubtful: A[] = [];

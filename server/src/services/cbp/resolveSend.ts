@@ -17,7 +17,8 @@ import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { scopeWhere } from './dispatcher.js';
 import { answersRead, processInbound } from './inboundJob.js';
-import { ANSWERED_BY, UNSOLICITED, isAir, whatOf } from './unanswered.js';
+import { isChange } from './latestSend.js';
+import { ANSWERED_BY, UNSOLICITED, isAir } from './unanswered.js';
 import { AIR_UNREADABLE } from './airAmsVerdicts.js';
 import { restore, type PriorState } from './unsentRollback.js';
 
@@ -35,8 +36,8 @@ export interface ResolveRequest {
   outcome: 'RECEIVED' | 'NOT_RECEIVED';
   reason: string;
   checkedWhere: string;
-  /** Staff read the messages REVIEW_MESSAGES listed. */
-  reviewed: boolean;
+  /** The messages of a REVIEW_MESSAGES refusal that staff have read. One that came in since is not among them. */
+  reviewed: string[];
   userId: string;
   ipAddress?: string;
   userAgent?: string;
@@ -97,56 +98,85 @@ async function decide(db: Prisma.TransactionClient, request: ResolveRequest, rea
 }
 
 /** Returns the messages staff had to read first. */
-async function requireNoAnswer(db: Prisma.TransactionClient, tx: CbpTransmission, started: Date, reviewed: boolean, read: { abi: boolean; air: boolean } | null): Promise<string[]> {
+async function requireNoAnswer(db: Prisma.TransactionClient, tx: CbpTransmission, started: Date, reviewed: string[], read: { abi: boolean; air: boolean } | null): Promise<string[]> {
   if (Date.now() - started.getTime() < RESOLVE_AFTER_MINUTES * 60_000) refuse('TOO_SOON', `Wait ${RESOLVE_AFTER_MINUTES} minutes after the send: CBP may still answer.`);
   if (tx.sendProtocol !== 2 && !tx.priorState) refuse('NOT_RESTORABLE', 'An earlier version of the app sent this and did not keep what to put back. A developer has to settle it.');
   if (!(isAir(tx) ? read?.air : read?.abi)) refuse('QUEUE_NOT_READ', 'The CBP queue could not be read to its end just now, so an answer may be waiting there. Try again in a minute.');
   const held = await heldMessages(db, tx);
-  if (held.answers.length > 0) refuse('CBP_ANSWERED', 'We hold a CBP message about this send, so CBP may have it.', held.answers);
-  if (held.unclear.length > 0 && !reviewed) refuse('REVIEW_MESSAGES', 'These CBP messages could be about this send. Read them before you decide.', held.unclear);
+  if (held.answers.length > 0) refuse('CBP_ANSWERED', 'We hold a CBP message that shows CBP has this filing, or that is not handled yet.', held.answers);
+  if (held.unclear.some((m) => !reviewed.includes(m.id))) refuse('REVIEW_MESSAGES', 'These CBP messages could be about this send. Read them before you decide.', held.unclear);
   return held.unclear.map((m) => m.id);
+}
+
+/** The notices that could be about a send whose CBP number we never learned. */
+const NOTICES: Record<string, string[]> = { SF: ['SA'], QP: ['NS'], WP: ['NS'] };
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** How CBP writes the numbers of this send: texts to search for, and whether a message really names one. */
+function numbersOf(tx: CbpTransmission): { texts: string[]; named: (rawText: string) => boolean } {
+  // CBP leaves up to two blanks between the filer code and the rest of an entry number.
+  const entry = tx.entryNumber ? ['', ' ', '  '].map((gap) => tx.entryNumber!.slice(0, 3) + gap + tx.entryNumber!.slice(3)) : [];
+  const abi = [...entry, tx.isfTransactionNumber, tx.inbondNumber].filter((n) => n !== null);
+  // A waybill number has no fixed length: H1 is not H10. "-M" marks a master.
+  const awb = tx.awbKey ? new RegExp(`${escape(tx.awbKey)}(?:-M)?(?![A-Za-z0-9-])`) : null;
+  return {
+    texts: [...abi, ...(tx.awbKey ? [tx.awbKey] : [])],
+    named: (rawText) => abi.some((n) => rawText.includes(n)) || !!awb?.test(rawText),
+  };
 }
 
 /** What CBP sent since: `answers` show, or may show once handled, that it has this send; `unclear` is for a person to read. */
 async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<{ answers: HeldMessage[]; unclear: HeldMessage[] }> {
   const air = isAir(tx);
-  const numbers = [tx.entryNumber, tx.isfTransactionNumber, tx.inbondNumber, tx.awbKey].filter((n) => n !== null);
-  const kinds = [...(ANSWERED_BY[tx.application] ?? []), ...(air ? ['FER', AIR_UNREADABLE] : [])];
+  const { texts, named } = numbersOf(tx);
+  const kinds = [...(ANSWERED_BY[tx.application] ?? []), ...(air ? ['FER', AIR_UNREADABLE] : []), ...(texts.length === 0 ? NOTICES[tx.application] ?? [] : [])];
+  const unplaced: Prisma.CbpInboundMessageWhereInput = { matchedEntityType: null, OR: [{ application: { in: kinds } }, ...(air ? [] : [{ application: null }])] };
+  // An earlier send of the same record that we also took for not received, and that CBP answered after all.
+  const earlier = tx.entityId
+    ? (await db.cbpTransmission.findMany({ where: { entityType: tx.entityType, entityId: tx.entityId, status: 'NOT_RECEIVED', id: { not: tx.id } }, select: { id: true } })).map((t) => t.id)
+    : [];
   const rows = await db.cbpInboundMessage.findMany({
     where: {
       environment: tx.environment,
       OR: [
         { transmissionId: tx.id },
         { userDataTag: tx.userDataTag },
+        { transmissionId: { in: earlier }, matchedEntityType: 'cbp_transmission' },
         {
           receivedAt: { gte: tx.createdAt },
           AND: [scopeWhere(air ? 'air' : 'abi')],
-          OR: [
-            { dispatchedAt: null },
-            ...numbers.map((n) => ({ rawText: { contains: n } })),
-            { matchedEntityType: null, OR: [{ application: { in: kinds } }, ...(air ? [] : [{ application: null }])] },
-          ],
+          OR: [{ dispatchedAt: null }, ...texts.map((n) => ({ rawText: { contains: n } })), unplaced],
         },
       ],
     },
     orderBy: { receivedAt: 'asc' },
-    select: { id: true, application: true, receivedAt: true, dispatchedAt: true, userDataTag: true, transmissionId: true, rawText: true },
   });
   const tags = rows.flatMap((r) => r.userDataTag ?? []);
   const others = new Set((await db.cbpTransmission.findMany({ where: { userDataTag: { in: tags }, id: { not: tx.id } }, select: { userDataTag: true } })).map((t) => t.userDataTag));
+  const change = isChange(tx);
 
-  const answers: HeldMessage[] = [];
-  const unclear: HeldMessage[] = [];
-  const { change } = whatOf(tx);
-  for (const row of rows) {
-    if (row.userDataTag && others.has(row.userDataTag)) continue; // names another send
-    const about = row.transmissionId === tx.id || numbers.some((n) => row.rawText.includes(n));
-    // CBP writes about a record it already had whether or not the change to it arrived.
-    const mayBeOlder = change && (row.transmissionId !== tx.id || UNSOLICITED.includes((row.application ?? '').trim()));
-    const proves = row.userDataTag === tx.userDataTag || !row.dispatchedAt || (about && !mayBeOlder);
-    (proves ? answers : unclear).push({ id: row.id, application: row.application, receivedAt: row.receivedAt });
+  /** Whether a message shows that CBP has this send; null when it is about something else. */
+  function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
+    if (row.transmissionId && earlier.includes(row.transmissionId)) {
+      // Refused then, or about the version before this change: that says nothing about this send.
+      return change || (row.parsed as { verdict?: string } | null)?.verdict === 'REJECTED' ? 'unclear' : 'has it';
+    }
+    if (row.userDataTag && others.has(row.userDataTag)) return null;
+    if (row.userDataTag === tx.userDataTag || !row.dispatchedAt) return 'has it';
+    const linked = row.transmissionId === tx.id;
+    if (linked || named(row.rawText)) {
+      // "Not on file", "deleted" or "not authorized", in answer to a status query.
+      if (air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText)) return 'unclear';
+      // CBP writes about a record it already had whether or not the change to it arrived.
+      const mayBeOlder = change && (!linked || UNSOLICITED.includes((row.application ?? '').trim()));
+      return mayBeOlder ? 'unclear' : 'has it';
+    }
+    return !row.matchedEntityType && (row.application ? kinds.includes(row.application) : !air) ? 'unclear' : null;
   }
-  return { answers, unclear };
+  const those = (what: 'has it' | 'unclear') =>
+    rows.filter((r) => shows(r) === what).map((r) => ({ id: r.id, application: r.application, receivedAt: r.receivedAt }));
+  return { answers: those('has it'), unclear: those('unclear') };
 }
 
 async function putBack(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<(() => Promise<void>) | null> {

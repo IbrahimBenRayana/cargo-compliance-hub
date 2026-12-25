@@ -109,7 +109,7 @@ const resolveSchema = z.object({
   outcome: z.enum(['RECEIVED', 'NOT_RECEIVED']),
   reason: z.string().trim().min(10, 'Say what you found, in a sentence').max(1000),
   checkedWhere: z.string().trim().min(3, 'Say where you checked').max(200),
-  reviewed: z.boolean().default(false),
+  reviewed: z.array(z.string().uuid()).max(500).default([]),
 }).strict();
 
 // POST /transmissions/:id/resolve — our staff settle a send with an unknown outcome.

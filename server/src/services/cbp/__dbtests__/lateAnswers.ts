@@ -11,4 +11,7 @@ export const SN_ACCEPTED = (tag: string) => buildBatch({
   ] }],
 }).join('\n');
 
-export const AIR_REFUSAL = (awb: string) => `\r\n\x01QK ABCDEFG\r\n.WASUSCR 01120000\r\n\x02${['FER', 'ERF/FRC 01120000', awb, 'ERR/000', 'ERR/021'].join('\r\n')}\r\n\x03`;
+const air = (...lines: string[]) => `\r\n\x01QK ABCDEFG\r\n.WASUSCR 01120000\r\n\x02${lines.join('\r\n')}\r\n\x03`;
+
+export const AIR_REFUSAL = (awb: string) => air('FER', 'ERF/FRC 01120000', awb, 'ERR/000', 'ERR/021');
+export const AIR_NOTICE = (awb: string) => air('FSN', 'MIAKLM', awb, 'ARR/KLM325/01APR', 'CSN/1C-20/01APR1430/0158232873876');

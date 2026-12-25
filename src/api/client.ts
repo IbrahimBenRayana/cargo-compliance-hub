@@ -1521,7 +1521,7 @@ export const cbpTrafficApi = {
       `/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}`,
     );
   },
-  resolve(id: string, body: { outcome: ResolveOutcome; reason: string; checkedWhere: string; reviewed: boolean }) {
+  resolve(id: string, body: { outcome: ResolveOutcome; reason: string; checkedWhere: string; reviewed: string[] }) {
     return apiFetch<{ status: string }>(`/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}/resolve`, {
       method: 'POST',
       body: JSON.stringify(body),
