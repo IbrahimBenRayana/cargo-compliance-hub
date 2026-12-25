@@ -46,6 +46,7 @@ describe('EntryRejection', () => {
     const rejectedPayload = { manifest: [{ invoices: [{ invoiceNumber: 'INV-9', items: [{ sku: 'NEW', htsNumber: '8507600020' }] }] }] };
     render(<EntryRejection doc={doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', rejectedPayload, lastError: stored({ action: 'REPLACE' }) })} onFix={() => {}} />);
     expect(screen.getByText(/invoice INV-9, item 1, NEW/)).toBeInTheDocument();
+    expect(screen.getByText(/CBP may have deleted the version it accepted before/)).toBeInTheDocument();
   });
 
   it('does not name the item once the entry was edited: its line may have moved', () => {

@@ -74,8 +74,8 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
     detail = 'CBP still holds the version it accepted.';
   } else if (waiting || (held && action === 'REPLACE')) {
     title = 'CBP rejected your replacement';
-    detail = 'CBP still holds the version it accepted before.';
-    if (waiting) detail += ' Reopen your changes to fix and send them again. This replaces any edits made since the rejection.';
+    detail = 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.';
+    if (waiting) detail += ' Reopen your changes to fix them. This replaces any edits made since the rejection.';
   } else if (held && fromRelease) {
     title = 'CBP rejected the cargo release request';
     detail = 'CBP holds the entry summary. Correct the entry and send a replacement.';

@@ -7,7 +7,8 @@
  * entry's status is derived from both: ACCEPTED only when everything
  * requested is accepted, REJECTED when either is rejected. A rejected
  * summary is not on file and can be corrected and sent again under the
- * same entry number; a rejected replace keeps the accepted summary.
+ * same entry number; a rejected replace
+ * keeps the accepted state here, though CBP may have deleted it (entryVerdicts).
  */
 export type EntryAction = 'ADD' | 'REPLACE' | 'DELETE';
 type Verdict = 'ACCEPTED' | 'REJECTED';
@@ -66,7 +67,8 @@ export function entryStateOnSummaryVerdict(s: EntryLifecycleState, verdict: Verd
         : { ...s, cbpState: 'NOT_ON_FILE', entrySummaryStatus: 'REJECTED', pendingAction: null };
       break;
     case 'REPLACE':
-      // Accepted or not, a summary stays on file; a rejected replace keeps the accepted one.
+      // Rejected, CBP may have deleted the accepted one (entryVerdicts). ON_FILE keeps the
+      // next send a REPLACE, which CBP takes as add or replace.
       next = { ...s, cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', pendingAction: null };
       break;
     case 'DELETE':

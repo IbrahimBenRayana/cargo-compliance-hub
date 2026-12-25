@@ -4,6 +4,7 @@
  * each is named as CBP answered it. Nothing here says cleared or released.
  */
 import type { AbiDocument } from '@/api/client';
+import { standingError } from './cbpErrors';
 import { stamp, type Summary } from '@/components/shipment-detail/summary';
 
 const PART: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rejected' };
@@ -14,6 +15,11 @@ export function summarizeEntry(doc: AbiDocument): Summary {
   const pending = doc.pendingAction === 'REPLACE' ? "A replacement sent since is waiting for CBP's answer."
     : doc.pendingAction === 'DELETE' ? "A deletion sent since is waiting for CBP's answer."
     : null;
+  // CBP can delete the accepted summary when it rejects its replacement (server: cbp/entryVerdicts.ts).
+  const error = standingError(doc);
+  if (!pending && doc.cbpState === 'ON_FILE' && error?.kind === 'cbp' && error.action === 'REPLACE') {
+    return { tone: 'urgent', title: 'CBP rejected your replacement.', detail: 'CBP may have deleted the version it accepted before. The reasons are below. Fix the entry and send it again now, or check it in ACE.' };
+  }
   switch (doc.status) {
     case 'DRAFT':
       return { tone: 'calm', title: 'Draft, not sent to CBP yet.', detail: null };
