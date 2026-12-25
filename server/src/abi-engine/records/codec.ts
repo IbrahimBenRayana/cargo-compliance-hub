@@ -80,6 +80,11 @@ function defaultJustify(cls: FieldClass): 'left' | 'right' {
   return cls === 'N' || cls === 'SN' ? 'right' : 'left';
 }
 
+/** What to tell the filer when text has letters CBP cannot read; null when it has none. */
+export function notEnglish(raw: string): string | null {
+  return /[^\x20-\x7E¢]/.test(raw) ? `CBP accepts only English letters and numbers. Rewrite "${raw}" in English.` : null;
+}
+
 /** Sanity-check a RecordDef: fields in-bounds, non-overlapping, gap-free. */
 export function assertRecordDef(def: RecordDef): void {
   let cursor = 1;
@@ -131,9 +136,7 @@ export function writeRecord(def: RecordDef, values: Record<string, string | unde
       continue;
     }
     if (!CLASS_PATTERNS[f.class].test(raw)) {
-      const message = /[^\x20-\x7E¢]/.test(raw)
-        ? `CBP accepts only English letters and numbers. Rewrite "${raw}" in English.`
-        : `value '${raw}' violates class ${f.class}`;
+      const message = notEnglish(raw) ?? `value '${raw}' violates class ${f.class}`;
       issues.push({ record: def.name, field: f.name, message });
       continue;
     }
