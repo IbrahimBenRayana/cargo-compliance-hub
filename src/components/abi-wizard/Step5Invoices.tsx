@@ -183,9 +183,10 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
 
   const addParty = (invIdx: number, itemIdx: number) => {
     const item = (invoices[invIdx]?.items?.[itemIdx] || {}) as PartialItem;
-    const parties = ((item.parties || []) as PartialParty[]).concat([
-      { type: 'manufacturer', name: '' } as PartialParty,
-    ]);
+    const current = (item.parties || []) as PartialParty[];
+    // Offer the next party CBP asks for on a line.
+    const type = (['manufacturer', 'seller', 'buyer'] as const).find((t) => !current.some((p) => p?.type === t)) ?? 'manufacturer';
+    const parties = current.concat([{ type, name: '' } as PartialParty]);
     updateItem(invIdx, itemIdx, { parties: parties as ABIParty[] });
   };
 

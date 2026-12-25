@@ -89,6 +89,12 @@ export function manufacturerProblem(parties: Array<{ type?: string; name?: strin
   return null;
 }
 
+/** The seller CBP needs to release the goods (SE30 to SE36): the first one named, as the server reads it. */
+function sellerComplete(items: Array<{ parties?: Parameters<typeof manufacturerProblem>[0] } | undefined>): boolean {
+  const seller = items.flatMap((it) => it?.parties ?? []).find((p) => p?.type === 'seller' && p.name);
+  return !!(seller?.name?.trim() && seller.address?.trim() && seller.city?.trim() && seller.country?.trim());
+}
+
 // ─── Step 1 — Entry & Shipment Info ───────────────────────────
 export function validateStep1(d: ABIDocumentDraft): FieldErrors {
   const e: FieldErrors = {};
@@ -244,6 +250,9 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
     return e;
   }
 
+  // One seller for the whole entry; asked for on the first line. Not for Type 86, which has no certified release.
+  const needsSeller = d.entryType !== '86' && !sellerComplete((d.manifest ?? []).flatMap((x) => (x?.invoices ?? []).flatMap((inv) => inv?.items ?? [])) as Parameters<typeof sellerComplete>[0]);
+
   invoices.forEach((inv, i) => {
     const p = `invoices.${i}`;
     if (!inv?.purchaseOrder) e[`${p}.purchaseOrder`] = 'Required';
@@ -285,6 +294,7 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
         } else {
           const maker = manufacturerProblem(it.parties);
           if (maker) e[`${ip}.parties`] = maker;
+          else if (needsSeller && i === 0 && j === 0) e[`${ip}.parties`] = 'Add a seller with its name, street, city and country. CBP needs it to release the goods';
         }
         if (d.entryType === '03') {
           (it?.adCvdCases ?? []).forEach((c, k) => {

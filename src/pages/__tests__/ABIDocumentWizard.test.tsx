@@ -7,6 +7,7 @@ import type { AbiDocument } from '@/api/client';
 import ABIDocumentWizard from '../ABIDocumentWizard';
 
 const flush = vi.hoisted(() => vi.fn(async () => undefined));
+const create = vi.hoisted(() => vi.fn());
 const doc = {
   id: 'e1', status: 'DRAFT', updatedAt: '2026-12-01T10:00:00.000Z',
   payload: {
@@ -38,7 +39,7 @@ const COMPLETE = {
 vi.mock('@/hooks/useAbiDocument', () => ({
   useAbiDocument: (id?: string) => ({ data: id ? { data: doc } : undefined, isLoading: false, isError: false }),
   useAbiDocumentAutosave: () => ({ save: vi.fn(), flush, isSaving: false, error: null }),
-  useCreateAbiDocument: () => ({ mutateAsync: vi.fn(async () => ({ data: doc })) }),
+  useCreateAbiDocument: () => ({ mutateAsync: create }),
   useSendAbiDocument: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDutyEstimate: () => ({ data: undefined, isLoading: false, isError: false, isFetching: false, refetch: vi.fn() }),
   useHtsUnits: () => ({}),
@@ -58,7 +59,7 @@ const open = (path: string) => render(
 const title = () => document.getElementById('step-title')?.textContent;
 const stepButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^Step \\d: ${name}`) });
 
-beforeEach(() => flush.mockClear());
+beforeEach(() => { flush.mockClear(); create.mockReset().mockResolvedValue({ data: doc }); });
 
 describe('?step=', () => {
   it.each([
@@ -67,6 +68,21 @@ describe('?step=', () => {
   ])('"%s" opens %s', (step, expected) => {
     open(`/abi-documents/e1/edit?step=${step}`);
     expect(title()).toBe(expected);
+  });
+});
+
+describe('starting from an ISF or a manifest', () => {
+  it.each([['fromShipment', 'filingId'], ['fromManifest', 'manifestQueryId']])('?%s copies it as the page opens, once', async (param, key) => {
+    open(`/abi-documents/new?${param}=x1`);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith({ payload: { entryType: '01' }, [key]: 'x1' });
+    await waitFor(() => expect(stepButton('Invoices')).toBeEnabled()); // the saved draft
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('a blank new entry makes no draft until something is typed', () => {
+    open('/abi-documents/new');
+    expect(create).not.toHaveBeenCalled();
   });
 });
 
@@ -110,7 +126,7 @@ describe('Review', () => {
       open('/abi-documents/e1/edit?step=review');
       const told = /After CBP accepts it, you can still replace or delete it at CBP while CBP allows it/;
       expect(screen.getByText('10 CT Carton')).toBeInTheDocument();
-      expect(screen.getByText('Ready to transmit').parentElement?.textContent).toMatch(told);
+      expect(screen.getByText('Every field is filled in').parentElement?.textContent).toMatch(told);
       fireEvent.click(screen.getByRole('button', { name: 'Transmit to CBP' }));
       expect(screen.getByRole('alertdialog').textContent).toMatch(told);
     } finally {
