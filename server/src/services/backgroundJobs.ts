@@ -480,6 +480,7 @@ let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
 let cbpNoAnswerTask: ScheduledTask | null = null;
+let cbpBadMessagesTask: ScheduledTask | null = null;
 let cbpStuckSendsTask: ScheduledTask | null = null;
 let chargeRetryTask: ScheduledTask | null = null;
 let leadNotifyRetryTask: ScheduledTask | null = null;
@@ -602,11 +603,18 @@ export function startBackgroundJobs(): void {
         const run = await processInbound().catch(() => null);
         const flagged = await flagUnansweredTransmissions(answersRead(run));
         if (flagged > 0) logger.warn({ flagged }, '[Jobs:CbpNoAnswer] Flagged unanswered CBP transmissions');
-        await alertFailingMessages(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Could not tell staff about CBP messages that cannot be handled; will retry'));
-        await alertUnreadableMessages(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Could not tell staff about unreadable CBP messages; will retry'));
       })).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Unhandled'));
     }, cronOpts);
     logger.info('[Jobs] CBP no-answer check scheduled — every minute (UTC)');
+
+    // On its own: a mail server that hangs must not hold up the alerts above.
+    cbpBadMessagesTask = cron.schedule(CRON.CBP_NO_ANSWER, () => {
+      withAdvisoryLock('jobs:cbp-bad-messages', tracked('cbp-bad-messages', async () => {
+        for (const alert of [alertFailingMessages, alertUnreadableMessages]) {
+          await alert(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpBadMessages] Could not tell staff about CBP messages we cannot use; will retry'));
+        }
+      })).catch(err => logger.error({ err }, '[Jobs:CbpBadMessages] Unhandled'));
+    }, cronOpts);
   }
 
   chargeRetryTask = cron.schedule(CRON.CHARGE_RETRY, () => {
@@ -640,6 +648,7 @@ export function stopBackgroundJobs(): void {
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
   cbpNoAnswerTask?.stop();
+  cbpBadMessagesTask?.stop();
   cbpStuckSendsTask?.stop();
   chargeRetryTask?.stop();
   leadNotifyRetryTask?.stop();
@@ -652,6 +661,7 @@ export function stopBackgroundJobs(): void {
   docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;
+  cbpBadMessagesTask = null;
   chargeRetryTask = null;
   leadNotifyRetryTask = null;
 }

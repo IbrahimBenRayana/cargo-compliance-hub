@@ -70,9 +70,12 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
   if (running) return running;
   const environment = inboundEnvironment();
   running = (async () => {
-    const pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 });
+    // What is stored is handled even while the queue cannot be read; whoever called still hears that it could not.
+    let failure: { err: unknown } | null = null;
+    const pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 }).catch((err: unknown) => { failure = { err }; return null; });
     const dispatch = await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
     const air = await processAir(environment);
+    if (!pull) throw (failure as { err: unknown } | null)?.err;
     return air ? { pull, dispatch, air } : { pull, dispatch };
   })().finally(() => {
     running = null;

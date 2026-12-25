@@ -7,6 +7,8 @@ vi.mock('../../email.js', async (real) => ({ ...(await real<object>()), sendMail
 
 import { prisma } from '../../../config/database.js';
 import { dispatchPending, NotYetError } from '../dispatcher.js';
+import { processInbound } from '../inboundJob.js';
+import { cbpTransport } from '../transport.js';
 import { alertFailingMessages } from '../failingMessages.js';
 
 const start = new Date();
@@ -92,6 +94,52 @@ it('staff are told once, after five minutes, without what CBP wrote', async () =
   expect(text).not.toContain('cannot handle it');
 });
 
+it('staff are not told after one failure and a time in which nothing was tried', async () => {
+  await message('BAD', minute(-1));
+  await run(handler().handle, minute(0));
+  expect(await alertFailingMessages('MOCK', minute(30))).toBe(0);
+  await run(handler().handle, minute(31));
+  expect(await alertFailingMessages('MOCK', minute(31))).toBe(1);
+});
+
+it('one that failed once and only waits since is not reported', async () => {
+  await message('WAITS', minute(-1));
+  await run(async () => { throw new Error('database blip'); }, minute(0));
+  for (let m = 1; m < 10; m++) await run(async () => { throw new NotYetError('behind another'); }, minute(m));
+  expect(await alertFailingMessages('MOCK', minute(10))).toBe(0);
+});
+
+it('slow failures leave time for new messages', async () => {
+  for (let i = 0; i < 5; i++) await message('BAD', minute(-10 + i));
+  await run(handler().handle, minute(0));
+  await message('GOOD', minute(0));
+  const seen: string[] = [];
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  await run(async (row) => { seen.push(row.lines[0]); if (row.lines[0] !== 'BAD') return null; clock += 15_000; throw new Error('timed out'); }, minute(1));
+  vi.restoreAllMocks();
+  expect(seen).toEqual(['BAD', 'BAD', 'GOOD']);
+});
+
+it('slow failures all get their turn', async () => {
+  const bad = [];
+  for (let i = 0; i < 5; i++) bad.push(await message('BAD', minute(-10 + i)));
+  await run(handler().handle, minute(0));
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  for (let m = 1; m < 4; m++) await run(async () => { clock += 15_000; throw new Error('timed out'); }, minute(m));
+  vi.restoreAllMocks();
+  for (const { id } of bad) expect((await now(id)).triedAt!.getTime()).toBeGreaterThan(minute(0).getTime());
+});
+
+it('stored messages are handled while the queue cannot be read', async () => {
+  const stored = await message('GOOD', minute(-1));
+  vi.spyOn(cbpTransport, 'browse').mockRejectedValue(new Error('queue down'));
+  await expect(processInbound()).rejects.toThrow('queue down');
+  vi.restoreAllMocks();
+  expect((await now(stored.id)).dispatchedAt).not.toBeNull();
+});
+
 it('one that only waits for something else is not reported', async () => {
   const waits = await message('WAITS', minute(-1));
   for (let m = 0; m < 10; m++) await run(async () => { throw new NotYetError('still being sent'); }, minute(m));
@@ -101,7 +149,7 @@ it('one that only waits for something else is not reported', async () => {
 
 it.each([['says no', () => sendMail.mockResolvedValueOnce(false)], ['breaks', () => sendMail.mockRejectedValueOnce(new Error('smtp'))]])('staff are told later when the mail server %s', async (_how, fail) => {
   await message('BAD', minute(-1));
-  await run(handler().handle, minute(0));
+  for (const m of [0, 5]) await run(handler().handle, minute(m));
   fail();
   await alertFailingMessages('MOCK', minute(5)).catch(() => {});
   expect(await alertFailingMessages('MOCK', minute(6))).toBe(1);

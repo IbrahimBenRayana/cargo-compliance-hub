@@ -31,7 +31,7 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
   /** CBP can send the same code twice in a minute, about different things. */
-  const wording = (n: StatusNotice) => createHash('sha256').update(JSON.stringify([n.documentType ?? '', n.narrative, opts.summary.reason ?? ''])).digest('hex').slice(0, 16);
+  const wording = (n: StatusNotice) => createHash('sha256').update(JSON.stringify([n.documentType ?? '', n.narrative, REQUEST_REJECTED.has(n.code) ? opts.summary.reason ?? '' : ''])).digest('hex').slice(0, 16);
   // A notice that cannot be stored throws: the message is then handled again, and each notice is stored once.
   const notice = (n: StatusNotice, title: string, message: string): NotifyEvent => ({
     kind: 'entry_cbp_notice',

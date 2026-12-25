@@ -16,12 +16,13 @@ const BATCH = 50;
 
 /** Returns how many staff were told about. */
 export async function alertFailingMessages(environment: string, now: Date = new Date()): Promise<number> {
-  const rows = await prisma.cbpInboundMessage.findMany({
+  const failing = await prisma.cbpInboundMessage.findMany({
     where: { environment, dispatchedAt: null, failingSince: { lte: new Date(now.getTime() - ALERT_AFTER_MS) }, staffAlertedAt: null },
     orderBy: { receivedAt: 'asc' },
-    take: BATCH,
-    select: { id: true, application: true, receivedAt: true, failingSince: true, parseError: true },
+    select: { triedAt: true, id: true, application: true, receivedAt: true, failingSince: true, parseError: true },
   });
+  // Failed again since, not once before a time in which nothing was tried.
+  const rows = failing.filter((r) => r.triedAt!.getTime() - r.failingSince!.getTime() >= ALERT_AFTER_MS).slice(0, BATCH);
   if (rows.length === 0) return 0;
   const lines = rows.map((r) => {
     // The error can quote customer data, so it stays in the app and the log.
@@ -35,20 +36,25 @@ export async function alertFailingMessages(environment: string, now: Date = new 
   return rows.length;
 }
 
+/** The bridge reads no more than this of one message (GET_BUFFER_BYTES in mqSession.js). */
+const LARGEST_READ = 4 * 1024 * 1024;
+function originalOf(size: number | null): string {
+  if (size === null) return 'not kept yet';
+  return size >= LARGEST_READ ? 'cut at 4 MB' : 'kept';
+}
+
 /** Messages MQ could not read, or that we could only store with a character replaced. Returns how many staff were told about. */
 export async function alertUnreadableMessages(environment: string, now: Date = new Date()): Promise<number> {
-  const rows = await prisma.cbpUnreadableMessage.findMany({
-    where: { environment, staffAlertedAt: null },
-    orderBy: { firstSeenAt: 'asc' },
-    take: BATCH,
-    select: { id: true, mqMessageId: true, reasonCode: true, ccsid: true, firstSeenAt: true },
-  });
+  const rows = await prisma.$queryRaw<Array<{ id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: Date; size: number | null }>>`
+    SELECT id, mq_message_id AS "mqMessageId", reason_code AS "reasonCode", ccsid, first_seen_at AS "firstSeenAt", octet_length(raw) AS size
+    FROM cbp_unreadable_messages WHERE environment = ${environment} AND staff_alerted_at IS NULL
+    ORDER BY first_seen_at LIMIT ${BATCH}`;
   if (rows.length === 0) return 0;
   const lines = rows.map((r) => `${r.reasonCode === null
-    ? 'Applied, but with characters we could not store replaced by blanks: check it'
-    : `Not readable, still on CBP's queue (MQ reason ${r.reasonCode}, character set ${r.ccsid ?? 'unknown'})`}, first seen ${r.firstSeenAt.toISOString()}, ${environment}, MQ message ${r.mqMessageId}`);
+    ? 'Received, but some characters were replaced because we could not read or store them: check it'
+    : `Not readable, still on CBP's queue (MQ reason ${r.reasonCode}, character set ${r.ccsid ?? 'unknown'})`}, first seen ${r.firstSeenAt.toISOString()}, ${environment}, original ${originalOf(r.size)}, MQ message ${r.mqMessageId}`);
   const sent = await tellStaff(`${rows.length} unreadable ${rows.length === 1 ? 'message' : 'messages'} from CBP`,
-    'CBP sent these messages in a form we could not read as they were. A filing may be waiting for one of them. We keep the original bytes in the database (cbp_unreadable_messages). Messages behind them still come through.', lines);
+    'CBP sent these messages in a form we could not read as they were. A filing may be waiting for one of them. Originals are in the database (cbp_unreadable_messages). Messages behind them still come through.', lines);
   if (!sent) return 0;
   await prisma.cbpUnreadableMessage.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { staffAlertedAt: now } });
   return rows.length;

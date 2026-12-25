@@ -48,6 +48,9 @@ export type InboundHandler = (row: InboundRow) => Promise<InboundMatch | null>;
 /** Thrown by a handler for a message that has to wait for something else: it stays pending, and is not a failure. */
 export class NotYetError extends Error {}
 
+/** How long a run spends on messages tried before, so that slow failures leave time for the new ones. */
+const RETRY_BUDGET_MS = 20_000;
+
 export interface DispatchResult {
   dispatched: number;
   matched: number;
@@ -66,21 +69,27 @@ export async function dispatchPending(opts: {
   const limit = opts.limit ?? 100;
   const pending = { environment: opts.environment, dispatchedAt: null, ...scopeWhere(opts.scope) };
   const select = { id: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true, failingSince: true };
-  const [fresh, tried] = await Promise.all([
+  const [fresh, triedBefore] = await Promise.all([
     prisma.cbpInboundMessage.findMany({ where: { ...pending, triedAt: null }, orderBy: { receivedAt: 'asc' }, take: limit, select }),
     prisma.cbpInboundMessage.findMany({
       where: { ...pending, triedAt: { not: null } },
       orderBy: { triedAt: 'asc' }, // in turn, when there are more than fit
       // All of them for air: an answer holds back the later ones for its shipment, so it has to be here (airAmsVerdicts.ts).
       take: opts.scope === 'air' ? undefined : limit,
-      select,
+      select: { ...select, triedAt: true },
     }),
   ]);
+  // A run tries them all, unless its time ran out: then those it left are next, on their own.
+  const tried = opts.scope === 'air' ? triedBefore : triedBefore.filter((r) => r.triedAt!.getTime() === triedBefore[0].triedAt!.getTime());
   // In the order CBP sent them.
   const rows = [...fresh, ...tried].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
   const result: DispatchResult = { dispatched: 0, matched: 0, unmatched: 0, failed: 0 };
 
+  let retrying = 0;
+  const again = new Set(tried.map((r) => r.id));
   for (const r of rows) {
+    // Not for air: one left out would let later answers for its shipment pass it.
+    if (again.has(r.id) && opts.scope !== 'air' && retrying > RETRY_BUDGET_MS) continue;
     const row: InboundRow = {
       id: r.id,
       environment: r.environment,
@@ -89,6 +98,7 @@ export async function dispatchPending(opts: {
       lines: r.rawText.split('\n'),
       receivedAt: r.receivedAt,
     };
+    const began = performance.now();
     try {
       let match: InboundMatch | null = null;
       for (const handler of opts.handlers) {
@@ -113,10 +123,11 @@ export async function dispatchPending(opts: {
     } catch (err) {
       await prisma.cbpInboundMessage.update({
         where: { id: r.id },
-        data: { parseError: err instanceof Error ? err.message : String(err), triedAt: now, ...(!(err instanceof NotYetError) && { failingSince: r.failingSince ?? now }) },
+        data: { parseError: err instanceof Error ? err.message : String(err), triedAt: now, failingSince: err instanceof NotYetError ? null : r.failingSince ?? now },
       });
       result.failed++;
     }
+    if (again.has(r.id)) retrying += performance.now() - began;
   }
   return result;
 }

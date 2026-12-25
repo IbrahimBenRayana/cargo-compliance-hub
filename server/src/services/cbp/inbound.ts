@@ -13,6 +13,7 @@
  * Parsing, correlation and status changes happen later in the dispatcher,
  * from the stored rows, so a bug there can never lose a CBP message.
  */
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { parseBatch } from '../../abi-engine/envelope/batch.js';
@@ -35,19 +36,36 @@ export function envelopeKeys(lines: string[]): { application?: string; userDataT
 
 const isUniqueViolation = (err: unknown): boolean => (err as { code?: string })?.code === 'P2002';
 
-/** Postgres text cannot hold this character; one in a message would hold up every message behind it. */
-const hasNul = (m: BrowsedMessage): boolean => (m.text ?? m.lines.join('')).includes('\u0000');
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+/**
+ * Whether the text we can store differs from what CBP sent. Postgres text
+ * cannot hold a zero byte: one would hold up every message behind it. Bytes
+ * that are not UTF-8 were replaced by the bridge when it made text of them.
+ */
+function isAltered(m: BrowsedMessage): boolean {
+  if ((m.text ?? m.lines.join('')).includes('\u0000')) return true;
+  if (m.raw === undefined) return false;
+  try {
+    utf8.decode(Buffer.from(m.raw, 'base64'));
+    return false;
+  } catch {
+    return true;
+  }
+}
 const blankNul = (text: string): string => text.replaceAll('\u0000', ' ');
 
 /** Keep the original bytes, once. Safe to repeat. */
 async function keepOriginals(environment: InboundEnvironment, messages: BrowsedMessage[]): Promise<void> {
   if (messages.length === 0) return;
-  const known = new Set((await prisma.cbpUnreadableMessage.findMany({
-    where: { environment, mqMessageId: { in: messages.map((m) => m.msgId) } },
+  const idsOf = async (where: Prisma.CbpUnreadableMessageWhereInput) => new Set((await prisma.cbpUnreadableMessage.findMany({
+    where: { environment, mqMessageId: { in: messages.map((m) => m.msgId) }, ...where },
     select: { mqMessageId: true },
   })).map((k) => k.mqMessageId));
+  const known = await idsOf({});
+  const withoutBytes = await idsOf({ raw: null });
   for (const m of messages) {
-    // Without the bytes a readable message still has its text; an unreadable one gets them with a later pull.
+    if (known.has(m.msgId) && !withoutBytes.has(m.msgId)) continue;
+    // The bridge leaves the bytes out when many are waiting; they may come with a later pull.
     const raw = m.raw !== undefined ? Buffer.from(m.raw, 'base64') : m.unreadable ? null : Buffer.from(m.text ?? m.lines.join('\n'));
     if (!known.has(m.msgId)) {
       await prisma.cbpUnreadableMessage.createMany({ data: { environment, mqMessageId: m.msgId, reasonCode: m.unreadable?.reasonCode, ccsid: m.unreadable?.ccsid, raw }, skipDuplicates: true });
@@ -91,7 +109,7 @@ export async function pullInbound(opts: {
   let failure: unknown;
 
   for (const received of messages) {
-    const odd = hasNul(received);
+    const odd = isAltered(received);
     const m = odd ? { ...received, text: received.text && blankNul(received.text), lines: received.lines.map(blankNul) } : received;
     const { application, userDataTag } = opts.keysOf ? opts.keysOf(m.lines, m.text) : envelopeKeys(m.lines);
     try {

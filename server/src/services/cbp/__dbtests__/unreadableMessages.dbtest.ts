@@ -69,6 +69,24 @@ it('stores a message with a character the database refuses, as a blank, with its
   expect(acked()).toEqual([odd.msgId, next.msgId]);
 });
 
+it('keeps the original of a message whose bytes are not proper text', async () => {
+  const bytes = Buffer.from([0x41, 0xe9, 0x42]);
+  const odd: BrowsedMessage = { msgId: msgId(), lines: [bytes.toString('utf8')], raw: bytes.toString('base64') };
+  const accented: BrowsedMessage = { msgId: msgId(), lines: ['é \uFFFD'], raw: base64('é \uFFFD') };
+  const { run, acked } = await pull(odd, accented);
+  await run();
+  expect(Buffer.from((await kept(odd.msgId))!.raw!)).toEqual(bytes);
+  expect(await kept(accented.msgId)).toBeNull();
+  expect(acked()).toEqual([odd.msgId, accented.msgId]);
+});
+
+it('says when the original is missing or cut', async () => {
+  await (await pull(garbled(), garbled(base64('x')), garbled(Buffer.alloc(4 * 1024 * 1024, 0xc1).toString('base64')))).run();
+  expect(await alertUnreadableMessages('MOCK')).toBe(3);
+  const lines = sendMail.mock.calls[0][0].text.split('\n').slice(1);
+  expect(lines.map((l) => /original (not kept|kept|cut)/.exec(l)?.[1]).sort()).toEqual(['cut', 'kept', 'not kept']);
+});
+
 it('does not take such a message off the queue before its original is kept', async () => {
   vi.spyOn(prisma.cbpUnreadableMessage, 'findMany').mockRejectedValue(new Error('down'));
   const odd: BrowsedMessage = { msgId: msgId(), lines: ['A\u0000B'], raw: base64('A\u0000B') };
