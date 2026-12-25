@@ -7,6 +7,7 @@ import { buildBatch } from '../../../abi-engine/envelope/batch.js';
 import { writeRecord } from '../../../abi-engine/records/codec.js';
 import { OUTPUT_E0, OUTPUT_E1 } from '../../../abi-engine/ae/responseDefs.js';
 import { SF10, SF90 } from '../../../abi-engine/isf/recordDefs.js';
+import { WP10, WT95 } from '../../../abi-engine/inbond/recordDefs.js';
 import { transmitEntryNative } from '../nativeEntry.js';
 import { dispatchPending } from '../dispatcher.js';
 import { envelopeKeys } from '../inbound.js';
@@ -114,7 +115,7 @@ it('an answer about another entry under our tag is not ours', async () => {
 
 it.each([
   ['a send that waits', { status: 'SENT', sentAt: new Date() }, { status: 'SENT' }],
-  ['one we took for not sent: CBP has it', { status: 'FAILED', lastError: 'x' }, { status: 'SENT', lastError: null }],
+  ['one we took for not sent: CBP has it', { status: 'FAILED', lastError: 'x', createdAt: new Date(Date.now() - 30 * 60_000) }, { status: 'SENT', lastError: null, staffAlertedFor: 'ANSWER' }],
   ['one staff marked as not received: they hear of it', { status: 'NOT_RECEIVED' }, { status: 'NOT_RECEIVED', alertedFor: 'LATE' }],
 ])('an ISF send never takes an answer when it cannot tell which one is its own (%s)', async (_name, before, after) => {
   const { org: o, user } = await org;
@@ -138,6 +139,33 @@ it('an answer that names another entry never changes ours, though it came alone 
   expect(await entryNow(a.id)).toMatchObject({ status: 'SENT', entrySummaryStatus: null });
   expect((await entryNow(b.id)).entrySummaryStatus).toBe('ACCEPTED');
   expect((await partsOf(whole))[0]).toMatchObject({ matchedEntityId: null, dispatchedAt: expect.any(Date) });
+});
+
+it('an entry number in other columns than we read is still ours', async () => {
+  const e = await sentEntry();
+  const [name, verdict] = answer(e.tx.entryNumber!, true);
+  await arrives('AX', { userData: e.tx.userDataTag, transactionLines: [name.slice(0, 24) + name.slice(25), verdict] });
+  await run();
+  expect((await entryNow(e.id)).entrySummaryStatus).toBe('ACCEPTED');
+});
+
+it('an in-bond event is answered under the number it went out with', async () => {
+  const { org: o } = await org;
+  const tag = `MCL${randomUUID().replaceAll('-', '').slice(0, 17).toUpperCase()}`;
+  const event = writeRecord(WP10, { actionCode: '1', inBondNumber: 'V12345678901' });
+  const tx = await prisma.cbpTransmission.create({ data: { orgId: o.id, environment: 'MOCK', application: 'WP', entityType: 'inbond_event', entityId: randomUUID(), filerCode: 'S7P', userDataTag: tag, wireText: event, inbondNumber: '123456782', status: 'SENT', sentAt: new Date() } });
+  await arrives('WT', { userData: tag, transactionLines: [event, writeRecord(WT95, { narrativeMessageTypeCode: '02', narrativeMessageId: '001', narrativeMessage: 'X' })] });
+  await run();
+  expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: tx.id } })).status).toBe('ACCEPTED');
+});
+
+it('staff hear of a send that failed for whoever sent it, and that CBP accepted', async () => {
+  const e = await sentEntry();
+  await prisma.cbpTransmission.update({ where: { id: e.tx.id }, data: { status: 'FAILED', lastError: 'mq-bridge unreachable', sentAt: null } });
+  await arrives('AX', block(e, true));
+  await run();
+  await flagUnansweredTransmissions({ abi: true, air: true });
+  expect(await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: e.tx.id } })).toMatchObject({ status: 'ACCEPTED', alertedFor: 'LATE' });
 });
 
 it('CBP naming an entry twice is one answer', async () => {

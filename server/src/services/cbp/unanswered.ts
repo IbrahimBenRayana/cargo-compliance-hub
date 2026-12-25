@@ -69,7 +69,8 @@ interface AnswersRead { abi: boolean; air: boolean }
 export async function flagUnansweredTransmissions(read: AnswersRead, now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - NO_ANSWER_MINUTES * 60_000);
   let flagged = 0;
-  for (const reason of ['LATE', 'UNCLEAR', 'UNKNOWN', 'NOT_SENT', 'NOT_RECEIVED', 'ANSWER', 'RELEASE'] as const) {
+  // UNCLEAR before LATE: one that is both is told once.
+  for (const reason of ['UNCLEAR', 'LATE', 'UNKNOWN', 'NOT_SENT', 'NOT_RECEIVED', 'ANSWER', 'RELEASE'] as const) {
     for (let after: string | null = null; ;) {
       const ids: string[] = reason === 'RELEASE' ? await releaseIds(cutoff, after) : await idsWhere(whereOf(reason, cutoff), after);
       const rows = await prisma.cbpTransmission.findMany({ where: { id: { in: ids } } });
@@ -162,6 +163,10 @@ async function mark(column: 'alerted_for' | 'staff_alerted_for', alerts: Alert[]
 /** SILENT: CBP has not answered. UNREAD: it may have, in something not read or placed yet. UNAPPLIED: we hold an answer that did not settle this. */
 type Silence = 'SILENT' | 'UNREAD' | 'UNAPPLIED';
 
+/** Whether CBP wrote about a send after our staff found that it did not have it. */
+export const answeredAfterAll = (t: { status: string; lastError: string | null; inbound: Array<{ matchedEntityType: string | null }> }): boolean =>
+  t.status === 'NOT_RECEIVED' && (t.lastError === ANSWERED_AFTER_ALL || t.inbound.some((m) => m.matchedEntityType === 'cbp_transmission'));
+
 /** Notices CBP sends on its own. They are linked to the latest send for the record, whatever that was. */
 export const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
 
@@ -224,12 +229,12 @@ async function holdsAnswer({ tx, reason }: Alert): Promise<boolean> {
   }
   const rows = await prisma.cbpInboundMessage.findMany({
     where: { OR: [{ transmissionId: tx.id }, { environment: tx.environment, userDataTag: tx.userDataTag }] },
-    select: { application: true, userDataTag: true },
+    select: { application: true, userDataTag: true, transmissionId: true },
   });
   return rows.some((row) => {
     const application = (row.application ?? '').trim();
-    // The release answer says nothing about the entry summary sent with it.
-    if (reason === 'ANSWER' && tx.application === 'AE' && application === 'SX') return false;
+    // The release answer says nothing about the entry summary sent with it. One under our tag that is about something else needs a person.
+    if (reason === 'ANSWER' && tx.application === 'AE' && application === 'SX') return row.transmissionId !== tx.id;
     return row.userDataTag === tx.userDataTag || !UNSOLICITED.includes(application);
   });
 }
@@ -351,7 +356,7 @@ async function tellStaff(alerts: Alert[], silence: Map<Alert, Silence>): Promise
     const { tx, reason } = alert;
     logger.error({ transmissionId: tx.id, orgId: tx.orgId, application: tx.application, action: tx.action, filerCode: tx.filerCode, reason, silence: silence.get(alert) }, '[CBP] A send to CBP needs attention');
     const words = tx.alertedFor !== 'NOT_SENT' ? STAFF_WORDS[reason]
-      : `${reason === 'LATE' ? 'CBP has answered it' : `${STAFF_WORDS[reason]}, but CBP has it`}, though we took it for not sent`
+      : `${reason === 'LATE' ? 'CBP has answered it' : STAFF_WORDS[reason]}. CBP has it, though we took it for not sent`
         + `${toldTo.has(`cbp-no-answer:${tx.id}:NOT_SENT`) ? ' and told the customer to send it again' : ''}. Check for a double filing`;
     return `${nameOf.get(tx.orgId!) ?? tx.orgId}: ${whatOf(tx).what}, ${words}${SILENCE_WORDS[silence.get(alert)!]}. `
       + `Filer ${tx.filerCode}, ${tx.environment}, started ${tx.createdAt.toISOString()}, transmission ${tx.id}`;

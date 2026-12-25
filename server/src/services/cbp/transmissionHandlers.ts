@@ -45,18 +45,27 @@ const answeredAfterAll = (transmissionId: string, summary: ResponseSummary) =>
 
 const bare = (number: string | null | undefined) => number?.replace(/[^0-9A-Z]/gi, '') || null;
 /** Whether an answer names the filing we sent; null when it, or our record, has no number to tell by. */
-function namesOurs(tx: CbpTransmission, { keys }: ResponseSummary): boolean | null {
-  const pairs = ([[tx.entryNumber, keys.entryNumber], [tx.isfTransactionNumber, keys.isfTransactionNumber], [tx.inbondNumber, keys.inbondNumber]] as const)
-    .map(([ours, theirs]) => [bare(ours), bare(theirs)]).filter(([ours, theirs]) => ours && theirs);
+function namesOurs(tx: CbpTransmission, { keys }: ResponseSummary, lines: string[]): boolean | null {
+  const entry = bare(tx.entryNumber);
+  if (entry && keys.entryNumber !== undefined && !/^[A-Z0-9]{3}\d{8}$/i.test(bare(keys.entryNumber) ?? '')) {
+    // Not an entry number: CBP writes it in other columns than we read.
+    return new RegExp(`${entry.slice(0, 3)} *${entry.slice(3)}`).test(lines.join('\n')) || null;
+  }
+  const inbond = bare(keys.inbondNumber);
+  // An in-bond event can go out under another number than the in-bond itself has.
+  if (inbond && tx.wireText.includes(inbond)) return true;
+  const pairs = [[entry, bare(keys.entryNumber)], [bare(tx.isfTransactionNumber), bare(keys.isfTransactionNumber)], [bare(tx.inbondNumber), inbond]]
+    .filter(([ours, theirs]) => ours && theirs);
   return pairs.length === 0 ? null : pairs.every(([ours, theirs]) => ours === theirs);
 }
 
 /** Our tag came back, so CBP has the send, whatever we thought of it and whatever the answer says. */
 async function cbpHasIt(tx: CbpTransmission): Promise<void> {
-  await prisma.cbpTransmission.updateMany({
-    where: { id: tx.id, status: { in: ['QUEUED', 'UNKNOWN', 'FAILED'] } },
-    data: { status: 'SENT', sentAt: tx.sentAt ?? tx.sendStartedAt ?? tx.createdAt, lastError: null },
-  });
+  if (!['QUEUED', 'UNKNOWN', 'FAILED', 'NOT_RECEIVED'].includes(tx.status)) return;
+  const sent = { status: 'SENT', sentAt: tx.sentAt ?? tx.sendStartedAt ?? tx.createdAt, lastError: null };
+  await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['QUEUED', 'UNKNOWN'] } }, data: sent });
+  // Whoever sent it was told it failed, so it may go out twice: unanswered.ts warns our staff by this mark.
+  await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'FAILED' }, data: { ...sent, alertedFor: 'NOT_SENT' } });
   await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'NOT_RECEIVED' }, data: { lastError: ANSWERED_AFTER_ALL } });
 }
 
@@ -66,16 +75,13 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   if (!tx) return null;
   const summary = summarizeResponse(row.application, row.lines);
   // We send one filing under a tag. An answer that names another is not ours, and of several under it ours has to name it.
-  const ours = namesOurs(tx, summary);
-  if (ours === false || (ours === null && row.sharesTag)) {
-    await cbpHasIt(tx);
-    return null;
-  }
+  const ours = namesOurs(tx, summary, row.lines);
+  await cbpHasIt(tx);
+  if (ours === false || (ours === null && row.sharesTag)) return null;
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   // CBP answers an entry twice: AX for the summary, SX for its release. Only
   // AX settles the send, or nobody would notice when that one never comes.
   const releaseOnly = tx.application === 'AE' && tx.entityType === 'abi_document' && summary.application === 'SX';
-  if (releaseOnly) await cbpHasIt(tx);
   if (summary.verdict !== 'INFO') {
     const { count } = await prisma.cbpTransmission.updateMany({
       where: { id: tx.id, status: { not: 'NOT_RECEIVED' } },

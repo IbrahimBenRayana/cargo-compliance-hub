@@ -22,7 +22,7 @@ vi.mock('../inbondVerdicts.js', () => inbond);
 import { taggedTransmissionHandler, businessKeyHandler, inbondStatusHandler } from '../transmissionHandlers.js';
 
 const row = (tag: string | null, application = 'SN') => ({ id: 'r1', environment: 'PROD', application, userDataTag: tag, lines: ['A', 'Z'] });
-const TX = { id: 't1', entityType: 'filing', entityId: 'f1', status: 'SENT', isfTransactionNumber: null, entryNumber: null };
+const TX = { wireText: 'x', id: 't1', entityType: 'filing', entityId: 'f1', status: 'SENT', isfTransactionNumber: null, entryNumber: null };
 
 beforeEach(() => {
   vi.clearAllMocks();

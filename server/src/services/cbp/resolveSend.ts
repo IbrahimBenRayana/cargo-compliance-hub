@@ -15,6 +15,7 @@
 import type { CbpTransmission, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { scopeWhere } from './dispatcher.js';
 import { answersRead, processInbound } from './inboundJob.js';
 import { isChange } from './latestSend.js';
@@ -129,15 +130,19 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
   const about = couldBeAbout(tx);
   // An earlier send of the same record that we also took for not received, and that CBP answered after all.
   const earlier = tx.entityId
-    ? (await db.cbpTransmission.findMany({ where: { entityType: tx.entityType, entityId: tx.entityId, status: 'NOT_RECEIVED', id: { not: tx.id } }, select: { id: true } })).map((t) => t.id)
+    ? await db.cbpTransmission.findMany({ where: { entityType: tx.entityType, entityId: tx.entityId, status: 'NOT_RECEIVED', id: { not: tx.id } }, select: { id: true, userDataTag: true, lastError: true } })
     : [];
+  const earlierIds = earlier.map((t) => t.id);
+  // Its tag came back on answers we could not tell apart, so they are not linked to it.
+  const earlierTags = earlier.filter((t) => t.lastError === ANSWERED_AFTER_ALL).map((t) => t.userDataTag);
   const rows = await db.cbpInboundMessage.findMany({
     where: {
       environment: tx.environment,
       OR: [
         { transmissionId: tx.id },
         { userDataTag: tx.userDataTag },
-        { transmissionId: { in: earlier }, matchedEntityType: 'cbp_transmission' },
+        { transmissionId: { in: earlierIds }, matchedEntityType: 'cbp_transmission' },
+        { userDataTag: { in: earlierTags } },
         {
           receivedAt: { gte: tx.createdAt },
           AND: [scopeWhere(air ? 'air' : 'abi')],
@@ -155,10 +160,11 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
   function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
     // "Not on file", "deleted" or "not authorized", in answer to a status query.
     const notOnFile = air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText);
-    if (row.transmissionId && earlier.includes(row.transmissionId)) {
+    if (row.transmissionId && earlierIds.includes(row.transmissionId)) {
       // Refused then, or about the version before this change: that says nothing about this send.
       return change || notOnFile || refused(row.parsed) ? 'unclear' : 'has it';
     }
+    if (row.userDataTag && earlierTags.includes(row.userDataTag)) return 'unclear';
     if (row.userDataTag && others.has(row.userDataTag)) return null;
     if (row.userDataTag === tx.userDataTag || !row.dispatchedAt) return 'has it';
     const linked = row.transmissionId === tx.id;

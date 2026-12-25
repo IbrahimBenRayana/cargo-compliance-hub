@@ -90,7 +90,7 @@ router.get('/inbound/:id', async (req: AuthRequest, res: Response): Promise<void
 router.get('/transmissions/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const row = await prisma.cbpTransmission.findUnique({
     where: { id: String(req.params.id) },
-    include: { inbound: { orderBy: { receivedAt: 'asc' } } },
+    include: { inbound: { orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }] } },
   });
   if (!row) {
     res.status(404).json({ error: 'Transmission not found' });

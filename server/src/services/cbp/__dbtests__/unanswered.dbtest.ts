@@ -137,7 +137,8 @@ describe('CBP answered the release of an entry, but not its summary', () => {
   it('does not say so of a release answer that is about another entry', async () => {
     const { tx, orgId } = await released({}, {}, { transmissionId: null, matchedEntityType: null, matchedEntityId: null });
     await check();
-    expect((await noticesOf(tx.id))[0].message).not.toContain('answered the cargo release');
+    expect(await noticesOf(tx.id)).toHaveLength(0); // our tag came back, so CBP is not silent
+    expect(staffMail()).toContain('we hold a CBP message');
     expect((await loadTransmissionLog(orgId, [tx.id])).get(tx.id)?.problem).not.toContain('answered the cargo release');
   });
 
@@ -471,8 +472,9 @@ it.each([
   await prisma.cbpTransmission.update({ where: { id: tx.id }, data: { status, respondedAt: now, lastError: null } });
   await check();
   await check();
-  const about = staffMail().split('\n').filter((l) => l.includes(tx.id) && l.includes('double filing'));
+  const about = staffMail().split('\n').filter((l) => l.includes(tx.id));
   expect(about).toHaveLength(told === null ? 0 : 1);
+  if (told !== null) expect(about[0]).toContain('double filing');
   if (told !== null) expect(about[0].includes('told the customer to send it again')).toBe(told);
   expect(await noticesOf(tx.id)).toHaveLength(customers === 'true' ? 1 : 0);
 });

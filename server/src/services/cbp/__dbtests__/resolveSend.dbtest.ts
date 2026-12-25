@@ -8,7 +8,7 @@ vi.mock('../../email.js', async (original) => ({ ...(await original<object>()), 
 import { prisma } from '../../../config/database.js';
 import { env } from '../../../config/env.js';
 import { makeAirBill, makeEntry, makeIsf, makeOrg } from '../../../__dbtests__/fixtures.js';
-import { airAmsHandler } from '../airAmsVerdicts.js';
+import { ANSWERED_AFTER_ALL, airAmsHandler } from '../airAmsVerdicts.js';
 import { dispatchPending } from '../dispatcher.js';
 import * as inboundJob from '../inboundJob.js';
 import { AIR_NOTICE, AIR_REFUSAL, SN_ACCEPTED } from './lateAnswers.js';
@@ -141,6 +141,15 @@ describe('CBP does not have it', () => {
     const late = await answer({ application: 'SN', userDataTag: row.userDataTag, transmissionId: row.id, matchedEntityType: 'cbp_transmission', parsed: { verdict }, receivedAt: ago(100), dispatchedAt: new Date() });
     const again = await unconfirmed({ entityId: isfId });
     expect(await settle(again.row.id)).toMatchObject({ ok: false, code, messages: [{ id: late.id }] });
+  });
+
+  it('has staff read the answers to an earlier send of the same filing that we could not tell apart', async () => {
+    const { row, isfId } = await unconfirmed({ createdAt: ago(300) });
+    await settle(row.id);
+    await prisma.cbpTransmission.update({ where: { id: row.id }, data: { lastError: ANSWERED_AFTER_ALL } });
+    const late = await answer({ application: 'SN', userDataTag: row.userDataTag, receivedAt: ago(100), dispatchedAt: new Date() });
+    const again = await unconfirmed({ entityId: isfId });
+    expect(await settle(again.row.id)).toMatchObject({ ok: false, code: 'REVIEW_MESSAGES', messages: [{ id: late.id }] });
   });
 
   it('does not mind messages for another send, or from before it', async () => {

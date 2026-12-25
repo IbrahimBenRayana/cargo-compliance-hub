@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { withGuidance } from '../services/cbp/conditions.js';
-import { isOverdue } from '../services/cbp/unanswered.js';
+import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { transmitIsfNative } from '../services/cbp/nativeIsf.js';
 import { canStartIsfAction, invalidIsfDates } from '../services/cbp/isfLifecycle.js';
@@ -513,7 +513,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, environment: true, action: true, filerCode: true, status: true,
       sentAt: true, respondedAt: true, createdAt: true, lastError: true, isfTransactionNumber: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
+      inbound: { orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   res.json({
@@ -521,6 +521,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     transmissions: transmissions.map((t) => ({
       ...t,
       overdue: isOverdue(t),
+      answeredAfterAll: answeredAfterAll(t),
       inbound: t.inbound.map((m) => ({ ...m, parsed: m.parsed && withGuidance(m.parsed as any) })),
     })),
   });

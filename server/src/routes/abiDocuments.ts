@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express';
-import { isOverdue } from '../services/cbp/unanswered.js';
+import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
 import { ch99Semantics } from '../abi-engine/duty/rateExpression.js';
@@ -627,12 +627,12 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, environment: true, application: true, action: true, filerCode: true, status: true,
       sentAt: true, respondedAt: true, createdAt: true, lastError: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
+      inbound: { orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   // A cancelled entry is no longer waiting for an answer.
   const live = entry.status !== 'CANCELLED';
-  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t) })) });
+  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t), answeredAfterAll: answeredAfterAll(t) })) });
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────
