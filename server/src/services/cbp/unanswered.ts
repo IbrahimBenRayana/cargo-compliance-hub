@@ -87,8 +87,8 @@ function whereOf(reason: Exclude<Reason, 'RELEASE'>, cutoff: Date): Prisma.CbpTr
   const notYet = (...told: Reason[]): Prisma.CbpTransmissionWhereInput => ({ OR: [{ alertedFor: null }, { alertedFor: { notIn: told } }] });
   if (reason === 'NOT_RECEIVED') return { orgId, status: 'NOT_RECEIVED', AND: [{ inbound: { none: { matchedEntityType: 'cbp_transmission' } } }, { OR: [{ lastError: null }, { lastError: { not: ANSWERED_AFTER_ALL } }] }, notYet('NOT_RECEIVED', 'LATE')] };
   if (reason === 'LATE') return { orgId, status: 'NOT_RECEIVED', AND: [answered, notYet('LATE')] };
-  // Called unknown first, then the bridge confirmed it after all.
-  return { orgId, status: 'SENT', sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
+  // Called unknown first, then the bridge confirmed it after all. CONDITIONAL: CBP answered, but not with yes or no.
+  return { orgId, status: { in: ['SENT', 'CONDITIONAL'] }, sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
 }
 
 async function idsWhere(where: Prisma.CbpTransmissionWhereInput, after: string | null): Promise<string[]> {

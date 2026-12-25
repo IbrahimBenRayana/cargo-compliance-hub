@@ -83,6 +83,17 @@ it('reaches every row, however many are waiting', async () => {
   expect(await prisma.cbpTransmission.count({ where: { id: { in: ids }, alertedFor: 'ANSWER' } })).toBe(205);
 });
 
+it('tells staff, not the customer, when CBP answered without saying yes or no', async () => {
+  const tx = await isfSent({ status: 'CONDITIONAL', respondedAt: ago(25) });
+  await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SN', mqMessageId: randomUUID(), rawText: 'x', userDataTag: tx.userDataTag, transmissionId: tx.id, matchedEntityType: 'filing', matchedEntityId: tx.entityId, dispatchedAt: now } });
+  await check();
+  await check();
+  expect(sendMail).toHaveBeenCalledOnce();
+  expect(staffMail()).toContain(tx.id);
+  expect(staffMail()).toContain('did not settle it');
+  expect(await noticesOf(tx.id)).toHaveLength(0);
+});
+
 describe('something goes wrong while telling people', () => {
   it('emails staff again when the email failed, without telling the customer twice', async () => {
     const tx = await isfSent();

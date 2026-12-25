@@ -48,17 +48,26 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   const summary = summarizeResponse(row.application, row.lines);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   if (summary.verdict !== 'INFO') {
+    // CBP answers an entry twice: AX for the summary, SX for its release. Only
+    // AX settles the send, or nobody would notice when that one never comes.
+    const releaseOnly = tx.application === 'AE' && tx.entityType === 'abi_document' && summary.application === 'SX';
     const { count } = await prisma.cbpTransmission.updateMany({
       where: { id: tx.id, status: { not: 'NOT_RECEIVED' } },
       data: {
-        status: summary.verdict,
-        respondedAt: new Date(),
+        ...(!releaseOnly && { status: summary.verdict, respondedAt: new Date() }),
         isfTransactionNumber: tx.isfTransactionNumber ?? summary.keys.isfTransactionNumber,
         entryNumber: tx.entryNumber ?? summary.keys.entryNumber,
         inbondNumber: tx.inbondNumber ?? summary.keys.inbondNumber,
       },
     });
     if (count === 0) return answeredAfterAll(tx.id, summary); // marked so just now
+    if (releaseOnly) {
+      // CBP has it, whatever we thought of the send.
+      await prisma.cbpTransmission.updateMany({
+        where: { id: tx.id, status: { in: ['QUEUED', 'UNKNOWN', 'FAILED'] } },
+        data: { status: 'SENT', sentAt: tx.sentAt ?? tx.sendStartedAt ?? tx.createdAt, lastError: null },
+      });
+    }
     // The filing itself follows CBP's verdict (status, notify, webhook, billing).
     if (tx.entityType === 'filing' && tx.entityId) {
       await applyIsfVerdict({ filingId: tx.entityId, transmissionId: tx.id, filerCode: tx.filerCode, summary });

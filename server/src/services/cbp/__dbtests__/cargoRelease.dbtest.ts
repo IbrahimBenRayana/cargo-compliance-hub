@@ -424,3 +424,32 @@ describe('at the same moment', () => {
     expect(await entryNow(e.id)).toMatchObject({ lastError: 'B', pendingAction: null });
   });
 });
+
+describe('a release answer does not settle the entry summary sent with it', () => {
+  const sendNow = (id: string) => prisma.cbpTransmission.findUniqueOrThrow({ where: { id } });
+
+  it('the send keeps waiting for the summary answer', async () => {
+    const e = await heldEntry();
+    const change = await e.change();
+    await answers(e.id, { app: 'SX', verdict: 'ACCEPTED', about: change });
+    expect(await sendNow(change)).toMatchObject({ status: 'SENT', respondedAt: null });
+    await answers(e.id, { app: 'AX', verdict: 'ACCEPTED', about: change });
+    expect(await sendNow(change)).toMatchObject({ status: 'ACCEPTED', respondedAt: expect.any(Date) });
+  });
+
+  it.each(['ACCEPTED', 'REJECTED'] as const)('nor does it change what CBP said about the summary (%s)', async (said) => {
+    const e = await heldEntry();
+    const change = await e.change();
+    await answers(e.id, { app: 'AX', verdict: said, about: change });
+    await answers(e.id, { app: 'SX', verdict: said === 'ACCEPTED' ? 'REJECTED' : 'ACCEPTED', about: change });
+    expect((await sendNow(change)).status).toBe(said);
+  });
+
+  it.each(['UNKNOWN', 'QUEUED', 'FAILED'])('it proves that CBP has a send that was %s', async (status) => {
+    const e = await heldEntry();
+    const change = await e.change();
+    await prisma.cbpTransmission.update({ where: { id: change }, data: { status, sentAt: null, lastError: 'connection lost' } });
+    await answers(e.id, { app: 'SX', verdict: 'ACCEPTED', about: change });
+    expect(await sendNow(change)).toMatchObject({ status: 'SENT', sentAt: expect.any(Date), lastError: null });
+  });
+});
