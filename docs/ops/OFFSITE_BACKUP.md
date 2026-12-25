@@ -100,7 +100,12 @@ On a clean machine that has the private key. Do not let a restored server send a
 it has caught up (step 6): what was sent after the backup is missing from it, and entry numbers assigned since
 then would be used again. **Do not start the app before that.**
 
-**For a rehearsal, never start the app with production's settings.** Its first copy would take production's
+**To practise**, use `deploy/scripts/practice-restore.sh` on the computer that has the private key (its first
+lines say how). It restores the latest backup into memory, in containers without internet, makes up filings
+sent after the backup, catches up, starts the app, times each step, and deletes everything but its report.
+It does not cover setting up a new server, opening an uploaded document, or reading real copies.
+
+**For any other rehearsal, never start the app with production's settings.** Its first copy would take production's
 next number, and production would stop sending. Blank `OFFSITE_COPY_TOKEN` and set `ABI_TRANSPORT=mock` first.
 
 1. Pick the latest `prod/<date>/<time>-complete` and download the files with the same time. It lists the

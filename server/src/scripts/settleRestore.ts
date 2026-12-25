@@ -10,6 +10,10 @@ process.env.PRISMA_LOG = 'off'; // before the database is loaded
 const { prisma } = await import('../config/database.js');
 const { linesOf, readCopies, reportRestore, SettleError, settleRestore } = await import('../services/settleRestore.js');
 
+// What it prints is a list for a person to go through.
+const { default: logger } = await import('../config/logger.js');
+logger.level = 'error';
+
 const say = (line: string) => console.log(line);
 
 async function main() {
