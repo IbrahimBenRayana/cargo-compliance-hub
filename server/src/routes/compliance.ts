@@ -46,7 +46,7 @@ function loadAcceptedEntries(orgId: string) {
 function loadRejectedEntries(orgId: string) {
   return prisma.abiDocument.findMany({
     where: { orgId, pendingAction: null, OR: [{ status: 'REJECTED' }, { status: 'ACCEPTED', onFileUncertain: true }] },
-    select: { id: true, entryNumber: true, mbolNumber: true, iorName: true, onFileUncertain: true, cbpState: true, cargoReleaseStatus: true, respondedAt: true, updatedAt: true },
+    select: { id: true, entryNumber: true, mbolNumber: true, iorName: true, onFileUncertain: true, cbpState: true, entrySummaryStatus: true, cargoReleaseStatus: true, respondedAt: true, updatedAt: true },
     orderBy: { updatedAt: 'desc' },
   });
 }
@@ -499,7 +499,8 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
   // 2b. Rejected entries. The entry page explains each CBP error, so the card links there.
   for (const e of await loadRejectedEntries(orgId)) {
     const replacement = e.cbpState === 'ON_FILE' && e.onFileUncertain;
-    const releaseOnly = !replacement && e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED';
+    const afterAcceptance = !replacement && e.cbpState === 'ON_FILE' && e.entrySummaryStatus === 'REJECTED';
+    const releaseOnly = !replacement && !afterAcceptance && e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED';
     const ref = canonicaliseEntryNumber(e.entryNumber ?? '') || e.mbolNumber || REF_NONE;
     const ts = (e.respondedAt ?? e.updatedAt).getTime();
     items.push({
@@ -509,6 +510,8 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
       title: replacement ? `Entry replacement rejected: ${ref}` : releaseOnly ? `Cargo release rejected: ${ref}` : `Entry rejected by CBP: ${ref}`,
       context: replacement
         ? 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.'
+        : afterAcceptance
+        ? "CBP accepted this entry and rejected it since. You have 2 working days to respond. Open the entry for CBP's message, then send a replacement."
         : releaseOnly
         ? 'CBP has the entry summary but rejected the cargo release. Open the entry to see why, then replace it.'
         : "Open the entry to see CBP's reasons, then fix it and send it again.",

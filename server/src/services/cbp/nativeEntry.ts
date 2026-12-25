@@ -370,7 +370,7 @@ export async function transmitEntryNative(opts: {
           where: {
             id: doc.id, pendingAction: null, status: doc.status,
             // What `prior` restores must still be what the entry says.
-            lastTransmissionId: doc.lastTransmissionId, cargoReleaseStatus: doc.cargoReleaseStatus, releaseAnswerId: doc.releaseAnswerId, lastError: doc.lastError,
+            lastTransmissionId: doc.lastTransmissionId, entrySummaryStatus: doc.entrySummaryStatus, cargoReleaseStatus: doc.cargoReleaseStatus, releaseAnswerId: doc.releaseAnswerId, lastError: doc.lastError,
             payload: { equals: doc.payload as Prisma.InputJsonValue },
           },
           data: {

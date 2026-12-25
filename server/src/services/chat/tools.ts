@@ -275,7 +275,7 @@ export async function dispatchTool(
           }),
         },
         // Never the importer number: for a person it is their SSN.
-        select: { entryNumber: true, status: true, cbpState: true, onFileUncertain: true, cargoReleaseStatus: true, entryType: true, mbolNumber: true, iorName: true, portOfEntry: true, entryDate: true, sentAt: true, respondedAt: true, lastError: true },
+        select: { entryNumber: true, status: true, cbpState: true, onFileUncertain: true, entrySummaryStatus: true, cargoReleaseStatus: true, entryType: true, mbolNumber: true, iorName: true, portOfEntry: true, entryDate: true, sentAt: true, respondedAt: true, lastError: true },
         orderBy: { createdAt: 'desc' },
         take: 10,
       });

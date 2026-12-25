@@ -15,6 +15,9 @@
  *
  * The notices of a rejection are stored in that transaction too.
  *
+ * CBP can reject, inactivate or cancel a summary it accepted (UC): that takes
+ * the place of the acceptance until CBP accepts a newer version.
+ *
  * An acceptance to announce is marked on its transmission in that same
  * transaction and cleared once it is announced; the sweeper repeats whatever
  * a crash left. Whatever CBP accepted is billed, even if it rejected or
@@ -43,7 +46,7 @@ import { emitWebhook } from '../webhooks.js';
 import { billShipment } from '../shipmentBilling.js';
 import { extractDenormFromPayload } from '../abiDocumentMapper.js';
 import { releaseOnFile, type ReleaseAnswer } from './cargoRelease.js';
-import { deriveEntryStatus, entryStateOnReleaseVerdict, entryStateOnSummaryVerdict } from './entryLifecycle.js';
+import { deriveEntryStatus, endedByCbp, entryStateOnReleaseVerdict, entryStateOnSummaryVerdict } from './entryLifecycle.js';
 import type { ResponseSummary } from './responses.js';
 
 interface AcceptedEntryVersion {
@@ -131,6 +134,42 @@ export async function applyCargoRelease(opts: { docId: string; messageId: string
   return release?.messageId === opts.messageId ? release.transmissionId : null;
 }
 
+/** What CBP can do to a summary it accepted (UC disposition types). */
+const REVOKED: Record<string, string> = { 4: 'REJECTED', 5: 'INACTIVATED', 6: 'CANCELLED' };
+
+/** The latest of those that arrived since CBP accepted the summary; an earlier one was about a version it has replaced. */
+async function revokedSince(tx: Tx, docId: string, accepted: Date | undefined): Promise<string | null> {
+  const notices = await tx.cbpInboundMessage.findMany({
+    where: { matchedEntityType: 'abi_document', matchedEntityId: docId, application: 'UC', ...(accepted && { receivedAt: { gte: accepted } }) },
+    orderBy: [{ receivedAt: 'desc' }, { part: 'desc' }],
+    select: { parsed: true },
+  });
+  const codes = notices.map((m) => (m.parsed as unknown as ResponseSummary | null)?.notices?.[0]?.code ?? '');
+  return codes.map((code) => REVOKED[code]).find((status) => status !== undefined) ?? null;
+}
+
+/** A notice about an entry summary (UC), already stored on its inbound row: bring the summary CBP holds in line with it. */
+export async function applySummaryRevocation(docId: string): Promise<void> {
+  await settle(docId, async (tx, doc) => {
+    if (doc.cbpState !== 'ON_FILE') return NOTHING;
+    const held = await heldTransmissionId(doc, tx);
+    const acceptance = held && await tx.cbpInboundMessage.findFirst({
+      where: { matchedEntityType: 'abi_document', matchedEntityId: docId, application: 'AX', transmissionId: held, parsed: { path: ['verdict'], equals: 'ACCEPTED' } },
+      orderBy: { receivedAt: 'asc' },
+      select: { receivedAt: true },
+    });
+    const entrySummaryStatus = await revokedSince(tx, docId, acceptance ? acceptance.receivedAt : undefined);
+    if (!entrySummaryStatus || entrySummaryStatus === doc.entrySummaryStatus) return NOTHING;
+    await tx.abiDocument.update({
+      where: { id: docId },
+      data: { entrySummaryStatus, status: deriveEntryStatus({ ...doc, entrySummaryStatus }), respondedAt: new Date() },
+    });
+    // Its people hear it in CBP's words (entryStatusNotices).
+    const announce = () => emitWebhook(doc.orgId, 'entry.rejected', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, onFile: true });
+    return { announce: entrySummaryStatus === 'REJECTED' ? [announce] : [], release: null };
+  });
+}
+
 async function settle(docId: string, run: (tx: Tx, doc: AbiDocument) => Promise<Settled>): Promise<Settled> {
   const settled = await prisma.$transaction(async (tx) => {
     const doc = await lockEntry(tx, docId);
@@ -168,7 +207,10 @@ async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId
   const replaced = change ? [await heldTransmissionId(before, tx), ...(versionOf(before)?.replaced ?? [])].filter((id) => id != null) : [];
   // A rejected release was about the version CBP has now replaced.
   const from = { ...before, ...(newVersion && before.cargoReleaseStatus === 'REJECTED' && { cargoReleaseStatus: null }) };
-  const next = entryStateOnSummaryVerdict(fallback ? { ...from, releaseRequested: fallback.releaseRequested } : from, summary.verdict);
+  const answered = entryStateOnSummaryVerdict(fallback ? { ...from, releaseRequested: fallback.releaseRequested } : from, summary.verdict);
+  // CBP can have rejected or ended this version already, in a notice handled before its acceptance.
+  const revoked = newVersion ? await revokedSince(tx, before.id, opts.receivedAt ?? new Date()) : null;
+  const next = revoked ? { ...answered, entrySummaryStatus: revoked, status: deriveEntryStatus({ ...answered, entrySummaryStatus: revoked }) } : answered;
 
   const doc = await tx.abiDocument.update({
     where: { id: before.id },
@@ -353,7 +395,9 @@ async function announceRejected(tx: Tx, doc: AbiDocument, sourceId: string, summ
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: change ? `Entry ${change} Rejected by CBP` : 'Entry Rejected by CBP',
     message: change
-      ? `CBP rejected the ${change.toLowerCase()} of entry ${ref}: ${reasons}. ${refusedChange === 'REPLACE'
+      ? `CBP rejected the ${change.toLowerCase()} of entry ${ref}: ${reasons}. ${endedByCbp(doc)
+        ? 'CBP cancelled this entry, so it cannot be changed. File a new entry if the goods still need one.'
+        : refusedChange === 'REPLACE'
         ? 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.'
         : doc.onFileUncertain
           ? 'CBP may have deleted it already, when it rejected your last replacement. Check it in ACE.'
@@ -369,7 +413,7 @@ async function announceRejected(tx: Tx, doc: AbiDocument, sourceId: string, summ
     publish();
     emitWebhook(doc.orgId, 'entry.rejected', {
       abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
-      ...(refusedChange && { action: refusedChange, onFile: refusedChange === 'DELETE' && !doc.onFileUncertain ? true : null }),
+      ...(refusedChange && { action: refusedChange, onFile: refusedChange === 'DELETE' && !doc.onFileUncertain && !endedByCbp(doc) ? true : null }),
     });
   };
 }

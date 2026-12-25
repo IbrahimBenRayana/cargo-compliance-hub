@@ -9,8 +9,9 @@
  * alerts once (deduped on entry, code and CBP's date and time). The notices
  * themselves stay on the entry's CBP record (the matched inbound row).
  *
- * Entry summary status notices (UC) are handled here too: they never change the
- * entry, and summaryStatus.ts says which ones its people hear about.
+ * The people of an entry are told about its entry summary status notices (UC)
+ * here too; summaryStatus.ts says about which ones, entryVerdicts what they
+ * change on the entry.
  */
 import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';

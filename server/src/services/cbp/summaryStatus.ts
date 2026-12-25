@@ -5,7 +5,7 @@
  * They come on CBP's own initiative, after an acceptance: documents it wants,
  * a summary it rejected, inactivated or cancelled, a detention, quota results
  * and what other agencies decided. They are recorded on the entry and its
- * people are told; the entry's own status does not change.
+ * people are told. Only 4, 5 and 6 change the entry's status (entryVerdicts).
  */
 import type { UcNotification, UcPgaGroup, UcQuotaLine } from '../../abi-engine/apps/uc/parser.js';
 import type { CbpConditionView } from './conditions.js';
@@ -20,7 +20,7 @@ const MEANINGS: Record<string, Meaning> = {
   1: { title: (e) => `CBP wants the invoices of entry ${e}`, says: 'CBP asks for the invoice data of this entry. Send the invoices through DIS (Document Imaging System).' },
   2: { title: (e) => `CBP wants the documents of entry ${e}`, says: 'CBP asks for the entry summary package. Send the documents through DIS (Document Imaging System).' },
   3: { title: (e) => `CBP wants documents for entry ${e}`, says: 'CBP asks for specific documents. Give them to its import specialist team, or upload them in the ACE Portal under the entry number.' },
-  4: { title: (e) => `CBP rejected the summary of entry ${e} or a correction to it`, says: 'CBP rejected this entry summary, or the correction to it. You have 2 working days to respond.', blocking: true },
+  4: { title: (e) => `CBP rejected the summary of entry ${e} or a correction to it`, says: 'CBP rejected this entry summary, or the correction to it. You have 2 working days to respond: fix the entry and send CBP a replacement.', blocking: true },
   5: { title: (e) => `CBP inactivated the summary of entry ${e}`, says: 'CBP inactivated this entry summary, which it does when the filer asks for it. If you did not, contact CBP.', blocking: true },
   6: { title: (e) => `CBP cancelled the summary of entry ${e}`, says: 'CBP cancelled this entry summary, which it does when the filer asks for it. If you did not, contact CBP.', blocking: true },
   8: { title: (e) => `Another filer corrected entry ${e}`, says: 'Another filer sent CBP a Post Summary Correction for this entry. Check with the importer that this was meant to happen.' },

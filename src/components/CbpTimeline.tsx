@@ -5,6 +5,7 @@ import { TINT, type Tone } from '@/components/dashboard/tones';
 import { abiDocumentsApi, filingsApi } from '@/api/client';
 import type { ABIDocumentDraft, CbpConditionView, CbpResponseSummary, CbpTransmissionView, EntryCbpActivity, FilingCbpActivity } from '@/api/client';
 import { explainCondition } from '@/components/entries/cbpErrors';
+import { summaryEndedByCbp } from '@/lib/entryLifecycle';
 import { cn } from '@/lib/utils';
 
 /**
@@ -114,7 +115,10 @@ function Condition({ row, entry, payload, brief }: {
   );
 }
 
-/** What became of a message: CBP's answer, or its later cancellation of the entry. */
+/** What CBP can do to a summary it accepted, by the code of its notice (server: cbp/entryVerdicts.ts). */
+const UNDONE: Record<string, string> = { 4: 'rejected', 5: 'inactivated', 6: 'cancelled' };
+
+/** What became of a message: CBP's answer, or what CBP did to the entry later. */
 function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: boolean): { text: string; look: { icon: typeof Send; tone: Tone } } {
   const look = STATUS_LOOK[t.status] ?? STATUS_LOOK.QUEUED;
   const unanswered = t.status === 'SENT' || t.status === 'UNKNOWN';
@@ -122,6 +126,10 @@ function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: bool
   if (noticed || (cancelledByCbp && unanswered)) {
     return { text: t.status === 'ACCEPTED' ? 'Accepted, then cancelled by CBP' : 'Cancelled by CBP', look: STATUS_LOOK.REJECTED };
   }
+  const acceptedAt = t.status === 'ACCEPTED' && t.inbound.find((m) => m.parsed?.application === 'AX' && m.parsed.verdict === 'ACCEPTED')?.receivedAt;
+  const since = acceptedAt ? t.inbound.filter((m) => m.parsed?.application === 'UC' && m.receivedAt >= acceptedAt).flatMap((m) => m.parsed!.conditions) : [];
+  const undone = since.map((c) => UNDONE[c.code]).filter(Boolean).pop();
+  if (undone) return { text: `Accepted, then ${undone} by CBP`, look: STATUS_LOOK.REJECTED };
   if (t.answeredAfterAll) return { text: 'Not received, but CBP wrote about it. Do not send again yet', look: STATUS_LOOK.UNKNOWN };
   if (closed && unanswered) return { text: 'Sent, not answered', look };
   return { text: STATUS_TEXT[t.status] ?? t.status, look };
@@ -290,7 +298,7 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
       transmissions={data.transmissions}
       pending={!!entry.pendingAction}
       closed={entry.status === 'CANCELLED'}
-      cancelledByCbp={entry.status === 'CANCELLED' && entry.cargoReleaseStatus === 'CANCELLED'}
+      cancelledByCbp={entry.status === 'CANCELLED' && (entry.cargoReleaseStatus === 'CANCELLED' || summaryEndedByCbp(entry))}
       payload={payload}
       explainedAbove={explainedAbove}
       badges={

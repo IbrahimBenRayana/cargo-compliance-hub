@@ -47,6 +47,18 @@ describe('summarizeEntry', () => {
     expect(summarizeEntry(doc({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED', lastError: 'Cancelled by CBP: ENTRY CANCELLED' })).detail)
       .toBe('It cannot be changed. File a new entry if the goods still need one.');
   });
+  it('says when CBP rejected the entry after accepting it, whatever it said of the release', () => {
+    for (const cargoReleaseStatus of [null, 'ACCEPTED', 'REJECTED']) {
+      const s = summarizeEntry(doc({ status: 'REJECTED', cbpState: 'ON_FILE', entrySummaryStatus: 'REJECTED', cargoReleaseStatus }));
+      expect(s).toMatchObject({ tone: 'urgent', title: 'CBP rejected this entry after accepting it.' });
+      expect(s.detail).toContain('2 working days');
+    }
+  });
+  it.each([['CANCELLED', 'CBP cancelled this entry.'], ['INACTIVATED', 'CBP inactivated this entry.']])('says when CBP ended the summary (%s)', (entrySummaryStatus, title) => {
+    const s = summarizeEntry(doc({ status: 'CANCELLED', cbpState: 'ON_FILE', entrySummaryStatus }));
+    expect(s).toMatchObject({ tone: 'urgent', title });
+    expect(s.detail).toContain('cannot be changed');
+  });
   it('does not call the entry rejected when CBP holds the summary and refused the release', () => {
     expect(summarizeEntry(doc({ status: 'REJECTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'REJECTED' }))).toEqual({
       tone: 'urgent', title: 'CBP rejected the cargo release request.',

@@ -19,19 +19,20 @@ import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { summarizeResponse, type ResponseSummary } from './responses.js';
 import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
-import { applyCargoRelease, applyEntryVerdict } from './entryVerdicts.js';
+import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
-/**
- * The release is worked out from the stored answers, so this one is recorded
- * first. Returns the transmission it turned out to be about.
- */
-async function storeAndApplyRelease(row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary): Promise<string> {
-  await prisma.cbpInboundMessage.update({
+/** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
+const store = (row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary) =>
+  prisma.cbpInboundMessage.update({
     where: { id: row.id },
     data: { matchedEntityType: 'abi_document', matchedEntityId: docId, transmissionId, parsed: JSON.parse(JSON.stringify(summary)) },
   });
+
+/** Returns the transmission the release turned out to be about. */
+async function storeAndApplyRelease(row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary): Promise<string> {
+  await store(row, transmissionId, docId, summary);
   return (await applyCargoRelease({ docId, messageId: row.id })) ?? transmissionId;
 }
 
@@ -69,13 +70,18 @@ async function cbpHasIt(tx: CbpTransmission): Promise<void> {
   await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'NOT_RECEIVED' }, data: { lastError: ANSWERED_AFTER_ALL } });
 }
 
-/** What CBP writes about an entry on its own. A UC changes nothing, so it is told even about a send we took for not received. */
-async function applyNotices(tx: CbpTransmission, summary: ResponseSummary): Promise<void> {
+/** What CBP writes about an entry on its own. About a send we took for not received, a UC is told but changes nothing. */
+async function applyNotices(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<void> {
   if (tx.entityType !== 'abi_document' || !tx.entityId) return;
   // Cargo release status notices: holds, documents, CBP cancelling the entry.
   if (summary.application === 'SO' && tx.status !== 'NOT_RECEIVED') await applyEntryStatusNotice({ docId: tx.entityId, summary });
+  if (summary.application !== 'UC') return;
   // What CBP did to the entry summary since: documents it wants, a rejection, a detention.
-  if (summary.application === 'UC') await applySummaryStatusNotice({ docId: tx.entityId, summary });
+  if (tx.status !== 'NOT_RECEIVED') {
+    await store(row, tx.id, tx.entityId, summary);
+    await applySummaryRevocation(tx.entityId);
+  }
+  await applySummaryStatusNotice({ docId: tx.entityId, summary });
 }
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
@@ -87,7 +93,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   const ours = namesOurs(tx, summary, row.lines);
   await cbpHasIt(tx);
   if (ours === false || (ours === null && row.sharesTag)) return null;
-  await applyNotices(tx, summary);
+  await applyNotices(row, tx, summary);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   // CBP answers an entry twice: AX for the summary, SX for its release. Only
   // AX settles the send, or nobody would notice when that one never comes.
@@ -129,7 +135,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   if (!isfTransactionNumber && !entryNumber) return null;
   const tx = await latestSend({ environment: row.environment, ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber }) });
   if (!tx) return null;
-  await applyNotices(tx, summary);
+  await applyNotices(row, tx, summary);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   // A cargo release response (SX) may come without our tag.
   let transmissionId = tx.id;

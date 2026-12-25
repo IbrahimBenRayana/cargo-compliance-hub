@@ -139,6 +139,18 @@ describe('EntryCbpTimeline', () => {
     expect(await view.findByText('Accepted, then cancelled by CBP')).toBeInTheDocument();
   });
 
+  it('says what CBP did to a summary after accepting it, and not of a notice from before', async () => {
+    const ax = { id: 'ax', application: 'AX', receivedAt: '2026-10-25T10:00:00Z', matchedEntityType: 'abi_document', parsed: { application: 'AX', verdict: 'ACCEPTED', conditions: [], keys: {} } };
+    const uc = (code: string, receivedAt: string) => ({ id: code, application: 'UC', receivedAt, matchedEntityType: 'abi_document', parsed: { application: 'UC', verdict: 'INFO', keys: {}, conditions: [{ source: 'entry-summary-status', code, narrative: 'NOTICE', blocking: true, audience: 'filer' }] } });
+    for (const [code, text] of [['4', 'rejected'], ['5', 'inactivated'], ['6', 'cancelled']]) {
+      const view = showActivity(activityOf({ entrySummaryStatus: 'REJECTED' }, [ax, uc(code, '2026-10-26T10:00:00Z')], 'ACCEPTED'));
+      expect(await view.findByText(`Accepted, then ${text} by CBP`)).toBeInTheDocument();
+      view.unmount();
+    }
+    const view = showActivity(activityOf({}, [uc('4', '2026-10-24T10:00:00Z'), ax], 'ACCEPTED'));
+    expect(await view.findByText('Accepted by CBP')).toBeInTheDocument();
+  });
+
   it('explains what CBP did to an accepted summary, also when the page explains another error above', async () => {
     const e1 = 'E141110003102926'.padEnd(50) + 'S7P  00006102';
     const parsed = summarizeResponse('UC', ['A1101S7P', 'B1101S7P  UC', e1.padEnd(80), 'E3SEND THE CORRECT CLASS'.padEnd(80), 'Y1101S7P  UC', 'Z1101S7P']);

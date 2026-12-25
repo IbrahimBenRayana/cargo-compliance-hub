@@ -75,6 +75,8 @@ it('gives each of two notices in one message to its own entry', async () => {
   await run();
   expect(await told(a.id)).toMatchObject([{ title: `CBP rejected the summary of entry ${a.number} or a correction to it` }]);
   expect(await told(b.id)).toMatchObject([{ title: `CBP started a detention process for entry ${b.number}` }]);
+  expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ status: 'REJECTED', entrySummaryStatus: 'REJECTED', cbpState: 'ON_FILE' });
+  expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: b.id } })).toMatchObject({ status: 'ACCEPTED', entrySummaryStatus: 'ACCEPTED' });
 });
 
 it('is told also when it comes back under the tag of our send', async () => {
@@ -86,10 +88,11 @@ it('is told also when it comes back under the tag of our send', async () => {
 
 it('is told about an entry we took for not received, which stays as it is', async () => {
   const entry = await acceptedEntry({ status: 'NOT_RECEIVED' });
-  const m = await arrives(...notice(entry.number, 'D'));
+  const m = await arrives(...notice(entry.number, '4'));
   await run();
   expect(await told(entry.id)).toHaveLength(1);
   expect(await row(m.id)).toMatchObject({ matchedEntityType: 'cbp_transmission' });
+  expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({ status: 'ACCEPTED' });
   expect(await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: entry.tx.id } })).toMatchObject({ status: 'NOT_RECEIVED' });
 });
 

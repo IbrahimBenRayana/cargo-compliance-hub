@@ -147,7 +147,7 @@ export function classifyEntry(e: EntryFacts, ctx: { transmission?: TransmissionF
       // A rejected delete leaves the status ACCEPTED.
       return e.lastTransmissionId && e.lastError ? { kind: 'entry_change_rejected', lane: 'now', due: null } : null;
     case 'REJECTED':
-      return e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED'
+      return e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED' && e.entrySummaryStatus !== 'REJECTED'
         ? { kind: 'entry_release_rejected', lane: 'now', due: null }
         : { kind: 'entry_rejected', lane: 'now', due: null };
     case 'DRAFT':

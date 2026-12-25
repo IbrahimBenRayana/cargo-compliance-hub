@@ -17,6 +17,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { deriveEntryStatus } from './entryLifecycle.js';
 import { afterSettling, settleRelease } from './entryVerdicts.js';
 
 /** What to write back, stored on the transmission when the record is claimed. Dates are ISO strings (JSON). */
@@ -139,17 +140,20 @@ export async function restore(tx: Prisma.TransactionClient, row: { id: string; e
   // This update also locks the entry, so no answer can land between the read and the write below.
   const { count } = await tx.abiDocument.updateMany({
     where,
-    data: { pendingAction: null, lastTransmissionId: prior.lastTransmissionId, entrySummaryStatus: prior.entrySummaryStatus, releaseRequested: prior.releaseRequested },
+    data: { pendingAction: null, lastTransmissionId: prior.lastTransmissionId, releaseRequested: prior.releaseRequested },
   });
   if (count === 0) {
     logMovedOn(row);
     return { restored: false, after: null };
   }
   const doc = await tx.abiDocument.findUniqueOrThrow({ where: { id: row.entityId } });
+  // Sending a change leaves the summary's status alone, so a new one is CBP's: it rejected or ended the summary meanwhile.
+  const revoked = doc.cbpState === 'ON_FILE' && doc.entrySummaryStatus !== prior.entrySummaryStatus;
   const restored = await tx.abiDocument.update({
     where: { id: doc.id },
     data: {
-      status: prior.status,
+      status: revoked ? deriveEntryStatus({ ...doc, cargoReleaseStatus: prior.cargoReleaseStatus }) : prior.status,
+      ...(!revoked && { entrySummaryStatus: prior.entrySummaryStatus }),
       // CBP cancelling the entry clears pendingAction, so it never gets here.
       cargoReleaseStatus: prior.cargoReleaseStatus,
       releaseAnswerId: prior.releaseAnswerId,
