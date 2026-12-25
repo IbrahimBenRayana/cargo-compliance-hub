@@ -53,7 +53,8 @@ async function processAir(environment: InboundEnvironment): Promise<InboundRun['
   } catch (err) {
     out.error = err instanceof Error ? err.message : String(err);
   }
-  out.dispatch = await dispatchPending({ environment, handlers: [airAmsHandler], scope: 'air' });
+  const waiting = new Set<string>();
+  out.dispatch = await dispatchPending({ environment, handlers: [(row) => airAmsHandler(row, waiting)], scope: 'air' });
   return out;
 }
 

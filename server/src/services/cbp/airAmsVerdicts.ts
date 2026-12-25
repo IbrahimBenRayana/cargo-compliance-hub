@@ -13,7 +13,9 @@
  *
  * With no tag, an answer landing during a send cannot be told apart from one
  * to the message before it, and the one being sent may never leave. It stays
- * pending in the dispatcher until the send is settled.
+ * pending in the dispatcher until the send is settled, and so does every later
+ * answer for the same master air waybill: applied out of order, an older one
+ * would have the last word.
  *
  * Keys beyond the house PPP-SSSSSSSS-HAWB:
  *   - simple and master bills: PPP-SSSSSSSS (the "-M" flag is not part of it)
@@ -37,7 +39,7 @@ import {
   type HouseState,
   type HouseStatus,
 } from '../../abi-engine/airAms/status.js';
-import type { InboundHandler, InboundMatch } from './dispatcher.js';
+import type { InboundMatch, InboundRow } from './dispatcher.js';
 
 export const AIR_ENTITY = 'air_house_waybill';
 /** Cert messages (services/cbp/airAmsCert.ts): a transmission with no bill behind it. */
@@ -149,7 +151,8 @@ function carrierDetailFrom(msg: CamirMessage): Record<string, unknown> | null {
 }
 
 /** Leaves the row pending; the dispatcher offers it again on its next run. */
-const stillSending = (key: string) => new Error(`A message for ${key} is still being sent; this answer waits until it is settled`);
+class StillSendingError extends Error {}
+const stillSending = (key: string) => new StillSendingError(`A message for ${key} is still being sent; this answer waits until it is settled`);
 
 /** Apply one parsed message to one bill. Exported for tests. */
 export async function applyAirMessage(db: Prisma.TransactionClient, input: {
@@ -198,9 +201,29 @@ export async function applyAirMessage(db: Prisma.TransactionClient, input: {
   return { status: next.status, effect };
 }
 
-/** Dispatcher handler for rows from the air receive queue (dispatch scope 'air'). */
-export const airAmsHandler: InboundHandler = async (row) => {
+/** What has to stay in order: the master air waybill, which its houses' answers can also arrive under. */
+function orderKey(msg: CamirMessage): string | null {
+  return msg.awb && msg.awb.prefix !== '000' ? awbKey({ prefix: msg.awb.prefix, serial: msg.awb.serial }) : correlationKey(msg);
+}
+
+/**
+ * Dispatcher handler for rows from the air receive queue (dispatch scope
+ * 'air'). `waiting` holds what earlier rows of the same run are waiting for.
+ */
+export async function airAmsHandler(row: InboundRow, waiting: Set<string> = new Set()): Promise<InboundMatch | null> {
   const messages = readMessages(row.lines.join('\n')).map((m) => parseCamirMessage(m.lines));
+  const orderKeys = messages.map(orderKey).filter((k) => k !== null);
+  try {
+    const behind = orderKeys.find((k) => waiting.has(k));
+    if (behind) throw stillSending(behind);
+    return await applyRow(row, messages);
+  } catch (err) {
+    if (err instanceof StillSendingError) orderKeys.forEach((k) => waiting.add(k));
+    throw err;
+  }
+}
+
+function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMatch | null> {
   return prisma.$transaction(async (db) => {
     const applied: Array<{ smi: string; awbKey: string; status: HouseStatus | 'CERT'; effect: AirEffect['kind'] }> = [];
     let first: InboundMatch | null = null;
@@ -230,6 +253,13 @@ export const airAmsHandler: InboundHandler = async (row) => {
       applied.push({ smi: String(msg.smi), awbKey: key, status: result.status, effect: result.effect.kind });
       first ??= { entityType: AIR_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
     }
-    return first ? { ...(first as InboundMatch), parsed: { messages: applied } } : null;
-  });
-};
+    if (!first) return null;
+    const match = { ...(first as InboundMatch), parsed: { messages: applied } };
+    // Marked here too, so an applied answer is never offered again and credited to a newer message.
+    await db.cbpInboundMessage.updateMany({
+      where: { id: row.id },
+      data: { dispatchedAt: new Date(), matchedEntityType: match.entityType, matchedEntityId: match.entityId, transmissionId: match.transmissionId, parsed: match.parsed },
+    });
+    return match;
+  }, { timeout: 60_000 }); // one row can hold an answer for every house of a master
+}

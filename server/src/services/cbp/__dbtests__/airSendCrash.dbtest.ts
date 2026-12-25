@@ -1,9 +1,12 @@
 /** What an air house bill, or a CBP lookup, says after a send is interrupted. */
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 import { prisma } from '../../../config/database.js';
 import { makeAirBill, makeOrg } from '../../../__dbtests__/fixtures.js';
 import { transmitAirHouse } from '../nativeAirAms.js';
 import { airAmsHandler } from '../airAmsVerdicts.js';
+import { dispatchPending } from '../dispatcher.js';
+import { FSN_GENERAL_EXAM } from '../../../abi-engine/__tests__/fixtures/camirAirAppendixB.js';
 import { startNativeManifestQuery } from '../nativeManifestQuery.js';
 import { cbpAirTransport, cbpTransport } from '../transport.js';
 import { CbpTransportUnavailableError } from '../guardedTransport.js';
@@ -40,11 +43,23 @@ async function setup(over: Record<string, unknown> = {}) {
   return { org, user, bill, caller };
 }
 
-/** An answer from CBP naming this bill. */
-const answer = (hawb: string, ...bodies: string[][]) => ({
-  id: '33333333-3333-4333-8333-333333333333', environment: 'MOCK', application: 'FER', userDataTag: null,
-  lines: bodies.map((b) => `\r\n\x01QK ABCDEFG\r\n.WASUSCR 01120000\r\n\x02${['FER', 'ERF/FRI 01120000', `999-12345675-${hawb}`, ...b].join('\r\n')}\r\n\x03`).join('').split('\n'),
-});
+const envelope = (lines: string[]) => `\r\n\x01QK ABCDEFG\r\n.WASUSCR 01120000\r\n\x02${lines.join('\r\n')}\r\n\x03`;
+const rowOf = (text: string) => ({ id: '33333333-3333-4333-8333-333333333333', environment: 'MOCK', application: 'FER', userDataTag: null, lines: text.split('\n') });
+const awb = (hawb: string) => `999-12345675-${hawb}`;
+/** Error reports, a customs status and the answer to a status question, all naming this bill. */
+const errorReport = (hawb: string, ...bodies: string[][]) => bodies.map((b) => envelope(['FER', 'ERF/FRI 01120000', awb(hawb), ...b])).join('');
+const customsStatus = (hawb: string) => envelope(FSN_GENERAL_EXAM.map((l) => (/^\d{3}-\d{8}/.test(l) ? awb(hawb) : l)));
+const onFile = (hawb: string) => envelope(['FSC', 'JFKXYZ', awb(hawb), 'ARR/XYZ123/25OCT', 'FSC/10', 'WBL/NRT/T10/K2.125/WIDGETS']);
+const answer = (hawb: string, ...bodies: string[][]) => rowOf(errorReport(hawb, ...bodies));
+
+/** Stored as the queue reader leaves it, for the dispatcher to hand out. */
+let received = Date.now();
+const receive = (application: string, rawText: string) =>
+  prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application, rawText, mqMessageId: randomUUID(), receivedAt: new Date(received++) } });
+const dispatchAir = () => {
+  const waiting = new Set<string>();
+  return dispatchPending({ environment: 'MOCK', scope: 'air', handlers: [(row) => airAmsHandler(row, waiting)] });
+};
 const REFUSED = ['ERR/000', 'ERR/021'];
 const WARNED = ['ERR/134'];
 
@@ -189,6 +204,32 @@ describe('an answer that lands during a send', () => {
     expect((await billNow(bill.id)).status).toBe('SENDING');
   });
 
+  it('is not applied again, to a newer message, when recording it failed', async () => {
+    const { bill, caller } = await amending();
+    await receive('FER', errorReport(bill.hawbNumber, REFUSED));
+    vi.spyOn(prisma.cbpInboundMessage, 'update').mockRejectedValue(new Error('database went away'));
+    await expect(dispatchAir()).rejects.toThrow('database went away');
+    vi.restoreAllMocks();
+    expect((await billNow(bill.id)).status).toBe('REJECTED');
+    await transmitAirHouse(caller, 'FRI');
+    await dispatchAir();
+    expect(await billNow(bill.id)).toMatchObject({ status: 'SENT', aceRecord: true });
+  });
+
+  it('keeps later answers for the same shipment waiting behind it', async () => {
+    const { bill, caller, amend } = await amending();
+    await amend();
+    vi.spyOn(cbpAirTransport, 'send').mockImplementation(dies);
+    void transmitAirHouse(caller, 'FSQ', { fsqCode: '05' });
+    await until(async () => Boolean((await rowsFor(bill.id))[2]?.sendStartedAt));
+    await receive('FSN', customsStatus(bill.hawbNumber));
+    await receive('FER', errorReport(bill.hawbNumber, REFUSED));
+    expect(await dispatchAir()).toMatchObject({ failed: 2 });
+    await sweepStuckSends(later());
+    expect(await dispatchAir()).toMatchObject({ matched: 2 });
+    expect((await billNow(bill.id)).status).toBe('REJECTED');
+  });
+
   it('is applied whole or not at all', async () => {
     const { bill } = await amending();
     const before = (await eventsFor(bill.id)).length;
@@ -232,6 +273,14 @@ describe('a refusal the sender learns of after the sweeper gave up on it', () =>
     expect(after).toMatchObject({ status: 'WARNINGS', aceRecord: true });
   });
 
+  it('leaves a bill CBP reported on through a status question alone', async () => {
+    const after = await lateRefusal(async (s) => {
+      await transmitAirHouse(s.caller, 'FSQ', { fsqCode: '05' });
+      await airAmsHandler(rowOf(onFile(s.bill.hawbNumber)));
+    });
+    expect(after).toMatchObject({ status: 'ON_FILE', aceRecord: true });
+  });
+
   it('leaves a bill with a newer message alone', async () => {
     const after = await lateRefusal((s) => transmitAirHouse(s.caller, 'FRC', { amendment: { code: '03' } }));
     expect(after).toMatchObject({ status: 'SENT', lastAction: 'FRC' });
@@ -252,15 +301,39 @@ describe('the sweeper leaves alone', () => {
     expect((await rowsFor(bill.id))[0].status).toBe('QUEUED');
     expect((await billNow(bill.id)).status).toBe('SENDING');
   });
+});
 
-  it('a bill claimed by an earlier version, which still names the message before it', async () => {
-    const { org, bill } = await setup();
-    const old = await prisma.cbpTransmission.create({
-      data: { orgId: org.id, environment: 'MOCK', application: 'FRI', entityType: 'air_house_waybill', entityId: bill.id, filerCode: 'QQQ', userDataTag: `OLD${bill.hawbNumber}`, wireText: 'X', status: 'SENT' } as never,
+describe('a bill an earlier version left "sending"', () => {
+  /** That version wrote only the status when it claimed; the rest came after the send. */
+  async function left(sendStatus: string | null, was: Record<string, unknown> = {}, application = 'FRI') {
+    const { org, bill } = await setup(was);
+    const row = (status: string, createdAt: Date) => prisma.cbpTransmission.create({
+      data: { orgId: org.id, environment: 'MOCK', application, entityType: 'air_house_waybill', entityId: bill.id, filerCode: 'QQQ', awbKey: awb(bill.hawbNumber), userDataTag: randomUUID().slice(0, 21), wireText: 'X', status, createdAt } as never,
     });
-    await prisma.airHouseWaybill.update({ where: { id: bill.id }, data: { status: 'SENDING', lastTransmissionId: old.id } });
-    await sweepStuckSends(later());
-    expect((await billNow(bill.id)).status).toBe('SENDING');
+    const before = was.aceRecord ? await row('SENT', new Date('2026-12-01')) : null;
+    const sent = sendStatus ? await row(sendStatus, new Date()) : null;
+    await prisma.airHouseWaybill.update({ where: { id: bill.id }, data: { status: 'SENDING', lastTransmissionId: before?.id ?? null } });
+    return { bill, before, sent, settled: async () => { await sweepStuckSends(later()); return billNow(bill.id); } };
+  }
+
+  it('is sent when its first report left', async () => {
+    const { sent, settled } = await left('SENT');
+    expect(await settled()).toMatchObject({ status: 'SENT', aceRecord: true, lastAction: 'FRI', lastTransmissionId: sent!.id });
+  });
+
+  it('is waiting for its cancellation when that left, or may have', async () => {
+    const { sent, settled } = await left('QUEUED', { aceRecord: true, lastAction: 'FRI' }, 'FRX');
+    expect(await settled()).toMatchObject({ status: 'CANCEL_SENT', aceRecord: true, lastAction: 'FRX', lastTransmissionId: sent!.id });
+  });
+
+  it.each(['FAILED', null])('is a draft again when nothing ever left (%s)', async (status) => {
+    const { settled } = await left(status);
+    expect(await settled()).toMatchObject({ status: 'DRAFT', aceRecord: false, lastTransmissionId: null });
+  });
+
+  it('is back to its earlier message when only the change never left', async () => {
+    const { before, settled } = await left('FAILED', { aceRecord: true, lastAction: 'FRI' });
+    expect(await settled()).toMatchObject({ status: 'SENT', aceRecord: true, lastAction: 'FRI', lastTransmissionId: before!.id });
   });
 });
 

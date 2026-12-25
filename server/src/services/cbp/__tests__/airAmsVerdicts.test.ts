@@ -11,6 +11,7 @@ const { prisma } = vi.hoisted(() => {
     airHouseWaybill: { findUnique: vi.fn(), updateMany: vi.fn() },
     airWaybillEvent: { create: vi.fn() },
     cbpTransmission: { findFirst: vi.fn(), updateMany: vi.fn() },
+    cbpInboundMessage: { updateMany: vi.fn() },
   };
   return { prisma };
 });

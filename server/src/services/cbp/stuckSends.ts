@@ -9,8 +9,11 @@
  * It also announces accepted entries whose announcement a crash interrupted,
  * ends SENDING on air bills whose message left, and closes CBP lookups nobody is waiting for.
  */
+import type { AirHouseWaybill } from '@prisma/client';
+import { stateOnSent, type HouseAction } from '../../abi-engine/airAms/status.js';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { AIR_ENTITY } from './airAmsVerdicts.js';
 import { settleAirBill } from './nativeAirAms.js';
 import { closeAbandonedQueries } from './nativeManifestQuery.js';
 import { announceOwed } from './entryVerdicts.js';
@@ -72,14 +75,31 @@ export async function sweepStuckSends(now: Date = new Date()): Promise<{ returne
 }
 
 async function settleSentAirBills(cutoff: Date): Promise<void> {
-  const bills = await prisma.airHouseWaybill.findMany({
-    where: { status: 'SENDING', lastTransmissionId: { not: null }, updatedAt: { lt: cutoff } },
-    select: { id: true, lastAction: true, lastTransmissionId: true },
-    take: 200,
-  });
+  const bills = await prisma.airHouseWaybill.findMany({ where: { status: 'SENDING', updatedAt: { lt: cutoff } }, take: 200 });
   for (const bill of bills) {
-    const sent = await prisma.cbpTransmission.findUnique({ where: { id: bill.lastTransmissionId! }, select: { sendProtocol: true, status: true } });
-    // Before protocol 2 a claimed bill still named the message before it.
-    if (sent?.sendProtocol === 2 && sent.status !== 'QUEUED') await settleAirBill(bill, bill.lastTransmissionId!);
+    const last = bill.lastTransmissionId
+      ? await prisma.cbpTransmission.findUnique({ where: { id: bill.lastTransmissionId }, select: { sendProtocol: true, status: true } })
+      : null;
+    if (last?.sendProtocol !== 2) await settleOldAirBill(bill);
+    else if (last.status !== 'QUEUED') await settleAirBill(bill, bill.lastTransmissionId!);
   }
+}
+
+/**
+ * A bill claimed before protocol 2: only its status was written, so it still
+ * names the message before. The newest transmission says whether one left.
+ */
+async function settleOldAirBill(bill: AirHouseWaybill): Promise<void> {
+  const newest = await prisma.cbpTransmission.findFirst({
+    where: { entityType: AIR_ENTITY, entityId: bill.id, application: { in: ['FRI', 'FRC', 'FRX'] } },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (newest?.status === 'QUEUED') return; // not settled yet
+  const left = newest && newest.id !== bill.lastTransmissionId && newest.status !== 'FAILED' ? newest : null;
+  await prisma.airHouseWaybill.updateMany({
+    where: { id: bill.id, status: 'SENDING', lastTransmissionId: bill.lastTransmissionId },
+    data: left
+      ? { ...stateOnSent({ status: 'SENDING', aceRecord: bill.aceRecord, lastAction: null }, left.application as HouseAction), lastTransmissionId: left.id }
+      : { status: bill.aceRecord ? 'SENT' : 'DRAFT' }, // what it said before was not kept
+  });
 }
