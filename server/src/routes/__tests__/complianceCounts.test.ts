@@ -90,6 +90,26 @@ describe('counts', () => {
   });
 });
 
+describe('rejected entries', () => {
+  const entry = { id: 'e9', entryNumber: 'XYZ12345678', mbolNumber: 'MB', iorName: 'IMPORTER', lastError: null, cbpState: 'NOT_ON_FILE', cargoReleaseStatus: null, respondedAt: new Date(), updatedAt: new Date() };
+  const answer = (over = {}) => prisma.abiDocument.findMany.mockImplementation((async (q: { where: { status: string } }) => (q.where.status === 'REJECTED' ? [{ ...entry, ...over }] : [])) as never);
+  beforeEach(() => { prisma.filing.findMany.mockResolvedValue([]); });
+  afterEach(() => { prisma.abiDocument.findMany.mockImplementation(async () => []); });
+
+  it('are on the page and in the brief, never "nothing needs you"', async () => {
+    answer();
+    const { actionQueue, score } = await get('/action-queue');
+    expect(actionQueue).toHaveLength(1);
+    expect(actionQueue[0]).toMatchObject({ kind: 'rejection', severity: 'critical', title: 'Entry rejected by CBP: XYZ-1234567-8', actions: [{ href: '/abi-documents/e9' }] });
+    expect(score).toBeNull();
+    expect((await get('/health-narrative')).narrative).toMatch(/^1 entry rejected by CBP/);
+  });
+  it('says when only the release was rejected', async () => {
+    answer({ cbpState: 'ON_FILE', cargoReleaseStatus: 'REJECTED' });
+    expect((await get('/action-queue')).actionQueue[0].title).toMatch(/^Cargo release rejected/);
+  });
+});
+
 describe('score', () => {
   it('never scores a rejected filing as good, however clean its data', async () => {
     prisma.filing.findMany.mockResolvedValue([filing('rejected')]);
@@ -114,9 +134,9 @@ describe('corrections', () => {
     prisma.filing.findMany.mockResolvedValue([]);
     // Entered 290 days ago: the correction window is open and closes within 14 days.
     const at = new Date(Date.now() - 290 * 86_400_000);
-    prisma.abiDocument.findMany.mockResolvedValue([{ id: 'e1', entryNumber: 'XYZ-1', mbolNumber: null, entryType: '01', payload: {}, respondedAt: at, sentAt: at }] as never);
+    prisma.abiDocument.findMany.mockImplementation((async (q: { where: { status: string } }) => (q.where.status === 'ACCEPTED' ? [{ id: 'e1', entryNumber: 'XYZ-1', mbolNumber: null, entryType: '01', payload: {}, respondedAt: at, sentAt: at }] : [])) as never);
   });
-  afterEach(() => { prisma.abiDocument.findMany.mockResolvedValue([]); });
+  afterEach(() => { prisma.abiDocument.findMany.mockImplementation(async () => []); });
 
   it('says they are filed in ACE, which this app cannot do', async () => {
     const { actionQueue } = await get('/action-queue');

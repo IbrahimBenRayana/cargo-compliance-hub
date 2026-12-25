@@ -12,7 +12,7 @@ const draft = (entryType: string, parties: Array<Record<string, string>>) => ({
   entryType,
   manifest: [{ invoices: [{ purchaseOrder: 'P', invoiceNumber: 'I', exportDate: '20261001', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1, items: [item(parties)] }] }],
 }) as unknown as ABIDocumentDraft;
-const MFR = { type: 'manufacturer', name: 'ACME', country: 'CN' };
+const MFR = { type: 'manufacturer', name: 'EXAMPLE WORKS', address: '1 FACTORY RD', city: 'LEEDS', country: 'GB' };
 
 describe('validateStep5 buyer party', () => {
   it('asks for a buyer with tax ID on a type 01 line', () => {
@@ -26,6 +26,19 @@ describe('validateStep5 buyer party', () => {
   it('does not require a buyer on an informal (11) entry', () => {
     const e = validateStep5(draft('11', [MFR]));
     expect(Object.keys(e).filter((k) => k.endsWith('.parties'))).toEqual([]);
+  });
+});
+
+describe('validateStep5 manufacturer', () => {
+  const problem = (over: object) => validateStep5(draft('11', [{ ...MFR, ...over }]))['invoices.0.items.0.parties'];
+  it('asks for what CBP needs to release the goods', () => {
+    expect(problem({ address: ' ' })).toMatch(/name, street, city and country/);
+  });
+  it('asks for the postal code of a maker in China only', () => {
+    const china = { country: 'CN', city: 'SHENZHEN' };
+    expect(problem(china)).toMatch(/6-digit postal code/);
+    expect(problem({ ...china, postalCode: '518 000' })).toBeUndefined();
+    expect(problem({})).toBeUndefined();
   });
 });
 

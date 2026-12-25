@@ -14,6 +14,7 @@
  * of the per-user daily AI cap.
  */
 
+import { canonicaliseEntryNumber } from '../services/abiDocumentMapper.js';
 import { isfFilingDeadline } from '../services/isfDeadline.js';
 import { classifyHandler } from '../services/htsClassifier/http.js';
 import { Router, Response } from 'express';
@@ -38,6 +39,15 @@ function loadAcceptedEntries(orgId: string) {
     select: { id: true, entryNumber: true, mbolNumber: true, entryType: true, payload: true, respondedAt: true, sentAt: true },
     orderBy: { respondedAt: 'desc' },
     take: 200,
+  });
+}
+
+/** Entries CBP rejected, summary or release: still owed however old they are. */
+function loadRejectedEntries(orgId: string) {
+  return prisma.abiDocument.findMany({
+    where: { orgId, status: 'REJECTED' },
+    select: { id: true, entryNumber: true, mbolNumber: true, iorName: true, lastError: true, cbpState: true, cargoReleaseStatus: true, respondedAt: true, updatedAt: true },
+    orderBy: { updatedAt: 'desc' },
   });
 }
 
@@ -483,6 +493,30 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
         { label: 'Open',     kind: 'open',  href: `/shipments/${f.id}` },
         { label: 'AI coach', kind: 'coach' },
       ],
+    });
+  }
+
+  // 2b. Rejected entries. The entry page explains each CBP error, so the card links there.
+  for (const e of await loadRejectedEntries(orgId)) {
+    const releaseOnly = e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED';
+    const ref = canonicaliseEntryNumber(e.entryNumber ?? '') || e.mbolNumber || REF_NONE;
+    const ts = (e.respondedAt ?? e.updatedAt).getTime();
+    items.push({
+      id: `entry-rejection:${e.id}`,
+      kind: 'rejection',
+      severity: 'critical',
+      title: releaseOnly ? `Cargo release rejected: ${ref}` : `Entry rejected by CBP: ${ref}`,
+      context: releaseOnly
+        ? 'CBP has the entry summary but rejected the cargo release. Open the entry to see why, then replace it.'
+        : "Open the entry to see CBP's reasons, then fix it and send it again.",
+      bol: ref,
+      timestamp: ts,
+      isNew: now - ts < FIVE_MIN,
+      score: null,
+      status: 'rejected',
+      originCompany: e.iorName,
+      originCountry: null,
+      actions: [{ label: 'Open', kind: 'open', href: `/abi-documents/${e.id}` }],
     });
   }
 
@@ -1004,6 +1038,7 @@ interface NarrativeSignals {
   pscClosingSoon:   number;
   liquidatingSoon:  number;
   awaitingCbp:      number;
+  entriesRejected:  number;
 }
 
 const narrativeCache = new Map<string, { narrative: string; model: string | null; signals: NarrativeSignals; generatedAt: number }>();
@@ -1011,8 +1046,12 @@ const NARRATIVE_TTL_MS = 5 * 60_000;
 
 function ruleBasedNarrative(s: NarrativeSignals): string {
   // Severity-ordered fallback so we still ship a useful line when AI is off.
-  if (s.rejected > 0) {
-    return `${s.rejected} filing${s.rejected === 1 ? '' : 's'} rejected by CBP. They are listed below to correct.`;
+  if (s.rejected + s.entriesRejected > 0) {
+    const parts = [
+      s.rejected > 0 && `${s.rejected} filing${s.rejected === 1 ? '' : 's'}`,
+      s.entriesRejected > 0 && `${s.entriesRejected} entr${s.entriesRejected === 1 ? 'y' : 'ies'}`,
+    ].filter(Boolean).join(' and ');
+    return `${parts} rejected by CBP. They are listed below to correct.`;
   }
   if (s.uflpaHigh > 0) {
     return `${s.uflpaHigh} high-risk UFLPA filing${s.uflpaHigh === 1 ? '' : 's'} needs evidence of origin before clearance.`;
@@ -1077,6 +1116,7 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
 
   const signals: NarrativeSignals = {
     drafts, rejected, uflpaHigh, uflpaElevated, pscClosingSoon, liquidatingSoon, awaitingCbp,
+    entriesRejected: (await loadRejectedEntries(orgId)).length,
   };
 
   // Cached to bound AI spend, but never past a change in the numbers.
@@ -1099,7 +1139,8 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
         userPrompt:
           `Signals (all integers):\n` +
           `- drafts awaiting submission: ${drafts}\n` +
-          `- filings rejected by CBP: ${rejected}\n` +
+          `- ISF filings rejected by CBP: ${rejected}\n` +
+          `- entries rejected by CBP: ${signals.entriesRejected}\n` +
           `- UFLPA high-risk filings: ${uflpaHigh}\n` +
           `- UFLPA elevated filings: ${uflpaElevated}\n` +
           `- accepted entries with PSC window closing in ≤14 days (corrections are filed in ACE, not in this app): ${pscClosingSoon}\n` +

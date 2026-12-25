@@ -9,6 +9,7 @@
  * into a native filing. Unmappable values throw rather than degrade
  * silently.
  */
+import { wireText } from './wireText.js';
 import { RecordCodecError, type CodecIssue } from '../records/codec.js';
 import type { AbiDocumentBody, AbiItem, AbiInvoice } from '../../services/abi/types.js';
 import { parseAbiPayloadV2, type AbiPayloadV2, type EntrySummaryV2, type LineV2 } from './schemaV2.js';
@@ -85,7 +86,7 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
     foreignPortOfLading: foreignPortOfLading || undefined,
     chargesDollars: item.chargesUsd,
     grossWeightKg: toKilograms(item.weight.gross, item.weight.uom),
-    descriptions: item.description ? [item.description.slice(0, 70)] : undefined,
+    descriptions: wireText(item.description) ? [wireText(item.description).slice(0, 70)] : undefined,
     parties: parties.length > 0 ? parties : undefined,
     tariffs: buildTariffs(item, quantities),
   };

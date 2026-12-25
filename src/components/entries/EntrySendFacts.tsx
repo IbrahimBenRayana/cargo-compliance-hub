@@ -13,7 +13,7 @@ export function EntrySendFacts({ entryNumber, importer }: { entryNumber?: string
       <dt className="text-muted-foreground">Importer</dt>
       <dd className="break-words">{importer || 'No importer yet'}</dd>
       <dt className="text-muted-foreground">Sent to</dt>
-      <dd>{data ? CBP_ENVIRONMENT[data.cbp.environment] ?? 'CBP' : isError ? 'Could not look this up' : 'Checking'}</dd>
+      <dd>{data?.cbp.gateway === 'CC' ? 'CBP, through our gateway partner' : data ? CBP_ENVIRONMENT[data.cbp.environment] ?? 'CBP' : isError ? 'Could not look this up' : 'Checking'}</dd>
     </dl>
   );
 }
