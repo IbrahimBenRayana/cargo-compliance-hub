@@ -44,7 +44,8 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
  */
 function isAltered(m: BrowsedMessage): boolean {
   if ((m.text ?? m.lines.join('')).includes('\u0000')) return true;
-  if (m.raw === undefined) return false;
+  // An older bridge sends no bytes: this is the character it puts in place of what it could not read.
+  if (m.raw === undefined) return (m.text ?? m.lines.join('')).includes('\uFFFD');
   try {
     utf8.decode(Buffer.from(m.raw, 'base64'));
     return false;
@@ -65,8 +66,8 @@ async function keepOriginals(environment: InboundEnvironment, messages: BrowsedM
   const withoutBytes = await idsOf({ raw: null });
   for (const m of messages) {
     if (known.has(m.msgId) && !withoutBytes.has(m.msgId)) continue;
-    // The bridge leaves the bytes out when many are waiting; they may come with a later pull.
-    const raw = m.raw !== undefined ? Buffer.from(m.raw, 'base64') : m.unreadable ? null : Buffer.from(m.text ?? m.lines.join('\n'));
+    // The bridge leaves the bytes out when many are waiting, and an older one always does; they may come with a later pull.
+    const raw = m.raw === undefined ? null : Buffer.from(m.raw, 'base64');
     if (!known.has(m.msgId)) {
       await prisma.cbpUnreadableMessage.createMany({ data: { environment, mqMessageId: m.msgId, reasonCode: m.unreadable?.reasonCode, ccsid: m.unreadable?.ccsid, raw }, skipDuplicates: true });
     } else if (raw) {
@@ -111,6 +112,8 @@ export async function pullInbound(opts: {
   for (const received of messages) {
     const odd = isAltered(received);
     const m = odd ? { ...received, text: received.text && blankNul(received.text), lines: received.lines.map(blankNul) } : received;
+    // On the queue is the only original until we have its bytes; what we could read is handled meanwhile.
+    const canGo = !odd || received.raw !== undefined;
     const { application, userDataTag } = opts.keysOf ? opts.keysOf(m.lines, m.text) : envelopeKeys(m.lines);
     try {
       if (odd) await keepOriginals(opts.environment, [received]);
@@ -124,11 +127,11 @@ export async function pullInbound(opts: {
         },
       });
       stored++;
-      safeToAck.push(m.msgId);
+      if (canGo) safeToAck.push(m.msgId);
     } catch (err) {
       if (isUniqueViolation(err)) {
         duplicates++;
-        safeToAck.push(m.msgId);
+        if (canGo) safeToAck.push(m.msgId);
         continue;
       }
       failure = err;

@@ -159,6 +159,16 @@ describe('CBP asks for two documents in the same minute', () => {
     expect(await notices(id)).toHaveLength(2);
   });
 
+  it.each([
+    ['a hold with a document type', { code: '03', narrative: 'HOLD INTACT' }, { documentType: 'AAA' }],
+    ['a coming cancellation in other words', { code: '25', narrative: 'WILL CANCEL' }, { narrative: 'WILL BE CANCELLED' }],
+  ])('%s, which reads the same, is not told again', async (_what, first, change) => {
+    const { id } = await KINDS.entry();
+    const so = (n: object) => ({ application: 'SO', verdict: 'INFO', conditions: [], keys: {}, notices: [{ date: '122526', time: '1000', ...n }] }) as unknown as ResponseSummary;
+    for (const n of [first, { ...first, ...change }]) await applyEntryStatusNotice({ docId: id, summary: so(n) });
+    expect(await notices(id)).toHaveLength(1);
+  });
+
   it('two rejected requests with different reasons are both told', async () => {
     const { id } = await KINDS.entry();
     const refuse = (reason: string) => ({ application: 'SO', verdict: 'INFO', conditions: [], keys: {}, reason, notices: [{ code: '86', narrative: 'REQUEST REJECTED', date: '122526', time: '1000' }] }) as unknown as ResponseSummary;

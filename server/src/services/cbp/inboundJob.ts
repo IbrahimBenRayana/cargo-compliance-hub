@@ -7,6 +7,7 @@
  */
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
+import logger from '../../config/logger.js';
 import { cbpTransport, cbpAirTransport, cbpTrafficConfig } from './transport.js';
 import { pullInbound, type InboundEnvironment, type PullResult } from './inbound.js';
 import { dispatchPending, type DispatchResult, type InboundHandler } from './dispatcher.js';
@@ -71,11 +72,18 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
   const environment = inboundEnvironment();
   running = (async () => {
     // What is stored is handled even while the queue cannot be read; whoever called still hears that it could not.
-    let failure: { err: unknown } | null = null;
-    const pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 }).catch((err: unknown) => { failure = { err }; return null; });
-    const dispatch = await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
-    const air = await processAir(environment);
-    if (!pull) throw (failure as { err: unknown } | null)?.err;
+    const handleStored = async () => ({
+      dispatch: await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' }),
+      air: await processAir(environment),
+    });
+    let pull: PullResult;
+    try {
+      pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 });
+    } catch (err) {
+      await handleStored().catch((alsoErr) => logger.error({ err: alsoErr, environment }, '[CBP] Could not handle stored messages either'));
+      throw err;
+    }
+    const { dispatch, air } = await handleStored();
     return air ? { pull, dispatch, air } : { pull, dispatch };
   })().finally(() => {
     running = null;

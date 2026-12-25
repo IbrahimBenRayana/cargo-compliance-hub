@@ -79,17 +79,15 @@ export async function dispatchPending(opts: {
       select: { ...select, triedAt: true },
     }),
   ]);
-  // A run tries them all, unless its time ran out: then those it left are next, on their own.
-  const tried = opts.scope === 'air' ? triedBefore : triedBefore.filter((r) => r.triedAt!.getTime() === triedBefore[0].triedAt!.getTime());
-  // In the order CBP sent them.
-  const rows = [...fresh, ...tried].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
+  // In the order CBP sent them. When an earlier run had no time for all, those it did try come last.
+  const turn = new Map(triedBefore.map((r) => [r.id, opts.scope === 'air' || r.triedAt!.getTime() === triedBefore[0].triedAt!.getTime() ? 0 : r.triedAt!.getTime()]));
+  const rows = [...fresh, ...triedBefore].sort((a, b) => (turn.get(a.id) ?? 0) - (turn.get(b.id) ?? 0) || a.receivedAt.getTime() - b.receivedAt.getTime());
   const result: DispatchResult = { dispatched: 0, matched: 0, unmatched: 0, failed: 0 };
 
   let retrying = 0;
-  const again = new Set(tried.map((r) => r.id));
   for (const r of rows) {
     // Not for air: one left out would let later answers for its shipment pass it.
-    if (again.has(r.id) && opts.scope !== 'air' && retrying > RETRY_BUDGET_MS) continue;
+    if (turn.has(r.id) && opts.scope !== 'air' && retrying > RETRY_BUDGET_MS) continue;
     const row: InboundRow = {
       id: r.id,
       environment: r.environment,
@@ -127,7 +125,7 @@ export async function dispatchPending(opts: {
       });
       result.failed++;
     }
-    if (again.has(r.id)) retrying += performance.now() - began;
+    if (turn.has(r.id)) retrying += performance.now() - began;
   }
   return result;
 }

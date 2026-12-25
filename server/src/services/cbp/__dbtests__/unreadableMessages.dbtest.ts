@@ -80,6 +80,21 @@ it('keeps the original of a message whose bytes are not proper text', async () =
   expect(acked()).toEqual([odd.msgId, accented.msgId]);
 });
 
+it.each([['A\u0000B', 'A B', 0x00], ['A\uFFFDB', 'A\uFFFDB', 0xe9]])('without the bytes, an altered message is handled but stays on the queue until they come (%j)', async (sent, text, byte) => {
+  const odd: BrowsedMessage = { msgId: msgId(), lines: [sent] };
+  const next = good();
+  const early = await pull(odd, next);
+  await early.run();
+  expect((await stored(odd.msgId))!.rawText).toBe(text);
+  expect((await kept(odd.msgId))!.raw).toBeNull();
+  expect(early.acked()).toEqual([next.msgId]);
+  const bytes = Buffer.from([0x41, byte, 0x42]);
+  const late = await pull({ ...odd, raw: bytes.toString('base64') });
+  await late.run();
+  expect(Buffer.from((await kept(odd.msgId))!.raw!)).toEqual(bytes);
+  expect(late.acked()).toEqual([odd.msgId]);
+});
+
 it('says when the original is missing or cut', async () => {
   await (await pull(garbled(), garbled(base64('x')), garbled(Buffer.alloc(4 * 1024 * 1024, 0xc1).toString('base64')))).run();
   expect(await alertUnreadableMessages('MOCK')).toBe(3);

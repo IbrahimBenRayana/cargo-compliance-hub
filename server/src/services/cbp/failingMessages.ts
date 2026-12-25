@@ -51,10 +51,10 @@ export async function alertUnreadableMessages(environment: string, now: Date = n
     ORDER BY first_seen_at LIMIT ${BATCH}`;
   if (rows.length === 0) return 0;
   const lines = rows.map((r) => `${r.reasonCode === null
-    ? 'Received, but some characters were replaced because we could not read or store them: check it'
-    : `Not readable, still on CBP's queue (MQ reason ${r.reasonCode}, character set ${r.ccsid ?? 'unknown'})`}, first seen ${r.firstSeenAt.toISOString()}, ${environment}, original ${originalOf(r.size)}, MQ message ${r.mqMessageId}`);
+    ? 'Some characters could not be read or stored and are replaced in our copy: check it'
+    : `Could not be read from CBP's queue (MQ reason ${r.reasonCode}, character set ${r.ccsid ?? 'unknown'})`}, first seen ${r.firstSeenAt.toISOString()}, ${environment}, original ${originalOf(r.size)}, MQ message ${r.mqMessageId}`);
   const sent = await tellStaff(`${rows.length} unreadable ${rows.length === 1 ? 'message' : 'messages'} from CBP`,
-    'CBP sent these messages in a form we could not read as they were. A filing may be waiting for one of them. Originals are in the database (cbp_unreadable_messages). Messages behind them still come through.', lines);
+    'CBP sent these messages in a form we could not read as they were. A filing may be waiting for one of them. Originals we have are in the database (cbp_unreadable_messages). Messages behind them still come through.', lines);
   if (!sent) return 0;
   await prisma.cbpUnreadableMessage.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { staffAlertedAt: now } });
   return rows.length;

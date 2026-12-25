@@ -121,6 +121,18 @@ it('slow failures leave time for new messages', async () => {
   expect(seen).toEqual(['BAD', 'BAD', 'GOOD']);
 });
 
+it('messages left by a slow run are all tried again once handling is fast', async () => {
+  for (let i = 0; i < 5; i++) await message('BAD', minute(-10 + i));
+  await run(handler().handle, minute(0));
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  await run(async () => { clock += 15_000; throw new Error('timed out'); }, minute(1));
+  const { seen, handle } = handler();
+  await run(handle, minute(2));
+  vi.restoreAllMocks();
+  expect(seen).toHaveLength(5);
+});
+
 it('slow failures all get their turn', async () => {
   const bad = [];
   for (let i = 0; i < 5; i++) bad.push(await message('BAD', minute(-10 + i)));
@@ -130,6 +142,13 @@ it('slow failures all get their turn', async () => {
   for (let m = 1; m < 4; m++) await run(async () => { clock += 15_000; throw new Error('timed out'); }, minute(m));
   vi.restoreAllMocks();
   for (const { id } of bad) expect((await now(id)).triedAt!.getTime()).toBeGreaterThan(minute(0).getTime());
+});
+
+it('whoever asked hears that the queue could not be read, also when handling fails too', async () => {
+  vi.spyOn(cbpTransport, 'browse').mockRejectedValue(new Error('queue down'));
+  vi.spyOn(prisma.cbpInboundMessage, 'findMany').mockRejectedValue(new Error('database down'));
+  await expect(processInbound()).rejects.toThrow('queue down');
+  vi.restoreAllMocks();
 });
 
 it('stored messages are handled while the queue cannot be read', async () => {
