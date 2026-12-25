@@ -348,7 +348,7 @@ router.post('/draw-entry-number', async (req: AuthRequest, res: Response): Promi
     res.json({ data: drawn });
   } catch (err) {
     if (err instanceof EntryNumberDrawError) {
-      res.status(409).json({ error: err.message, code: err.code });
+      res.status(err.code === 'not_copied' ? 503 : 409).json({ error: err.message, code: err.code });
       return;
     }
     logger.error({ err }, '[AbiDocuments] entry number draw failed');

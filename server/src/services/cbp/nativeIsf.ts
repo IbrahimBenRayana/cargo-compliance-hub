@@ -142,7 +142,7 @@ export async function transmitIsfNative(opts: {
   }
 
   if (result.status === 'FAILED') {
-    return { httpStatus: 502, body: { error: 'The ISF could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
+    return { httpStatus: 502, body: { error: result.message ?? 'The ISF could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
   }
 
   await afterSend(result.id, () => prisma.filingStatusHistory.create({

@@ -5,6 +5,7 @@
  * responses", an inline query waiting for its reply) join a single run, so
  * the queue is never read twice at once.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
@@ -104,7 +105,7 @@ export async function awaitInbound(opts: {
   const deadline = Date.now() + opts.timeoutMs;
   const environment = inboundEnvironment();
   for (;;) {
-    await processInbound({ timeoutMs: Math.min(2000, Math.max(0, deadline - Date.now())) });
+    const { pull } = await processInbound({ timeoutMs: Math.min(2000, Math.max(0, deadline - Date.now())) });
     const rows = await prisma.cbpInboundMessage.findMany({
       where: { environment, receivedAt: { gte: opts.since } },
       orderBy: { receivedAt: 'asc' },
@@ -114,5 +115,7 @@ export async function awaitInbound(opts: {
     if (found || Date.now() >= deadline) {
       return { found, batches: rows.map((r) => r.rawText.split('\n')) };
     }
+    // A message left on the queue makes the next look return at once.
+    if (pull.received > pull.acked) await sleep(1000);
   }
 }

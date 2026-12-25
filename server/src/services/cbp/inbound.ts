@@ -3,7 +3,9 @@
  *
  * The only reader of the MQ response queue. Each pull browses waiting
  * messages (they stay on the queue), stores every one in
- * cbp_inbound_messages, and only then acks those MsgIds, which removes them.
+ * cbp_inbound_messages, saves a copy outside this server
+ * (services/offsiteCopy.ts), and only then acks those MsgIds, which removes
+ * them. Without that copy they stay on the queue; we handle them all the same.
  * A crash between store and ack re-delivers the message; the unique
  * (environment, MsgId) key turns that into a no-op plus a fresh ack. A DB
  * failure stops the pull and acks only what was already stored. A message MQ
@@ -16,6 +18,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { copyOffsite, OffsiteCopyError } from '../offsiteCopy.js';
 import { parseBatch } from '../../abi-engine/envelope/batch.js';
 import type { AbiTransport, BrowsedMessage } from '../../abi-engine/transport/contract.js';
 
@@ -74,6 +77,27 @@ async function keepOriginals(environment: InboundEnvironment, messages: BrowsedM
       await prisma.cbpUnreadableMessage.updateMany({ where: { environment, mqMessageId: m.msgId, raw: null }, data: { raw } });
     }
   }
+}
+
+/** Copied, but still on the queue as far as we know: not copied again on the next pull. */
+const copiedNotAcked = new Set<string>();
+
+/** Saves the messages outside this server, one by one: one that cannot be saved does not keep the others on the queue. Returns the ids of those saved. */
+async function copyEach(environment: InboundEnvironment, messages: BrowsedMessage[]): Promise<string[]> {
+  const saved: string[] = [];
+  let failures = 0;
+  for (const { msgId, raw, text, lines } of messages) {
+    try {
+      if (!copiedNotAcked.has(msgId)) await copyOffsite('received', { environment, msgId, ...(raw !== undefined ? { raw } : { text, lines }) });
+    } catch (err) {
+      if (!(err instanceof OffsiteCopyError)) throw err; // reported there
+      if (++failures === 2) break; // it is the storage, not the message
+      continue;
+    }
+    copiedNotAcked.add(msgId);
+    saved.push(msgId);
+  }
+  return saved;
 }
 
 export interface PullResult {
@@ -141,8 +165,10 @@ export async function pullInbound(opts: {
 
   let acked = 0;
   let missing = 0;
-  if (safeToAck.length > 0) {
-    const result = await opts.transport.ack(safeToAck);
+  const copied = await copyEach(opts.environment, messages.filter((m) => safeToAck.includes(m.msgId)));
+  if (copied.length > 0) {
+    const result = await opts.transport.ack(copied);
+    copied.forEach((id) => copiedNotAcked.delete(id));
     acked = result.acked.length;
     missing = result.missing.length;
   }

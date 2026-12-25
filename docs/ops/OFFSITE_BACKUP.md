@@ -13,7 +13,7 @@ of rows (43 tables, under a minute). The daily check is not active yet.**
 | Where | Azure Blob Storage, East US 2 (Virginia), second copy in Central US |
 | Who can read it | Whoever has the private key. The server has only the public one |
 | Who can delete it | Nobody for 35 days, once the storage is locked. Not even the account owner |
-| Worst loss | One day. Copies of each CBP message as it is sent come in a later change |
+| Worst loss | One day of other work. CBP messages and entry numbers are copied one by one, see below |
 | When a night is missed | `check-offsite-backup.sh` fails, from outside the server |
 
 Old copies are not cleaned up automatically: Azure's lifecycle rules do not delete
@@ -60,13 +60,56 @@ worth doing.
    az storage container immutability-policy lock --account-name ACCOUNT --container-name nightly --if-match ETAG
    ```
 
-Put the day the tokens expire in a calendar. After it, backups stop and the check fails.
+Put the day the tokens expire in a calendar. After it, backups stop, the check fails, **and nothing can be
+sent to CBP** (next section).
+
+## Copies of CBP messages and entry numbers
+
+Not live yet. `server/src/services/offsiteCopy.ts` saves an encrypted copy to the same storage, in
+`<prefix>/log/<number>.gpg`: each message to CBP before it leaves, each message from CBP before it is
+taken off its queue, and each entry number before anyone gets it. Filings sent through CustomsCity are not
+copied, except for the entry numbers we assign.
+
+When a copy cannot be saved, nothing is sent, no number is assigned, and messages from CBP stay on its
+queue (we still show the first 25 waiting). Staff get an email, at most one an hour for each kind of problem.
+
+Settings, in `/opt/mycargolens/.env`. **On production they must be there before the release that brings
+this**, or nothing can be sent:
+
+```bash
+OFFSITE_COPY_URL=     # BACKUP_URL
+OFFSITE_COPY_TOKEN=   # BACKUP_SAS, in single quotes
+OFFSITE_COPY_PREFIX=prod
+OFFSITE_COPY_PUBLIC_KEY=   # base64 < backup-public.asc | tr -d '\n'
+```
+
+**If the storage is down for long**, `OFFSITE_COPY=off` and a restart of the server let filing go on without
+copies. Remove the line afterwards: blank means on in production. Never do this on a restored server.
+
+**If the email says the database was restored**, do not switch the copies off: a filing could go out twice.
+Sending stays stopped, also after a restart, until someone has done this:
+
+1. Read the copies in `prod/log/` that are newer than the backup.
+2. Compare each message to CBP with ACE, and correct the filing here.
+3. Move each entry number block past the highest number in the copies (`entry_number_blocks.next_sequence`).
+4. Only then let sending start again, with N the highest number in `prod/log/` plus one:
+   `UPDATE offsite_copy_state SET next_number = N, maybe_stored = false, skipped_one = false, restored_at = NULL;`
+   (as one statement: an open transaction on this row holds up all sending)
+
+It is noticed within a few copies, before any of them is sent. If only one copy was made since the backup
+it can be missed, so do these steps after every restore. A later change brings a tool for them.
+
+To read a copy, on the computer with the private key: `gpg --decrypt 0000000001.gpg`. A copy means the
+message was about to be sent, not that it was.
 
 ## Restore
 
 On a clean machine that has the private key. Do not let a restored server send anything to CBP until
-someone has compared it with ACE: what was sent after the backup is missing from it, and entry numbers
-drawn since then would be used again.
+someone has compared it with ACE and with the copies in `prod/log/`: what was sent after the backup is
+missing from it, and entry numbers drawn since then would be used again.
+
+**For a rehearsal, never start the app with production's settings.** Its first copy would take production's
+next number, and production would stop sending. Blank `OFFSITE_COPY_TOKEN` and set `ABI_TRANSPORT=mock` first.
 
 1. Pick the latest `prod/<date>/<time>-complete` and download the files with the same time. It lists the
    size and SHA-256 of each.

@@ -205,7 +205,7 @@ async function claimAndSend(c: Send): Promise<InbondTransmitOutcome> {
   if (result.status === 'NOT_CLAIMED') return ALREADY_PENDING;
 
   if (result.status === 'FAILED') {
-    return { httpStatus: 502, body: { error: 'Nothing was sent to CBP; you can try again.', detail: result.lastError } };
+    return { httpStatus: 502, body: { error: result.message ?? 'Nothing was sent to CBP; you can try again.', detail: result.lastError } };
   }
 
   const what = c.action === 'ADD' ? 'In-bond' : c.action === 'DELETE' ? 'In-bond cancellation' : `In-bond event ${c.actionCode}`;

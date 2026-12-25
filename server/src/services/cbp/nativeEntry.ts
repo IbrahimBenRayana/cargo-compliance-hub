@@ -413,7 +413,7 @@ export async function transmitEntryNative(opts: {
   }
 
   if (result.status === 'FAILED') {
-    return { httpStatus: 502, body: { error: 'The entry could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
+    return { httpStatus: 502, body: { error: result.message ?? 'The entry could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
   }
 
   await afterSend(result.id, () => prisma.abiDocument.update({ where: { id: doc.id }, data: { sentAt: new Date() } }));

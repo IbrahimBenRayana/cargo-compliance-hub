@@ -1525,6 +1525,20 @@ model CbpUnreadableMessage {
   @@map("cbp_unreadable_messages")
 }
 
+/// Where the numbering of the off-site copies stands (services/offsiteCopy.ts). One row.
+model OffsiteCopyState {
+  id          Int       @id @default(1) @db.SmallInt
+  nextNumber  Int       @default(1) @map("next_number")
+  /// A copy under nextNumber was started, and we do not know whether it was stored.
+  maybeStored Boolean   @default(false) @map("maybe_stored")
+  /// The number before this one was taken, by a copy of ours we never heard back about.
+  skippedOne  Boolean   @default(false) @map("skipped_one")
+  /// This database turned out older than the copies. Nothing is copied or sent until a person clears it.
+  restoredAt  DateTime? @map("restored_at") @db.Timestamptz()
+
+  @@map("offsite_copy_state")
+}
+
 // ─── Per-org CBP identity (native go-live Phase 2; audit BNA-01, FNA-04/07) ──
 // The only source of a client's filer identity. Set by platform admins, never
 // by the client: entries must carry this filer code, and ISF goes out under

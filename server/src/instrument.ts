@@ -18,6 +18,12 @@
 
 import * as Sentry from '@sentry/node';
 
+/**
+ * Addresses of the off-site storage carry its token (services/offsiteCopy.ts),
+ * and Sentry would keep them, in traces and next to errors.
+ */
+export const withoutStorageCalls = Sentry.nativeNodeFetchIntegration({ ignoreOutgoingRequests: (url) => /[?&]sig=/.test(url) });
+
 const dsn = process.env.SENTRY_DSN || '';
 
 if (dsn) {
@@ -31,6 +37,7 @@ if (dsn) {
     // Send PII (cookies, headers) only if we ever explicitly opt in.
     // Default off — JWT secrets, refresh cookies, etc. would leak.
     sendDefaultPii: false,
+    integrations: [withoutStorageCalls],
     // Common noisy errors we don't want to alert on.
     ignoreErrors: [
       'ECONNRESET',

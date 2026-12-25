@@ -85,7 +85,8 @@ export async function alertUnreadableMessages(environment: string, now: Date = n
   return rows.length;
 }
 
-const tellStaff = (subject: string, intro: string, lines: string[]): Promise<boolean> => sendMail({
+/** One email to our staff; false when it could not be sent. */
+export const tellStaff = (subject: string, intro: string, lines: string[]): Promise<boolean> => sendMail({
   to: env.CHAT_SUPPORT_EMAIL,
   subject: `[CBP] ${subject}`,
   text: [intro, ...lines].join('\n'),

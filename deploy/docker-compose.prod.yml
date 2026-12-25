@@ -188,6 +188,14 @@ services:
       CBP_SENDER_SITE:     ${CBP_SENDER_SITE:-}
       CBP_SENDER_ID:       ${CBP_SENDER_ID:-}
       CBP_SENDER_PASSWORD: ${CBP_SENDER_PASSWORD:-}
+      # Copies of CBP messages and entry numbers outside this server
+      # (docs/ops/OFFSITE_BACKUP.md). Blank = on when connected to CBP
+      # production: without the four settings below nothing is sent there.
+      OFFSITE_COPY:            ${OFFSITE_COPY:-}
+      OFFSITE_COPY_URL:        ${OFFSITE_COPY_URL:-}
+      OFFSITE_COPY_TOKEN:      ${OFFSITE_COPY_TOKEN:-}
+      OFFSITE_COPY_PREFIX:     ${OFFSITE_COPY_PREFIX:-}
+      OFFSITE_COPY_PUBLIC_KEY: ${OFFSITE_COPY_PUBLIC_KEY:-}
       MQIPT_BRIDGE_URL:   ${MQIPT_BRIDGE_URL:-http://mq-bridge:8080}
       MQIPT_BRIDGE_TOKEN: ${MQIPT_BRIDGE_TOKEN:-}
     volumes:

@@ -6,7 +6,8 @@
  *    record, store the row as QUEUED and write who sent it to the audit log in
  *    one database transaction, before anything is sent: a claimed record always
  *    has its transmission, and nothing leaves without an audit entry.
- * 2. Mark the send as begun, then send. Success -> SENT with the MQ MsgId.
+ * 2. Save a copy outside this server (services/offsiteCopy.ts); without it
+ *    nothing is sent. Mark the send as begun, then send. Success -> SENT with the MQ MsgId.
  *    A row that never began can be undone safely if we crash (stuckSends).
  *    An answer can land before the send returns, so these writes only move a
  *    row that is still QUEUED and never overwrite CBP's verdict.
@@ -24,6 +25,7 @@ import logger from '../../config/logger.js';
 import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 import { CbpEnvironmentMismatchError, CbpTransportUnavailableError } from './guardedTransport.js';
 import { BRIDGE_REFUSED } from '../../abi-engine/transport/mqiptTransport.js';
+import { copyOffsite, OffsiteCopyError } from '../offsiteCopy.js';
 import { undoUnsent, withRetry, type PriorState } from './unsentRollback.js';
 
 /** B-record user data is 21 characters: "MCL" + 18 hex of the transmission id. */
@@ -77,6 +79,8 @@ export interface NativeTransmitResult {
   status: 'SENT' | 'FAILED' | 'UNKNOWN' | 'NOT_CLAIMED';
   mqMessageId?: string;
   lastError?: string;
+  /** What to tell the customer, when the usual words for a send that never left are not enough. */
+  message?: string;
 }
 
 /** Bookkeeping after a send: CBP has the filing, so an error here is logged and never reported as a failed send. */
@@ -136,6 +140,14 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
   } catch (err) {
     if (err instanceof NotClaimed) return { id, userDataTag, status: 'NOT_CLAIMED' };
     throw err;
+  }
+
+  try {
+    await copyOffsite('sent', { ...row });
+  } catch (err) {
+    if (!(err instanceof OffsiteCopyError)) throw err;
+    const message = err.forCustomer('Nothing was sent to CBP');
+    return { id, userDataTag, status: await undoUnsent(id, message), lastError: message, message };
   }
 
   // Only the caller that marks the send as begun may send. The sweeper

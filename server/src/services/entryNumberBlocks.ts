@@ -13,6 +13,7 @@
  * same code path a native transmit validates against.
  */
 import { prisma } from '../config/database.js';
+import { copyOffsite, OffsiteCopyError } from './offsiteCopy.js';
 import { computeEntryCheckDigit } from '../abi-engine/ae/checkDigit.js';
 
 export interface DrawnEntryNumber {
@@ -30,7 +31,7 @@ export interface DrawnEntryNumber {
 export class EntryNumberDrawError extends Error {
   constructor(
     message: string,
-    public readonly code: 'no_blocks' | 'exhausted'
+    public readonly code: 'no_blocks' | 'exhausted' | 'not_copied'
   ) {
     super(message);
     this.name = 'EntryNumberDrawError';
@@ -83,8 +84,16 @@ export async function drawEntryNumber(orgId: string): Promise<DrawnEntryNumber> 
   const sequence = String(row.drawn).padStart(7, '0');
   const checkDigit = computeEntryCheckDigit(filerCode, sequence);
 
+  const entryNumber = `${filerCode}-${sequence}-${checkDigit}`;
+
+  // Without a copy outside this server, a restored backup could give the number out again. It is burned.
+  await copyOffsite('entry-number', { orgId, blockId: row.id, entryNumber }).catch((err) => {
+    if (!(err instanceof OffsiteCopyError)) throw err;
+    throw new EntryNumberDrawError(err.forCustomer('No entry number was assigned'), 'not_copied');
+  });
+
   return {
-    entryNumber: `${filerCode}-${sequence}-${checkDigit}`,
+    entryNumber,
     filerCode,
     sequence,
     checkDigit,
