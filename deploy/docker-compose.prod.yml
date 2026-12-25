@@ -151,6 +151,8 @@ services:
       CHAT_MAX_HISTORY:    ${CHAT_MAX_HISTORY:-12}
       CHAT_ANON_DAILY_CAP: ${CHAT_ANON_DAILY_CAP:-30}
       CHAT_SUPPORT_EMAIL:  ${CHAT_SUPPORT_EMAIL:-support@mycargolens.com}
+      # false: only our staff hear about sends CBP has not answered or may not have
+      CBP_ALERT_CUSTOMERS: ${CBP_ALERT_CUSTOMERS:-true}
 
       # Terminal 49 — container tracking; feature self-disables when key is blank
       TERMINAL49_API_BASE_URL: ${TERMINAL49_API_BASE_URL:-https://api.terminal49.com/v2}

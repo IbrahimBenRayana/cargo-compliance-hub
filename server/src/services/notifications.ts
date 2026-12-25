@@ -155,43 +155,59 @@ export interface NotifyEvent {
   dedupeKey?: string;
 }
 
+/** Best effort: a failure is logged, never thrown. */
 export async function notify(event: NotifyEvent): Promise<void> {
   try {
-    // Idempotency check: if we've already sent this dedupeKey, no-op.
-    if (event.dedupeKey) {
-      const existing = await prisma.notification.findFirst({
-        where: { dedupeKey: event.dedupeKey },
-        select: { id: true },
-      });
-      if (existing) return;
-    }
+    await dispatch(event, async (store) => store(prisma));
+  } catch (err) {
+    logger.error({ err, kind: event.kind }, '[Notifications] Dispatcher failed');
+  }
+}
 
-    const audienceUserIds = await resolveAudience(event.audience);
-    if (audienceUserIds.length === 0) return;
+/** For callers that try again: throws unless the notices and their emails are stored, both or neither. */
+export async function notifyOrThrow(event: NotifyEvent): Promise<void> {
+  await dispatch(event, (store) => prisma.$transaction(store, { maxWait: 10_000, timeout: 15_000 }));
+}
 
-    const severity = event.severity ?? severityFor(event.kind);
-    const metadata = event.metadata ?? Prisma.JsonNull;
+type Created = Array<{ id: string; userId: string }>;
 
-    // Phase 6: always create Notification rows for the full audience.
-    // The bell GET endpoint filters by the user's in-app preference
-    // at read time, so opted-out users still have a row (which the
-    // email delivery row can FK to) but never see it.
-    //
-    // createManyAndReturn gives us back the inserted ids so we can
-    // chain delivery rows onto them in a single round-trip.
-    // Race-safety: only row[0] carries the dedupeKey (rows 1..N use null since
-    // Notification.dedupeKey is globally @unique and a single dispatch = one
-    // semantic event). We deliberately omit `skipDuplicates` here: if two
-    // callers race past the pre-check above with the same dedupeKey, Postgres
-    // rejects the whole INSERT atomically with P2002 — we catch it and no-op.
-    //
-    // With skipDuplicates=true the losing caller would silently insert rows 1..N
-    // (their null dedupeKey doesn't conflict), producing duplicate notifications
-    // + duplicate email deliveries. That was the root cause of "same email
-    // arriving 3 times in a row".
-    let created: Array<{ id: string; userId: string }>;
-    try {
-      created = await prisma.notification.createManyAndReturn({
+async function dispatch(event: NotifyEvent, run: (store: (db: Prisma.TransactionClient) => Promise<Created>) => Promise<Created>): Promise<void> {
+  // Idempotency check: if we've already sent this dedupeKey, no-op.
+  if (event.dedupeKey) {
+    const existing = await prisma.notification.findFirst({
+      where: { dedupeKey: event.dedupeKey },
+      select: { id: true },
+    });
+    if (existing) return;
+  }
+
+  const audienceUserIds = await resolveAudience(event.audience);
+  if (audienceUserIds.length === 0) return;
+
+  const severity = event.severity ?? severityFor(event.kind);
+  const metadata = event.metadata ?? Prisma.JsonNull;
+
+  // Phase 6: always create Notification rows for the full audience.
+  // The bell GET endpoint filters by the user's in-app preference
+  // at read time, so opted-out users still have a row (which the
+  // email delivery row can FK to) but never see it.
+  //
+  // createManyAndReturn gives us back the inserted ids so we can
+  // chain delivery rows onto them in a single round-trip.
+  // Race-safety: only row[0] carries the dedupeKey (rows 1..N use null since
+  // Notification.dedupeKey is globally @unique and a single dispatch = one
+  // semantic event). We deliberately omit `skipDuplicates` here: if two
+  // callers race past the pre-check above with the same dedupeKey, Postgres
+  // rejects the whole INSERT atomically with P2002 — we catch it and no-op.
+  //
+  // With skipDuplicates=true the losing caller would silently insert rows 1..N
+  // (their null dedupeKey doesn't conflict), producing duplicate notifications
+  // + duplicate email deliveries. That was the root cause of "same email
+  // arriving 3 times in a row".
+  let created: Created;
+  try {
+    created = await run(async (db) => {
+      const rows = await db.notification.createManyAndReturn({
         data: audienceUserIds.map((userId, i) => ({
           userId,
           orgId:         event.audience.orgId,
@@ -207,33 +223,31 @@ export async function notify(event: NotifyEvent): Promise<void> {
         })),
         select: { id: true, userId: true },
       });
-    } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === 'P2002'
-      ) {
-        logger.debug(
-          { kind: event.kind, dedupeKey: event.dedupeKey },
-          '[Notifications] Deduped (concurrent dispatch lost the race)',
-        );
-        return;
-      }
-      throw err;
-    }
-
-    // Phase 6: enqueue email deliveries. Skip users with email opt-out.
-    if (created.length > 0) {
-      await enqueueEmailDeliveries(created, event.kind);
-
-      // Phase 7: pg_notify so connected SSE clients refetch immediately.
-      // Tiny payload — clients use it as a "refetch the bell" signal,
-      // not as the full Notification body.
-      publishNotificationEvents(
-        created.map(c => ({ userId: c.userId, kind: event.kind, severity })),
-      ).catch(() => { /* non-fatal — clients will still poll */ });
-    }
+      // Phase 6: enqueue email deliveries. Skip users with email opt-out.
+      if (rows.length > 0) await enqueueEmailDeliveries(db, rows, event.kind);
+      return rows;
+    });
   } catch (err) {
-    logger.error({ err, kind: event.kind }, '[Notifications] Dispatcher failed');
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002'
+    ) {
+      logger.debug(
+        { kind: event.kind, dedupeKey: event.dedupeKey },
+        '[Notifications] Deduped (concurrent dispatch lost the race)',
+      );
+      return;
+    }
+    throw err;
+  }
+
+  if (created.length > 0) {
+    // Phase 7: pg_notify so connected SSE clients refetch immediately.
+    // Tiny payload — clients use it as a "refetch the bell" signal,
+    // not as the full Notification body.
+    publishNotificationEvents(
+      created.map(c => ({ userId: c.userId, kind: event.kind, severity })),
+    ).catch(() => { /* non-fatal — clients will still poll */ });
   }
 }
 
@@ -243,13 +257,14 @@ export async function notify(event: NotifyEvent): Promise<void> {
 // worker should attempt.
 
 async function enqueueEmailDeliveries(
+  db: Prisma.TransactionClient,
   notifications: Array<{ id: string; userId: string }>,
   kind: string,
 ): Promise<void> {
   const userIds = notifications.map(n => n.userId);
 
   // Pull email addresses for the audience.
-  const users = await prisma.user.findMany({
+  const users = await db.user.findMany({
     where: { id: { in: userIds }, isActive: true },
     select: { id: true, email: true },
   });
@@ -257,7 +272,7 @@ async function enqueueEmailDeliveries(
 
   // Pull opt-outs in one shot (default = opted in, so we only fetch the
   // explicit `false` rows).
-  const optedOut = await prisma.notificationPreference.findMany({
+  const optedOut = await db.notificationPreference.findMany({
     where: { kind, email: false, userId: { in: userIds } },
     select: { userId: true },
   });
@@ -282,7 +297,7 @@ async function enqueueEmailDeliveries(
   // (e.g. dispatcher retry path), the dup row is silently skipped instead of
   // throwing — the original delivery still wins and the user gets exactly
   // one email.
-  await prisma.notificationDelivery.createMany({ data: deliveries, skipDuplicates: true });
+  await db.notificationDelivery.createMany({ data: deliveries, skipDuplicates: true });
 }
 
 /**

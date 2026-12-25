@@ -58,6 +58,12 @@ async function processAir(environment: InboundEnvironment): Promise<InboundRun['
   return out;
 }
 
+/** Whether everything CBP had answered was read: only then does silence mean CBP has not answered. */
+export function answersRead(run: InboundRun | null): { abi: boolean; air: boolean } {
+  const emptied = (pull?: PullResult) => !!pull && pull.emptied && pull.unreadable === 0;
+  return { abi: emptied(run?.pull), air: emptied(run?.air?.pull) };
+}
+
 let running: Promise<InboundRun> | null = null;
 
 export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRun> {

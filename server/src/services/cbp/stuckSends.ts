@@ -22,6 +22,9 @@ import { retryOwedUndos, settleUnsent, undoIsOwed } from './unsentRollback.js';
 /** Well past the bridge's 30 second timeout, so a live send is never swept. */
 export const STUCK_AFTER_MS = 2 * 60_000;
 
+/** The error of a send that provably never began; the customer is told (unanswered.ts). */
+export const SEND_INTERRUPTED = 'The send was interrupted before it left. Nothing was transmitted.';
+
 export async function sweepStuckSends(now: Date = new Date()): Promise<{ returned: number; unknown: number }> {
   await retryOwedUndos();
   const cutoff = new Date(now.getTime() - STUCK_AFTER_MS);
@@ -38,7 +41,7 @@ export async function sweepStuckSends(now: Date = new Date()): Promise<{ returne
     if (undoIsOwed(row.id)) continue;
     try {
       if (row.sendProtocol === 2 && !row.sendStartedAt) {
-        if (await settleUnsent(row.id, 'The send was interrupted before it left. Nothing was transmitted.', 'sweeper')) {
+        if (await settleUnsent(row.id, SEND_INTERRUPTED, 'sweeper')) {
           returned++;
           logger.warn({ transmissionId: row.id, entityType: row.entityType, entityId: row.entityId, orgId: row.orgId }, '[CBP] Interrupted send never left; its record can be sent again');
         }

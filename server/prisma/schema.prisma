@@ -1440,6 +1440,9 @@ model CbpTransmission {
   priorState           Json?     @map("prior_state")
   /** CBP accepted this entry summary and its release; people have not been told, or the shipment billed, yet. */
   acceptanceOwed       Boolean   @default(false) @map("acceptance_owed")
+  /** What the customer, and our staff, were last alerted about: UNKNOWN | ANSWER | RELEASE | NOT_SENT (services/cbp/unanswered). */
+  alertedFor           String?   @map("alerted_for") @db.VarChar(16)
+  staffAlertedFor      String?   @map("staff_alerted_for") @db.VarChar(16)
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 

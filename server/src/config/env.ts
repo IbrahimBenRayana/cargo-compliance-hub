@@ -106,6 +106,8 @@ const envSchema = z.object({
   CHAT_ANON_DAILY_CAP:   z.coerce.number().int().positive().default(30),
   // Where marketing-surface escalations are emailed (reuses the ACS sender).
   CHAT_SUPPORT_EMAIL:    z.string().default('support@mycargolens.com'),
+  // 'false' keeps alerts about unanswered or interrupted sends to CBP with staff (services/cbp/unanswered.ts).
+  CBP_ALERT_CUSTOMERS:   z.enum(['true', 'false']).default('true'),
   // Marketing leads (routes/contact.ts, services/leads.ts). Every contact-form
   // and /book-a-demo submission is stored in `leads` first, then the team is
   // emailed. LEADS_NOTIFY_TO: comma-separated recipients for sales leads

@@ -35,7 +35,7 @@ import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
-import { processInbound } from './cbp/inboundJob.js';
+import { answersRead, processInbound } from './cbp/inboundJob.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
 import { sweepStuckSends } from './cbp/stuckSends.js';
 import { retryLeadNotifications } from './leads.js';
@@ -597,11 +597,13 @@ export function startBackgroundJobs(): void {
     // Transmissions CBP never answered: tell the org and operations (BUG-022).
     cbpNoAnswerTask = cron.schedule(CRON.CBP_NO_ANSWER, () => {
       withAdvisoryLock('jobs:cbp-no-answer', tracked('cbp-no-answer', async () => {
-        const flagged = await flagUnansweredTransmissions();
+        // Read CBP's answers first, or a backlog would look like silence.
+        const run = await processInbound().catch(() => null);
+        const flagged = await flagUnansweredTransmissions(answersRead(run));
         if (flagged > 0) logger.warn({ flagged }, '[Jobs:CbpNoAnswer] Flagged unanswered CBP transmissions');
       })).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Unhandled'));
     }, cronOpts);
-    logger.info('[Jobs] CBP no-answer check scheduled — every 5 minutes (UTC)');
+    logger.info('[Jobs] CBP no-answer check scheduled — every minute (UTC)');
   }
 
   chargeRetryTask = cron.schedule(CRON.CHARGE_RETRY, () => {

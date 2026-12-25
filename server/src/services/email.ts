@@ -974,7 +974,7 @@ function renderDeadlineWarning(n: RenderableNotification): RenderedEmail {
   return { subject: `${urgencyLabel}: ISF deadline in ${hours}h — ${bol}`, html: wrapTemplate(body, `ISF deadline in ${hours} hours for ${bol}.`) };
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 

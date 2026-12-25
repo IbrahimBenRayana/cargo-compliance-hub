@@ -34,8 +34,8 @@ export const CRON = {
   CBP_INBOUND: '* * * * *',
   /** Every minute: settle sends to CBP that were interrupted by a crash or restart. */
   CBP_STUCK_SENDS: '* * * * *',
-  /** Every 5 min at :04 offset: flag transmissions CBP hasn't answered (BUG-022). */
-  CBP_NO_ANSWER: '4-59/5 * * * *',
+  /** Every minute: alert on sends CBP hasn't answered or may not have received (BUG-022). */
+  CBP_NO_ANSWER: '* * * * *',
   /** Hourly at :15 — retry per-shipment charges that failed (delinquent orgs). */
   CHARGE_RETRY: '15 * * * *',
   /** Every 10 minutes — retry failed marketing-lead notifications. */

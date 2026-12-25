@@ -1,71 +1,296 @@
 /**
- * CBP transmissions that never got an answer (BUG-022).
+ * Sends to CBP somebody has to know about (BUG-022):
  *
- * CBP answers within minutes; when it stays silent (typically a filer code
- * that isn't approved on our queue, or a lost message), the shipment used to
- * say "Submitted" forever while its ISF deadline ran out. A sent transmission
- * with no answer after NO_ANSWER_MINUTES is flagged once: the org is told
- * (bell + link) and operations is alerted. The transmission stays SENT, so a
- * late answer is still applied when it arrives.
+ *   ANSWER    sent, and no answer after NO_ANSWER_MINUTES
+ *   RELEASE   the entry summary was accepted, but its cargo release never answered
+ *   UNKNOWN   CBP may or may not have received it: told at once
+ *   NOT_SENT  it never left, so it can be sent again
+ *
+ * Staff get one email per batch, then the organization is told in the app and
+ * by email. What each was told is kept on the row, so a failed alert is tried
+ * again and nobody hears twice. Every send is checked again right before its
+ * notice. The status is left alone: a late answer still applies.
+ *
+ * Silence only counts once CBP's answers were read. While they cannot be, or
+ * when an answer is stored but was not applied, only staff are told.
  */
+import type { CbpTransmission, Prisma } from '@prisma/client';
+import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
 import { prisma } from '../../config/database.js';
+import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
-import { notify } from '../notifications.js';
+import { escapeHtml, sendMail } from '../email.js';
+import { notifyOrThrow } from '../notifications.js';
+import { AIR_ENTITY, AIR_UNREADABLE } from './airAmsVerdicts.js';
+import { SEND_INTERRUPTED } from './stuckSends.js';
 
 export const NO_ANSWER_MINUTES = 20;
+const PAGE = 200;
+/** How long an answer we cannot place holds back the customer's notice: it may be somebody else's. */
+const UNPLACED_HOURS = 2;
 
-export function isOverdue(t: { status: string; sentAt: Date | string | null }, now: Date = new Date()): boolean {
-  if (t.status !== 'SENT' || !t.sentAt) return false;
+/** What CBP answers each send with. */
+const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
+
+const AIR_MESSAGES: string[] = [...STANDARD_MESSAGE_IDENTIFIERS];
+/** Of the air messages CBP always answers only a question; the rest only when something is wrong (abi-engine/airAms/status.ts). */
+const SILENT_WHEN_GOOD = AIR_MESSAGES.filter((m) => m !== 'FSQ');
+
+export function isOverdue(t: { status: string; sentAt: Date | string | null; application?: string }, now: Date = new Date()): boolean {
+  if (t.status !== 'SENT' || !t.sentAt || SILENT_WHEN_GOOD.includes(t.application ?? '')) return false;
   return now.getTime() - new Date(t.sentAt).getTime() > NO_ANSWER_MINUTES * 60_000;
 }
 
-const WHAT: Record<string, string> = { SF: 'ISF', AE: 'entry summary', HP: 'cargo release', QP: 'in-bond', WP: 'in-bond event' };
+type Reason = 'ANSWER' | 'RELEASE' | 'UNKNOWN' | 'NOT_SENT';
+interface Alert { reason: Reason; tx: CbpTransmission }
+interface AnswersRead { abi: boolean; air: boolean }
 
-export async function flagUnansweredTransmissions(now: Date = new Date()): Promise<number> {
+export async function flagUnansweredTransmissions(read: AnswersRead, now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - NO_ANSWER_MINUTES * 60_000);
-  const rows = await prisma.cbpTransmission.findMany({
-    where: { status: 'SENT', sentAt: { lt: cutoff }, orgId: { not: null } },
-    select: { id: true, orgId: true, entityType: true, entityId: true, application: true, action: true, filerCode: true, sentAt: true },
-    orderBy: { sentAt: 'asc' },
-    take: 200,
-  });
-
   let flagged = 0;
-  for (const t of rows) {
-    const dedupeKey = `cbp-no-answer:${t.id}`;
-    if (await prisma.notification.findFirst({ where: { dedupeKey }, select: { id: true } })) continue;
-    const isFiling = t.entityType === 'filing';
-    const what = WHAT[t.application] ?? 'filing';
-    // In-bonds link to their own page and carry no filing or entry reference
-    // (those columns point at other tables).
-    let target: { linkUrl: string; filingId?: string; abiDocumentId?: string };
-    if (t.entityType === 'inbond_filing' || t.entityType === 'inbond_event') {
-      const inbondId = t.entityType === 'inbond_event'
-        ? (await prisma.inbondEvent.findUnique({ where: { id: t.entityId! }, select: { filingId: true } }))?.filingId
-        : t.entityId;
-      target = { linkUrl: inbondId ? `/inbond/${inbondId}` : '/inbond' };
-    } else if (isFiling) {
-      target = { linkUrl: `/shipments/${t.entityId}`, filingId: t.entityId! };
-    } else {
-      target = { linkUrl: `/abi-documents/${t.entityId}`, abiDocumentId: t.entityId! };
+  for (const reason of ['UNKNOWN', 'NOT_SENT', 'ANSWER', 'RELEASE'] as const) {
+    for (let after: string | null = null; ;) {
+      const ids: string[] = reason === 'RELEASE' ? await releaseIds(cutoff, after) : await idsWhere(whereOf(reason, cutoff), after);
+      const rows = await prisma.cbpTransmission.findMany({ where: { id: { in: ids } } });
+      flagged += await tell(rows.map((tx) => ({ tx, reason })), read, cutoff, now);
+      if (ids.length < PAGE) break;
+      after = ids[ids.length - 1];
     }
-    const minutes = Math.round((now.getTime() - new Date(t.sentAt!).getTime()) / 60_000);
-    await notify({
-      kind: 'cbp_no_answer',
-      audience: { orgId: t.orgId!, roles: ['OPERATOR'] },
-      title: `No answer from CBP for your ${what}`,
-      message:
-        `Sent under filer code ${t.filerCode} ${minutes} minutes ago and CBP has not answered. ` +
-        'If you file under your own filer code, check with your CBP client representative that our queue is approved for it. ' +
-        'MyCargoLens support has been alerted.',
-      ...target,
-      dedupeKey,
-    });
-    logger.error(
-      { transmissionId: t.id, orgId: t.orgId, application: t.application, action: t.action, filerCode: t.filerCode, minutes },
-      '[CBP] No answer from CBP for a transmission',
-    );
-    flagged++;
   }
   return flagged;
+}
+
+function whereOf(reason: Exclude<Reason, 'RELEASE'>, cutoff: Date): Prisma.CbpTransmissionWhereInput {
+  const orgId = { not: null };
+  if (reason === 'UNKNOWN') return { orgId, status: 'UNKNOWN', alertedFor: null };
+  // Called unknown first, then the server that sent it reported that it never left.
+  if (reason === 'NOT_SENT') return { orgId, status: 'FAILED', OR: [{ lastError: SEND_INTERRUPTED, alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
+  // Called unknown first, then the bridge confirmed it after all.
+  return { orgId, status: 'SENT', sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
+}
+
+async function idsWhere(where: Prisma.CbpTransmissionWhereInput, after: string | null): Promise<string[]> {
+  const rows = await prisma.cbpTransmission.findMany({ where: { AND: [where, after ? { id: { gt: after } } : {}] }, orderBy: { id: 'asc' }, take: PAGE, select: { id: true } });
+  return rows.map((r) => r.id);
+}
+
+/** The accepted summaries whose entry still waits for a release. Versions sent before protocol 2 are left out. */
+async function releaseIds(cutoff: Date, after: string | null, only: string | null = null): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT t.id FROM abi_documents d
+    JOIN cbp_transmissions t ON t.entity_type = 'abi_document' AND t.entity_id = d.id AND t.id::text = d.accepted_version->>'transmissionId'
+    WHERE d.cbp_state = 'ON_FILE' AND d.release_requested AND d.cargo_release_status IS NULL AND d.pending_action IS NULL
+      AND t.org_id IS NOT NULL AND t.send_protocol = 2 AND t.created_at < ${cutoff} AND t.responded_at < ${cutoff}
+      AND t.alerted_for IS DISTINCT FROM 'RELEASE'
+      AND (${after}::uuid IS NULL OR t.id > ${after}::uuid) AND (${only}::uuid IS NULL OR t.id = ${only}::uuid)
+    ORDER BY t.id LIMIT ${PAGE}`;
+  return rows.map((r) => r.id);
+}
+
+/** Returns how many are done: everybody who should know was told. */
+async function tell(alerts: Alert[], read: AnswersRead, cutoff: Date, now: Date): Promise<number> {
+  if (alerts.length === 0) return 0;
+  const silence = new Map<Alert, Silence>();
+  for (const alert of alerts) await oneByOne(alert, async () => { silence.set(alert, await silenceOf(alert, read, now)); });
+
+  const known = alerts.filter((a) => silence.has(a));
+  const forStaff = known.filter(({ tx, reason }) => tx.staffAlertedFor !== reason && (reason !== 'NOT_SENT' || !customersAreTold()));
+  const staffKnow = forStaff.length === 0 || (await tellStaff(forStaff, silence).catch((err) => { logger.error({ err }, '[CBP] Could not email staff; will retry'); return false; }));
+
+  let done = 0;
+  for (const alert of known) {
+    await oneByOne(alert, async () => {
+      const waiting = !staffKnow && forStaff.includes(alert);
+      if (customersAreTold() && silence.get(alert) !== 'UNAPPLIED' && alert.tx.entityType !== 'manifest_query') {
+        if (silence.get(alert) === 'UNREAD') return;
+        if (await stillTrue(alert, cutoff)) await tellCustomer(alert, !waiting, now);
+      }
+      if (waiting) return;
+      await mark('alerted_for', [alert]);
+      done++;
+    });
+  }
+  return done;
+}
+
+const customersAreTold = () => env.CBP_ALERT_CUSTOMERS === 'true';
+
+/** One bad row must not keep the rest from being told. */
+async function oneByOne({ tx, reason }: Alert, run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    logger.error({ err, transmissionId: tx.id, reason }, '[CBP] Could not alert about a send; will retry');
+  }
+}
+
+/** Not through Prisma: that would move updated_at, which says when the send itself last changed. */
+async function mark(column: 'alerted_for' | 'staff_alerted_for', alerts: Alert[]): Promise<void> {
+  const ids = alerts.map((a) => a.tx.id);
+  if (column === 'alerted_for') await prisma.$executeRaw`UPDATE cbp_transmissions SET alerted_for = ${alerts[0].reason} WHERE id = ANY(${ids}::uuid[])`;
+  else await prisma.$executeRaw`UPDATE cbp_transmissions SET staff_alerted_for = ${alerts[0].reason} WHERE id = ANY(${ids}::uuid[])`;
+}
+
+/** SILENT: CBP has not answered. UNREAD: it may have, in something not read or placed yet. UNAPPLIED: we hold an answer that did not settle this. */
+type Silence = 'SILENT' | 'UNREAD' | 'UNAPPLIED';
+
+/** Notices CBP sends on its own. They are linked to the latest send for the record, whatever that was. */
+const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
+
+async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): Promise<Silence> {
+  if (reason === 'NOT_SENT') return 'SILENT';
+  if (await holdsAnswer({ tx, reason })) return 'UNAPPLIED';
+  if (reason === 'UNKNOWN') return 'SILENT'; // told at once
+  const air = AIR_MESSAGES.includes(tx.application);
+  if (!(air ? read.air : read.abi)) return 'UNREAD';
+  if (now.getTime() - tx.createdAt.getTime() > UNPLACED_HOURS * 3_600_000) return 'SILENT';
+  return (await holdsUnplaced(tx, reason, air)) ? 'UNREAD' : 'SILENT';
+}
+
+/** An answer of the right kind that is not applied to anything, or one too garbled to say what it is (such as the refusal of a whole batch). */
+async function holdsUnplaced(tx: CbpTransmission, reason: Reason, air: boolean): Promise<boolean> {
+  const kinds = reason === 'RELEASE' ? ['SX', 'SO'] : ANSWERED_BY[tx.application] ?? [];
+  const rows = await prisma.cbpInboundMessage.findMany({
+    where: {
+      environment: tx.environment,
+      receivedAt: { gte: tx.createdAt },
+      matchedEntityType: null,
+      OR: [{ application: { in: air ? [...kinds, AIR_UNREADABLE] : kinds } }, ...(air ? [] : [{ application: null }])],
+    },
+    select: { userDataTag: true },
+  });
+  if (rows.length === 0) return false;
+  // One that names another of our sends is not ours.
+  const tags = rows.flatMap((r) => r.userDataTag ?? []);
+  const others = new Set((await prisma.cbpTransmission.findMany({ where: { userDataTag: { in: tags } }, select: { userDataTag: true } })).map((t) => t.userDataTag));
+  return rows.some((r) => !r.userDataTag || !others.has(r.userDataTag));
+}
+
+async function holdsAnswer({ tx, reason }: Alert): Promise<boolean> {
+  if (reason === 'RELEASE') {
+    return !!(await prisma.cbpInboundMessage.findFirst({
+      where: { matchedEntityType: tx.entityType, matchedEntityId: tx.entityId, application: { in: ['SX', 'SO'] }, receivedAt: { gte: tx.createdAt } },
+      select: { id: true },
+    }));
+  }
+  const rows = await prisma.cbpInboundMessage.findMany({
+    where: { OR: [{ transmissionId: tx.id }, { environment: tx.environment, userDataTag: tx.userDataTag }] },
+    select: { application: true, userDataTag: true },
+  });
+  return rows.some((row) => {
+    const application = (row.application ?? '').trim();
+    // The release answer says nothing about the entry summary sent with it.
+    if (reason === 'ANSWER' && tx.application === 'AE' && application === 'SX') return false;
+    return row.userDataTag === tx.userDataTag || !UNSOLICITED.includes(application);
+  });
+}
+
+/** Things move on while others are being told: an answer lands, or the user sends again. */
+async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> {
+  if (reason === 'RELEASE') return (await releaseIds(cutoff, null, tx.id)).length > 0;
+  if (!(await prisma.cbpTransmission.findFirst({ where: { AND: [{ id: tx.id }, whereOf(reason, cutoff)] }, select: { id: true } }))) return false;
+  if (reason !== 'NOT_SENT') return true;
+  const newer = await prisma.cbpTransmission.findFirst({ where: { entityType: tx.entityType, entityId: tx.entityId, createdAt: { gt: tx.createdAt }, ...(tx.application !== 'FSQ' && { application: { not: 'FSQ' } }) }, select: { id: true } });
+  return !newer && (await targetOf(tx)).exists;
+}
+
+const WHAT: Record<string, string> = {
+  SF: 'ISF', AE: 'entry', HP: 'cargo release', QP: 'in-bond', WP: 'in-bond event',
+  FRI: 'air waybill', FRC: 'air waybill change', FRX: 'air waybill cancellation', FSQ: 'air waybill status query', CQ: 'bill lookup',
+};
+
+/** What was sent, and whether it was about something CBP already holds. */
+function whatOf(tx: CbpTransmission): { what: string; change: boolean } {
+  const what = WHAT[tx.application] ?? 'filing';
+  if (['SF', 'AE', 'QP'].includes(tx.application) && tx.action === 'R') return { what: `${what} change`, change: true };
+  if (['SF', 'AE', 'QP'].includes(tx.application) && tx.action === 'D') return { what: `${what} cancellation`, change: true };
+  return { what, change: ['FRC', 'FRX', 'WP'].includes(tx.application) };
+}
+
+async function tellCustomer({ tx, reason }: Alert, staffKnow: boolean, now: Date): Promise<void> {
+  const { what, change } = whatOf(tx);
+  const minutes = Math.round((now.getTime() - (tx.sentAt ?? tx.createdAt).getTime()) / 60_000);
+  const support = staffKnow ? ' MyCargoLens support has been alerted.' : '';
+  const words: Record<Reason, { title: string; message: string }> = {
+    ANSWER: {
+      title: `No answer from CBP for your ${what}`,
+      message: `Sent under filer code ${tx.filerCode} ${minutes} minutes ago, and we have no answer from CBP that matches it. `
+        + `If you file under your own filer code, check with your CBP client representative that our queue is approved for it.${support}`,
+    },
+    RELEASE: {
+      title: 'No cargo release answer from CBP for your entry',
+      message: `CBP accepted the entry summary, sent ${minutes} minutes ago, but we have no answer to the cargo release request.${support}`,
+    },
+    UNKNOWN: {
+      title: `Delivery to CBP not confirmed for your ${what}`,
+      message: `The connection failed while it was being sent, so CBP may or may not have it. Do not send it again.${support}`,
+    },
+    NOT_SENT: {
+      title: `Your ${what} was not sent to CBP`,
+      message: `The send was interrupted before it left. ${change ? 'What CBP already has is unchanged' : 'CBP did not receive it'}, and you can send it again.`,
+    },
+  };
+  const { exists: _exists, ...target } = await targetOf(tx);
+  await notifyOrThrow({
+    kind: 'cbp_no_answer',
+    audience: { orgId: tx.orgId!, roles: ['OPERATOR'] },
+    ...words[reason],
+    ...target,
+    // Without a suffix: the key of the alerts sent before the other reasons existed.
+    dedupeKey: reason === 'ANSWER' ? `cbp-no-answer:${tx.id}` : `cbp-no-answer:${tx.id}:${reason}`,
+  });
+}
+
+/** Where the notice leads. A deleted draft leaves its transmissions behind, so the record may be gone. */
+async function targetOf(tx: CbpTransmission): Promise<{ exists: boolean; linkUrl: string; filingId?: string; abiDocumentId?: string }> {
+  const id = tx.entityId ?? '';
+  const by = { where: { id }, select: { id: true } };
+  switch (tx.entityType) {
+    case 'filing':
+      return (await prisma.filing.findUnique(by)) ? { exists: true, linkUrl: `/shipments/${id}`, filingId: id } : { exists: false, linkUrl: '/shipments' };
+    case 'abi_document':
+      return (await prisma.abiDocument.findUnique(by)) ? { exists: true, linkUrl: `/abi-documents/${id}`, abiDocumentId: id } : { exists: false, linkUrl: '/abi-documents' };
+    case 'inbond_filing':
+      return (await prisma.inbondFiling.findUnique(by)) ? { exists: true, linkUrl: `/inbond/${id}` } : { exists: false, linkUrl: '/inbond' };
+    case 'inbond_event': {
+      const event = await prisma.inbondEvent.findUnique({ where: { id }, select: { filingId: true } });
+      return event ? { exists: true, linkUrl: `/inbond/${event.filingId}` } : { exists: false, linkUrl: '/inbond' };
+    }
+    case AIR_ENTITY:
+      return { exists: !!(await prisma.airHouseWaybill.findUnique(by)), linkUrl: '/air-manifest' };
+    default:
+      return { exists: true, linkUrl: '/' };
+  }
+}
+
+const STAFF_WORDS: Record<Reason, string> = {
+  ANSWER: 'no answer from CBP',
+  RELEASE: 'entry summary accepted, no cargo release answer',
+  UNKNOWN: 'delivery not confirmed, CBP may or may not have it. Do not send it again',
+  NOT_SENT: 'interrupted before it left, can be sent again (the customer was not told)',
+};
+const SILENCE_WORDS: Record<Silence, string> = {
+  SILENT: '',
+  UNREAD: " (we could not read or apply all of CBP's answers, so it may have answered; the customer is not told yet)",
+  UNAPPLIED: ' (we hold a CBP message about it that did not settle it; the customer is not told)',
+};
+
+/** One email for the batch. False when it could not be sent. */
+async function tellStaff(alerts: Alert[], silence: Map<Alert, Silence>): Promise<boolean> {
+  const orgs = await prisma.organization.findMany({ where: { id: { in: alerts.map((a) => a.tx.orgId!) } }, select: { id: true, name: true } });
+  const nameOf = new Map(orgs.map((o) => [o.id, o.name]));
+  const lines = alerts.map((alert) => {
+    const { tx, reason } = alert;
+    logger.error({ transmissionId: tx.id, orgId: tx.orgId, application: tx.application, action: tx.action, filerCode: tx.filerCode, reason, silence: silence.get(alert) }, '[CBP] A send to CBP needs attention');
+    return `${nameOf.get(tx.orgId!) ?? tx.orgId}: ${whatOf(tx).what}, ${STAFF_WORDS[reason]}${SILENCE_WORDS[silence.get(alert)!]}. `
+      + `Filer ${tx.filerCode}, ${tx.environment}, started ${tx.createdAt.toISOString()}, transmission ${tx.id}`;
+  });
+  const sent = await sendMail({
+    to: env.CHAT_SUPPORT_EMAIL,
+    subject: `[CBP] ${alerts.length} ${alerts.length === 1 ? 'send needs' : 'sends need'} attention`,
+    text: lines.join('\n'),
+    html: `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`,
+  });
+  if (sent) await mark('staff_alerted_for', alerts);
+  return sent;
 }

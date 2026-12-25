@@ -46,10 +46,13 @@ export const AIR_ENTITY = 'air_house_waybill';
 export const AIR_CERT_ENTITY = 'air_cert_message';
 const AIR_ENTITIES = [AIR_ENTITY, AIR_CERT_ENTITY];
 
+/** The application of a stored air row nobody can read; without one it would count as an ABI row. */
+export const AIR_UNREADABLE = 'AIR';
+
 /** Application (the first message's SMI) for a stored air row; air rows carry no tag. */
 export function airEnvelopeKeys(lines: string[], text?: string): { application?: string; userDataTag?: string } {
   const first = readMessages(text ?? lines.join('\n'))[0]?.lines[0];
-  return { application: first && isSmi(first) ? first : undefined, userDataTag: undefined };
+  return { application: first && isSmi(first) ? first : AIR_UNREADABLE, userDataTag: undefined };
 }
 
 function transmissionKinds(effect: AirEffect, msg: CamirMessage): string[] | undefined {
@@ -84,8 +87,14 @@ export function correlationKey(msg: CamirMessage): string | null {
 async function settle(db: Prisma.TransactionClient, transmissionId: string, effect: AirEffect) {
   const verdict = transmissionVerdict(effect);
   if (!verdict) return;
+  // A notice about the bill (FSN, FSI) is no answer to a question, and does not show that a change to a bill CBP already had arrived.
+  const notice = effect.kind === 'disposition';
   await db.cbpTransmission.updateMany({
-    where: { id: transmissionId, status: { in: ['SENT', 'UNKNOWN'] } },
+    where: {
+      id: transmissionId,
+      status: { in: ['SENT', 'UNKNOWN'] },
+      ...(notice && { NOT: [{ application: 'FSQ' }, { status: 'UNKNOWN', application: { in: ['FRC', 'FRX'] } }] }),
+    },
     data: { status: verdict, respondedAt: new Date() },
   });
 }

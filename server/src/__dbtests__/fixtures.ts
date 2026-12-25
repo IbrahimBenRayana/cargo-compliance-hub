@@ -68,10 +68,9 @@ export async function makeInbond(orgId: string, userId: string, over: Record<str
 }
 
 export async function makeAirBill(orgId: string, userId: string, over: Record<string, unknown> = {}) {
-  const originators = await prisma.orgCbpConfig.count({ where: { airAmsOriginator: { not: null } } });
-  await prisma.orgCbpConfig.update({ where: { orgId }, data: { airAmsOriginator: `TST${String(originators).padStart(4, '0')}` } });
-  // CBP's air answers are matched on this number alone, so every test needs its own.
+  // CBP's air answers are matched on the bill number alone, so every test needs its own.
   const bills = await prisma.airHouseWaybill.count();
+  await prisma.orgCbpConfig.updateMany({ where: { orgId, airAmsOriginator: null }, data: { airAmsOriginator: `TST${String(bills).padStart(4, '0')}` } });
   return prisma.airHouseWaybill.create({
     data: {
       orgId, createdById: userId, mawbPrefix: '999', mawbSerial: '12345675', hawbNumber: `HAWB${bills}`,

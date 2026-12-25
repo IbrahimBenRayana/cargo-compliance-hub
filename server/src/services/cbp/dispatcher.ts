@@ -17,8 +17,9 @@ import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
  * application is a CAMIR-Air message identifier (FSN, FER, ...).
  */
 export type DispatchScope = 'abi' | 'air';
-const AIR_APPLICATIONS = [...STANDARD_MESSAGE_IDENTIFIERS];
-function scopeWhere(scope: DispatchScope | undefined) {
+/** 'AIR': an air message we could not read (airAmsVerdicts.ts). */
+const AIR_APPLICATIONS = [...STANDARD_MESSAGE_IDENTIFIERS, 'AIR'];
+export function scopeWhere(scope: DispatchScope | undefined) {
   if (scope === 'air') return { application: { in: AIR_APPLICATIONS } };
   if (scope === 'abi') return { OR: [{ application: null }, { application: { notIn: AIR_APPLICATIONS } }] };
   return {};

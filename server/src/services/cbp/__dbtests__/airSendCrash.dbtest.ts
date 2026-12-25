@@ -257,6 +257,25 @@ describe('an answer that lands during a send', () => {
     expect(kinds).toEqual(minutesOld > 60 ? ['FSN', 'FER'] : ['FER', 'FSN']);
   });
 
+  it.each([
+    ['FRI', 'UNKNOWN', 'ACCEPTED'], // it shows CBP has the bill
+    ['FRC', 'UNKNOWN', 'UNKNOWN'],
+    ['FRX', 'UNKNOWN', 'UNKNOWN'],
+    ['FSQ', 'SENT', 'SENT'],
+  ])('a customs notice about the bill leaves a %s that is %s %s', async (application, status, after) => {
+    const { bill, caller, amend } = await amending();
+    if (application === 'FRC') await amend();
+    else if (application !== 'FRI') await transmitAirHouse(caller, application as 'FRX' | 'FSQ', application === 'FSQ' ? { fsqCode: '05' } : { amendment: { code: '03' } });
+    const sent = (await rowsFor(bill.id)).at(-1)!;
+    expect(sent.application).toBe(application);
+    const { id } = sent;
+    await prisma.cbpTransmission.update({ where: { id }, data: { status } });
+    await receive('FSN', customsStatus(bill.hawbNumber));
+    await dispatchAir();
+    expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id } })).status).toBe(after);
+    expect(await prisma.airWaybillEvent.count({ where: { waybillId: bill.id, kind: 'FSN' } })).toBe(1);
+  });
+
   it('is not credited to a message found not to have left while it was being applied', async () => {
     const { bill, first } = await amending();
     await prisma.cbpTransmission.update({ where: { id: first.id }, data: { status: 'FAILED' } });
