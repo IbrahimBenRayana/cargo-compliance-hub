@@ -16,7 +16,7 @@ import { prisma } from '../../config/database.js';
 import type { InboundHandler } from './dispatcher.js';
 import { summarizeResponse } from './responses.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
-import { applyEntryVerdict, releaseTransmissionId } from './entryVerdicts.js';
+import { applyEntryVerdict, releaseAcceptanceOwed, releaseTransmissionId } from './entryVerdicts.js';
 import { applyEntryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
@@ -72,7 +72,8 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     // The newest transmission can be a change CBP rejected; the release is not about that one.
     const doc = await prisma.abiDocument.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, pendingAction: true, cargoReleaseStatus: true, acceptedVersion: true } });
-    if (doc) transmissionId = releaseTransmissionId(doc, tx.id, summary.verdict);
+    // An acceptance not applied yet is protected like one that is.
+    if (doc && !(summary.verdict === 'REJECTED' && await releaseAcceptanceOwed(tx.entityId))) transmissionId = releaseTransmissionId(doc, tx.id, summary.verdict);
     await applyEntryVerdict({ docId: tx.entityId, transmissionId, summary });
   }
   // Cargo release status notices (holds, documents, CBP cancelling the entry).

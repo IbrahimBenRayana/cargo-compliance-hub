@@ -11,7 +11,7 @@
  */
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { followUpUnsent, retryOwedUndos, settleUnsent } from './unsentRollback.js';
+import { followUpUnsent, retryOwedUndos, settleUnsent, undoIsOwed } from './unsentRollback.js';
 
 /** Well past the bridge's 30 second timeout, so a live send is never swept. */
 export const STUCK_AFTER_MS = 2 * 60_000;
@@ -29,6 +29,7 @@ export async function sweepStuckSends(now: Date = new Date()): Promise<{ returne
   let returned = 0;
   let unknown = 0;
   for (const row of rows) {
+    if (undoIsOwed(row.id)) continue;
     try {
       if (row.sendProtocol === 2 && !row.sendStartedAt) {
         if (await settleUnsent(row.id, 'The send was interrupted before it left. Nothing was transmitted.', 'sweeper')) {

@@ -464,7 +464,21 @@ describe('a cargo release that lands during a change that never left', () => {
     const unsent = await unsentChange(entry.id, args);
     await store(unsent, sx('ACCEPTED'));
     const refused = await refusedChange(entry.id, args);
-    await store(refused, sx('REJECTED'));
+    // Through the real handler: it decides which transmission an untagged release is about.
+    const { entryNumber } = await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: refused } });
+    vi.spyOn(responses, 'summarizeResponse').mockReturnValue({ ...(sx('REJECTED') as object), keys: { entryNumber } } as never);
+    const match = await businessKeyHandler({ id: 'm', environment: 'MOCK', application: 'SX', userDataTag: null, lines: [] });
+    await store(match!.transmissionId!, sx('REJECTED'));
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(released);
+    expect(await acceptedNotices(entry.id)).toBe(1);
+  });
+
+  it('is applied even if a rejection that may be about a refused change came during a later unsent one', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    await store(await unsentChange(entry.id, args), sx('ACCEPTED'));
+    await refusedChange(entry.id, args);
+    await unsentChange(entry.id, args, (id) => store(id, sx('REJECTED')));
     await sweepStuckSends(later());
     expect(await entryNow(entry.id)).toMatchObject(released);
   });
@@ -636,4 +650,24 @@ describe('the database fails around the send', () => {
     vi.spyOn(prisma.filingStatusHistory, 'create').mockRejectedValue(new Error('connection lost'));
     expect((await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' })).httpStatus).toBe(202);
   });
+});
+
+it('a send we know never left is not called unknown while it cannot be put back yet', async () => {
+  const { org, user } = await makeOrg();
+  const isf = await makeIsf(org.id, user.id);
+  const real = prisma.$transaction.bind(prisma) as (fn: never) => Promise<unknown>;
+  vi.spyOn(cbpTransport, 'send').mockRejectedValue(new CbpTransportUnavailableError('down'));
+  let first = true;
+  vi.spyOn(prisma, '$transaction').mockImplementation((async (fn: never) => {
+    if (!first) throw new Error('database went away');
+    first = false;
+    return real(fn);
+  }) as never);
+  await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+  await sweepStuckSends(later());
+  const { lastTransmissionId } = await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } });
+  expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: lastTransmissionId! } })).status).toBe('QUEUED');
+  vi.restoreAllMocks();
+  await sweepStuckSends(later());
+  expect(await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } })).toMatchObject({ status: 'draft', pendingAction: null });
 });

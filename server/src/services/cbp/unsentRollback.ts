@@ -162,6 +162,9 @@ export async function followUpUnsent(id: string, by: 'sender' | 'sweeper'): Prom
 /** Sends this process knows never left but could not undo yet. Lost if it dies; the rows are then called unknown. */
 const owedUndos = new Map<string, string>();
 
+/** Known never to have left, so nobody may call it unknown. */
+export const undoIsOwed = (id: string): boolean => owedUndos.has(id);
+
 /**
  * For the sender: nothing left. Returns UNKNOWN only when CBP's own answer got
  * there first, so it did leave after all.

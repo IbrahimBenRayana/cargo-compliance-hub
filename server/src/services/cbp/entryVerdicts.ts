@@ -79,7 +79,8 @@ const latestVerdict = (newestFirst: Array<{ parsed: unknown }>) =>
  * it: a release without our tag is matched to the newest transmission. It can
  * only be about the summary CBP holds, so it belongs there. The exception is a
  * rejection filed under a change made after CBP refused another one: it may be
- * about the refused one, so it does not undo a release CBP already accepted.
+ * about the refused one, so it does not undo a release CBP already accepted,
+ * applied or still stored here.
  * Returns the newest release that counts, or null; throws while a release is
  * still being handled, because that one may be newer.
  * `doc` must have been read before calling.
@@ -102,13 +103,23 @@ export async function releaseDuringUnsent(
     orderBy: { receivedAt: 'desc' },
     select: { parsed: true, transmissionId: true, transmission: { select: { priorState: true } } },
   });
+  const accepted = doc.cargoReleaseStatus === 'ACCEPTED' || stored.some((m) => latestVerdict([m])?.verdict === 'ACCEPTED');
   const counts = (m: (typeof stored)[number]): boolean => {
-    if (m.transmissionId === heldId || doc.cargoReleaseStatus !== 'ACCEPTED' || latestVerdict([m])?.verdict === 'ACCEPTED') return true;
+    if (m.transmissionId === heldId || !accepted || latestVerdict([m])?.verdict === 'ACCEPTED') return true;
     // A change made after a refusal started from the refused transmission, not from the held one.
     const prior = m.transmission?.priorState as unknown as PriorState | null;
     return prior?.kind === 'abi_document' && prior.lastTransmissionId === prior.heldTransmissionId;
   };
   return latestVerdict(stored.filter(counts)) ?? null;
+}
+
+/** Whether an acceptance filed under a change that never left still has to be applied to this entry. */
+export async function releaseAcceptanceOwed(docId: string): Promise<boolean> {
+  const stored = await prisma.cbpInboundMessage.findMany({
+    where: { matchedEntityId: docId, application: 'SX', transmission: { status: 'FAILED', undoFollowUp: { not: null } } },
+    select: { parsed: true },
+  });
+  return stored.some((m) => latestVerdict([m])?.verdict === 'ACCEPTED');
 }
 
 /** Another answer or send got to the entry first; nothing was applied. */
