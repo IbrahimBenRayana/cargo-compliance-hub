@@ -96,7 +96,9 @@ describe('businessKeyHandler', () => {
     summary.mockReturnValue({ application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: { entryNumber: 'ABC12345676' } });
     prisma.cbpTransmission.findFirst.mockResolvedValue(null);
     await businessKeyHandler(row(null, 'SX'));
-    expect(prisma.cbpTransmission.findFirst.mock.lastCall![0].where).toEqual({ entryNumber: 'ABC12345676', environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } });
+    const looked = prisma.cbpTransmission.findFirst.mock.calls.map(([q]) => q.where);
+    expect(looked).toContainEqual({ entryNumber: 'ABC12345676', environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } });
+    expect(looked.every((w) => w.status === 'NOT_RECEIVED' || w.status.notIn.includes('FAILED'))).toBe(true);
   });
 
   it.each(['SO', 'SX', 'SA'])('an %s that can only be about a send found not to have arrived changes nothing', async (application) => {

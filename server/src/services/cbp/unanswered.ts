@@ -36,6 +36,17 @@ const UNPLACED_HOURS = 2;
 /** What CBP answers each send with. */
 export const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
 
+/** The notices that could be about a send whose CBP number we never learned. */
+const NOTICES: Record<string, string[]> = { SF: ['SA'], QP: ['NS'], WP: ['NS'] };
+
+/** What a stored message that belongs to nothing yet has to be to be about this send. */
+export function couldBeAbout(tx: CbpTransmission): (application: string | null) => boolean {
+  const numbered = tx.entryNumber ?? tx.isfTransactionNumber ?? tx.inbondNumber ?? tx.awbKey;
+  const kinds = [...(ANSWERED_BY[tx.application] ?? []), ...(isAir(tx) ? ['FER', AIR_UNREADABLE] : []), ...(numbered ? [] : NOTICES[tx.application] ?? [])];
+  // Without an application it is too garbled to say; in the air queue that is AIR_UNREADABLE.
+  return (application) => (application ? kinds.includes(application.trim()) : !isAir(tx));
+}
+
 const AIR_MESSAGES: string[] = [...STANDARD_MESSAGE_IDENTIFIERS];
 /** Of the air messages CBP always answers only a question; the rest only when something is wrong (abi-engine/airAms/status.ts). */
 const SILENT_WHEN_GOOD = AIR_MESSAGES.filter((m) => m !== 'FSQ');
@@ -166,10 +177,17 @@ async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date
   const air = isAir(tx);
   if (!(air ? read.air : read.abi)) return true;
   if (now.getTime() - tx.updatedAt.getTime() > UNPLACED_HOURS * 3_600_000) return false;
-  return !!(await prisma.cbpInboundMessage.findFirst({
-    where: { environment: tx.environment, dispatchedAt: null, receivedAt: { gte: tx.createdAt }, AND: [scopeWhere(air ? 'air' : 'abi'), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }] },
-    select: { id: true },
-  }));
+  const rows = await prisma.cbpInboundMessage.findMany({
+    where: {
+      environment: tx.environment,
+      AND: [scopeWhere(air ? 'air' : 'abi'), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }],
+      // Those from before were read by our staff when they decided, which is when this row last changed.
+      OR: [{ dispatchedAt: null, receivedAt: { gte: tx.createdAt } }, { matchedEntityType: null, receivedAt: { gte: tx.updatedAt } }],
+    },
+    select: { application: true, dispatchedAt: true },
+  });
+  const about = couldBeAbout(tx);
+  return rows.some((r) => !r.dispatchedAt || about(r.application));
 }
 
 /** An answer of the right kind that is not applied to anything, or one too garbled to say what it is (such as the refusal of a whole batch). */

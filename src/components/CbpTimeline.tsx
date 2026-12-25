@@ -120,6 +120,7 @@ function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: bool
   if (noticed || (cancelledByCbp && unanswered)) {
     return { text: t.status === 'ACCEPTED' ? 'Accepted, then cancelled by CBP' : 'Cancelled by CBP', look: STATUS_LOOK.REJECTED };
   }
+  if (t.status === 'NOT_RECEIVED' && t.inbound.length > 0) return { text: 'Not received, but CBP wrote about it. Do not send again yet', look: STATUS_LOOK.UNKNOWN };
   if (closed && unanswered) return { text: 'Sent, not answered', look };
   return { text: STATUS_TEXT[t.status] ?? t.status, look };
 }

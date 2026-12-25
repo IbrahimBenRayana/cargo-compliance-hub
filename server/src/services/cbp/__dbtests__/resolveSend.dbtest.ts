@@ -13,6 +13,7 @@ import { dispatchPending } from '../dispatcher.js';
 import * as inboundJob from '../inboundJob.js';
 import { AIR_NOTICE, AIR_REFUSAL, SN_ACCEPTED } from './lateAnswers.js';
 import { resolveSend } from '../resolveSend.js';
+import { loadTransmissionLog } from '../transmissionLog.js';
 import { businessKeyHandler, taggedTransmissionHandler } from '../transmissionHandlers.js';
 import { flagUnansweredTransmissions } from '../unanswered.js';
 
@@ -110,10 +111,12 @@ describe('CBP does not have it', () => {
     ['an answer nobody could place', {}, { application: 'SN', dispatchedAt: new Date() }],
     ['a notice for an ISF whose number we never learned', {}, { application: 'SA', dispatchedAt: new Date() }],
     ['a garbled message', {}, { dispatchedAt: new Date() }],
+    ['a release answer that may be about the version before the change', { application: 'AE', action: 'R', entryNumber: 'S7P12345694' }, { application: 'SX', rawText: 'S7P  12345694', matchedEntityType: 'abi_document', dispatchedAt: new Date() }],
     ['a notice about what CBP already had', { action: 'R', isfTransactionNumber: 'ISFNUM0000002' }, { application: 'SA', rawText: 'ISFNUM0000002', matchedEntityType: 'filing', dispatchedAt: new Date() }],
   ])('needs staff to have read %s first', async (_what, tx, message) => {
     const { row } = await unconfirmed(tx);
-    const held = await answer(message);
+    // CBP's notices and untagged answers are linked to the latest send, whether or not they are about it.
+    const held = await answer({ ...message, ...('matchedEntityType' in message && { transmissionId: row.id }) });
     expect(await settle(row.id)).toMatchObject({ ok: false, code: 'REVIEW_MESSAGES', messages: [{ id: held.id }] });
     // One that came in while they were reading has to be read too.
     const newer = await answer(message);
@@ -144,6 +147,7 @@ describe('CBP does not have it', () => {
     const [{ row }, other] = [await unconfirmed(), await unconfirmed()];
     await answer({ application: 'SN', userDataTag: other.row.userDataTag });
     await answer({ application: 'SN', receivedAt: ago(61) });
+    await answer({ application: 'AX', dispatchedAt: new Date() });
     expect(await settle(row.id)).toMatchObject({ ok: true });
   });
 
@@ -193,6 +197,7 @@ describe('CBP answers after all', () => {
   it('alerts staff once, and changes nothing', async () => {
     const { row, isfId } = await unconfirmed();
     await settle(row.id);
+    expect((await loadTransmissionLog(row.orgId!, [row.id])).get(row.id)?.problem).toContain('It can be sent again');
     await flagUnansweredTransmissions({ abi: true, air: true });
     const late = await answer({ application: 'SN', userDataTag: row.userDataTag, rawText: SN_ACCEPTED(row.userDataTag) });
     await dispatch();
@@ -203,6 +208,7 @@ describe('CBP answers after all', () => {
     expect(await flagUnansweredTransmissions({ abi: true, air: true })).toBe(0);
     expect(sendMail).toHaveBeenCalledOnce();
     expect(lateMail()).toContain('double filing');
+    expect((await loadTransmissionLog(row.orgId!, [row.id])).get(row.id)?.problem).toContain('Do not send it again');
     expect(await notices(row.id)).toHaveLength(1);
   });
 
@@ -211,10 +217,14 @@ describe('CBP answers after all', () => {
     await settle(row.id);
     await flagUnansweredTransmissions({ abi: false, air: true });
     expect(await notices(row.id)).toHaveLength(0);
-    const waiting = await answer({ application: 'SN' });
+    const waiting = await answer({ application: 'SN', receivedAt: new Date() });
     await flagUnansweredTransmissions({ abi: true, air: true });
     expect(await notices(row.id)).toHaveLength(0);
+    // Handled, but nobody can say what it is about.
     await prisma.cbpInboundMessage.update({ where: { id: waiting.id }, data: { dispatchedAt: new Date() } });
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect(await notices(row.id)).toHaveLength(0);
+    await prisma.cbpInboundMessage.update({ where: { id: waiting.id }, data: { matchedEntityType: 'filing' } });
     await flagUnansweredTransmissions({ abi: true, air: true });
     expect(await notices(row.id)).toHaveLength(1);
   });
@@ -313,6 +323,42 @@ describe('air waybills', () => {
     expect(sendMail.mock.calls[0][0].text).toContain(first.id);
   });
 
+  it('the same for two changes, without blaming the filing before them', async () => {
+    const { key, send } = await waybill();
+    const filed = await send({ createdAt: ago(300), sendStartedAt: ago(300) });
+    expect(await settle(filed.id)).toMatchObject({ ok: true });
+    await send({ status: 'ACCEPTED', createdAt: ago(250) });
+    const change = await send({ application: 'FRC', createdAt: ago(200), sendStartedAt: ago(200) });
+    expect(await settle(change.id)).toMatchObject({ ok: true });
+    await send({ application: 'FRC', status: 'SENT', sentAt: ago(10), createdAt: ago(10) }, { lastAction: 'FRC' });
+    await answer({ application: 'FER', rawText: AIR_REFUSAL(key) });
+    await dispatch();
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    const mail = sendMail.mock.calls.map(([m]) => m.text).join();
+    expect(mail).toContain(change.id);
+    expect(mail).not.toContain(filed.id);
+  });
+
+  it('a hold still reaches the waybill after a status query was marked not received', async () => {
+    const { bill, key, send } = await waybill();
+    const filed = await send({ status: 'ACCEPTED', createdAt: ago(200) });
+    const { row: query } = await unconfirmed({ entityType: 'air_house_waybill', entityId: bill.id, awbKey: key, application: 'FSQ', priorState: undefined });
+    expect(await settle(query.id)).toMatchObject({ ok: true });
+    const hold = await answer({ application: 'FSN', rawText: AIR_NOTICE(key) });
+    await dispatch();
+    expect(await prisma.cbpInboundMessage.findUniqueOrThrow({ where: { id: hold.id } })).toMatchObject({ transmissionId: filed.id, matchedEntityType: 'air_house_waybill' });
+  });
+
+  it('an earlier send that CBP refused after all does not block the next for good', async () => {
+    const { key, send } = await waybill();
+    const first = await send({ createdAt: ago(300), sendStartedAt: ago(300) });
+    expect(await settle(first.id)).toMatchObject({ ok: true });
+    const late = await answer({ application: 'FER', rawText: AIR_REFUSAL(key), receivedAt: ago(200) });
+    await dispatch();
+    const again = await send({});
+    expect(await settle(again.id)).toMatchObject({ ok: false, code: 'REVIEW_MESSAGES', messages: [{ id: late.id }] });
+  });
+
   it('a message for another house whose number starts the same does not count', async () => {
     const { key, send } = await waybill();
     const row = await send({});
@@ -322,6 +368,7 @@ describe('air waybills', () => {
 
   it.each([
     ['is refused when a notice names the waybill', 'FSN', (key: string) => AIR_NOTICE(key), 'CBP_ANSWERED'],
+    ['is refused when a notice names a part of the waybill', 'FSN', (key: string) => AIR_NOTICE(`${key}-A`), 'CBP_ANSWERED'],
     ['needs staff to read an answer that CBP has no such waybill', 'FSC', (key: string) => ['FSC', 'JFKXYZ', key, 'FSC/00'].join('\r\n'), 'REVIEW_MESSAGES'],
   ])('%s', async (_what, application, text, code) => {
     const { key, send } = await waybill();

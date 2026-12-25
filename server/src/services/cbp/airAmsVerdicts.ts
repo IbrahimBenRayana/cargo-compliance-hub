@@ -84,8 +84,10 @@ async function findTransmission(db: Prisma.TransactionClient, environment: strin
 export const ANSWERED_AFTER_ALL = 'CBP wrote about this after it was marked as not received.';
 
 async function markAnsweredAfterAll(db: Prisma.TransactionClient, tx: CbpTransmission) {
+  // A message about a change says nothing about a filing long before it, nor one about a query.
+  const application = tx.application === 'FSQ' ? 'FSQ' : isChange(tx) ? { in: ['FRC', 'FRX'] } : { not: 'FSQ' };
   await db.cbpTransmission.updateMany({
-    where: { awbKey: tx.awbKey, environment: tx.environment, entityType: tx.entityType, status: 'NOT_RECEIVED', createdAt: { lte: tx.createdAt }, application: { not: 'FSQ' } },
+    where: { awbKey: tx.awbKey, environment: tx.environment, entityType: tx.entityType, status: 'NOT_RECEIVED', createdAt: { lte: tx.createdAt }, application },
     data: { lastError: ANSWERED_AFTER_ALL },
   });
 }
@@ -281,7 +283,7 @@ function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMat
         first ??= { entityType: 'cbp_transmission', entityId: tx.id, transmissionId: tx.id };
         continue;
       }
-      if (effect.kind === 'rejected' && !isChange(tx)) await markAnsweredAfterAll(db, tx); // it may refuse the earlier one
+      if (effect.kind === 'rejected') await markAnsweredAfterAll(db, tx); // it may refuse the earlier one
       if (tx.entityType === AIR_CERT_ENTITY) {
         await settle(db, tx.id, effect);
         applied.push({ smi: String(msg.smi), awbKey: key, status: 'CERT', effect: effect.kind });

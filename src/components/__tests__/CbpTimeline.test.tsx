@@ -33,6 +33,14 @@ describe('CbpTimeline (ISF)', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['filing', 'f1'] }));
   });
 
+  it('says whether a send CBP did not receive can be trusted to be missing', async () => {
+    const tx = (id: string, inbound: object[]) => ({ id, environment: 'PROD', application: 'SF', action: 'A', status: 'NOT_RECEIVED', sentAt: null, respondedAt: null, createdAt: '2026-12-25T10:00:00Z', lastError: null, filerCode: 'S7P', userDataTag: id, inbound });
+    cbpActivity.mockReset().mockResolvedValue({ ...activity(null, 'draft'), transmissions: [tx('a', []), tx('b', [{ id: 'm', application: 'SN', receivedAt: '2026-12-25T12:00:00Z', parsed: null }])] });
+    const { findByText } = render(<QueryClientProvider client={new QueryClient()}><CbpTimeline filingId="f1" /></QueryClientProvider>);
+    expect(await findByText('CBP did not receive this')).toBeInTheDocument();
+    expect(await findByText(/Do not send again yet/)).toBeInTheDocument();
+  });
+
   it('does not refresh when nothing was pending', async () => {
     cbpActivity.mockReset().mockResolvedValue(activity(null, 'accepted'));
     const qc = new QueryClient();

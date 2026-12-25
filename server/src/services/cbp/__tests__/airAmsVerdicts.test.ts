@@ -104,14 +104,10 @@ describe('airAmsHandler: keys beyond the house set', () => {
   });
 
   it('matches each FSC/10 house answer to the FSQ/06 sent for its master', async () => {
-    prisma.cbpTransmission.findFirst
-      .mockResolvedValueOnce(null) // no FSQ for the house key
-      .mockResolvedValueOnce(null) // nor any transmission for it
-      .mockResolvedValueOnce(null) // nor one found not to have arrived
-      .mockResolvedValueOnce(CERT_TX); // the master's FSQ/06
+    // Nothing was sent for the house itself.
+    prisma.cbpTransmission.findFirst.mockImplementation(async ({ where }) => (where.awbKey === '999-12345675' && where.application === 'FSQ' ? CERT_TX : null));
     const fsc10 = ['FSC', 'JFKXYZ', '999-12345675-ABC123', 'ARR/XYZ123/25OCT', 'FSC/10', 'WBL/NRT/T10/K2.125/WIDGETS'];
     const match = await airAmsHandler(rowOf(inbound(fsc10)));
-    expect(prisma.cbpTransmission.findFirst.mock.calls[3][0].where).toMatchObject({ awbKey: '999-12345675', application: 'FSQ' });
     expect(match).toMatchObject({ transmissionId: 't9' });
   });
 

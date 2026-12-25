@@ -5,6 +5,7 @@
  * errors; every query is scoped to the org.
  */
 import { prisma } from '../../config/database.js';
+import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { NO_ANSWER_MINUTES, isOverdue } from './unanswered.js';
 import type { ResponseSummary } from './responses.js';
 
@@ -52,8 +53,9 @@ function whatOf(t: { application: string; action: string | null; entityType: str
   return action ? `${subject} ${action}` : subject;
 }
 
-function problemOf(status: string, overdue: boolean): string | null {
+function problemOf(status: string, overdue: boolean, answeredAfterAll: boolean): string | null {
   if (status === 'FAILED') return 'This could not be sent. Nothing reached CBP.';
+  if (status === 'NOT_RECEIVED' && answeredAfterAll) return 'CBP has written about this after all. Do not send it again. MyCargoLens support is checking.';
   if (status === 'NOT_RECEIVED') return 'We checked, and CBP did not receive this. It can be sent again.';
   if (status === 'UNKNOWN') return 'We could not confirm that CBP received this. Wait for an answer before sending it again.';
   return overdue ? `CBP has not answered in more than ${NO_ANSWER_MINUTES} minutes. A late answer is still recorded here.` : null;
@@ -81,8 +83,8 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
     where: { orgId, id: { in: ids } },
     select: {
       id: true, environment: true, application: true, action: true, entityType: true, entityId: true, filerCode: true,
-      entryNumber: true, inbondNumber: true, reference: true, awbKey: true, status: true, sentAt: true, respondedAt: true, createdAt: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, receivedAt: true, parsed: true } },
+      entryNumber: true, inbondNumber: true, reference: true, awbKey: true, status: true, sentAt: true, respondedAt: true, createdAt: true, lastError: true,
+      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type && r.entityId).map((r) => r.entityId!))];
@@ -121,7 +123,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
     return [t.id, {
       what: whatOf(t), ...target(t), filerCode: t.filerCode, environment: t.environment, status: t.status, overdue,
       respondedAt: t.respondedAt, tookMs: t.respondedAt ? t.respondedAt.getTime() - start.getTime() : null,
-      problem: problemOf(t.status, overdue), answers: t.inbound.map(answerOf),
+      problem: problemOf(t.status, overdue, t.lastError === ANSWERED_AFTER_ALL || t.inbound.some((m) => m.matchedEntityType === 'cbp_transmission')), answers: t.inbound.map(answerOf),
     }];
   }));
 }

@@ -18,8 +18,7 @@ import logger from '../../config/logger.js';
 import { scopeWhere } from './dispatcher.js';
 import { answersRead, processInbound } from './inboundJob.js';
 import { isChange } from './latestSend.js';
-import { ANSWERED_BY, UNSOLICITED, isAir } from './unanswered.js';
-import { AIR_UNREADABLE } from './airAmsVerdicts.js';
+import { UNSOLICITED, couldBeAbout, isAir } from './unanswered.js';
 import { restore, type PriorState } from './unsentRollback.js';
 
 /** CBP usually answers within minutes; before this, waiting is the better answer. */
@@ -108,9 +107,6 @@ async function requireNoAnswer(db: Prisma.TransactionClient, tx: CbpTransmission
   return held.unclear.map((m) => m.id);
 }
 
-/** The notices that could be about a send whose CBP number we never learned. */
-const NOTICES: Record<string, string[]> = { SF: ['SA'], QP: ['NS'], WP: ['NS'] };
-
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** How CBP writes the numbers of this send: texts to search for, and whether a message really names one. */
@@ -118,8 +114,8 @@ function numbersOf(tx: CbpTransmission): { texts: string[]; named: (rawText: str
   // CBP leaves up to two blanks between the filer code and the rest of an entry number.
   const entry = tx.entryNumber ? ['', ' ', '  '].map((gap) => tx.entryNumber!.slice(0, 3) + gap + tx.entryNumber!.slice(3)) : [];
   const abi = [...entry, tx.isfTransactionNumber, tx.inbondNumber].filter((n) => n !== null);
-  // A waybill number has no fixed length: H1 is not H10. "-M" marks a master.
-  const awb = tx.awbKey ? new RegExp(`${escape(tx.awbKey)}(?:-M)?(?![A-Za-z0-9-])`) : null;
+  // A waybill number has no fixed length: H1 is not H10. "-M" marks a master, another letter a part of a split shipment.
+  const awb = tx.awbKey ? new RegExp(`${escape(tx.awbKey)}(?:-[A-Z])?(?![A-Za-z0-9-])`) : null;
   return {
     texts: [...abi, ...(tx.awbKey ? [tx.awbKey] : [])],
     named: (rawText) => abi.some((n) => rawText.includes(n)) || !!awb?.test(rawText),
@@ -130,8 +126,7 @@ function numbersOf(tx: CbpTransmission): { texts: string[]; named: (rawText: str
 async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<{ answers: HeldMessage[]; unclear: HeldMessage[] }> {
   const air = isAir(tx);
   const { texts, named } = numbersOf(tx);
-  const kinds = [...(ANSWERED_BY[tx.application] ?? []), ...(air ? ['FER', AIR_UNREADABLE] : []), ...(texts.length === 0 ? NOTICES[tx.application] ?? [] : [])];
-  const unplaced: Prisma.CbpInboundMessageWhereInput = { matchedEntityType: null, OR: [{ application: { in: kinds } }, ...(air ? [] : [{ application: null }])] };
+  const about = couldBeAbout(tx);
   // An earlier send of the same record that we also took for not received, and that CBP answered after all.
   const earlier = tx.entityId
     ? (await db.cbpTransmission.findMany({ where: { entityType: tx.entityType, entityId: tx.entityId, status: 'NOT_RECEIVED', id: { not: tx.id } }, select: { id: true } })).map((t) => t.id)
@@ -146,7 +141,7 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
         {
           receivedAt: { gte: tx.createdAt },
           AND: [scopeWhere(air ? 'air' : 'abi')],
-          OR: [{ dispatchedAt: null }, ...texts.map((n) => ({ rawText: { contains: n } })), unplaced],
+          OR: [{ dispatchedAt: null }, ...texts.map((n) => ({ rawText: { contains: n } })), { matchedEntityType: null }],
         },
       ],
     },
@@ -160,7 +155,7 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
   function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
     if (row.transmissionId && earlier.includes(row.transmissionId)) {
       // Refused then, or about the version before this change: that says nothing about this send.
-      return change || (row.parsed as { verdict?: string } | null)?.verdict === 'REJECTED' ? 'unclear' : 'has it';
+      return change || refused(row.parsed) ? 'unclear' : 'has it';
     }
     if (row.userDataTag && others.has(row.userDataTag)) return null;
     if (row.userDataTag === tx.userDataTag || !row.dispatchedAt) return 'has it';
@@ -168,15 +163,21 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
     if (linked || named(row.rawText)) {
       // "Not on file", "deleted" or "not authorized", in answer to a status query.
       if (air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText)) return 'unclear';
-      // CBP writes about a record it already had whether or not the change to it arrived.
-      const mayBeOlder = change && (!linked || UNSOLICITED.includes((row.application ?? '').trim()));
+      // CBP writes about a record it already had whether or not the change to it arrived; an ABI answer to the change has our tag.
+      const mayBeOlder = change && (!air || !linked || UNSOLICITED.includes((row.application ?? '').trim()));
       return mayBeOlder ? 'unclear' : 'has it';
     }
-    return !row.matchedEntityType && (row.application ? kinds.includes(row.application) : !air) ? 'unclear' : null;
+    return !row.matchedEntityType && about(row.application) ? 'unclear' : null;
   }
   const those = (what: 'has it' | 'unclear') =>
     rows.filter((r) => shows(r) === what).map((r) => ({ id: r.id, application: r.application, receivedAt: r.receivedAt }));
   return { answers: those('has it'), unclear: those('unclear') };
+}
+
+/** Whether what we stored of an answer says CBP refused it: one verdict for ABI, one effect for each air message. */
+function refused(parsed: Prisma.JsonValue): boolean {
+  const { verdict, messages } = (parsed ?? {}) as { verdict?: string; messages?: Array<{ effect?: string }> };
+  return verdict === 'REJECTED' || (!!messages?.length && messages.every((m) => m.effect === 'rejected'));
 }
 
 async function putBack(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<(() => Promise<void>) | null> {
