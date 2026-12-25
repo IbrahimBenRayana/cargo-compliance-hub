@@ -14,7 +14,7 @@
  * destination to the port the diversion request named.
  */
 import { prisma } from '../../config/database.js';
-import { notify } from '../notifications.js';
+import { notifyIn } from '../notifications.js';
 import { inbondStateOnVerdict } from './inbondLifecycle.js';
 import type { ResponseSummary } from './responses.js';
 
@@ -80,7 +80,8 @@ export async function applyInbondVerdict(opts: {
   const reason = accepted ? null : rejectionJson(summary);
   const what = describeAction(action, event?.action);
 
-  const committed = await prisma.$transaction(async (tx) => {
+  // The notice is stored with the answer: a crash loses both or neither, and both come back.
+  const publish = await prisma.$transaction(async (tx) => {
     const claimed = await tx.inbondFiling.updateMany({
       where: { id: filing.id, pendingAction: action, lastTransmissionId: opts.transmissionId },
       data: {
@@ -94,7 +95,7 @@ export async function applyInbondVerdict(opts: {
         ...(event && accepted && EXPORTS.has(event.action) && { exportedAt: now }),
       },
     });
-    if (claimed.count === 0) return false;
+    if (claimed.count === 0) return null;
     if (event) {
       await tx.inbondEvent.update({
         where: { id: event.id },
@@ -110,21 +111,19 @@ export async function applyInbondVerdict(opts: {
         cbpResponse: { transmissionId: opts.transmissionId, summary } as never,
       },
     });
-    return true;
+    const ref = filing.inbondNumber ?? filing.id.slice(0, 8);
+    return notifyIn(tx, {
+      kind: accepted ? 'inbond_accepted' : 'inbond_rejected',
+      audience: { orgId: filing.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+      title: `${what} ${accepted ? 'accepted' : 'rejected'} by CBP`,
+      message: accepted
+        ? `${what} ${ref} was accepted by CBP.`
+        : `${what} ${ref} was rejected by CBP: ${summary.conditions.map((c) => c.narrative).join('; ') || summary.narrative || 'see the in-bond for details'}.`,
+      linkUrl: inbondLink(filing.id),
+      metadata: { inbondNumber: ref, transmissionId: opts.transmissionId },
+    });
   });
-  if (!committed) return;
-
-  const ref = filing.inbondNumber ?? filing.id.slice(0, 8);
-  await notify({
-    kind: accepted ? 'inbond_accepted' : 'inbond_rejected',
-    audience: { orgId: filing.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
-    title: `${what} ${accepted ? 'accepted' : 'rejected'} by CBP`,
-    message: accepted
-      ? `${what} ${ref} was accepted by CBP.`
-      : `${what} ${ref} was rejected by CBP: ${summary.conditions.map((c) => c.narrative).join('; ') || summary.narrative || 'see the in-bond for details'}.`,
-    linkUrl: inbondLink(filing.id),
-    metadata: { inbondNumber: ref, transmissionId: opts.transmissionId },
-  });
+  publish?.();
 }
 
 /** Record an NS status notification on the in-bond it names. */

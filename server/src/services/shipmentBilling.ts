@@ -58,7 +58,7 @@ export function chargeIdempotencyKey(chargeId: string, attempt: number): string 
   return attempt <= 1 ? chargeId : `${chargeId}:attempt-${attempt}`;
 }
 
-export async function billShipmentForFiling(filingId: string, orgId: string): Promise<void> {
+export async function billShipmentForFiling(filingId: string, orgId: string): Promise<boolean> {
   return billShipment({ filingId }, orgId);
 }
 
@@ -93,24 +93,25 @@ export function initialChargeState(
   return { status: 'processing', attempt: 1, lastError: null };
 }
 
-export async function billShipment(anchor: ShipmentAnchor, orgId: string): Promise<void> {
+/** False when it failed, so whoever keeps track of what is owed calls again; repeating never charges twice. */
+export async function billShipment(anchor: ShipmentAnchor, orgId: string): Promise<boolean> {
   const anchorLog = anchor.filingId ? { filingId: anchor.filingId } : { abiDocumentId: anchor.abiDocumentId };
   try {
     const ent = await getOrgEntitlements(orgId);
     if (!ent.hasActiveTier || !ent.planId) {
       // Submission paths gate on a selected plan, so this is a defensive guard.
       logger.warn({ ...anchorLog, orgId }, '[Billing] No selected plan at bill time; charge skipped');
-      return;
+      return true;
     }
 
     const row = anchor.filingId
       ? await insertCharge({ orgId, ent, kind: 'isf', filingId: anchor.filingId })
       : await insertEntryCharge(anchor.abiDocumentId!, orgId, ent);
-    if (!row) return; // already billed (a repeat acceptance)
+    if (!row) return true; // already billed (a repeat acceptance)
 
     if (row.status === 'accrued') {
       logger.info({ ...anchorLog, orgId, kind: row.kind, amountCents: row.amountCents }, '✓ Shipment accrued for the monthly invoice');
-      return;
+      return true;
     }
     if (row.status === 'skipped') {
       if (row.lastError?.startsWith('Not priced')) {
@@ -118,17 +119,19 @@ export async function billShipment(anchor: ShipmentAnchor, orgId: string): Promi
       } else {
         logger.info({ ...anchorLog, orgId, kind: row.kind }, '✓ Shipment recorded (no charge)');
       }
-      return;
+      return true;
     }
     if (row.status === 'failed') {
       await markDelinquent(orgId);
       logger.error({ ...anchorLog, orgId }, '[Billing] Shipment accepted with no card on file; org marked delinquent');
-      return;
+      return true;
     }
     await attemptCharge(row, ent);
+    return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     logger.error({ err: message, ...anchorLog, orgId }, '[Billing] Unexpected error while billing shipment');
+    return false;
   }
 }
 

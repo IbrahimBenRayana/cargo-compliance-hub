@@ -67,14 +67,14 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     send: vi.fn(),
     n: { notify: vi.fn() }, w: { emitWebhook: vi.fn() },
     b: { billShipment: vi.fn(), billShipmentForFiling: vi.fn() },
-    isfNotify: { notifyFilingAccepted: vi.fn(), notifyFilingRejected: vi.fn(), notifyFilingChangeRejected: vi.fn(), notifyFilingSubmitted: vi.fn() },
+    isfNotify: { notifyFilingAccepted: vi.fn(async () => () => {}), notifyFilingRejected: vi.fn(async () => () => {}), notifyFilingChangeRejected: vi.fn(async () => () => {}), notifyFilingSubmitted: vi.fn() },
     filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn(() => ({ ok: true, filerCode: 'ABC' })), resolveIsfFiler: vi.fn() },
     cfg: { transport: 'mqipt', environment: 'CERT' },
   };
 });
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../../config/logger.js', () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
-vi.mock('../../notifications.js', () => ({ ...n, ...isfNotify }));
+vi.mock('../../notifications.js', () => ({ ...n, notifyOrThrow: n.notify, notifyIn: async (_db: unknown, event: unknown) => { n.notify(event); return () => {}; }, ...isfNotify }));
 vi.mock('../../webhooks.js', () => w);
 vi.mock('../../shipmentBilling.js', () => b);
 vi.mock('../../compliance/scoreSnapshot.js', () => ({ recordScoreSnapshot: vi.fn(), triggerForStatus: vi.fn() }));

@@ -6,7 +6,7 @@
  * reached CBP: it becomes UNKNOWN and is never sent again automatically.
  * That includes rows from earlier versions, which never said when they began.
  *
- * It also announces accepted entries whose announcement a crash interrupted,
+ * It also announces and bills what CBP accepted when a crash interrupted that,
  * ends SENDING on air bills whose message left, and closes CBP lookups nobody is waiting for.
  */
 import { Prisma, type AirHouseWaybill } from '@prisma/client';
@@ -17,6 +17,7 @@ import { AIR_ENTITY } from './airAmsVerdicts.js';
 import { settleAirBill } from './nativeAirAms.js';
 import { closeAbandonedQueries } from './nativeManifestQuery.js';
 import { announceOwed } from './entryVerdicts.js';
+import { billOwedIsf } from './isfVerdicts.js';
 import { retryOwedUndos, settleUnsent, undoIsOwed } from './unsentRollback.js';
 
 /** Well past the bridge's 30 second timeout, so a live send is never swept. */
@@ -64,12 +65,13 @@ export async function sweepStuckSends(now: Date = new Date()): Promise<{ returne
 
   const owed = await prisma.cbpTransmission.findMany({
     where: { acceptanceOwed: true, entityId: { not: null }, updatedAt: { lt: cutoff } },
-    select: { entityId: true },
+    select: { entityType: true, entityId: true },
     orderBy: { updatedAt: 'desc' },
     take: 200,
   });
+  const isfs = new Set(owed.filter((t) => t.entityType === 'filing').map((t) => t.entityId!));
   for (const entityId of new Set(owed.map((t) => t.entityId!))) {
-    await announceOwed(entityId).catch((err) => logger.error({ err, entityId }, '[CBP] An accepted entry is still not announced; will retry'));
+    await (isfs.has(entityId) ? billOwedIsf(entityId) : announceOwed(entityId)).catch((err) => logger.error({ err, entityId }, '[CBP] An accepted filing is still not announced or billed; will retry'));
   }
 
   await settleSentAirBills(cutoff).catch((err) => logger.error({ err }, '[CBP] Could not settle air bills left sending; will retry'));

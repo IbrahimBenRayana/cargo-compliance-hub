@@ -13,6 +13,8 @@
  * The entry remembers which stored SX set its release (releaseAnswerId), so an
  * answer is news once, however often it is handled or counted again.
  *
+ * The notices of a rejection are stored in that transaction too.
+ *
  * An acceptance to announce is marked on its transmission in that same
  * transaction and cleared once it is announced; the sweeper repeats whatever
  * a crash left. Whatever CBP accepted is billed, even if it rejected or
@@ -31,7 +33,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type AbiDocument } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { notify } from '../notifications.js';
+import { notifyIn, notifyOrThrow } from '../notifications.js';
 import { emitWebhook } from '../webhooks.js';
 import { billShipment } from '../shipmentBilling.js';
 import { extractDenormFromPayload } from '../abiDocumentMapper.js';
@@ -48,8 +50,8 @@ interface AcceptedEntryVersion {
 }
 type Tx = Prisma.TransactionClient;
 type Settled = {
-  /** Announcements to make once the transaction is committed. */
-  announce: Array<() => Promise<void>>;
+  /** What is left of announcing a rejection once it is committed; its notices are stored with it. */
+  announce: Array<() => void>;
   /** The stored release answer that counts, and the transmission it is about. */
   release: { messageId: string; transmissionId: string | null } | null;
 };
@@ -135,7 +137,7 @@ async function settle(docId: string, run: (tx: Tx, doc: AbiDocument) => Promise<
 
 /** For whoever settles an entry inside its own transaction: call once that is committed. */
 export async function afterSettling(docId: string, settled: Settled): Promise<void> {
-  for (const announce of settled.announce) await announce();
+  for (const announce of settled.announce) announce();
   await announceOwed(docId);
 }
 
@@ -189,9 +191,9 @@ async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId
     },
   });
 
+  const announce = summary.verdict === 'REJECTED' ? [await announceRejected(tx, before, transmissionId, summary, refusedChange)] : [];
   const settled = await settleRelease(tx, doc, { before, newVersion });
-  if (summary.verdict === 'ACCEPTED') return settled;
-  return { ...settled, announce: [() => announceRejected(before, transmissionId, summary, refusedChange), ...settled.announce] };
+  return { ...settled, announce: [...announce, ...settled.announce] };
 }
 
 /**
@@ -236,7 +238,7 @@ export async function settleRelease(
     const isNewsTo = (entry: AbiDocument) => isNews(entry, answer, answers.find((a) => a.id === entry.releaseAnswerId), answer.id === deliveredId);
     after = await writeRelease(tx, doc, answer, isNewsTo(doc));
     if (after.status === 'REJECTED' && answer.verdict === 'REJECTED' && (newVersion || isNewsTo(before))) {
-      announce.push(() => announceRejected(doc, answer.id, answer.summary, null));
+      announce.push(await announceRejected(tx, doc, answer.id, answer.summary, null));
     }
   }
   if (acceptedInFull(after)) {
@@ -315,21 +317,29 @@ async function announceNow(docId: string): Promise<void> {
   if (doc) {
     // CBP can have cancelled or rejected it since, or taken a newer version.
     const held = doc.status === 'ACCEPTED' ? await heldTransmissionId(doc) : null;
-    if (held && owed.some((t) => t.id === held)) await announceEntryAccepted(doc, held);
+    const news = held && owed.some((t) => t.id === held) ? held : null;
+    // Neither waits for the other; what fails stays owed, and the sweeper calls again.
+    const told = !news || (await notifyEntryAccepted(doc, news).then(() => true, (err) => {
+      logger.error({ err, abiDocumentId: doc.id }, '[CBP] Could not store the notice of an accepted entry; will retry');
+      return false;
+    }));
     // Priced by what was filed: shipmentBilling reads the entry's ISF link itself.
-    await billShipment({ abiDocumentId: doc.id }, doc.orgId);
+    const billed = (await billShipment({ abiDocumentId: doc.id }, doc.orgId)) !== false;
+    if (!told || !billed) return;
+    // Last, since nothing remembers that it was sent: a retry must not send it every minute.
+    if (news) emitWebhook(doc.orgId, 'entry.accepted', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
   }
   // Marked again since we looked: that one is still to do.
   for (const { id, updatedAt } of owed) await prisma.cbpTransmission.updateMany({ where: { id, updatedAt }, data: { acceptanceOwed: false } });
 }
 
-async function announceRejected(doc: AbiDocument, sourceId: string, summary: ResponseSummary, refusedChange: string | null): Promise<void> {
+async function announceRejected(tx: Tx, doc: AbiDocument, sourceId: string, summary: ResponseSummary, refusedChange: string | null): Promise<() => void> {
   const change = refusedChange && (refusedChange === 'REPLACE' ? 'Replace' : 'Delete');
   const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
   // CBP lists warnings next to the errors that caused the rejection.
   const causes = summary.conditions.filter((c) => c.blocking);
   const reasons = (causes.length > 0 ? causes : summary.conditions).map((c) => c.narrative).join('; ') || summary.narrative || 'see details';
-  await notify({
+  const publish = await notifyIn(tx, {
     kind: 'entry_rejected',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: change ? `Entry ${change} Rejected by CBP` : 'Entry Rejected by CBP',
@@ -341,19 +351,22 @@ async function announceRejected(doc: AbiDocument, sourceId: string, summary: Res
     abiDocumentId: doc.id,
     dedupeKey: `abi_${doc.id}_${sourceId}_rejected`,
   });
-  emitWebhook(doc.orgId, 'entry.rejected', {
-    abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
-    ...(refusedChange && { action: refusedChange, onFile: true }),
-  });
+  return () => {
+    publish();
+    emitWebhook(doc.orgId, 'entry.rejected', {
+      abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
+      ...(refusedChange && { action: refusedChange, onFile: true }),
+    });
+  };
 }
 
 /** Tell the org: CBP accepted everything asked of it. */
-async function announceEntryAccepted(
+async function notifyEntryAccepted(
   doc: { id: string; orgId: string; entryNumber: string | null; entryType: string; mbolNumber: string | null },
   transmissionId: string,
 ): Promise<void> {
   const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
-  await notify({
+  await notifyOrThrow({
     kind: 'entry_accepted',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: 'Entry Accepted by CBP',
@@ -363,5 +376,4 @@ async function announceEntryAccepted(
     abiDocumentId: doc.id,
     dedupeKey: `abi_${doc.id}_${transmissionId}_accepted`,
   });
-  emitWebhook(doc.orgId, 'entry.accepted', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
 }

@@ -6,11 +6,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, notify } = vi.hoisted(() => ({
-  prisma: { abiDocument: { findUnique: vi.fn(), update: vi.fn() } },
+  prisma: { abiDocument: { findUnique: vi.fn(), update: vi.fn() }, $transaction: vi.fn() },
   notify: vi.fn(),
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
-vi.mock('../../notifications.js', () => ({ notify }));
+vi.mock('../../notifications.js', () => ({ notifyOrThrow: notify, notifyIn: async (_db: unknown, event: unknown) => { notify(event); return () => {}; } }));
 vi.mock('../../../config/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { applyEntryStatusNotice } from '../entryStatusNotices.js';
@@ -29,6 +29,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prisma.abiDocument.findUnique.mockResolvedValue({ ...DOC });
   prisma.abiDocument.update.mockResolvedValue({});
+  prisma.$transaction.mockImplementation(async (run: (tx: typeof prisma) => unknown) => run(prisma));
 });
 
 describe('applyEntryStatusNotice', () => {

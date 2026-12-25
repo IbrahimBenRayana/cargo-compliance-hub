@@ -15,7 +15,7 @@ const { prisma, n, w, b, log } = vi.hoisted(() => ({
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../../config/logger.js', () => ({ default: log }));
-vi.mock('../../notifications.js', () => n);
+vi.mock('../../notifications.js', () => ({ notifyOrThrow: n.notify, notifyIn: async (_db: unknown, event: unknown) => { n.notify(event); return () => {}; } }));
 vi.mock('../../webhooks.js', () => w);
 vi.mock('../../shipmentBilling.js', () => b);
 

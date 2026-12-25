@@ -10,7 +10,7 @@
  * themselves stay on the entry's CBP record (the matched inbound row).
  */
 import { prisma } from '../../config/database.js';
-import { notify } from '../notifications.js';
+import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
 import { cbpDate, formatCbpDate, type ResponseSummary, type StatusNotice } from './responses.js';
 
@@ -29,7 +29,8 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   const bill = doc.mbolNumber ? ` (bill ${doc.mbolNumber})` : '';
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
-  const alert = (n: StatusNotice, title: string, message: string) => notify({
+  // A notice that cannot be stored throws: the message is then handled again, and each notice is stored once.
+  const notice = (n: StatusNotice, title: string, message: string): NotifyEvent => ({
     kind: 'entry_cbp_notice',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title,
@@ -37,25 +38,30 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
     abiDocumentId: doc.id,
-    dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}`,
+    dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}${n.documentType ? `_${n.documentType}` : ''}`,
   });
+  const alert = (n: StatusNotice, title: string, message: string) => notifyOrThrow(notice(n, title, message));
 
   for (const n of notices) {
     if (n.code === '23') {
       if (cancelled) continue;
       cancelled = true;
       const why = notices.filter((x) => x.code === '26' || x.code === '28').map((x) => x.narrative.toLowerCase());
-      await prisma.abiDocument.update({
-        where: { id: doc.id },
-        data: {
-          cargoReleaseStatus: 'CANCELLED',
-          status: 'CANCELLED',
-          pendingAction: null,
-          lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
-        },
+      // Together: a cancelled entry is not announced again, so its notice must not get lost.
+      const publish = await prisma.$transaction(async (tx) => {
+        await tx.abiDocument.update({
+          where: { id: doc.id },
+          data: {
+            cargoReleaseStatus: 'CANCELLED',
+            status: 'CANCELLED',
+            pendingAction: null,
+            lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
+          },
+        });
+        return notifyIn(tx, notice(n, `CBP cancelled entry ${ref}`,
+          `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`));
       });
-      await alert(n, `CBP cancelled entry ${ref}`,
-        `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`);
+      publish();
     } else if (n.code === '25') {
       if (cancelled) continue;
       const warned = cbpDate(n.date);

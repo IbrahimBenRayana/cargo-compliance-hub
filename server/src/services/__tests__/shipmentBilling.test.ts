@@ -115,6 +115,19 @@ describe('one linked entry per ISF (G3)', () => {
   });
 });
 
+describe('whether the shipment is dealt with', () => {
+  it('is not when its charge could not be recorded, so it is billed again later', async () => {
+    prisma.$queryRaw.mockRejectedValueOnce(new Error('database gone'));
+    expect(await billShipment({ filingId: 'f1' }, 'o1')).toBe(false);
+  });
+
+  it('is once the charge is recorded, or was before', async () => {
+    expect(await billShipment({ filingId: 'f1' }, 'o1')).toBe(true);
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+    expect(await billShipment({ filingId: 'f1' }, 'o1')).toBe(true);
+  });
+});
+
 describe('charge outcomes', () => {
   it('first attempt uses the row id as the Stripe idempotency key', async () => {
     await billShipment({ filingId: 'f1' }, 'o1');
