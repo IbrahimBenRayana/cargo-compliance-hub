@@ -424,6 +424,8 @@ export const listABIDocumentsQuerySchema = z.object({
     .optional(),
   mbolNumber: z.string().optional(),
   entryNumber: z.string().optional(),
+  /** The ISF the entry was made from. */
+  filingId: z.string().uuid().optional(),
   skip: z.coerce.number().int().nonnegative().default(0),
   take: z.coerce.number().int().positive().max(100).default(25),
 });

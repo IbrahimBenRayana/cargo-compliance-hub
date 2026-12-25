@@ -131,7 +131,10 @@ export function writeRecord(def: RecordDef, values: Record<string, string | unde
       continue;
     }
     if (!CLASS_PATTERNS[f.class].test(raw)) {
-      issues.push({ record: def.name, field: f.name, message: `value '${raw}' violates class ${f.class}` });
+      const message = /[^\x20-\x7E¢]/.test(raw)
+        ? `CBP accepts only English letters and numbers. Rewrite "${raw}" in English.`
+        : `value '${raw}' violates class ${f.class}`;
+      issues.push({ record: def.name, field: f.name, message });
       continue;
     }
 

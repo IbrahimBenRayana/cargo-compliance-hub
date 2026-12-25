@@ -7,7 +7,7 @@ import { ArrowRight, Loader2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import type { AbiDocument } from '@/api/client';
 import { isEntryEditable } from '@/lib/entryLifecycle';
-import { answeredPayload, explainCondition, standingError, type EntryIssue, type EntryStepId } from './cbpErrors';
+import { answeredPayload, explainCondition, replacementRejected, standingError, type EntryIssue, type EntryStepId } from './cbpErrors';
 
 const SHOWN = 8;
 /** Transport internals say nothing to a filer. */
@@ -63,22 +63,26 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
   const notices = issues.filter((i) => !i.blocking);
   const action = error?.kind === 'cbp' ? error.action : null;
 
+  const uncertain = replacementRejected(doc);
+  const MAY_BE_GONE = 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.';
+
   let title: string;
   let detail: string | null = null;
   if (error?.kind === 'text') {
     title = doc.pendingAction ? 'We could not confirm that CBP received this' : 'The last send did not go through';
     detail = !TECHNICAL.test(error.text) ? error.text
       : doc.pendingAction ? "CBP's answer will show here when it arrives." : 'We could not reach CBP. Try again in a few minutes.';
+    if (uncertain) detail += ` ${MAY_BE_GONE}`;
   } else if (held && action === 'DELETE') {
     title = 'CBP did not delete this entry';
-    detail = 'CBP still holds the version it accepted.';
+    detail = uncertain ? 'CBP may have deleted it already, when it rejected your last replacement. Check it in ACE.' : 'CBP still holds the version it accepted.';
   } else if (waiting || (held && action === 'REPLACE')) {
     title = 'CBP rejected your replacement';
-    detail = 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.';
+    detail = MAY_BE_GONE;
     if (waiting) detail += ' Reopen your changes to fix them. This replaces any edits made since the rejection.';
   } else if (held && fromRelease) {
     title = 'CBP rejected the cargo release request';
-    detail = 'CBP holds the entry summary. Correct the entry and send a replacement.';
+    detail = uncertain ? MAY_BE_GONE : 'CBP holds the entry summary. Correct the entry and send a replacement.';
   } else {
     title = errors.length > 0 ? `CBP found ${errors.length} error${errors.length === 1 ? '' : 's'} to fix` : 'CBP rejected this entry';
     if (errors.length === 0 && error?.kind === 'cbp') detail = error.summary;

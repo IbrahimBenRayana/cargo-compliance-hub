@@ -109,7 +109,7 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
       status: next.status,
       cargoReleaseStatus: next.cargoReleaseStatus,
       respondedAt: new Date(),
-      ...(!isRelease && { cbpState: next.cbpState, pendingAction: next.pendingAction, entrySummaryStatus: next.entrySummaryStatus }),
+      ...(!isRelease && { cbpState: next.cbpState, onFileUncertain: rejectedReplace || (doc.onFileUncertain && summary.verdict === 'REJECTED'), pendingAction: next.pendingAction, entrySummaryStatus: next.entrySummaryStatus }),
       // An accepted summary settles whatever an unconfirmed send left here.
       ...(reason ? { lastError: reason } : !isRelease && { lastError: null }),
       ...(fallback && {
@@ -148,7 +148,9 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
     message: refusedChange
       ? `CBP rejected the ${refusedChange.toLowerCase()} of entry ${ref}: ${reasons}. ${refusedChange === 'Replace'
         ? 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.'
-        : 'The accepted entry stays on file at CBP, so the change is not in effect.'}`
+        : doc.onFileUncertain
+          ? 'CBP may have deleted it already, when it rejected your last replacement. Check it in ACE.'
+          : 'The accepted entry stays on file at CBP, so the change is not in effect.'}`
       : accepted
         ? `Entry ${ref} has been accepted by CBP.`
         : `Entry ${ref} was rejected by CBP: ${reasons}.`,
@@ -160,7 +162,7 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
   });
   emitWebhook(doc.orgId, accepted ? 'entry.accepted' : 'entry.rejected', {
     abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
-    ...(refusedChange && { action: doc.pendingAction, onFile: refusedChange === 'Delete' ? true : null }),
+    ...(refusedChange && { action: doc.pendingAction, onFile: refusedChange === 'Delete' && !doc.onFileUncertain ? true : null }),
   });
   if (becameTerminal && next.status === 'ACCEPTED') {
     // Priced by what was filed: shipmentBilling reads the entry's ISF link itself.

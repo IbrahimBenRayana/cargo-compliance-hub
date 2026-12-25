@@ -64,9 +64,10 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
       parties.push({
         type: 'M',
         identifier: deriveMid({
-          name: party.name,
-          address: party.address,
-          city: party.city,
+          // The text SE50 sends: CBP matches the two (ESF-89).
+          name: wireText(party.name),
+          address: wireText(party.address),
+          city: wireText(party.city),
           countryCode: (party.country || item.origin.country || '').toUpperCase(),
           stateOrProvince: party.state,
         }),

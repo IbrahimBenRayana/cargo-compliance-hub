@@ -53,6 +53,14 @@ export async function createAbiDocumentForOrg(params: {
   const { data, orgId, userId } = params;
   const { payload: providedPayload, manifestQueryId, filingId } = data;
 
+  // "File entry" opened again: go on with the draft it made. Only from the app, and only
+  // when nothing was typed yet; an API client may file several entries for one ISF.
+  const source = filingId ? { filingId } : manifestQueryId ? { manifestQueryId } : null;
+  if (source && params.attestedBy && Object.keys(providedPayload ?? {}).every((k) => k === 'entryType')) {
+    const open = await prisma.abiDocument.findFirst({ where: { orgId, status: 'DRAFT', ...source }, orderBy: { createdAt: 'desc' } });
+    if (open) return { httpStatus: 200, body: { data: open } };
+  }
+
   let initialPayload: any = providedPayload ?? {};
 
   // Optional pre-fill from a linked ISF filing (same org). Runs first so a

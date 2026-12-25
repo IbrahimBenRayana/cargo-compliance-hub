@@ -143,6 +143,23 @@ describe('applyEntryVerdict', () => {
       expect(prisma.abiDocument.updateMany.mock.calls[0][0].data).toMatchObject({ releaseRequested: false, status: 'ACCEPTED' });
     });
 
+    const flagAfter = async (row: object, verdict: 'ACCEPTED' | 'REJECTED') => {
+      prisma.abiDocument.findUnique.mockResolvedValue({ ...IN_FLIGHT, ...row });
+      await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: (verdict === 'REJECTED' ? refused : ax(verdict)) as never });
+      return prisma.abiDocument.updateMany.mock.calls[0][0].data.onFileUncertain;
+    };
+    it('marks the entry when CBP may have deleted it', async () => expect(await flagAfter({}, 'REJECTED')).toBe(true));
+    it('does not doubt it over a rejected delete', async () => expect(await flagAfter({ pendingAction: 'DELETE', onFileUncertain: false }, 'REJECTED')).toBe(false));
+    it('keeps the mark through a rejected delete', async () => {
+      expect(await flagAfter({ pendingAction: 'DELETE', onFileUncertain: true }, 'REJECTED')).toBe(true);
+      expect(JSON.stringify(n.notify.mock.calls[0][0])).toContain('may have deleted it already');
+    });
+    it('clears it once CBP accepts a summary or a delete', async () => {
+      expect(await flagAfter({ onFileUncertain: true }, 'ACCEPTED')).toBe(false);
+      prisma.abiDocument.updateMany.mockClear();
+      expect(await flagAfter({ pendingAction: 'DELETE', onFileUncertain: true }, 'ACCEPTED')).toBe(false);
+    });
+
     it('an accepted replace becomes the version to fall back to', async () => {
       prisma.abiDocument.findUnique.mockResolvedValue({ ...IN_FLIGHT, rejectedPayload: { iorName: 'OLDER ATTEMPT' } });
       await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: ax('ACCEPTED') as never });

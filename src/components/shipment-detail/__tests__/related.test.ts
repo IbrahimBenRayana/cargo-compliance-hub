@@ -29,6 +29,8 @@ describe('relatedItems', () => {
     expect(text('SENT')).toMatchObject({ text: 'Sent, waiting for CBP', tone: 'info' });
     expect(text('ACCEPTED')).toMatchObject({ text: 'Accepted by CBP', tone: 'done' });
     expect(text('REJECTED')).toMatchObject({ text: 'Rejected by CBP', tone: 'urgent' });
+    const uncertain = { ...entry('ACCEPTED'), cbpState: 'ON_FILE' as const, onFileUncertain: true };
+    expect(items({ linkedAbi: uncertain }).find((i) => i.key === 'entry')).toMatchObject({ text: 'Replacement rejected by CBP', tone: 'urgent' });
     expect(JSON.stringify(text('ACCEPTED'))).not.toMatch(/clear|releas/i);
   });
 

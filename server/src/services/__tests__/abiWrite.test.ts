@@ -49,7 +49,7 @@ vi.mock('../notifications.js', () => ({ notify: vi.fn(() => Promise.resolve()) }
 vi.mock('../abiPolling.js', () => ({ pollABIDocumentStatus: vi.fn(() => Promise.resolve()) }));
 
 import { Prisma } from '@prisma/client';
-import { sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../abiWrite.js';
+import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../abiWrite.js';
 
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1' };
 // ABC-1234567 with its CATAIR check digit; the org's approved CBP setup uses ABC.
@@ -57,6 +57,24 @@ const VALID_ENTRY = 'ABC-1234567-6';
 const DRAFT = { id: 'd1', orgId: 'o1', status: 'DRAFT', payload: { entryNumber: VALID_ENTRY }, filingId: null, entryType: '01', entryNumber: 'ENT1', mbolNumber: 'MBOL1' };
 // These tests cover the CustomsCity fallback gateway; the native branch has its own test.
 const APPROVED_CBP = { filerCode: 'ABC', isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: new Date('2026-10-01'), gateway: 'CC' };
+
+describe('File entry opened again for the same ISF', () => {
+  const create = (data: object, app = true) => createAbiDocumentForOrg({
+    data: { payload: {}, ...data } as never, orgId: 'o1', userId: 'u1', ...(app && { attestedBy: { id: 'u1', email: 'a@b.c' } }),
+  }).catch(() => null);
+  it('goes on with the open draft', async () => {
+    expect(await create({ filingId: 'f1', payload: { entryType: '01' } })).toEqual({ httpStatus: 200, body: { data: DRAFT } });
+    expect(prisma.abiDocument.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { orgId: 'o1', status: 'DRAFT', filingId: 'f1' } }));
+  });
+  it.each([
+    ['the public API', { filingId: 'f1' }, false],
+    ['a payload with data', { filingId: 'f1', payload: { entryType: '01', firms: 'A123' } }, true],
+    ['an entry with no source', {}, true],
+  ])('never for %s', async (_l, data, app) => {
+    await create(data, app);
+    expect(prisma.abiDocument.findFirst).not.toHaveBeenCalled();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

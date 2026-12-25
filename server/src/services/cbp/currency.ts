@@ -84,7 +84,8 @@ export async function convertInvoiceValuesToUsd(body: AbiDocumentBody): Promise<
         // quarter's, or the day's when that differs by 5% or more (19 CFR 159.34).
         const row = await prisma.cbpCurrencyRate.findFirst({
           where: { currencyCode: currency, indicator: { in: ['D', 'Q'] }, rateDate: { lte: isoDate(onDate) } },
-          orderBy: { rateDate: 'desc' },
+          // D before Q if a date ever holds both: the day's rate governs (19 CFR 159.34).
+          orderBy: [{ rateDate: 'desc' }, { indicator: 'asc' }],
         });
         if (!row || !coversDate(row, isoDate(onDate))) {
           throw new CurrencyConversionError(`There is no ${currency} rate from CBP for ${isoDate(onDate).toISOString().slice(0, 10)}. Enter the values in US dollars, or try again once CBP publishes it.`);

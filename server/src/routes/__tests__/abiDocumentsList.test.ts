@@ -31,7 +31,7 @@ beforeEach(() => {
 describe('GET /abi-documents', () => {
   it('still filters by one status', async () => {
     await call('/', { status: 'DRAFT' });
-    expect(prisma.abiDocument.findMany.mock.calls[0][0].where).toEqual({ orgId: 'o1', status: 'DRAFT' });
+    expect(prisma.abiDocument.findMany.mock.calls[0][0].where).toEqual({ orgId: 'o1', status: { in: ['DRAFT'] } });
   });
 
   it('takes several statuses, so Sent can cover entries still sending', async () => {
@@ -42,6 +42,28 @@ describe('GET /abi-documents', () => {
   it('refuses a status that does not exist', async () => {
     expect((await call('/', { status: 'RELEASED' })).statusCode).toBe(400);
   });
+});
+
+describe('an accepted entry whose replacement CBP rejected', () => {
+  const uncertain = { status: 'ACCEPTED', onFileUncertain: true };
+  it('lists under Rejected, not Accepted', async () => {
+    await call('/', { status: 'ACCEPTED' });
+    expect(prisma.abiDocument.findMany.mock.calls[0][0].where).toMatchObject({ status: { in: ['ACCEPTED'] }, NOT: uncertain });
+    await call('/', { status: 'REJECTED' });
+    expect(prisma.abiDocument.findMany.mock.calls[1][0].where).toMatchObject({ OR: [{ status: { in: ['REJECTED'] } }, uncertain] });
+  });
+  it('counts there too', async () => {
+    prisma.abiDocument.groupBy.mockResolvedValue([
+      { status: 'ACCEPTED', onFileUncertain: false, _count: { _all: 9 } }, { ...uncertain, _count: { _all: 1 } }, { status: 'REJECTED', onFileUncertain: false, _count: { _all: 2 } },
+    ]);
+    expect((await call('/facets', {})).body).toEqual({ status: { ACCEPTED: 9, REJECTED: 3 } });
+  });
+});
+
+it('finds the entries made from one ISF', async () => {
+  const filingId = '11111111-1111-4111-8111-111111111111';
+  await call('/', { filingId });
+  expect(prisma.abiDocument.findMany.mock.calls[0][0].where).toEqual({ orgId: 'o1', filingId });
 });
 
 describe('GET /abi-documents/facets', () => {

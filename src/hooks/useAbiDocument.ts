@@ -54,6 +54,7 @@ export function useCreateAbiDocument() {
       abiDocumentsApi.create(body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }

@@ -55,6 +55,8 @@ export interface EntryFacts {
   filingId: string | null;
   status: string;
   cbpState: string;
+  /** CBP rejected a replacement and may have deleted the summary it held. */
+  onFileUncertain?: boolean;
   pendingAction: string | null;
   lastTransmissionId: string | null;
   entrySummaryStatus: string | null;
@@ -138,9 +140,11 @@ export function classifyFiling(
 export function classifyEntry(e: EntryFacts, ctx: { transmission?: TransmissionFacts }, now: Date): Classification | null {
   if (e.status === 'CANCELLED') return null;
   if (e.pendingAction) return inFlight(ctx.transmission, now);
+  // CBP may have deleted the summary; that outranks a release it rejected earlier.
+  if (e.onFileUncertain && e.cbpState === 'ON_FILE') return { kind: 'entry_change_rejected', lane: 'now', due: null };
   switch (e.status) {
     case 'ACCEPTED':
-      // A rejected replace leaves the status ACCEPTED: CBP may have deleted the earlier summary.
+      // A rejected delete leaves the status ACCEPTED.
       return e.lastTransmissionId && e.lastError ? { kind: 'entry_change_rejected', lane: 'now', due: null } : null;
     case 'REJECTED':
       return e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED'

@@ -45,8 +45,8 @@ function loadAcceptedEntries(orgId: string) {
 /** Entries CBP rejected, summary, release or replacement: still owed however old they are. */
 function loadRejectedEntries(orgId: string) {
   return prisma.abiDocument.findMany({
-    where: { orgId, pendingAction: null, OR: [{ status: 'REJECTED' }, { status: 'ACCEPTED', cbpState: 'ON_FILE', lastError: { contains: '"action":"REPLACE"' } }] },
-    select: { id: true, entryNumber: true, mbolNumber: true, iorName: true, lastError: true, cbpState: true, cargoReleaseStatus: true, respondedAt: true, updatedAt: true },
+    where: { orgId, pendingAction: null, OR: [{ status: 'REJECTED' }, { status: 'ACCEPTED', onFileUncertain: true }] },
+    select: { id: true, entryNumber: true, mbolNumber: true, iorName: true, onFileUncertain: true, cbpState: true, cargoReleaseStatus: true, respondedAt: true, updatedAt: true },
     orderBy: { updatedAt: 'desc' },
   });
 }
@@ -498,7 +498,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
 
   // 2b. Rejected entries. The entry page explains each CBP error, so the card links there.
   for (const e of await loadRejectedEntries(orgId)) {
-    const replacement = e.cbpState === 'ON_FILE' && !!e.lastError?.includes('"action":"REPLACE"');
+    const replacement = e.cbpState === 'ON_FILE' && e.onFileUncertain;
     const releaseOnly = !replacement && e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED';
     const ref = canonicaliseEntryNumber(e.entryNumber ?? '') || e.mbolNumber || REF_NONE;
     const ts = (e.respondedAt ?? e.updatedAt).getTime();

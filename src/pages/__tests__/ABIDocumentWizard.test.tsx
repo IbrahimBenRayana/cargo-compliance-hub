@@ -1,8 +1,8 @@
 /** Moving around the entry wizard: ?step= links, jumping between steps, and what Review says. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { AbiDocument } from '@/api/client';
 import ABIDocumentWizard from '../ABIDocumentWizard';
 
@@ -30,7 +30,7 @@ const COMPLETE = {
       purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,
       items: [{
         sku: 'A', htsNumber: '8507600030', description: 'Batteries', origin: { country: 'CN' }, values: { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 100 },
-        quantity1: '5', weight: { gross: '10', uom: 'K' }, parties: [{ type: 'manufacturer', name: 'Example Works', address: '1 Factory Rd', city: 'Leeds', country: 'GB' }],
+        quantity1: '5', weight: { gross: '10', uom: 'K' }, parties: [{ type: 'manufacturer', name: 'Example Works', address: '1 Factory Rd', city: 'Leeds', country: 'GB' }, { type: 'seller', name: 'Example Trading', address: '2 Trade St', city: 'Leeds', country: 'GB' }],
       }],
     }],
   }],
@@ -86,6 +86,26 @@ describe('starting from an ISF or a manifest', () => {
   });
 });
 
+it('does not pull the filer back when the draft arrives after they left', async () => {
+  let arrive = (_: unknown) => {};
+  create.mockReset().mockReturnValue(new Promise((r) => { arrive = r; }));
+  let go = (_: string) => {};
+  let at = '';
+  const Probe = () => { go = useNavigate(); at = useLocation().pathname; return null; };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/abi-documents/new?fromShipment=f1']}>
+        <Probe />
+        <Routes><Route path="/abi-documents/new" element={<ABIDocumentWizard />} /><Route path="*" element={null} /></Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(create).toHaveBeenCalled());
+  act(() => go('/shipments'));
+  await act(async () => { arrive({ data: doc }); await new Promise((r) => setTimeout(r, 20)); });
+  expect(at).toBe('/shipments');
+});
+
 describe('jumping between steps', () => {
   it('goes anywhere on an existing entry, saving before Review', async () => {
     open('/abi-documents/e1/edit');
@@ -117,6 +137,18 @@ describe('Review', () => {
     }
     expect(screen.getByText(/^2704 Los Angeles/)).toBeInTheDocument();
     expect(screen.getByText(/^2709 Long Beach/)).toBeInTheDocument();
+  });
+
+  it('asks for the seller, as the Invoices step does', () => {
+    const partial = doc.payload;
+    const noSeller = structuredClone(COMPLETE);
+    noSeller.manifest[0].invoices[0].items[0].parties.pop();
+    doc.payload = noSeller as unknown as typeof doc.payload;
+    try {
+      open('/abi-documents/e1/edit?step=review');
+      expect(screen.queryByText('Every field is filled in')).toBeNull();
+      expect(screen.getByText(/Seller with its name/)).toBeInTheDocument();
+    } finally { doc.payload = partial; }
   });
 
   it('says an accepted entry can be replaced or deleted, before sending and in the confirmation', () => {

@@ -395,7 +395,7 @@ export default function ABIDocumentDetailPage() {
 
   const entryNumber = formatEntryNumber(doc.entryNumber);
   const summary = summarizeEntry(doc);
-  const { icon: StatusIcon } = entryStatusOf(doc.status);
+  const { icon: StatusIcon } = entryStatusOf(shownStatus(doc));
   const typeLabel = lookupLabel(ENTRY_TYPES, doc.entryType);
 
   return (

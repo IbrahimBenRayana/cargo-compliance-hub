@@ -354,11 +354,9 @@ export function standingError(doc: Pick<AbiDocument, 'status' | 'lastError' | 'c
   return staleRelease ? null : error;
 }
 
-/** CBP rejected the last replacement, and may have deleted the version it accepted before (server: cbp/entryVerdicts.ts). */
-export function replacementRejected(doc: Pick<AbiDocument, 'status' | 'lastError' | 'cargoReleaseStatus' | 'cbpState' | 'pendingAction'>): boolean {
-  if (doc.pendingAction || doc.cbpState !== 'ON_FILE') return false;
-  const error = standingError(doc);
-  return error?.kind === 'cbp' && error.action === 'REPLACE';
+/** CBP rejected a replacement, and may have deleted the version it accepted before (server: cbp/entryVerdicts.ts). */
+export function replacementRejected(doc: Pick<AbiDocument, 'status' | 'cbpState' | 'pendingAction' | 'onFileUncertain'>): boolean {
+  return !!doc.onFileUncertain && !doc.pendingAction && doc.cbpState === 'ON_FILE' && doc.status !== 'CANCELLED';
 }
 /** The status to show: never a plain "Accepted" after a rejected replacement. */
 export const shownStatus = (doc: Parameters<typeof replacementRejected>[0]) => (replacementRejected(doc) ? 'REPLACEMENT_REJECTED' : doc.status);

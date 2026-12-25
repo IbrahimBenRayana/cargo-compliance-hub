@@ -21,10 +21,11 @@ describe('summarizeEntry', () => {
   });
   it('never calls an entry accepted after CBP rejected its replacement', () => {
     const lastError = JSON.stringify({ action: 'REPLACE', errors: [{ code: '771', narrative: 'X', blocking: true, source: 'entry-summary' }] });
-    const s = summarizeEntry(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', lastError }));
+    const s = summarizeEntry(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', onFileUncertain: true, lastError }));
     expect(s).toMatchObject({ tone: 'urgent', title: 'CBP rejected your replacement.' });
     expect(s.detail).toContain('may have deleted');
-    expect(shownStatus(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', lastError }))).toBe('REPLACEMENT_REJECTED');
+    // Whatever the next send leaves in lastError.
+    for (const e of [lastError, 'Not sent', null]) expect(shownStatus(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', onFileUncertain: true, lastError: e }))).toBe('REPLACEMENT_REJECTED');
     expect(shownStatus(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE' }))).toBe('ACCEPTED');
   });
   it('does not mention a release that was never requested', () => {

@@ -63,7 +63,7 @@ describe('a rate that is not CBP\'s rate for the date', () => {
   it('takes the newest rate CBP broadcast, daily or quarterly', async () => {
     rateOn('2026-10-01', 'Q');
     await convertInvoiceValuesToUsd(body('EUR', 100) as never);
-    expect(prisma.cbpCurrencyRate.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ indicator: { in: ['D', 'Q'] } }), orderBy: { rateDate: 'desc' } }));
+    expect(prisma.cbpCurrencyRate.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ indicator: { in: ['D', 'Q'] } }), orderBy: [{ rateDate: 'desc' }, { indicator: 'asc' }] }));
   });
 
   it.each([
