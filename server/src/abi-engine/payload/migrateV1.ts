@@ -10,7 +10,7 @@
  * silently.
  */
 import { wireText } from './wireText.js';
-import { RecordCodecError, type CodecIssue } from '../records/codec.js';
+import { RecordCodecError, notEnglish, type CodecIssue } from '../records/codec.js';
 import type { AbiDocumentBody, AbiItem, AbiInvoice } from '../../services/abi/types.js';
 import { parseAbiPayloadV2, type AbiPayloadV2, type EntrySummaryV2, type LineV2 } from './schemaV2.js';
 import { deriveMid } from './mid.js';
@@ -61,6 +61,11 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
     // ACE remains the authority — the $I application verifies/corrects a
     // derived MID once connected.
     if (party.type === 'manufacturer' && party.name) {
+      // The ID below keeps only A-Z and 0-9, so it would drop these letters without a word.
+      for (const field of ['name', 'address', 'city'] as const) {
+        const problem = notEnglish(wireText(party[field]));
+        if (problem) fail(`manufacturer.${field}`, `Manufacturer: ${problem}`);
+      }
       parties.push({
         type: 'M',
         identifier: deriveMid({
