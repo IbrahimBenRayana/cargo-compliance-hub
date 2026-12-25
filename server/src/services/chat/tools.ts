@@ -87,13 +87,13 @@ const getFilingStatusTool: ToolDef = {
   function: {
     name: 'get_filing_status',
     description:
-      "Look up the current status of one of the user's OWN shipments by a reference (Master BOL, House BOL, or shipment id). Use for 'what's the status of <ref>?'.",
+      "Look up the current status of one of the user's OWN shipments or entries by a reference (entry number, Master BOL, House BOL, or shipment id). Use for 'what's the status of <ref>?'.",
     parameters: {
       type: 'object',
       properties: {
         reference: {
           type: 'string',
-          description: 'A Master BOL, House BOL, or shipment id belonging to the user.',
+          description: 'An entry number, Master BOL, House BOL, or shipment id belonging to the user.',
         },
       },
       required: ['reference'],
@@ -248,7 +248,9 @@ export async function dispatchTool(
         select: SAFE_FILING_SELECT,
       });
       if (!filing) {
-        return { content: JSON.stringify({ found: false, reference: ref }) };
+        // "What is the status of <ref>" can just as well be an entry number.
+        const entries = JSON.parse((await dispatchTool('search_user_entries', JSON.stringify({ query: ref }), ctx)).content);
+        return { content: JSON.stringify(entries.count > 0 ? { found: true, ...entries } : { found: false, reference: ref }) };
       }
       return { content: JSON.stringify({ found: true, filing }) };
     }
