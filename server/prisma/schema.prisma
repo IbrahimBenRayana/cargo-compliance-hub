@@ -1426,6 +1426,18 @@ model CbpTransmission {
   sentAt               DateTime? @map("sent_at") @db.Timestamptz()
   respondedAt          DateTime? @map("responded_at") @db.Timestamptz()
   lastError            String?   @map("last_error") @db.Text
+  /**
+   * 2 = the record was claimed in the same transaction as this row, and
+   * sendStartedAt is set before anything leaves. Null (older rows): a row
+   * without sendStartedAt may still have been sent.
+   */
+  sendProtocol         Int?      @map("send_protocol") @db.SmallInt
+  /** Set just before the wire is handed to the bridge. */
+  sendStartedAt        DateTime? @map("send_started_at") @db.Timestamptz()
+  /** What to restore on the record if this send never left (services/cbp/unsentRollback). */
+  priorState           Json?     @map("prior_state")
+  /** Still owed after undoing an unsent entry change: ACCEPTED (announce and bill) | RECHECK (a release filed under it). */
+  undoFollowUp         String?   @map("undo_follow_up") @db.VarChar(10)
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -1438,6 +1450,7 @@ model CbpTransmission {
   @@index([isfTransactionNumber])
   @@index([inbondNumber])
   @@index([status])
+  @@index([status, createdAt])
   @@map("cbp_transmissions")
 }
 

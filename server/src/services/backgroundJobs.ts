@@ -37,6 +37,7 @@ import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { processInbound } from './cbp/inboundJob.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
+import { sweepStuckSends } from './cbp/stuckSends.js';
 import { retryLeadNotifications } from './leads.js';
 
 // ─── Job State ─────────────────────────────────────────────
@@ -478,6 +479,7 @@ let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
 let cbpNoAnswerTask: ScheduledTask | null = null;
+let cbpStuckSendsTask: ScheduledTask | null = null;
 let chargeRetryTask: ScheduledTask | null = null;
 let leadNotifyRetryTask: ScheduledTask | null = null;
 
@@ -570,6 +572,14 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] ABI status sweep scheduled — every 5 minutes at :02 offset (UTC)');
 
+  // Sends interrupted by a crash: undo what never left, mark the rest unknown.
+  // It never talks to CBP, so it runs whatever the transport is.
+  cbpStuckSendsTask = cron.schedule(CRON.CBP_STUCK_SENDS, () => {
+    withAdvisoryLock('jobs:cbp-stuck-sends', tracked('cbp-stuck-sends', async () => { await sweepStuckSends(); }))
+      .catch(err => logger.error({ err }, '[Jobs:CbpStuckSends] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] CBP interrupted-send check scheduled — every minute (UTC)');
+
   // Native CBP inbound (go-live D1): the one consumer of the MQ response
   // queue. Only where the live transport is configured; the mock loopback is
   // pulled on demand by the cert console.
@@ -625,6 +635,7 @@ export function stopBackgroundJobs(): void {
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
   cbpNoAnswerTask?.stop();
+  cbpStuckSendsTask?.stop();
   chargeRetryTask?.stop();
   leadNotifyRetryTask?.stop();
   statusPollTask = null;

@@ -88,10 +88,3 @@ export function isfStateOnVerdict(s: IsfLifecycleState, verdict: 'ACCEPTED' | 'R
       return s; // nothing in flight: a duplicate or late response changes nothing
   }
 }
-
-/** The action provably never reached CBP (transmission FAILED): undo the start. */
-export function isfStateOnSendFailed(s: IsfLifecycleState): IsfLifecycleState {
-  if (s.pendingAction === 'ADD') return { status: 'draft', cbpState: 'NOT_ON_FILE', pendingAction: null };
-  if (s.pendingAction === 'REPLACE' || s.pendingAction === 'DELETE') return { status: 'accepted', cbpState: 'ON_FILE', pendingAction: null };
-  return s;
-}

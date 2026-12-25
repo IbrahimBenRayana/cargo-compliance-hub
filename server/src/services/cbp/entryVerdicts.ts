@@ -31,7 +31,13 @@ import { entryStateOnReleaseVerdict, entryStateOnSummaryVerdict } from './entryL
 import type { ResponseSummary } from './responses.js';
 
 interface AcceptedEntryVersion { payload: Prisma.InputJsonValue; releaseRequested: boolean; transmissionId?: string }
-type VerdictOpts = { docId: string; transmissionId: string; summary: ResponseSummary };
+type VerdictOpts = {
+  docId: string;
+  transmissionId: string;
+  summary: ResponseSummary;
+  /** A stored response applied again: it must not undo a cancellation that came after it. */
+  replay?: boolean;
+};
 
 /** Whether the summary CBP holds for this entry is the one this transmission sent. */
 function holdsSummary(
@@ -57,8 +63,34 @@ export async function applyStoredRelease(docId: string, transmissionId: string):
     orderBy: { receivedAt: 'desc' },
     select: { parsed: true },
   });
-  const latest = stored.map((m) => m.parsed as unknown as ResponseSummary | null).find((s) => s?.verdict === 'ACCEPTED' || s?.verdict === 'REJECTED');
+  const latest = latestVerdict(stored);
   if (latest) await settleVerdict({ docId, transmissionId, summary: latest });
+}
+
+const latestVerdict = (newestFirst: Array<{ parsed: unknown }>) =>
+  newestFirst.map((m) => m.parsed as ResponseSummary | null).find((s) => s?.verdict === 'ACCEPTED' || s?.verdict === 'REJECTED');
+
+/**
+ * A change that never left us may still have had a cargo release filed under
+ * it: a release without our tag is matched to the newest transmission. It can
+ * only be about the summary CBP holds, so apply it there. Only responses from
+ * the time of the change count; older ones were already applied. Returns false
+ * while a release is still being handled, because it may be the newer one.
+ */
+export async function applyReleaseDuringUnsent(docId: string, heldId: string, unsent: { id: string; createdAt: Date; environment: string }): Promise<boolean> {
+  const inHandling = await prisma.cbpInboundMessage.count({
+    // One message that keeps failing must not hold this up for good.
+    where: { application: 'SX', environment: unsent.environment, dispatchedAt: null, receivedAt: { gt: new Date(Date.now() - 3_600_000) } },
+  });
+  if (inHandling > 0) return false;
+  const stored = await prisma.cbpInboundMessage.findMany({
+    where: { transmissionId: { in: [heldId, unsent.id] }, application: 'SX', dispatchedAt: { gte: unsent.createdAt } },
+    orderBy: { receivedAt: 'desc' },
+    select: { parsed: true },
+  });
+  const latest = latestVerdict(stored);
+  if (latest) await settleVerdict({ docId, transmissionId: heldId, summary: latest, replay: true });
+  return true;
 }
 
 /** Returns true when this call put a newly accepted summary on file. */
@@ -70,6 +102,7 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
 
   const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return false;
+  if (opts.replay && doc.cargoReleaseStatus === 'CANCELLED') return false;
   // The entry page needs to know when it was a change that CBP refused, not the entry.
   const refused = !isRelease && (doc.pendingAction === 'REPLACE' || doc.pendingAction === 'DELETE') ? { action: doc.pendingAction } : {};
   const reason = summary.verdict === 'REJECTED'
@@ -131,32 +164,53 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
     : null;
   if (!becameTerminal && !refusedChange) return acceptedSummary;
 
+  if (becameTerminal && next.status === 'ACCEPTED' && !refusedChange) {
+    await announceEntryAccepted(doc, opts.transmissionId);
+    return acceptedSummary;
+  }
+
   const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
-  const accepted = next.status === 'ACCEPTED' && !refusedChange;
   // CBP lists warnings next to the errors that caused the rejection.
   const causes = summary.conditions.filter((c) => c.blocking);
   const reasons = (causes.length > 0 ? causes : summary.conditions).map((c) => c.narrative).join('; ') || summary.narrative || 'see details';
   await notify({
-    kind: accepted ? 'entry_accepted' : 'entry_rejected',
+    kind: 'entry_rejected',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
-    title: refusedChange ? `Entry ${refusedChange} Rejected by CBP` : accepted ? 'Entry Accepted by CBP' : 'Entry Rejected by CBP',
+    title: refusedChange ? `Entry ${refusedChange} Rejected by CBP` : 'Entry Rejected by CBP',
     message: refusedChange
       ? `CBP rejected the ${refusedChange.toLowerCase()} of entry ${ref}: ${reasons}. The accepted entry stays on file at CBP, so the change is not in effect.`
-      : accepted
-        ? `Entry ${ref} has been accepted by CBP.`
-        : `Entry ${ref} was rejected by CBP: ${reasons}.`,
+      : `Entry ${ref} was rejected by CBP: ${reasons}.`,
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber },
     abiDocumentId: doc.id,
-    dedupeKey: `abi_${doc.id}_${opts.transmissionId}_${accepted ? 'accepted' : 'rejected'}`,
+    dedupeKey: `abi_${doc.id}_${opts.transmissionId}_rejected`,
   });
-  emitWebhook(doc.orgId, accepted ? 'entry.accepted' : 'entry.rejected', {
+  emitWebhook(doc.orgId, 'entry.rejected', {
     abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
     ...(refusedChange && { action: doc.pendingAction, onFile: true }),
   });
-  if (becameTerminal && next.status === 'ACCEPTED') {
-    // Priced by what was filed: shipmentBilling reads the entry's ISF link itself.
-    await billShipment({ abiDocumentId: doc.id }, doc.orgId);
-  }
+  // A refused change can still leave the entry accepted for the first time (its release came first).
+  if (becameTerminal && next.status === 'ACCEPTED') await billShipment({ abiDocumentId: doc.id }, doc.orgId);
   return acceptedSummary;
+}
+
+/** Tell the org and bill the shipment: CBP accepted everything asked of it. */
+export async function announceEntryAccepted(
+  doc: { id: string; orgId: string; entryNumber: string | null; entryType: string; mbolNumber: string | null },
+  transmissionId: string,
+): Promise<void> {
+  const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
+  await notify({
+    kind: 'entry_accepted',
+    audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+    title: 'Entry Accepted by CBP',
+    message: `Entry ${ref} has been accepted by CBP.`,
+    linkUrl: `/abi-documents/${doc.id}`,
+    metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber },
+    abiDocumentId: doc.id,
+    dedupeKey: `abi_${doc.id}_${transmissionId}_accepted`,
+  });
+  emitWebhook(doc.orgId, 'entry.accepted', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
+  // Priced by what was filed: shipmentBilling reads the entry's ISF link itself.
+  await billShipment({ abiDocumentId: doc.id }, doc.orgId);
 }

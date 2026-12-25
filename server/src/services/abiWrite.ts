@@ -257,8 +257,9 @@ export async function sendAbiDocumentToCBP(params: {
     await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
     const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
-    const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
+    // CBP has it: failing to read our copy back must not look like a failed send.
+    const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } }).catch(() => ({ ...doc, status: 'SENT' }));
     return { httpStatus: 200, body: { data: updated, native: native.body } };
   }
 

@@ -155,7 +155,8 @@ export async function submitFilingToCBP(params: {
   if ((cbpConfig?.gateway ?? 'NATIVE') === 'NATIVE') {
     const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD' });
     if (native.httpStatus >= 300) return native;
-    const updated = await prisma.filing.findUnique({ where: { id: filing.id } });
+    // CBP has it: failing to read our copy back must not look like a failed send.
+    const updated = await prisma.filing.findUnique({ where: { id: filing.id } }).catch(() => ({ ...filing, status: 'submitted' }));
     writeAuditLog({
       orgId, userId, action: 'filing.submitted', entityType: 'filing', entityId: filing.id,
       newValue: { gateway: 'NATIVE', ...native.body, ...(late.length > 0 && { late: true }) },

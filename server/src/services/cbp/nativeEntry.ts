@@ -10,12 +10,11 @@
  *      certification add the SE13 contact and the SE/BY cargo entities CBP
  *      requires (live SX 11035/11037/11208 on 061), all from real data
  *   4. the engine's CATAIR validator must pass; issues -> 422 with fields
- *   5. atomic claim that carries the new transmission id, so only a response
- *      to this send can settle it, then transmitNative (row first; FAILED
- *      rolls back to the previous transmission, UNKNOWN stays awaiting CBP);
- *      CBP's AX/SX settle it (entryVerdicts)
+ *   5. transmitNative claims the entry and stores the transmission row in one
+ *      transaction, so only a response to this send can settle it, then sends
+ *      (FAILED has already put the entry back as it was, UNKNOWN stays
+ *      awaiting CBP); CBP's AX/SX settle it (entryVerdicts)
  */
-import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
@@ -35,9 +34,8 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
 import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
-import { applyStoredRelease } from './entryVerdicts.js';
 import { checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
-import { transmitNative } from './nativeTransmit.js';
+import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
@@ -326,27 +324,7 @@ export async function transmitEntryNative(opts: {
 
   const sender = requireCbpSender();
   const started = entryStateOnStart(doc, opts.action);
-  const transmissionId = randomUUID();
-  const claimed = await prisma.abiDocument.updateMany({
-    // payload: an edit landing after the build must not go out unsent, or the
-    // row would record as CBP's version something CBP never received.
-    where: { id: doc.id, pendingAction: null, status: doc.status, payload: { equals: doc.payload as Prisma.InputJsonValue } },
-    data: {
-      status: started.status,
-      pendingAction: started.pendingAction,
-      entrySummaryStatus: started.entrySummaryStatus,
-      cargoReleaseStatus: started.cargoReleaseStatus,
-      ...(opts.action !== 'DELETE' && { releaseRequested }),
-      lastTransmissionId: transmissionId,
-      lastError: null,
-    },
-  });
-  if (claimed.count === 0) {
-    return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };
-  }
-
   const result = await transmitNative({
-    id: transmissionId,
     transport: cbpTransport,
     orgId: opts.orgId,
     environment: cbpTrafficConfig.transport === 'mock' ? 'MOCK' : cbpTrafficConfig.environment === 'PROD' ? 'PROD' : 'CERT',
@@ -358,35 +336,59 @@ export async function transmitEntryNative(opts: {
     entryNumber: String(body.entryNumber).replace(/-/g, '').toUpperCase(),
     buildWire: (userDataTag) =>
       buildBatch({ sender, appId: 'AE', blocks: [{ port: districtPort, filerCode: filer.filerCode, userData: userDataTag, transactionLines: lines }] }),
-  });
-
-  if (result.status === 'FAILED') {
-    await prisma.abiDocument.update({
-      where: { id: doc.id },
-      data: {
+    claim: {
+      take: async (tx, transmissionId) => {
+        const claimed = await tx.abiDocument.updateMany({
+          // payload: an edit landing after the build must not go out unsent, or the
+          // row would record as CBP's version something CBP never received.
+          where: {
+            id: doc.id, pendingAction: null, status: doc.status,
+            // What `prior` restores must still be what the entry says.
+            lastTransmissionId: doc.lastTransmissionId, cargoReleaseStatus: doc.cargoReleaseStatus,
+            payload: { equals: doc.payload as Prisma.InputJsonValue },
+          },
+          data: {
+            status: started.status,
+            pendingAction: started.pendingAction,
+            entrySummaryStatus: started.entrySummaryStatus,
+            cargoReleaseStatus: started.cargoReleaseStatus,
+            ...(opts.action !== 'DELETE' && { releaseRequested }),
+            lastTransmissionId: transmissionId,
+            lastError: null,
+          },
+        });
+        return claimed.count === 1;
+      },
+      prior: {
+        kind: 'abi_document',
         status: doc.status,
-        pendingAction: null,
+        lastTransmissionId: doc.lastTransmissionId,
+        heldTransmissionId: doc.cbpState === 'ON_FILE'
+          ? (doc.acceptedVersion as { transmissionId?: string } | null)?.transmissionId ?? doc.lastTransmissionId
+          : null,
         entrySummaryStatus: doc.entrySummaryStatus,
         cargoReleaseStatus: doc.cargoReleaseStatus,
         releaseRequested: doc.releaseRequested,
-        // CBP never saw this one; its responses still belong to the previous.
-        lastTransmissionId: doc.lastTransmissionId,
-        lastError: result.lastError ?? 'Not sent',
+        lastError: doc.lastError,
       },
-    });
-    // The rollback wrote back what was read before the claim; a release that
-    // landed for the summary CBP holds during the send still counts.
-    if (doc.lastTransmissionId) await applyStoredRelease(doc.id, doc.lastTransmissionId);
+    },
+  });
+
+  if (result.status === 'NOT_CLAIMED') {
+    return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };
+  }
+
+  if (result.status === 'FAILED') {
     return { httpStatus: 502, body: { error: 'The entry could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
   }
 
-  await prisma.abiDocument.update({ where: { id: doc.id }, data: { sentAt: new Date() } });
+  await afterSend(result.id, () => prisma.abiDocument.update({ where: { id: doc.id }, data: { sentAt: new Date() } }));
   if (result.status === 'UNKNOWN') {
     // CBP may already have answered; its reason outranks our send error.
-    await prisma.abiDocument.updateMany({
-      where: { id: doc.id, lastTransmissionId: transmissionId, pendingAction: started.pendingAction },
+    await afterSend(result.id, () => prisma.abiDocument.updateMany({
+      where: { id: doc.id, lastTransmissionId: result.id, pendingAction: started.pendingAction },
       data: { lastError: result.lastError },
-    });
+    }));
   }
   writeAuditLog({
     orgId: opts.orgId, userId: opts.userId,

@@ -10,7 +10,10 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     { doc: null, filing: null, tx: new Map(), inbound: [], beforeRead: null };
   const matches = (row: any, where: any) =>
     Object.entries(where).every(([key, want]: [string, any]) =>
-      key === 'payload' ? true : row[key] === want);
+      key === 'payload' ? true
+        : want && typeof want === 'object' && 'in' in want ? want.in.includes(row[key])
+        : want && typeof want === 'object' && 'not' in want ? (row[key] ?? null) !== want.not
+        : (row[key] ?? null) === want);
   const table = (name: 'doc' | 'filing') => {
     const read = async () => {
       const snapshot = db[name] && { ...db[name] };
@@ -22,6 +25,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     return {
       findFirst: vi.fn(read),
       findUnique: vi.fn(read),
+      findUniqueOrThrow: vi.fn(read),
       updateMany: vi.fn(async ({ where, data }: any) => {
         if (!matches(db[name], where)) return { count: 0 };
         Object.assign(db[name], data);
@@ -36,6 +40,8 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     filingStatusHistory: { create: vi.fn() },
     cbpTransmission: {
       create: vi.fn(async ({ data }: any) => { db.tx.set(data.id, { ...data }); return data; }),
+      findUniqueOrThrow: vi.fn(async ({ where }: any) => db.tx.get(where.id)),
+      findUnique: vi.fn(async ({ where }: any) => db.tx.get(where.id) ?? null),
       update: vi.fn(async ({ where, data }: any) => Object.assign(db.tx.get(where.id), data)),
       updateMany: vi.fn(async ({ where, data }: any) => {
         const row = db.tx.get(where.id);
@@ -45,7 +51,8 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
       }),
     },
     cbpInboundMessage: {
-      findMany: vi.fn(async ({ where }: any) => db.inbound.filter((m) => m.transmissionId === where.transmissionId && m.application === where.application)),
+      count: vi.fn(async () => 0),
+      findMany: vi.fn(async ({ where }: any) => db.inbound.filter((m) => (where.transmissionId.in ?? [where.transmissionId]).includes(m.transmissionId) && m.application === where.application)),
     },
     user: { findUnique: vi.fn(async () => ({ firstName: 'Ibrahim', lastName: 'Rayana' })) },
     organization: { findUnique: vi.fn(async () => ({ phone: '(202) 341-7574' })) },

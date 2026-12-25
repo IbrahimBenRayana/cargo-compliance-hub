@@ -51,6 +51,7 @@ beforeEach(() => {
     id: 'd1', orgId: 'o1', status: 'DRAFT', entryType: '01', entryNumber: null,
     payload: { entryNumber: `ABC-1234567-${computeEntryCheckDigit('ABC', '1234567')}`, manifest: [{ bill: { mBOL: 'MAEU123456789' } }] },
   });
+  prisma.filing.findUnique.mockResolvedValue({ id: 'f1' });
   prisma.abiDocument.findUnique.mockResolvedValue({ id: 'd1', filingId: null });
 });
 

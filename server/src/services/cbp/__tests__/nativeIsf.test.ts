@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, transmit, mapper, filer, cfg } = vi.hoisted(() => ({
   prisma: { filing: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() }, filingStatusHistory: { create: vi.fn() } },
-  transmit: { transmitNative: vi.fn() },
+  transmit: { transmitNative: vi.fn(), afterSend: async (_id: string, record: () => Promise<unknown>) => { await record(); } },
   mapper: { mapFilingToIsfInput: vi.fn(() => ({})), buildIsf: vi.fn(() => ['SF10']) },
   filer: { loadOrgCbpConfig: vi.fn(), resolveIsfFiler: vi.fn() },
   cfg: { transport: 'mqipt', environment: 'CERT' },
@@ -20,12 +20,17 @@ vi.mock('../transport.js', () => ({ cbpTransport: { send: vi.fn() }, cbpTrafficC
 vi.mock('../sender.js', () => ({ requireCbpSender: () => ({ siteCode: '1303', idCode: 'S7P', password: 'X' }) }));
 vi.mock('../../notifications.js', () => ({ notifyFilingSubmitted: vi.fn() }));
 
-import { Prisma } from '@prisma/client';
 import { RecordCodecError } from '../../../abi-engine/records/codec.js';
 import { transmitIsfNative } from '../nativeIsf.js';
 
 const DRAFT = { id: 'f1', orgId: 'o1', status: 'draft', cbpState: 'NOT_ON_FILE', pendingAction: null, isfFilerMode: null, isfFilerCode: null, cbpTransactionId: null, houseBol: 'HB1', masterBol: 'MB1' };
 const ARGS = { filingId: 'f1', orgId: 'o1', userId: 'u1', action: 'ADD' as const };
+
+/** The sender takes the record inside its own transaction; this stands in for it. */
+const sendReturns = (result: Record<string, unknown>) =>
+  transmit.transmitNative.mockImplementation(async (input: any) =>
+    (await input.claim.take(prisma, 't1')) ? { id: 't1', userDataTag: 'MCLX', ...result } : { id: 't1', userDataTag: 'MCLX', status: 'NOT_CLAIMED' });
+const priorState = () => transmit.transmitNative.mock.calls[0][0].claim.prior;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -34,7 +39,7 @@ beforeEach(() => {
   prisma.filing.updateMany.mockResolvedValue({ count: 1 });
   prisma.filing.update.mockResolvedValue({});
   filer.resolveIsfFiler.mockReturnValue({ ok: true, filerCode: 'S7P', mode: 'SIGMA' });
-  transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT', mqMessageId: 'm' });
+  sendReturns({ status: 'SENT', mqMessageId: 'm' });
 });
 
 describe('transmitIsfNative', () => {
@@ -71,18 +76,17 @@ describe('transmitIsfNative', () => {
   it('returns 409 when a concurrent submit already claimed it', async () => {
     prisma.filing.updateMany.mockResolvedValue({ count: 0 });
     expect((await transmitIsfNative(ARGS)).httpStatus).toBe(409);
-    expect(transmit.transmitNative).not.toHaveBeenCalled();
   });
 
-  it('rolls back when the send provably never left', async () => {
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'FAILED', lastError: 'refused' });
+  it('says so when the send provably never left, and hands over what to put back', async () => {
+    sendReturns({ status: 'FAILED', lastError: 'refused' });
     const out = await transmitIsfNative(ARGS);
-    expect(prisma.filing.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'draft', pendingAction: null }) }));
+    expect(priorState()).toMatchObject({ kind: 'filing', status: 'draft', dropPendingChanges: false });
     expect(out.httpStatus).toBe(502);
   });
 
   it('keeps the filing awaiting CBP when the outcome is unknown', async () => {
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'UNKNOWN', lastError: 'timeout' });
+    sendReturns({ status: 'UNKNOWN', lastError: 'timeout' });
     const out = await transmitIsfNative(ARGS);
     expect(prisma.filing.update).not.toHaveBeenCalled();
     expect(out).toMatchObject({ httpStatus: 202, body: { outcome: 'UNKNOWN' } });
@@ -118,11 +122,9 @@ describe('transmitIsfNative', () => {
     });
 
     it('drops the in-flight edits when nothing reached CBP', async () => {
-      transmit.transmitNative.mockResolvedValue({ id: 't1', status: 'FAILED', lastError: 'queue down' });
+      sendReturns({ status: 'FAILED', lastError: 'queue down' });
       await transmitIsfNative(REPLACE);
-      const data = prisma.filing.update.mock.calls[0][0].data;
-      expect(data).toMatchObject({ status: 'accepted', pendingAction: null, pendingChanges: Prisma.DbNull });
-      expect(data).not.toHaveProperty('rejectedChanges');
+      expect(priorState()).toMatchObject({ status: 'accepted', dropPendingChanges: true });
     });
 
     it('a replace without edits leaves the edits kept from a rejection alone', async () => {

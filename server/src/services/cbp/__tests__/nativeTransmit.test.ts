@@ -46,7 +46,7 @@ describe('transmitNative', () => {
     expect(created.wireText).toContain(created.userDataTag);
     expect(created.status).toBe('QUEUED');
     expect(prisma.cbpTransmission.updateMany).toHaveBeenLastCalledWith({
-      where: { id: created.id, status: 'QUEUED' },
+      where: { id: created.id, status: { in: ['QUEUED', 'UNKNOWN'] } },
       data: expect.objectContaining({ status: 'SENT', mqMessageId: 'm1' }),
     });
     expect(out.status).toBe('SENT');
