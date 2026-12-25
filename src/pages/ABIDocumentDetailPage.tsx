@@ -44,6 +44,7 @@ import { BAND, FILL } from '@/components/dashboard/tones';
 import { answeredPayload, standingError, type EntryStepId } from '@/components/entries/cbpErrors';
 import { EntryMoney } from '@/components/entries/EntryMoney';
 import { EntryRejection } from '@/components/entries/EntryRejection';
+import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
 import { entryStatusOf } from '@/components/entries/status';
 import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
@@ -734,6 +735,7 @@ export default function ABIDocumentDetailPage() {
               The entry goes to CBP. You cannot change it until CBP answers. Once CBP accepts it, you can send a replacement, or ask CBP to delete it while CBP still allows that.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <EntrySendFacts entryNumber={doc.entryNumber} importer={doc.iorName ?? ior?.name} />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={sendDoc.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction

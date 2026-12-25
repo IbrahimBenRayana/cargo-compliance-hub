@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Checkbox } from '@/components/ui/checkbox';
 import { organizationApi, type OrgCbpIdentity } from '@/api/client';
+import { CBP_ENVIRONMENT } from '@/components/cbpEnvironment';
 import { FREE_PLAN_TEXT, useNoCharge } from '@/components/billing/noCharge';
 import { TINT } from '@/components/dashboard/tones';
 import { lateness, refOf } from '@/components/shipments/status';
@@ -14,7 +15,6 @@ import type { IsfChange } from '@/lib/isfAmendment';
 import { cn } from '@/lib/utils';
 import type { Filing } from '@/types/shipment';
 
-const ENVIRONMENT = { PROD: 'CBP production', CERT: 'CBP certification (test)', NONE: 'No CBP connection is set up' } as const;
 const DAMAGES = 'CBP may assess liquidated damages.';
 
 /** The code CBP already holds the ISF under wins; otherwise the shipment's choice, then the organization's. */
@@ -92,7 +92,7 @@ export function TransmitConfirmDialog({
                 <dt className="text-muted-foreground">Filed under</dt>
                 <dd className="font-mono">{cbp ? filers.join(', ') : isError ? 'Could not look this up' : 'Checking'}</dd>
                 <dt className="text-muted-foreground">Sent to</dt>
-                <dd>{cbp ? ENVIRONMENT[cbp.environment] ?? 'CBP' : isError ? 'Could not look this up' : 'Checking'}</dd>
+                <dd>{cbp ? CBP_ENVIRONMENT[cbp.environment] ?? 'CBP' : isError ? 'Could not look this up' : 'Checking'}</dd>
               </dl>
               {isError && !cbp && (
                 <p role="alert">
