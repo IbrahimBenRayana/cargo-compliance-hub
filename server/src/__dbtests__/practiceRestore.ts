@@ -61,7 +61,12 @@ async function work() {
   p.newC = (await makeIsf(p.orgId, p.userId, { houseBol: 'PRACTICEC' })).id;
   sent(await send(p, p.newC));
   await accept(p.newC);
-  p.entryD = (await makeEntry(p.orgId, p.userId, p.filerCode)).id;
+  const entry = await makeEntry(p.orgId, p.userId, p.filerCode);
+  p.entryD = entry.id;
+  // The real tariff table asks for the kilograms of these goods too.
+  const payload = entry.payload as any;
+  payload.manifest[0].invoices[0].items[0].quantity2 = '1200 KG';
+  await prisma.abiDocument.update({ where: { id: entry.id }, data: { payload } });
   sent(await transmitEntryNative({ docId: p.entryD, orgId: p.orgId, userId: p.userId, action: 'ADD', acknowledgeWarnings: true }));
   await drawEntryNumber(p.orgId);
   p.lastNumber = (await drawEntryNumber(p.orgId)).sequence;
