@@ -12,6 +12,7 @@ import { makeAirBill, makeEntry, makeIsf, makeOrg } from '../../../__dbtests__/f
 import { airEnvelopeKeys } from '../airAmsVerdicts.js';
 import { flagUnansweredTransmissions } from '../unanswered.js';
 import { SEND_INTERRUPTED } from '../stuckSends.js';
+import { loadTransmissionLog } from '../transmissionLog.js';
 
 const now = new Date();
 const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
@@ -83,15 +84,70 @@ it('reaches every row, however many are waiting', async () => {
   expect(await prisma.cbpTransmission.count({ where: { id: { in: ids }, alertedFor: 'ANSWER' } })).toBe(205);
 });
 
-it('tells staff, not the customer, when CBP answered without saying yes or no', async () => {
-  const tx = await isfSent({ status: 'CONDITIONAL', respondedAt: ago(25) });
-  await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SN', mqMessageId: randomUUID(), rawText: 'x', userDataTag: tx.userDataTag, transmissionId: tx.id, matchedEntityType: 'filing', matchedEntityId: tx.entityId, dispatchedAt: now } });
-  await check();
-  await check();
-  expect(sendMail).toHaveBeenCalledOnce();
-  expect(staffMail()).toContain(tx.id);
-  expect(staffMail()).toContain('did not settle it');
-  expect(await noticesOf(tx.id)).toHaveLength(0);
+describe('CBP answered without saying yes or no', () => {
+  it.each([
+    ['at once', {}],
+    ['when the send itself was never confirmed', { sentAt: null }],
+    ['when everybody was told before that CBP was silent', { alertedFor: 'ANSWER', staffAlertedFor: 'ANSWER' }],
+  ])('staff are told once, and the customer nothing: %s', async (_when, over) => {
+    const tx = await isfSent({ status: 'CONDITIONAL', respondedAt: ago(1), ...over });
+    await check();
+    await check();
+    expect(sendMail).toHaveBeenCalledOnce();
+    expect(staffMail()).toContain(tx.id);
+    expect(staffMail()).toContain('neither yes nor no');
+    expect(await noticesOf(tx.id)).toHaveLength(0);
+  });
+
+  it('the customer does not hear of silence when that answer lands while staff are being told', async () => {
+    const tx = await isfSent();
+    sendMail.mockImplementationOnce(async () => { await prisma.cbpTransmission.update({ where: { id: tx.id }, data: { status: 'CONDITIONAL' } }); return true; });
+    await check();
+    expect(await noticesOf(tx.id)).toHaveLength(0);
+  });
+
+  it('is not about sends from before, nor about air warnings', async () => {
+    await isfSent({ status: 'CONDITIONAL', sendProtocol: null });
+    await sent({ entityType: 'air_house_waybill', application: 'FRI', status: 'CONDITIONAL' });
+    await check();
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+});
+
+describe('CBP answered the release of an entry, but not its summary', () => {
+  async function released(over: Record<string, unknown> = {}, doc: Record<string, unknown> = {}) {
+    const { org: o, user, filerCode } = await org();
+    const entry = await makeEntry(o.id, user.id, filerCode);
+    const tx = await sent({ entityType: 'abi_document', entityId: entry.id, application: 'AE', ...over });
+    await prisma.abiDocument.update({ where: { id: entry.id }, data: { status: 'SENT', pendingAction: 'ADD', lastTransmissionId: tx.id, ...doc } as never });
+    await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SX', mqMessageId: randomUUID(), rawText: 'x', userDataTag: tx.userDataTag, transmissionId: tx.id, matchedEntityType: 'abi_document', matchedEntityId: entry.id, dispatchedAt: now, parsed: { application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: {} } } });
+    return { tx, orgId: o.id };
+  }
+
+  it('says exactly that', async () => {
+    const { tx, orgId } = await released();
+    await check();
+    const [notice] = await noticesOf(tx.id);
+    expect(notice.title).toBe('No answer from CBP for your entry summary');
+    expect(notice.message).toContain('answered the cargo release');
+    expect(notice.message).not.toContain('client representative');
+    expect((await loadTransmissionLog(orgId, [tx.id])).get(tx.id)).toMatchObject({ overdue: true, problem: expect.stringContaining('not the entry summary') });
+  });
+
+  it('warns staff when the customer had been told to send it again', async () => {
+    const { tx } = await released({ alertedFor: 'NOT_SENT' });
+    await check();
+    expect(staffMail()).toContain(tx.id);
+    expect(staffMail()).toContain('double filing');
+    expect(await noticesOf(tx.id)).toHaveLength(1);
+  });
+
+  it('is no news to the customer once CBP cancelled the entry', async () => {
+    const { tx, orgId } = await released({}, { status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED', pendingAction: null });
+    await check();
+    expect(await noticesOf(tx.id)).toHaveLength(0);
+    expect((await loadTransmissionLog(orgId, [tx.id])).get(tx.id)).toMatchObject({ overdue: false, problem: null });
+  });
 });
 
 describe('something goes wrong while telling people', () => {

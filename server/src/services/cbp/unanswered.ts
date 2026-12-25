@@ -7,6 +7,7 @@
  *   NOT_SENT  it never left, so it can be sent again
  *   NOT_RECEIVED  our staff found that CBP does not have it (resolveSend.ts), so it can be sent again
  *   LATE      CBP answered one of those after all: only staff are told
+ *   UNCLEAR   CBP answered with neither yes nor no: only staff are told
  *
  * Staff get one email per batch, then the organization is told in the app and
  * by email. What each was told is kept on the row, so a failed alert is tried
@@ -56,7 +57,10 @@ export function isOverdue(t: { status: string; sentAt: Date | string | null; app
   return now.getTime() - new Date(t.sentAt).getTime() > NO_ANSWER_MINUTES * 60_000;
 }
 
-type Reason = 'ANSWER' | 'RELEASE' | 'UNKNOWN' | 'NOT_SENT' | 'NOT_RECEIVED' | 'LATE';
+type Reason = 'ANSWER' | 'RELEASE' | 'UNKNOWN' | 'NOT_SENT' | 'NOT_RECEIVED' | 'LATE' | 'UNCLEAR';
+/** The customer can do nothing with these. */
+type StaffOnly = 'LATE' | 'UNCLEAR';
+const forStaffOnly = (reason: Reason): reason is StaffOnly => reason === 'LATE' || reason === 'UNCLEAR';
 /** Good news for the customer: staff hear it only when customers do not. */
 const CAN_SEND_AGAIN: Reason[] = ['NOT_SENT', 'NOT_RECEIVED'];
 interface Alert { reason: Reason; tx: CbpTransmission }
@@ -65,7 +69,7 @@ interface AnswersRead { abi: boolean; air: boolean }
 export async function flagUnansweredTransmissions(read: AnswersRead, now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - NO_ANSWER_MINUTES * 60_000);
   let flagged = 0;
-  for (const reason of ['LATE', 'UNKNOWN', 'NOT_SENT', 'NOT_RECEIVED', 'ANSWER', 'RELEASE'] as const) {
+  for (const reason of ['LATE', 'UNCLEAR', 'UNKNOWN', 'NOT_SENT', 'NOT_RECEIVED', 'ANSWER', 'RELEASE'] as const) {
     for (let after: string | null = null; ;) {
       const ids: string[] = reason === 'RELEASE' ? await releaseIds(cutoff, after) : await idsWhere(whereOf(reason, cutoff), after);
       const rows = await prisma.cbpTransmission.findMany({ where: { id: { in: ids } } });
@@ -87,8 +91,10 @@ function whereOf(reason: Exclude<Reason, 'RELEASE'>, cutoff: Date): Prisma.CbpTr
   const notYet = (...told: Reason[]): Prisma.CbpTransmissionWhereInput => ({ OR: [{ alertedFor: null }, { alertedFor: { notIn: told } }] });
   if (reason === 'NOT_RECEIVED') return { orgId, status: 'NOT_RECEIVED', AND: [{ inbound: { none: { matchedEntityType: 'cbp_transmission' } } }, { OR: [{ lastError: null }, { lastError: { not: ANSWERED_AFTER_ALL } }] }, notYet('NOT_RECEIVED', 'LATE')] };
   if (reason === 'LATE') return { orgId, status: 'NOT_RECEIVED', AND: [answered, notYet('LATE')] };
-  // Called unknown first, then the bridge confirmed it after all. CONDITIONAL: CBP answered, but not with yes or no.
-  return { orgId, status: { in: ['SENT', 'CONDITIONAL'] }, sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
+  // Air has warnings instead, and sends from before protocol 2 are history.
+  if (reason === 'UNCLEAR') return { orgId, status: 'CONDITIONAL', sendProtocol: 2, application: { notIn: AIR_MESSAGES }, ...notYet('UNCLEAR') };
+  // Called unknown or not sent first, and CBP turned out to have it after all.
+  return { orgId, status: 'SENT', sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: { in: ['UNKNOWN', 'NOT_SENT'] } }] };
 }
 
 async function idsWhere(where: Prisma.CbpTransmissionWhereInput, after: string | null): Promise<string[]> {
@@ -123,7 +129,7 @@ async function tell(alerts: Alert[], read: AnswersRead, cutoff: Date, now: Date)
   for (const alert of known) {
     await oneByOne(alert, async () => {
       const waiting = !staffKnow && forStaff.includes(alert);
-      if (customersAreTold() && alert.reason !== 'LATE' && silence.get(alert) !== 'UNAPPLIED' && alert.tx.entityType !== 'manifest_query') {
+      if (customersAreTold() && !forStaffOnly(alert.reason) && silence.get(alert) !== 'UNAPPLIED' && alert.tx.entityType !== 'manifest_query') {
         if (silence.get(alert) === 'UNREAD') return;
         if (await stillTrue(alert, cutoff)) await tellCustomer({ tx: alert.tx, reason: alert.reason }, !waiting, now);
       }
@@ -162,7 +168,7 @@ export const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
 export const isAir = (tx: { application: string }): boolean => AIR_MESSAGES.includes(tx.application);
 
 async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): Promise<Silence> {
-  if (reason === 'NOT_SENT' || reason === 'LATE') return 'SILENT';
+  if (reason === 'NOT_SENT' || forStaffOnly(reason)) return 'SILENT';
   if (reason === 'NOT_RECEIVED') return (await mayHaveAnswered(tx, read, now)) ? 'UNREAD' : 'SILENT';
   if (await holdsAnswer({ tx, reason })) return 'UNAPPLIED';
   if (reason === 'UNKNOWN') return 'SILENT'; // told at once
@@ -232,6 +238,7 @@ async function holdsAnswer({ tx, reason }: Alert): Promise<boolean> {
 async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> {
   if (reason === 'RELEASE') return (await releaseIds(cutoff, null, tx.id)).length > 0;
   if (!(await prisma.cbpTransmission.findFirst({ where: { AND: [{ id: tx.id }, whereOf(reason, cutoff)] }, select: { id: true } }))) return false;
+  if (reason === 'ANSWER' && tx.entityType === 'abi_document') return !(await prisma.abiDocument.findFirst({ where: { id: tx.entityId ?? '', status: 'CANCELLED' }, select: { id: true } }));
   if (!CAN_SEND_AGAIN.includes(reason)) return true;
   const newer = await prisma.cbpTransmission.findFirst({ where: { entityType: tx.entityType, entityId: tx.entityId, createdAt: { gt: tx.createdAt }, ...(tx.application !== 'FSQ' && { application: { not: 'FSQ' } }) }, select: { id: true } });
   return !newer && (await targetOf(tx)).exists;
@@ -251,12 +258,15 @@ export function whatOf(tx: CbpTransmission): { what: string; change: boolean } {
   return { what, change };
 }
 
-async function tellCustomer({ tx, reason }: { tx: CbpTransmission; reason: Exclude<Reason, 'LATE'> }, staffKnow: boolean, now: Date): Promise<void> {
+async function tellCustomer({ tx, reason }: { tx: CbpTransmission; reason: Exclude<Reason, StaffOnly> }, staffKnow: boolean, now: Date): Promise<void> {
   const { what, change } = whatOf(tx);
   const minutes = Math.round((now.getTime() - (tx.sentAt ?? tx.createdAt).getTime()) / 60_000);
   const support = staffKnow ? ' MyCargoLens support has been alerted.' : '';
-  const words: Record<Exclude<Reason, 'LATE'>, { title: string; message: string }> = {
-    ANSWER: {
+  const words: Record<Exclude<Reason, StaffOnly>, { title: string; message: string }> = {
+    ANSWER: (await holdsRelease(tx)) ? {
+      title: 'No answer from CBP for your entry summary',
+      message: `CBP answered the cargo release of the entry sent ${minutes} minutes ago, but not the entry summary. Do not send it again.${support}`,
+    } : {
       title: `No answer from CBP for your ${what}`,
       message: `Sent under filer code ${tx.filerCode} ${minutes} minutes ago, and we have no answer from CBP that matches it. `
         + `If you file under your own filer code, check with your CBP client representative that our queue is approved for it.${support}`,
@@ -289,6 +299,10 @@ async function tellCustomer({ tx, reason }: { tx: CbpTransmission; reason: Exclu
   });
 }
 
+/** CBP answers an entry twice; whether we hold the one about its release. */
+const holdsRelease = async (tx: CbpTransmission): Promise<boolean> => tx.application === 'AE'
+  && !!(await prisma.cbpInboundMessage.findFirst({ where: { environment: tx.environment, userDataTag: tx.userDataTag, application: 'SX' }, select: { id: true } }));
+
 /** Where the notice leads. A deleted draft leaves its transmissions behind, so the record may be gone. */
 async function targetOf(tx: CbpTransmission): Promise<{ exists: boolean; linkUrl: string; filingId?: string; abiDocumentId?: string }> {
   const id = tx.entityId ?? '';
@@ -318,6 +332,7 @@ const STAFF_WORDS: Record<Reason, string> = {
   NOT_SENT: 'interrupted before it left, can be sent again (the customer was not told)',
   NOT_RECEIVED: 'found not to be with CBP, can be sent again (the customer was not told)',
   LATE: 'marked as not received, but CBP has now answered it. Check for a double filing before anything is sent again; nothing was changed',
+  UNCLEAR: 'CBP answered with neither yes nor no. Read its answer on the CBP traffic page',
 };
 const SILENCE_WORDS: Record<Silence, string> = {
   SILENT: '',
@@ -332,7 +347,8 @@ async function tellStaff(alerts: Alert[], silence: Map<Alert, Silence>): Promise
   const lines = alerts.map((alert) => {
     const { tx, reason } = alert;
     logger.error({ transmissionId: tx.id, orgId: tx.orgId, application: tx.application, action: tx.action, filerCode: tx.filerCode, reason, silence: silence.get(alert) }, '[CBP] A send to CBP needs attention');
-    return `${nameOf.get(tx.orgId!) ?? tx.orgId}: ${whatOf(tx).what}, ${STAFF_WORDS[reason]}${SILENCE_WORDS[silence.get(alert)!]}. `
+    const again = reason === 'ANSWER' && tx.alertedFor === 'NOT_SENT' ? ', but CBP has it, and the customer was told to send it again. Check for a double filing' : '';
+    return `${nameOf.get(tx.orgId!) ?? tx.orgId}: ${whatOf(tx).what}, ${STAFF_WORDS[reason]}${again}${SILENCE_WORDS[silence.get(alert)!]}. `
       + `Filer ${tx.filerCode}, ${tx.environment}, started ${tx.createdAt.toISOString()}, transmission ${tx.id}`;
   });
   const sent = await sendMail({

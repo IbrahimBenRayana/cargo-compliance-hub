@@ -173,6 +173,8 @@ function CbpActivityCard({
       <ol className="mt-4">
         {transmissions.map((t, i) => {
           const conditions = datedConditions(t);
+          // CBP answers an entry twice: for its release (SX) and for the summary.
+          const released = !isf && t.inbound.some((m) => m.parsed?.application === 'SX');
           const { text, look: { icon: Icon, tone } } = outcomeOf(t, closed, cancelledByCbp);
           const last = i === transmissions.length - 1;
           return (
@@ -193,9 +195,11 @@ function CbpActivityCard({
                 {t.lastError && t.status !== 'SENT' && <p className="mt-2 text-[12.5px] text-urgent">{t.lastError}</p>}
                 {t.overdue && (
                   <div role="alert" className="mt-2 rounded-lg bg-soon-tint p-3 text-[12.5px] text-foreground">
-                    <p className="font-semibold text-soon">No answer from CBP yet.</p>
+                    <p className="font-semibold text-soon">{released ? 'No answer from CBP about the entry summary yet.' : 'No answer from CBP yet.'}</p>
                     <p className="mt-0.5">
-                      If you file under your own filer code, check with your CBP client representative that our queue is approved for filer code {t.filerCode}.
+                      {released
+                        ? 'CBP answered the cargo release, so it has this entry. Do not send it again.'
+                        : `If you file under your own filer code, check with your CBP client representative that our queue is approved for filer code ${t.filerCode}.`}{' '}
                       MyCargoLens support has been alerted.{isf && ' Watch your ISF deadline.'}
                     </p>
                   </div>

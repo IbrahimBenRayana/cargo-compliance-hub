@@ -53,11 +53,12 @@ function whatOf(t: { application: string; action: string | null; entityType: str
   return action ? `${subject} ${action}` : subject;
 }
 
-function problemOf(status: string, overdue: boolean, answeredAfterAll: boolean): string | null {
+function problemOf(status: string, overdue: boolean, answeredAfterAll: boolean, released: boolean): string | null {
   if (status === 'FAILED') return 'This could not be sent. Nothing reached CBP.';
   if (status === 'NOT_RECEIVED' && answeredAfterAll) return 'CBP has written about this after all. Do not send it again. MyCargoLens support is checking.';
   if (status === 'NOT_RECEIVED') return 'We checked, and CBP did not receive this. It can be sent again.';
   if (status === 'UNKNOWN') return 'We could not confirm that CBP received this. Wait for an answer before sending it again.';
+  if (overdue && released) return 'CBP answered the cargo release, but not the entry summary. Do not send it again. A late answer is still recorded here.';
   return overdue ? `CBP has not answered in more than ${NO_ANSWER_MINUTES} minutes. A late answer is still recorded here.` : null;
 }
 
@@ -91,7 +92,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
   // A deleted draft leaves its transmissions behind, so a link needs the record to exist.
   const [filings, entries, events] = await Promise.all([
     prisma.filing.findMany({ where: { orgId, id: { in: idsOf('filing') } }, select: { id: true, houseBol: true, masterBol: true } }),
-    prisma.abiDocument.findMany({ where: { orgId, id: { in: idsOf('abi_document') } }, select: { id: true, entryNumber: true, mbolNumber: true } }),
+    prisma.abiDocument.findMany({ where: { orgId, id: { in: idsOf('abi_document') } }, select: { id: true, entryNumber: true, mbolNumber: true, status: true } }),
     prisma.inbondEvent.findMany({ where: { id: { in: idsOf('inbond_event') } }, select: { id: true, filingId: true } }),
   ]);
   const filingOf = new Map(filings.map((f) => [f.id, f]));
@@ -117,13 +118,15 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
   };
 
   return new Map(rows.map((t) => {
-    const overdue = isOverdue(t);
+    // A cancelled entry is no longer waiting for an answer.
+    const overdue = isOverdue(t) && !(t.entityType === 'abi_document' && entryOf.get(t.entityId ?? '')?.status === 'CANCELLED');
     // An answer can land before our send returns, so sentAt may be the later of the two.
     const start = t.sentAt && t.respondedAt && t.sentAt > t.respondedAt ? t.createdAt : t.sentAt ?? t.createdAt;
     return [t.id, {
       what: whatOf(t), ...target(t), filerCode: t.filerCode, environment: t.environment, status: t.status, overdue,
       respondedAt: t.respondedAt, tookMs: t.respondedAt ? t.respondedAt.getTime() - start.getTime() : null,
-      problem: problemOf(t.status, overdue, t.lastError === ANSWERED_AFTER_ALL || t.inbound.some((m) => m.matchedEntityType === 'cbp_transmission')), answers: t.inbound.map(answerOf),
+      problem: problemOf(t.status, overdue, t.lastError === ANSWERED_AFTER_ALL || t.inbound.some((m) => m.matchedEntityType === 'cbp_transmission'),
+        t.application === 'AE' && t.inbound.some((m) => (m.parsed as Partial<ResponseSummary> | null)?.application === 'SX')), answers: t.inbound.map(answerOf),
     }];
   }));
 }

@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 afterAll(() => prisma.$disconnect());
 
-type Verdict = 'ACCEPTED' | 'REJECTED';
+type Verdict = 'ACCEPTED' | 'REJECTED' | 'INFO';
 const billed = (abiDocumentId: string) => prisma.shipmentCharge.count({ where: { abiDocumentId } });
 const later = () => new Date(Date.now() + STUCK_AFTER_MS + 60_000);
 const entryNow = (id: string) => prisma.abiDocument.findUniqueOrThrow({ where: { id } });
@@ -451,5 +451,13 @@ describe('a release answer does not settle the entry summary sent with it', () =
     await prisma.cbpTransmission.update({ where: { id: change }, data: { status, sentAt: null, lastError: 'connection lost' } });
     await answers(e.id, { app: 'SX', verdict: 'ACCEPTED', about: change });
     expect(await sendNow(change)).toMatchObject({ status: 'SENT', sentAt: expect.any(Date), lastError: null });
+  });
+
+  it('also when we cannot read what it says', async () => {
+    const e = await heldEntry();
+    const change = await e.change();
+    await prisma.cbpTransmission.update({ where: { id: change }, data: { status: 'UNKNOWN' } });
+    await answers(e.id, { app: 'SX', verdict: 'INFO', about: change });
+    expect((await sendNow(change)).status).toBe('SENT');
   });
 });

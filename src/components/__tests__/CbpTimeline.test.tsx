@@ -71,10 +71,10 @@ describe('CbpTimeline (ISF) when CBP never answers (BUG-022)', () => {
 });
 
 describe('EntryCbpTimeline', () => {
-  const show = (status: string, overdue: boolean) => {
+  const show = (status: string, overdue: boolean, inbound: object[] = []) => {
     entryActivity.mockReset().mockResolvedValue({
       entry: { id: 'd1', status, cbpState: 'NOT_ON_FILE', pendingAction: null, entryNumber: 'QA190000703', entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: true },
-      transmissions: [{ id: 't1', environment: 'CERT', action: 'A', filerCode: 'QA1', status: 'SENT', sentAt: '2026-10-27T12:38:00Z', respondedAt: null, createdAt: '2026-10-27T12:38:00Z', lastError: null, inbound: [], overdue }],
+      transmissions: [{ id: 't1', environment: 'CERT', action: 'A', filerCode: 'QA1', status: 'SENT', sentAt: '2026-10-27T12:38:00Z', respondedAt: null, createdAt: '2026-10-27T12:38:00Z', lastError: null, inbound, overdue }],
     });
     return render(<QueryClientProvider client={new QueryClient()}><EntryCbpTimeline entryId="d1" /></QueryClientProvider>);
   };
@@ -89,6 +89,13 @@ describe('EntryCbpTimeline', () => {
     const view = show('SENT', true);
     expect(await view.findByText(/approved for filer code QA1/)).toBeInTheDocument();
     expect(view.queryByText(/ISF deadline/)).not.toBeInTheDocument();
+  });
+
+  it('says which answer is missing when CBP answered only the release', async () => {
+    const view = show('SENT', true, [{ id: 'm1', application: 'SX', receivedAt: '2026-10-27T12:40:00Z', matchedEntityType: 'abi_document', parsed: { application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: {} } }]);
+    expect(await view.findByText('No answer from CBP about the entry summary yet.')).toBeInTheDocument();
+    expect(view.getByText(/Do not send it again/)).toBeInTheDocument();
+    expect(view.queryByText(/client representative/)).not.toBeInTheDocument();
   });
 
   // The real SO notices CBP sent in certification, read by the server's own parser.
