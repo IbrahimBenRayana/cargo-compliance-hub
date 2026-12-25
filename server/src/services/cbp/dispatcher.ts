@@ -9,9 +9,14 @@
  * (with the error recorded) so a transient failure retries next run. Those
  * tried before have places of their own in a run, so they never hold back new
  * ones; failingMessages.ts tells staff about one that keeps failing.
+ *
+ * A message with several answers is first cut into one row per answer.
  */
+import type { CbpInboundMessage } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import logger from '../../config/logger.js';
 import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
+import { SPLIT, splitAnswers } from './splitAnswers.js';
 
 /**
  * Which stored rows a run reads. ABI and ACE Air Manifest rows share the
@@ -34,6 +39,8 @@ export interface InboundRow {
   userDataTag: string | null;
   lines: string[];
   receivedAt?: Date;
+  /** The other answers of the same message that carry the same tag. */
+  sharesTag?: boolean;
 }
 
 export interface InboundMatch {
@@ -68,7 +75,7 @@ export async function dispatchPending(opts: {
   const now = opts.now ?? new Date();
   const limit = opts.limit ?? 100;
   const pending = { environment: opts.environment, dispatchedAt: null, ...scopeWhere(opts.scope) };
-  const select = { id: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true, failingSince: true };
+  const select = { id: true, part: true, mqMessageId: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true, failingSince: true };
   const [fresh, triedBefore] = await Promise.all([
     prisma.cbpInboundMessage.findMany({ where: { ...pending, triedAt: null }, orderBy: { receivedAt: 'asc' }, take: limit, select }),
     prisma.cbpInboundMessage.findMany({
@@ -88,6 +95,18 @@ export async function dispatchPending(opts: {
   for (const r of rows) {
     // Not for air: one left out would let later answers for its shipment pass it.
     if (turn.has(r.id) && opts.scope !== 'air' && retrying > RETRY_BUDGET_MS) continue;
+    try {
+      const parts = await split(r);
+      if (parts) {
+        rows.splice(rows.indexOf(r) + 1, 0, ...parts);
+        continue;
+      }
+    } catch (err) {
+      logger.error({ err, inboundId: r.id }, '[CBP] Could not cut a message into its answers; will retry');
+      await prisma.cbpInboundMessage.update({ where: { id: r.id }, data: { parseError: 'Could not be cut into its answers', triedAt: now, failingSince: r.failingSince ?? now } });
+      result.failed++;
+      continue;
+    }
     const row: InboundRow = {
       id: r.id,
       environment: r.environment,
@@ -95,6 +114,7 @@ export async function dispatchPending(opts: {
       userDataTag: r.userDataTag,
       lines: r.rawText.split('\n'),
       receivedAt: r.receivedAt,
+      sharesTag: r.part > 0 && r.userDataTag !== null && (await prisma.cbpInboundMessage.count({ where: { environment: r.environment, mqMessageId: r.mqMessageId, part: { gt: 0 }, userDataTag: r.userDataTag } })) > 1,
     };
     const began = performance.now();
     try {
@@ -128,4 +148,25 @@ export async function dispatchPending(opts: {
     if (turn.has(r.id)) retrying += performance.now() - began;
   }
   return result;
+}
+
+type Pending = Pick<CbpInboundMessage, 'id' | 'part' | 'mqMessageId' | 'environment' | 'application' | 'userDataTag' | 'rawText' | 'receivedAt' | 'failingSince'>;
+
+/** Give each answer of a message a row of its own and set the message itself aside. Null when it holds one answer. */
+async function split(whole: Pending): Promise<Pending[] | null> {
+  if (whole.part > 0) return null;
+  const answers = splitAnswers(whole.application, whole.rawText.split('\n'));
+  if (!answers) return null;
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.cbpInboundMessage.updateMany({
+      where: { id: whole.id, dispatchedAt: null },
+      data: { dispatchedAt: new Date(), parseError: null, failingSince: null, matchedEntityType: SPLIT, matchedEntityId: whole.id },
+    });
+    if (count === 0) return []; // another run was first
+    const { environment, mqMessageId, application, receivedAt } = whole;
+    return tx.cbpInboundMessage.createManyAndReturn({
+      // A moment apart, so that everything that goes by time keeps CBP's order.
+      data: answers.map((a, i) => ({ environment, mqMessageId, application, part: i + 1, rawText: a.lines.join('\n'), userDataTag: a.userDataTag, receivedAt: new Date(receivedAt.getTime() + i) })),
+    });
+  });
 }

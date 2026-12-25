@@ -28,7 +28,7 @@ async function pull(...messages: BrowsedMessage[]) {
   return { run, acked: () => ack.mock.calls.flatMap(([ids]) => ids) };
 }
 const kept = (id: string) => prisma.cbpUnreadableMessage.findUnique({ where: { environment_mqMessageId: { environment: 'MOCK', mqMessageId: id } } });
-const stored = (id: string) => prisma.cbpInboundMessage.findUnique({ where: { environment_mqMessageId: { environment: 'MOCK', mqMessageId: id } } });
+const stored = (id: string) => prisma.cbpInboundMessage.findUnique({ where: { environment_mqMessageId_part: { environment: 'MOCK', mqMessageId: id, part: 0 } } });
 
 it('keeps the bytes of a message MQ could not read once, and leaves it on the queue', async () => {
   const bad = garbled(base64('\u00c1\u00c2'));

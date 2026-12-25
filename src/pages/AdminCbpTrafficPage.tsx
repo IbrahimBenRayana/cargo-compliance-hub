@@ -84,6 +84,9 @@ function RawBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
+/** A message with several answers: each answer has a row of its own. */
+const SPLIT = 'several_answers';
+
 function InboundDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { data } = useQuery({
     queryKey: ['cbp', 'inbound', id],
@@ -102,7 +105,7 @@ function InboundDetail({ id, onClose }: { id: string | null; onClose: () => void
           <div className="mt-4 space-y-4">
             <div className="flex flex-wrap gap-2 text-xs">
               {m.userDataTag && <Badge variant="outline" className="font-mono">{m.userDataTag}</Badge>}
-              <Badge variant="secondary">{m.matchedEntityType ? `matched: ${m.matchedEntityType}` : 'unmatched'}</Badge>
+              <Badge variant="secondary">{m.matchedEntityType === SPLIT ? 'split into its answers' : m.matchedEntityType ? `matched: ${m.matchedEntityType}` : 'unmatched'}</Badge>
               {m.parseError && <Badge variant="destructive">{m.parseError}</Badge>}
             </div>
             <RawBlock label="Raw message" text={m.rawText} />
@@ -144,7 +147,7 @@ function InboundTable({ filter }: { filter: 'all' | 'unmatched' | 'pending' }) {
               <TableCell className="text-xs">
                 {r.parseError ? <span className="text-red-600">{r.parseError}</span>
                   : !r.dispatchedAt ? 'waiting'
-                  : r.matchedEntityType ?? <span className="text-amber-700 dark:text-amber-300">unmatched</span>}
+                  : r.matchedEntityType === SPLIT ? 'split into its answers' : r.matchedEntityType ?? <span className="text-amber-700 dark:text-amber-300">unmatched</span>}
               </TableCell>
             </TableRow>
           ))}

@@ -1466,6 +1466,11 @@ model CbpInboundMessage {
    * Hex MQ MsgId: with environment, the at-least-once dedupe key.
    */
   mqMessageId       String    @map("mq_message_id") @db.VarChar(48)
+  /**
+   * 0 = the message as received. A message with several answers also has one
+   * row per answer (1, 2, ...), and only those are handled (splitAnswers.ts).
+   */
+  part              Int       @default(0) @db.SmallInt
   rawText           String    @map("raw_text") @db.Text
   /**
    * Application id from the A record (SN, SA, AX, SX, SO, UC, ...), or the
@@ -1492,7 +1497,7 @@ model CbpInboundMessage {
 
   transmission CbpTransmission? @relation(fields: [transmissionId], references: [id], onDelete: SetNull)
 
-  @@unique([environment, mqMessageId])
+  @@unique([environment, mqMessageId, part])
   @@index([dispatchedAt])
   @@index([transmissionId])
   @@index([userDataTag])

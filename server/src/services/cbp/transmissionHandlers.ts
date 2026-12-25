@@ -12,6 +12,7 @@
  * number, without changing its status; the filing-level verdict logic decides
  * what they mean.
  */
+import type { CbpTransmission } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import type { InboundHandler, InboundRow } from './dispatcher.js';
 import { summarizeResponse, type ResponseSummary } from './responses.js';
@@ -41,11 +42,19 @@ async function storeAndApplyRelease(row: InboundRow, transmissionId: string, doc
 const answeredAfterAll = (transmissionId: string, summary: ResponseSummary) =>
   ({ entityType: 'cbp_transmission', entityId: transmissionId, transmissionId, parsed: summary });
 
+const bare = (number: string | null | undefined) => number?.replace(/[^0-9A-Z]/gi, '') || null;
+function namesOurs(tx: CbpTransmission, { keys }: ResponseSummary): boolean {
+  return ([[tx.entryNumber, keys.entryNumber], [tx.isfTransactionNumber, keys.isfTransactionNumber], [tx.inbondNumber, keys.inbondNumber]] as const)
+    .some(([ours, theirs]) => bare(ours) !== null && bare(ours) === bare(theirs));
+}
+
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
   if (!row.userDataTag?.startsWith('MCL')) return null;
   const tx = await prisma.cbpTransmission.findUnique({ where: { userDataTag: row.userDataTag } });
   if (!tx) return null;
   const summary = summarizeResponse(row.application, row.lines);
+  // We send one filing under a tag. Of several answers under it, ours is the one that names our filing.
+  if (row.sharesTag && !namesOurs(tx, summary)) return null;
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   // CBP answers an entry twice: AX for the summary, SX for its release. Only
   // AX settles the send, or nobody would notice when that one never comes.
