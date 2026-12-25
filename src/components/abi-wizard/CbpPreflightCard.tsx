@@ -4,6 +4,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { abiDocumentsApi } from '@/api/client';
 
+/** A full sentence already says which field it means; a bare check ("mandatory field missing") needs the field's name. */
+const isSentence = (message: string) => /^[A-Z].*\.$/s.test(message);
+
 /**
  * "Would CBP accept this?" (audit FNA-21, CAP-06): runs the same native
  * build and CATAIR validation the transmit runs, on the last saved version,
@@ -42,8 +45,7 @@ export function CbpPreflightCard({ docId }: { docId: string }) {
               <ul className="space-y-1.5">
                 {data.issues.map((i, k) => (
                   <li key={k} className="rounded-md border bg-muted/30 px-3 py-2">
-                    {/* Entry issues already name the field in words. */}
-                    {i.field && i.record !== 'Entry' && <span className="font-mono text-xs text-muted-foreground mr-2">{i.field}</span>}
+                    {i.field && !isSentence(i.message) && <span className="font-mono text-xs text-muted-foreground mr-2">{i.field}</span>}
                     {i.message}
                   </li>
                 ))}
