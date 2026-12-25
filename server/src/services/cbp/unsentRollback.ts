@@ -15,7 +15,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { announceEntryAccepted, applyReleaseDuringUnsent } from './entryVerdicts.js';
+import { announceEntryAccepted, applyReleaseAsOf, releaseDuringUnsent } from './entryVerdicts.js';
 import { deriveEntryStatus } from './entryLifecycle.js';
 
 /** What to write back, stored on the transmission when the record is claimed. Dates are ISO strings (JSON). */
@@ -130,13 +130,24 @@ export async function followUpUnsent(id: string, by: 'sender' | 'sweeper'): Prom
   });
   const prior = row.priorState as unknown as PriorState | null;
   if (!row.undoFollowUp || prior?.kind !== 'abi_document' || !prior.heldTransmissionId || !row.entityId) return;
+  const mark = (undoFollowUp: FollowUp) => prisma.cbpTransmission.update({ where: { id }, data: { undoFollowUp } });
+  const readDoc = () => prisma.abiDocument.findUnique({ where: { id: row.entityId! } });
+
   if (row.undoFollowUp === 'ACCEPTED') {
-    const doc = await prisma.abiDocument.findUnique({ where: { id: row.entityId } });
-    if (doc) await announceEntryAccepted(doc, prior.heldTransmissionId);
-    await prisma.cbpTransmission.update({ where: { id }, data: { undoFollowUp: 'RECHECK' } });
+    const doc = await readDoc();
+    // CBP can have cancelled or rejected it since.
+    if (doc?.status === 'ACCEPTED') await announceEntryAccepted(doc, prior.heldTransmissionId);
+    await mark('RECHECK');
   }
-  const done = await applyReleaseDuringUnsent(row.entityId, prior.heldTransmissionId, row);
-  if (done && by === 'sweeper') await prisma.cbpTransmission.update({ where: { id }, data: { undoFollowUp: null } });
+
+  const doc = await readDoc();
+  const release = doc && await releaseDuringUnsent(doc, prior.heldTransmissionId, row);
+  if (doc && release) {
+    // Written first, so a crash between accepting and announcing still announces.
+    if (release.verdict === 'ACCEPTED' && doc.status !== 'ACCEPTED') await mark('ACCEPTED');
+    await applyReleaseAsOf(doc, prior.heldTransmissionId, release);
+  }
+  await mark(by === 'sweeper' ? null : 'RECHECK');
 }
 
 /** Sends this process knows never left but could not undo yet. Lost if it dies; the rows are then called unknown. */

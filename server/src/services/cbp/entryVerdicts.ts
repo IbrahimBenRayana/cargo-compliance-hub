@@ -20,7 +20,7 @@
  * in rejectedPayload to fix and resend.
  */
 import { isDeepStrictEqual } from 'node:util';
-import { Prisma } from '@prisma/client';
+import { Prisma, type AbiDocument } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { notify } from '../notifications.js';
@@ -35,8 +35,11 @@ type VerdictOpts = {
   docId: string;
   transmissionId: string;
   summary: ResponseSummary;
-  /** A stored response applied again: it must not undo a cancellation that came after it. */
-  replay?: boolean;
+  /**
+   * A stored response, applied later: the entry as it was before we looked for
+   * newer ones. If it changed since, this response may be the old one: throw.
+   */
+  asOf?: AbiDocument;
 };
 
 /** Whether the summary CBP holds for this entry is the one this transmission sent. */
@@ -73,24 +76,36 @@ const latestVerdict = (newestFirst: Array<{ parsed: unknown }>) =>
 /**
  * A change that never left us may still have had a cargo release filed under
  * it: a release without our tag is matched to the newest transmission. It can
- * only be about the summary CBP holds, so apply it there. Only responses from
- * the time of the change count; older ones were already applied. Returns false
- * while a release is still being handled, because it may be the newer one.
+ * only be about the summary CBP holds, so it belongs there. Returns that
+ * release, or null; throws while a release is still being handled, because
+ * that one may be newer. `doc` must have been read before calling.
  */
-export async function applyReleaseDuringUnsent(docId: string, heldId: string, unsent: { id: string; createdAt: Date; environment: string }): Promise<boolean> {
+export async function releaseDuringUnsent(doc: AbiDocument, heldId: string, unsent: { id: string; createdAt: Date; environment: string }): Promise<ResponseSummary | null> {
   const inHandling = await prisma.cbpInboundMessage.count({
     // One message that keeps failing must not hold this up for good.
     where: { application: 'SX', environment: unsent.environment, dispatchedAt: null, receivedAt: { gt: new Date(Date.now() - 3_600_000) } },
   });
-  if (inHandling > 0) return false;
+  if (inHandling > 0) throw new Error('A cargo release is still being handled');
+  // Every release for this entry since the change began: only the newest counts,
+  // and only if it is about the summary CBP holds.
   const stored = await prisma.cbpInboundMessage.findMany({
-    where: { transmissionId: { in: [heldId, unsent.id] }, application: 'SX', dispatchedAt: { gte: unsent.createdAt } },
+    where: { matchedEntityId: doc.id, application: 'SX', dispatchedAt: { gte: unsent.createdAt } },
     orderBy: { receivedAt: 'desc' },
-    select: { parsed: true },
+    select: { parsed: true, transmissionId: true },
   });
-  const latest = latestVerdict(stored);
-  if (latest) await settleVerdict({ docId, transmissionId: heldId, summary: latest, replay: true });
-  return true;
+  const newest = stored.find((m) => latestVerdict([m]));
+  return newest && (newest.transmissionId === heldId || newest.transmissionId === unsent.id) ? latestVerdict([newest])! : null;
+}
+
+/** Settle the held summary's release with a response found by releaseDuringUnsent. */
+export async function applyReleaseAsOf(doc: AbiDocument, heldId: string, summary: ResponseSummary): Promise<void> {
+  await settleVerdict({ docId: doc.id, transmissionId: heldId, summary, asOf: doc });
+}
+
+/** The transmission an untagged release is about: the summary CBP holds, unless a newer one is still in flight. */
+export function releaseTransmissionId(doc: { cbpState: string; pendingAction: string | null; acceptedVersion: unknown }, matchedId: string): string {
+  if (doc.cbpState !== 'ON_FILE' || doc.pendingAction) return matchedId;
+  return (doc.acceptedVersion as AcceptedEntryVersion | null)?.transmissionId ?? matchedId;
 }
 
 /** Returns true when this call put a newly accepted summary on file. */
@@ -100,9 +115,10 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
   const isRelease = summary.application === 'SX';
   if (!isRelease && summary.application !== 'AX') return false;
 
-  const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
+  const doc = opts.asOf ?? await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return false;
-  if (opts.replay && doc.cargoReleaseStatus === 'CANCELLED') return false;
+  // CBP cancelled the entry: final, whatever release arrives or is handled late.
+  if (isRelease && doc.cargoReleaseStatus === 'CANCELLED') return false;
   // The entry page needs to know when it was a change that CBP refused, not the entry.
   const refused = !isRelease && (doc.pendingAction === 'REPLACE' || doc.pendingAction === 'DELETE') ? { action: doc.pendingAction } : {};
   const reason = summary.verdict === 'REJECTED'
@@ -132,14 +148,15 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
   const next = isRelease ? entryStateOnReleaseVerdict(doc, summary.verdict) : entryStateOnSummaryVerdict(settling, summary.verdict);
 
   const claimed = await prisma.abiDocument.updateMany({
-    where: { id: doc.id, lastTransmissionId: doc.lastTransmissionId, pendingAction: doc.pendingAction, ...(isRelease && { cargoReleaseStatus: doc.cargoReleaseStatus }) },
+    where: { id: doc.id, lastTransmissionId: doc.lastTransmissionId, pendingAction: doc.pendingAction, ...(isRelease && { cargoReleaseStatus: doc.cargoReleaseStatus }), ...(opts.asOf && { lastError: doc.lastError }) },
     data: {
       status: next.status,
       cargoReleaseStatus: next.cargoReleaseStatus,
       respondedAt: new Date(),
       ...(!isRelease && { cbpState: next.cbpState, pendingAction: next.pendingAction, entrySummaryStatus: next.entrySummaryStatus }),
       // An accepted summary settles whatever an unconfirmed send left here.
-      ...(reason ? { lastError: reason } : !isRelease && { lastError: null }),
+      // An accepted release answers the rejection of the same release.
+      ...(reason ? { lastError: reason } : (!isRelease || doc.cargoReleaseStatus === 'REJECTED') && { lastError: null }),
       ...(fallback && {
         payload: fallback.payload,
         ...extractDenormFromPayload(fallback.payload),
@@ -154,6 +171,7 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
     },
   });
   if (claimed.count === 0) {
+    if (opts.asOf) throw new Error('The entry changed while a stored release was being applied');
     // A release is not spent by losing the race: the row moved, so judge it again.
     return isRelease && retry ? settleVerdict(opts, false) : false;
   }

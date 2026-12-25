@@ -344,7 +344,7 @@ export async function transmitEntryNative(opts: {
           where: {
             id: doc.id, pendingAction: null, status: doc.status,
             // What `prior` restores must still be what the entry says.
-            lastTransmissionId: doc.lastTransmissionId, cargoReleaseStatus: doc.cargoReleaseStatus,
+            lastTransmissionId: doc.lastTransmissionId, cargoReleaseStatus: doc.cargoReleaseStatus, lastError: doc.lastError,
             payload: { equals: doc.payload as Prisma.InputJsonValue },
           },
           data: {
@@ -386,7 +386,7 @@ export async function transmitEntryNative(opts: {
   if (result.status === 'UNKNOWN') {
     // CBP may already have answered; its reason outranks our send error.
     await afterSend(result.id, () => prisma.abiDocument.updateMany({
-      where: { id: doc.id, lastTransmissionId: result.id, pendingAction: started.pendingAction },
+      where: { id: doc.id, lastTransmissionId: result.id, pendingAction: started.pendingAction, lastError: null },
       data: { lastError: result.lastError },
     }));
   }

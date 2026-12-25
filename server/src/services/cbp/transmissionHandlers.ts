@@ -16,7 +16,7 @@ import { prisma } from '../../config/database.js';
 import type { InboundHandler } from './dispatcher.js';
 import { summarizeResponse } from './responses.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
-import { applyEntryVerdict } from './entryVerdicts.js';
+import { applyEntryVerdict, releaseTransmissionId } from './entryVerdicts.js';
 import { applyEntryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
@@ -68,8 +68,12 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   if (!tx) return null;
   // A cargo release response (SX) may come without our tag: it settles the
   // entry's release by entry number. Other unsolicited messages are recorded only.
+  let transmissionId = tx.id;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
-    await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
+    // The newest transmission can be a change CBP rejected; the release is not about that one.
+    const doc = await prisma.abiDocument.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, pendingAction: true, acceptedVersion: true } });
+    if (doc) transmissionId = releaseTransmissionId(doc, tx.id);
+    await applyEntryVerdict({ docId: tx.entityId, transmissionId, summary });
   }
   // Cargo release status notices (holds, documents, CBP cancelling the entry).
   if (summary.application === 'SO' && tx.entityType === 'abi_document' && tx.entityId) {
@@ -78,7 +82,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
-    transmissionId: tx.id,
+    transmissionId,
     parsed: summary,
   };
 };

@@ -5,8 +5,8 @@ import { computeEntryCheckDigit } from '../abi-engine/ae/checkDigit.js';
 import { entryBody } from '../services/__tests__/fixtures/entryBody.js';
 
 const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-/** Filer codes are unique across organizations. */
-const filerCode = (): string => Array.from({ length: 3 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
+/** Filer codes are unique across organizations: count up from AAA. */
+const filerCode = (n: number): string => [n / letters.length ** 2, n / letters.length, n].map((d) => letters[Math.floor(d) % letters.length]).join('');
 
 export async function makeOrg() {
   const org = await prisma.organization.create({ data: { name: 'Test Broker', phone: '2025550100' } });
@@ -14,7 +14,7 @@ export async function makeOrg() {
     data: { orgId: org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'Test', lastName: 'Broker' },
   });
   const cbp = await prisma.orgCbpConfig.create({
-    data: { orgId: org.id, filerCode: filerCode(), serviceCenterApprovedAt: new Date() },
+    data: { orgId: org.id, filerCode: filerCode(await prisma.orgCbpConfig.count()), serviceCenterApprovedAt: new Date() },
   });
   return { org, user, filerCode: cbp.filerCode! };
 }

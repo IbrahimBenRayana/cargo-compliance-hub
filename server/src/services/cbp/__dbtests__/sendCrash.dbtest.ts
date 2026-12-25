@@ -9,6 +9,9 @@ import { cbpTransport } from '../transport.js';
 import { CbpTransportUnavailableError } from '../guardedTransport.js';
 import { STUCK_AFTER_MS, sweepStuckSends } from '../stuckSends.js';
 import { applyEntryVerdict } from '../entryVerdicts.js';
+import { businessKeyHandler } from '../transmissionHandlers.js';
+import { applyEntryStatusNotice } from '../entryStatusNotices.js';
+import * as responses from '../responses.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -261,7 +264,10 @@ async function heldEntry(over: Record<string, unknown>) {
 
 const sx = (verdict: 'ACCEPTED' | 'REJECTED', narrative = '') => ({ application: 'SX', verdict, conditions: [], keys: {}, narrative }) as never;
 const store = (transmissionId: string, parsed: never, dispatchedAt: Date | null = new Date()) =>
-  prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SX', rawText: 'SX', mqMessageId: randomUUID(), transmissionId, parsed, dispatchedAt } });
+  prisma.cbpTransmission.findUniqueOrThrow({ where: { id: transmissionId } }).then((t) =>
+    prisma.cbpInboundMessage.create({
+      data: { environment: 'MOCK', application: 'SX', rawText: 'SX', mqMessageId: randomUUID(), transmissionId, matchedEntityType: 'abi_document', matchedEntityId: t.entityId, parsed, dispatchedAt },
+    }));
 const acceptedNotices = (abiDocumentId: string) => prisma.notification.count({ where: { abiDocumentId, type: { contains: 'accepted' } } });
 
 describe('a cargo release that lands during a change that never left', () => {
@@ -332,6 +338,118 @@ describe('a cargo release that lands during a change that never left', () => {
     await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') });
     await sweepStuckSends(later());
     expect(await entryNow(entry.id)).toMatchObject(released);
+  });
+
+  /** Undo a change that never left; returns its transmission id. */
+  async function unsentChange(entryId: string, args: Parameters<typeof transmitEntryNative>[0] | Omit<Parameters<typeof transmitEntryNative>[0], 'action'>, during: (id: string) => Promise<unknown> = async () => {}) {
+    let id = '';
+    sendThatNeverLeaves(async () => { id = (await entryNow(entryId)).lastTransmissionId!; await during(id); });
+    await transmitEntryNative({ ...args, action: 'REPLACE' });
+    return id;
+  }
+
+  it('a newer release applied while the sweeper runs is not replaced by the older one', async () => {
+    const { entry, args, first } = await heldEntry(waiting);
+    const unsent = await unsentChange(entry.id, args);
+    await store(unsent, sx('REJECTED', 'OLD'));
+    const real = prisma.cbpInboundMessage.findMany.bind(prisma.cbpInboundMessage);
+    vi.spyOn(prisma.cbpInboundMessage, 'findMany').mockImplementationOnce((async (q: never) => {
+      await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') });
+      return real(q);
+    }) as never);
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(released);
+    expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: unsent } })).undoFollowUp, 'looks again next time').not.toBeNull();
+    await store(first, sx('ACCEPTED'));
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(released);
+  });
+
+  it('two unsent changes in a row: the first one\'s old answer does not come back', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    await unsentChange(entry.id, args, (id) => store(id, sx('REJECTED', 'OLD')));
+    await unsentChange(entry.id, args, (id) => store(id, sx('ACCEPTED')));
+    expect(await entryNow(entry.id)).toMatchObject(released);
+    const rejections = () => prisma.cbpTransmission.count({ where: { entityId: entry.id, undoFollowUp: { not: null } } });
+    const seen: string[] = [];
+    const real = prisma.abiDocument.updateMany.bind(prisma.abiDocument);
+    vi.spyOn(prisma.abiDocument, 'updateMany').mockImplementation(((q: { data: { status?: string } }) => { seen.push(String(q.data.status)); return real(q as never); }) as never);
+    await sweepStuckSends(later());
+    expect(seen).not.toContain('REJECTED');
+    expect(await rejections()).toBe(0);
+    expect(await entryNow(entry.id)).toMatchObject(released);
+  });
+
+  it('an untagged release goes to the summary CBP holds when a later change was rejected', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    await transmitEntryNative({ ...args, action: 'REPLACE' });
+    const rejected = (await entryNow(entry.id)).lastTransmissionId!;
+    await prisma.cbpTransmission.update({ where: { id: rejected }, data: { status: 'REJECTED' } });
+    await applyEntryVerdict({ docId: entry.id, transmissionId: rejected, summary: { application: 'AX', verdict: 'REJECTED', conditions: [], keys: {}, narrative: 'NO' } as never });
+    await unsentChange(entry.id, args);
+    const { entryNumber } = await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: rejected } });
+    vi.spyOn(responses, 'summarizeResponse').mockReturnValue({ ...(sx('ACCEPTED') as object), keys: { entryNumber } } as never);
+    await businessKeyHandler({ id: 'm', environment: 'MOCK', application: 'SX', userDataTag: null, lines: [] });
+    expect(await entryNow(entry.id)).toMatchObject(released);
+  });
+
+  it('is still announced when the server dies right after applying it', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    const unsent = await unsentChange(entry.id, args);
+    await store(unsent, sx('ACCEPTED'));
+    const announcing = vi.spyOn(prisma.notification, 'findFirst').mockImplementationOnce((() => dies()) as never);
+    void sweepStuckSends(later());
+    await until(async () => announcing.mock.calls.length > 0);
+    expect((await entryNow(entry.id)).status).toBe('ACCEPTED');
+    announcing.mockRestore();
+    await sweepStuckSends(later());
+    expect(await acceptedNotices(entry.id)).toBe(1);
+  });
+
+  it('does not announce an acceptance CBP has cancelled since', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    const unsent = await unsentChange(entry.id, args);
+    await prisma.abiDocument.update({ where: { id: entry.id }, data: { status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' } });
+    await prisma.cbpTransmission.update({ where: { id: unsent }, data: { undoFollowUp: 'ACCEPTED' } });
+    await sweepStuckSends(later());
+    expect(await acceptedNotices(entry.id)).toBe(0);
+  });
+
+  it('a late release never revives an entry CBP cancelled', async () => {
+    const { entry, first } = await heldEntry(waiting);
+    await applyEntryStatusNotice({ docId: entry.id, summary: { notices: [{ code: '23', narrative: 'CANCELLED', date: '122526', time: '0101' }] } as never });
+    await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') });
+    expect(await entryNow(entry.id)).toMatchObject({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' });
+  });
+
+  it('an acceptance clears the release rejection before it', async () => {
+    const { entry, args, first } = await heldEntry(waiting);
+    await unsentChange(entry.id, args, async () => {
+      await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('REJECTED', 'HOLD') });
+      await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') });
+    });
+    expect(await entryNow(entry.id)).toMatchObject({ ...released, lastError: null });
+  });
+
+  it('CBP\'s reason outranks our own timeout', async () => {
+    const { entry, args, first } = await heldEntry(waiting);
+    vi.spyOn(cbpTransport, 'send').mockImplementation(async () => {
+      await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('REJECTED', 'HOLD') });
+      throw new Error('timeout');
+    });
+    await transmitEntryNative({ ...args, action: 'REPLACE' });
+    expect((await entryNow(entry.id)).lastError).toContain('HOLD');
+  });
+
+  it('does not send an entry whose CBP reason changed while it was being built', async () => {
+    const { entry, args } = await heldEntry({ status: 'REJECTED', cargoReleaseStatus: 'REJECTED', lastError: 'A' });
+    const real = prisma.$transaction.bind(prisma) as (fn: never) => Promise<unknown>;
+    vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: never) => {
+      await prisma.abiDocument.update({ where: { id: entry.id }, data: { lastError: 'B' } });
+      return real(fn);
+    }) as never);
+    expect((await transmitEntryNative({ ...args, action: 'REPLACE' })).httpStatus).toBe(409);
+    expect(await entryNow(entry.id)).toMatchObject({ lastError: 'B', pendingAction: null });
   });
 
   it('never brings back an entry CBP cancelled after the change was undone', async () => {
