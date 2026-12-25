@@ -71,7 +71,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   let transmissionId = tx.id;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     // The newest transmission can be a change CBP rejected; the release is not about that one.
-    const doc = await prisma.abiDocument.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, pendingAction: true, acceptedVersion: true } });
+    const doc = await prisma.abiDocument.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, pendingAction: true, cargoReleaseStatus: true, acceptedVersion: true } });
     if (doc) transmissionId = releaseTransmissionId(doc, tx.id, summary.verdict);
     await applyEntryVerdict({ docId: tx.entityId, transmissionId, summary });
   }

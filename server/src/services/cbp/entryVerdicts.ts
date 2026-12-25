@@ -29,6 +29,7 @@ import { billShipment } from '../shipmentBilling.js';
 import { extractDenormFromPayload } from '../abiDocumentMapper.js';
 import { entryStateOnReleaseVerdict, entryStateOnSummaryVerdict } from './entryLifecycle.js';
 import type { ResponseSummary } from './responses.js';
+import type { PriorState } from './unsentRollback.js';
 
 interface AcceptedEntryVersion { payload: Prisma.InputJsonValue; releaseRequested: boolean; transmissionId?: string }
 type VerdictOpts = {
@@ -76,16 +77,16 @@ const latestVerdict = (newestFirst: Array<{ parsed: unknown }>) =>
 /**
  * A change that never left us may still have had a cargo release filed under
  * it: a release without our tag is matched to the newest transmission. It can
- * only be about the summary CBP holds, so it belongs there. A rejection after
- * CBP refused a change (`afterRefusal`) is the exception: it may be about that
- * change, so it does not count. Returns the newest such release, or null;
- * throws while a release is still being handled, because that one may be newer.
+ * only be about the summary CBP holds, so it belongs there. The exception is a
+ * rejection filed under a change made after CBP refused another one: it may be
+ * about the refused one, so it does not undo a release CBP already accepted.
+ * Returns the newest release that counts, or null; throws while a release is
+ * still being handled, because that one may be newer.
  * `doc` must have been read before calling.
  */
 export async function releaseDuringUnsent(
   doc: AbiDocument,
   heldId: string,
-  afterRefusal: boolean,
   unsent: { createdAt: Date; environment: string },
 ): Promise<ResponseSummary | null> {
   const inHandling = await prisma.cbpInboundMessage.count({
@@ -99,10 +100,19 @@ export async function releaseDuringUnsent(
       transmission: { OR: [{ id: heldId }, { status: 'FAILED' }] },
     },
     orderBy: { receivedAt: 'desc' },
-    select: { parsed: true, transmissionId: true },
+    select: { parsed: true, transmissionId: true, transmission: { select: { priorState: true } } },
   });
-  return latestVerdict(stored.filter((m) => m.transmissionId === heldId || !afterRefusal || latestVerdict([m])?.verdict === 'ACCEPTED')) ?? null;
+  const counts = (m: (typeof stored)[number]): boolean => {
+    if (m.transmissionId === heldId || doc.cargoReleaseStatus !== 'ACCEPTED' || latestVerdict([m])?.verdict === 'ACCEPTED') return true;
+    // A change made after a refusal started from the refused transmission, not from the held one.
+    const prior = m.transmission?.priorState as unknown as PriorState | null;
+    return prior?.kind === 'abi_document' && prior.lastTransmissionId === prior.heldTransmissionId;
+  };
+  return latestVerdict(stored.filter(counts)) ?? null;
 }
+
+/** Another answer or send got to the entry first; nothing was applied. */
+export class EntryChangedError extends Error {}
 
 /** Settle the held summary's release with a response found by releaseDuringUnsent. */
 export async function applyReleaseAsOf(doc: AbiDocument, heldId: string, summary: ResponseSummary): Promise<void> {
@@ -111,15 +121,16 @@ export async function applyReleaseAsOf(doc: AbiDocument, heldId: string, summary
 
 /**
  * The transmission an untagged release is about: the summary CBP holds, unless
- * a change is still in flight. A rejection stays with the refused change it was
- * matched to, where it is on record: it must not undo the accepted summary.
+ * a change is still in flight. Once that release is accepted, a rejection stays
+ * on record with the refused change it was matched to: it may be about that one.
  */
 export function releaseTransmissionId(
-  doc: { cbpState: string; pendingAction: string | null; acceptedVersion: unknown },
+  doc: { cbpState: string; pendingAction: string | null; cargoReleaseStatus: string | null; acceptedVersion: unknown },
   matchedId: string,
   verdict: string,
 ): string {
-  if (doc.cbpState !== 'ON_FILE' || doc.pendingAction || verdict !== 'ACCEPTED') return matchedId;
+  if (doc.cbpState !== 'ON_FILE' || doc.pendingAction) return matchedId;
+  if (verdict !== 'ACCEPTED' && doc.cargoReleaseStatus === 'ACCEPTED') return matchedId;
   return (doc.acceptedVersion as AcceptedEntryVersion | null)?.transmissionId ?? matchedId;
 }
 
@@ -195,7 +206,7 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
     },
   });
   if (claimed.count === 0) {
-    if (opts.asOf) throw new Error('The entry changed while a stored release was being applied');
+    if (opts.asOf) throw new EntryChangedError('The entry changed while a stored release was being applied');
     // A release is not spent by losing the race: the row moved, so judge it again.
     return isRelease && retry ? settleVerdict(opts, false) : false;
   }

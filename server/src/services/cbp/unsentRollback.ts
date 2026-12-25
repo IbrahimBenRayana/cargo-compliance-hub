@@ -15,7 +15,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { announceEntryAccepted, applyReleaseAsOf, isRefusedChange, releaseDuringUnsent } from './entryVerdicts.js';
+import { EntryChangedError, announceEntryAccepted, applyReleaseAsOf, isRefusedChange, releaseDuringUnsent } from './entryVerdicts.js';
 import { deriveEntryStatus } from './entryLifecycle.js';
 
 /** What to write back, stored on the transmission when the record is claimed. Dates are ISO strings (JSON). */
@@ -143,7 +143,7 @@ export async function followUpUnsent(id: string, by: 'sender' | 'sweeper'): Prom
   }
 
   const doc = await readDoc();
-  const release = doc && await releaseDuringUnsent(doc, prior.heldTransmissionId, prior.lastTransmissionId !== prior.heldTransmissionId, row);
+  const release = doc && await releaseDuringUnsent(doc, prior.heldTransmissionId, row);
   if (doc && release) {
     // Written first, so a crash between accepting and announcing still announces.
     if (release.verdict === 'ACCEPTED' && doc.status !== 'ACCEPTED') await mark('ACCEPTED');
@@ -151,7 +151,8 @@ export async function followUpUnsent(id: string, by: 'sender' | 'sweeper'): Prom
       await applyReleaseAsOf(doc, prior.heldTransmissionId, release);
     } catch (err) {
       // Someone else settled the entry, and announced it; look again next time.
-      await mark('RECHECK');
+      // After any other error it may have been applied, so it stays owed.
+      if (err instanceof EntryChangedError) await mark('RECHECK');
       throw err;
     }
   }

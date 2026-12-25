@@ -420,6 +420,45 @@ describe('a cargo release that lands during a change that never left', () => {
     expect(await entryNow(entry.id)).toMatchObject(accepted);
   });
 
+  it('a release rejection filed under a second unsent change after a refusal does not undo the entry either', async () => {
+    const accepted = { status: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' };
+    const { entry, args } = await heldEntry(accepted);
+    await unsentChange(entry.id, args);
+    await refusedChange(entry.id, args);
+    await unsentChange(entry.id, args, (id) => store(id, sx('REJECTED')));
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(accepted);
+  });
+
+  it.each(['right away', 'during a later unsent change'])('a release rejection after a refused change counts while the release is unanswered: %s', async (when) => {
+    const { entry, args } = await heldEntry(waiting);
+    const refused = await refusedChange(entry.id, args);
+    if (when === 'right away') {
+      const { entryNumber } = await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: refused } });
+      vi.spyOn(responses, 'summarizeResponse').mockReturnValue({ ...(sx('REJECTED') as object), keys: { entryNumber } } as never);
+      await businessKeyHandler({ id: 'm', environment: 'MOCK', application: 'SX', userDataTag: null, lines: [] });
+    } else {
+      await unsentChange(entry.id, args, (id) => store(id, sx('REJECTED')));
+      await sweepStuckSends(later());
+    }
+    expect(await entryNow(entry.id)).toMatchObject({ status: 'REJECTED', cargoReleaseStatus: 'REJECTED' });
+  });
+
+  it('is still announced when the reply to applying it is lost', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    const unsent = await unsentChange(entry.id, args);
+    await store(unsent, sx('ACCEPTED'));
+    const real = prisma.abiDocument.updateMany.bind(prisma.abiDocument);
+    vi.spyOn(prisma.abiDocument, 'updateMany').mockImplementationOnce((async (q: never) => {
+      await real(q);
+      throw new Error('connection lost');
+    }) as never);
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(released);
+    await sweepStuckSends(later());
+    expect(await acceptedNotices(entry.id)).toBe(1);
+  });
+
   it('is applied even if a later refused change got a release answer of its own', async () => {
     const { entry, args } = await heldEntry(waiting);
     const unsent = await unsentChange(entry.id, args);
