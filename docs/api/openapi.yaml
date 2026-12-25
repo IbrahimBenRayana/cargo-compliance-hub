@@ -36,6 +36,9 @@ info:
     carry `action` (`REPLACE` or `DELETE`) and `onFile: true`: the earlier version
     stays on file at CBP. For a rejected entry replace `onFile` is `null`: CBP may
     have deleted the earlier version, so correct the entry and send it again.
+    CBP can also reject an entry after accepting it: `entry.rejected` then comes
+    without `action`, with `onFile: true`, or `null` while a change is waiting or
+    after a rejected replace.
     When CBP accepts the delete of an ISF, `filing.accepted` carries
     `action: DELETE` and `onFile: false`: the ISF is no longer on file at CBP.
 servers:

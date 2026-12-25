@@ -144,9 +144,9 @@ const REVOKED: Record<string, string> = { 4: 'REJECTED', 5: 'INACTIVATED', 6: 'C
  * an earlier one was about a version it has replaced. An end is final, whatever
  * comes after it.
  */
-async function revokedSince(tx: Tx, docId: string, accepted: Date, until?: Date): Promise<string | null> {
+async function revokedSince(tx: Tx, docId: string, accepted: Date): Promise<string | null> {
   const notices = await tx.cbpInboundMessage.findMany({
-    where: { matchedEntityType: 'abi_document', matchedEntityId: docId, application: 'UC', receivedAt: { gte: accepted, lt: until } },
+    where: { matchedEntityType: 'abi_document', matchedEntityId: docId, application: 'UC', receivedAt: { gte: accepted } },
     select: { parsed: true },
   });
   const done = notices.map((m) => REVOKED[(m.parsed as unknown as ResponseSummary | null)?.notices?.[0]?.code ?? '']);
@@ -155,13 +155,18 @@ async function revokedSince(tx: Tx, docId: string, accepted: Date, until?: Date)
 
 /**
  * A notice about an entry summary (UC), already stored on its inbound row:
- * bring the summary CBP holds in line with it. Returns the transmission of that
- * summary, or null when the notice is about an earlier one.
+ * bring the summary CBP holds in line with it. Returns the transmission it is
+ * about, whether CBP still had that version when we handled it, and whether CBP
+ * surely has it on file (null: we cannot tell).
  */
-export async function applySummaryRevocation(docId: string, receivedAt: Date): Promise<string | null> {
-  let about: string | null = null;
+export async function applySummaryRevocation(docId: string, receivedAt: Date): Promise<{ about: string | null; current: boolean; onFile: true | null }> {
+  let result: { about: string | null; current: boolean; onFile: true | null } = { about: null, current: false, onFile: null };
   await settle(docId, async (tx, doc) => {
-    if (doc.cbpState !== 'ON_FILE') return NOTHING;
+    if (doc.cbpState !== 'ON_FILE') {
+      // Not accepted yet as far as we know: its acceptance is still to be handled.
+      result = { about: doc.cbpState === 'DELETED' ? await versionAt(tx, docId, receivedAt) : null, current: doc.cbpState === 'NOT_ON_FILE', onFile: null };
+      return NOTHING;
+    }
     const held = await heldTransmissionId(doc, tx);
     const recorded = versionOf(doc)?.acceptedAt;
     const acceptance = recorded ? { receivedAt: new Date(recorded) } : held && await tx.cbpInboundMessage.findFirst({
@@ -171,31 +176,33 @@ export async function applySummaryRevocation(docId: string, receivedAt: Date): P
     });
     // Not known when CBP accepted it: only this notice is sure to count.
     const accepted = acceptance ? acceptance.receivedAt : receivedAt;
-    if (receivedAt >= accepted) about = held;
+    const current = receivedAt >= accepted;
+    result = { about: current ? held : await versionAt(tx, docId, receivedAt), current, onFile: doc.pendingAction || doc.onFileUncertain ? null : true };
     const entrySummaryStatus = await revokedSince(tx, docId, accepted);
     if (!entrySummaryStatus || entrySummaryStatus === doc.entrySummaryStatus) return NOTHING;
+    // Older notices do not count when we do not know the acceptance; an end stays one.
+    if (entrySummaryStatus === 'REJECTED' && endedByCbp(doc)) return NOTHING;
     await tx.abiDocument.update({
       where: { id: docId },
       // While a change is waiting the entry says so; the answer to it settles the rest.
       data: { entrySummaryStatus, ...(!doc.pendingAction && { status: deriveEntryStatus({ ...doc, entrySummaryStatus }), respondedAt: new Date() }) },
     });
-    return { announce: entrySummaryStatus === 'REJECTED' ? [rejectedSince(doc, doc.onFileUncertain)] : [], release: null };
+    return NOTHING;
   });
-  return about;
+  return result;
 }
 
-/** The webhook for a summary CBP rejected after accepting it. Its people hear it in CBP's words (entryStatusNotices). */
-const rejectedSince = (doc: AbiDocument, uncertain: boolean) => () =>
-  emitWebhook(doc.orgId, 'entry.rejected', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, onFile: uncertain ? null : true });
-
-/**
- * Whether the rejection of the version accepted at that time was announced when
- * its notice was handled: the entry already said so, and not because of the
- * version before.
- */
-async function alreadyTold(tx: Tx, before: AbiDocument, accepted: Date): Promise<boolean> {
-  return before.cbpState === 'ON_FILE' && before.entrySummaryStatus === 'REJECTED'
-    && (await revokedSince(tx, before.id, new Date(versionOf(before)?.acceptedAt ?? 0), accepted)) === null;
+/** The version CBP held at that time: the last add or replace it had accepted. */
+async function versionAt(tx: Tx, docId: string, at: Date): Promise<string | null> {
+  const acceptance = await tx.cbpInboundMessage.findFirst({
+    where: {
+      matchedEntityType: 'abi_document', matchedEntityId: docId, application: 'AX', receivedAt: { lte: at },
+      parsed: { path: ['verdict'], equals: 'ACCEPTED' }, transmission: { action: { not: 'D' } },
+    },
+    orderBy: { receivedAt: 'desc' },
+    select: { transmissionId: true },
+  });
+  return acceptance?.transmissionId ?? null;
 }
 
 async function settle(docId: string, run: (tx: Tx, doc: AbiDocument) => Promise<Settled>): Promise<Settled> {
@@ -219,11 +226,21 @@ async function lockEntry(tx: Tx, docId: string): Promise<AbiDocument | null> {
   return tx.abiDocument.findUnique({ where: { id: docId } });
 }
 
-async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId: string; summary: ResponseSummary; receivedAt?: Date }): Promise<Settled> {
+/** The add or replace that was waiting when CBP cancelled the entry (SO 23), when its acceptance is handled only now. */
+async function changeBeforeEnd(tx: Tx, doc: AbiDocument, transmissionId: string, verdict: string): Promise<string | null> {
+  if (doc.cargoReleaseStatus !== 'CANCELLED' || verdict !== 'ACCEPTED' || versionOf(doc)?.transmissionId === transmissionId) return null;
+  const sent = await tx.cbpTransmission.findUnique({ where: { id: transmissionId }, select: { action: true } });
+  return { A: 'ADD', R: 'REPLACE' }[sent?.action ?? ''] ?? null;
+}
+
+async function settleSummary(tx: Tx, entry: AbiDocument, opts: { transmissionId: string; summary: ResponseSummary; receivedAt?: Date }): Promise<Settled> {
   const { summary, transmissionId } = opts;
   if (summary.verdict !== 'ACCEPTED' && summary.verdict !== 'REJECTED') return NOTHING;
   // The summary verdict only counts while that transaction is pending.
-  if (before.lastTransmissionId !== transmissionId || !before.pendingAction) return NOTHING;
+  if (entry.lastTransmissionId !== transmissionId) return NOTHING;
+  const pendingAction = entry.pendingAction ?? await changeBeforeEnd(tx, entry, transmissionId, summary.verdict);
+  if (!pendingAction) return NOTHING;
+  const before = { ...entry, pendingAction };
 
   const change = before.pendingAction === 'ADD' ? null : before.pendingAction;
   const refusedChange = summary.verdict === 'REJECTED' ? change : null;
@@ -259,7 +276,7 @@ async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId
       onFileUncertain: refusedChange === 'REPLACE' || (before.onFileUncertain && summary.verdict === 'REJECTED'),
       // The entry page needs to know when it was a change that CBP refused, not the entry.
       // An accepted summary settles whatever an unconfirmed send left here.
-      lastError: summary.verdict === 'REJECTED' ? reasonOf(summary, refusedChange ? { action: refusedChange, at: receivedAt.toISOString() } : {}) : null,
+      lastError: summary.verdict === 'REJECTED' ? reasonOf(summary, refusedChange ? { action: refusedChange, at: receivedAt.toISOString() } : {}) : before.cargoReleaseStatus === 'CANCELLED' ? before.lastError : null,
       ...(fallback && {
         payload: fallback.payload,
         ...extractDenormFromPayload(fallback.payload),
@@ -275,7 +292,6 @@ async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId
   });
 
   const announce = summary.verdict === 'REJECTED' ? [await announceRejected(tx, before, transmissionId, summary, refusedChange)] : [];
-  if (revoked === 'REJECTED' && !(await alreadyTold(tx, before, receivedAt))) announce.push(rejectedSince(doc, false));
   const settled = await settleRelease(tx, doc, { before, newVersion });
   return { ...settled, announce: [...announce, ...settled.announce] };
 }
@@ -292,8 +308,7 @@ export async function settleRelease(
   { before = doc, newVersion = false, deliveredId }: { before?: AbiDocument; newVersion?: boolean; deliveredId?: string } = {},
 ): Promise<Settled> {
   const heldId = await heldTransmissionId(doc, tx);
-  // CBP cancelled the entry: final, whatever release arrives or is handled late.
-  if (!heldId || doc.cargoReleaseStatus === 'CANCELLED') return NOTHING;
+  if (!heldId) return NOTHING;
 
   const transmissions = await tx.cbpTransmission.findMany({
     where: { entityType: 'abi_document', entityId: doc.id },
@@ -317,11 +332,12 @@ export async function settleRelease(
 
   let after = doc;
   const announce: Settled['announce'] = [];
-  if (answer) {
+  // CBP cancelled the entry: final, whatever release arrives or is handled late. What it released before is billed.
+  if (answer && doc.cargoReleaseStatus !== 'CANCELLED') {
     if (answer.filedUnder !== version) await tx.cbpInboundMessage.update({ where: { id: answer.id }, data: { transmissionId: version } });
     const isNewsTo = (entry: AbiDocument) => isNews(entry, answer, answers.find((a) => a.id === entry.releaseAnswerId), answer.id === deliveredId);
     after = await writeRelease(tx, doc, answer, isNewsTo(doc));
-    if (after.status === 'REJECTED' && answer.verdict === 'REJECTED' && (newVersion || isNewsTo(before))) {
+    if (deriveEntryStatus({ ...after, pendingAction: null }) === 'REJECTED' && answer.verdict === 'REJECTED' && (newVersion || isNewsTo(before))) {
       announce.push(await announceRejected(tx, doc, answer.id, answer.summary, null));
     }
   }
@@ -352,7 +368,8 @@ async function writeRelease(tx: Tx, doc: AbiDocument, answer: StoredAnswer, news
   const next = entryStateOnReleaseVerdict(doc, answer.verdict as 'ACCEPTED' | 'REJECTED');
   return tx.abiDocument.update({
     where: { id: doc.id },
-    data: { status: next.status, cargoReleaseStatus: next.cargoReleaseStatus, releaseAnswerId: answer.id, lastError, respondedAt: new Date() },
+    // While a change is waiting the entry says so.
+    data: { status: doc.pendingAction ? doc.status : next.status, cargoReleaseStatus: next.cargoReleaseStatus, releaseAnswerId: answer.id, lastError, respondedAt: new Date() },
   });
 }
 

@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
 import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
+import { emitWebhook } from '../webhooks.js';
 import { cbpDate, formatCbpDate, type ResponseSummary, type StatusNotice } from './responses.js';
 
 const HOLD = new Set(['03', '04', '29', '33', '34', '90', '99']);
@@ -26,14 +27,23 @@ const PROBLEM = new Set(['71', '74', '75', '76', '79', '80', '81', '82', '89']);
 
 const hash = (words: string[]) => createHash('sha256').update(JSON.stringify(words)).digest('hex').slice(0, 16);
 
-/** Tells the entry's people what CBP did to its summary (UC), once. Throws when that cannot be stored, so the message is handled again. */
-export async function applySummaryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
+/**
+ * Tells the entry's people what CBP did to its summary (UC), once, and the
+ * webhook when CBP rejected the version it holds. Throws when that cannot be
+ * stored, so the message is handled again.
+ */
+export async function applySummaryStatusNotice(opts: {
+  docId: string; messageId: string; summary: ResponseSummary; standing: { current: boolean; onFile: true | null } | null;
+}): Promise<void> {
   const [n] = opts.summary.notices ?? [];
   if (!n?.title) return;
   const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return;
   const text = opts.summary.conditions[0].guidance ?? n.narrative;
   const on = cbpDate(n.date);
+  // CBP sends a courtesy copy of some requests. Each rejection is its own: two versions can be rejected on one day.
+  const dedupeKey = `uc_${doc.id}_${n.code}_${n.date}_${hash([n.code === '4' ? opts.messageId : text])}`;
+  const told = await prisma.notification.findFirst({ where: { dedupeKey }, select: { id: true } });
   await notifyOrThrow({
     kind: 'entry_cbp_notice',
     ...(n.code === 'C' && { severity: 'info' as const }), // the detention ended
@@ -43,9 +53,11 @@ export async function applySummaryStatusNotice(opts: { docId: string; summary: R
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
     abiDocumentId: doc.id,
-    // CBP sends a courtesy copy of some requests.
-    dedupeKey: `uc_${doc.id}_${n.code}_${n.date}_${hash([text])}`,
+    dedupeKey,
   });
+  if (n.code === '4' && !told && opts.standing?.current) {
+    emitWebhook(doc.orgId, 'entry.rejected', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, onFile: opts.standing.onFile });
+  }
 }
 
 export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {

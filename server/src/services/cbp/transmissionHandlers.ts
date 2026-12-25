@@ -79,14 +79,12 @@ async function applyNotices(row: InboundRow, tx: CbpTransmission, summary: Respo
   // Cargo release status notices: holds, documents, CBP cancelling the entry.
   if (summary.application === 'SO' && tx.status !== 'NOT_RECEIVED') await applyEntryStatusNotice({ docId: tx.entityId, summary });
   if (summary.application !== 'UC') return tx.id;
-  let about: string | null = null;
   // What CBP did to the entry summary since: documents it wants, a rejection, a detention.
-  if (tx.status !== 'NOT_RECEIVED') {
-    await store(row, tx.id, tx.entityId, summary);
-    about = await applySummaryRevocation(tx.entityId, row.receivedAt ?? new Date());
-  }
-  await applySummaryStatusNotice({ docId: tx.entityId, summary });
-  return about ?? tx.id;
+  const known = tx.status !== 'NOT_RECEIVED';
+  if (known) await store(row, tx.id, tx.entityId, summary);
+  const standing = known ? await applySummaryRevocation(tx.entityId, row.receivedAt ?? new Date()) : null;
+  await applySummaryStatusNotice({ docId: tx.entityId, messageId: row.id, summary, standing });
+  return standing?.about ?? tx.id;
 }
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
