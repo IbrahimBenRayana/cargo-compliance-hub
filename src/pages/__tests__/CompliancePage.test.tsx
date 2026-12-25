@@ -60,9 +60,9 @@ describe('the score', () => {
 
   it('says how many are rejected and never calls that solid', async () => {
     show();
-    expect(await screen.findByText(/8 of 67 filings sent are rejected/)).toBeInTheDocument();
+    expect(await screen.findByText(/8 of 67 ISFs sent are rejected/)).toBeInTheDocument();
     expect(screen.queryByText(/Solid|Strong/)).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Rejected 8/ })).toHaveAttribute('href', '/shipments?tab=rejected');
+    expect(screen.getByRole('link', { name: /ISFs rejected 8/ })).toHaveAttribute('href', '/shipments?tab=rejected');
   });
 
   it('opens the card a cutoff alert points at when the filing has since been rejected', async () => {

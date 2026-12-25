@@ -45,6 +45,7 @@ export interface LineImportItem {
     name?: string;
     address?: string;
     city?: string;
+    postalCode?: string;
     country?: string;
     taxId?: string;
   }>;
@@ -84,13 +85,14 @@ const ALL_COLUMNS = [
   'spi_claim',
   'quantity2',
   'charges_usd',
+  'manufacturer_postal_code',
 ] as const;
 
 /** Downloadable template: header + one example row. */
 export const LINE_IMPORT_TEMPLATE = [
   ALL_COLUMNS.join(','),
   // The CN battery stack CERT accepted: 301 review, NT52 CN, 232 auto parts.
-  'BAT-01,8507.60.0030,LITHIUM ION BATTERY PACKS,CN,10000,500 NO,2646,LB,USD,1,SHENZHEN BATTERY CO,1123 PUDONG AVE,SHENZHEN,CN,26-164751100,9903.91.06 9903.05.31 9903.94.06,,1150 KG,400',
+  'BAT-01,8507.60.0030,LITHIUM ION BATTERY PACKS,CN,10000,500 NO,2646,LB,USD,1,SHENZHEN BATTERY CO,1123 PUDONG AVE,SHENZHEN,CN,26-164751100,9903.91.06 9903.05.31 9903.94.06,,1150 KG,400,200120',
 ].join('\n');
 
 // ─── CSV parsing (RFC-4180 quotes, CRLF-tolerant) ───────────────────
@@ -227,6 +229,7 @@ export function parseLineImportCsv(text: string): LineImportResult {
         name: mfrName,
         ...(col('manufacturer_address', raw) && { address: col('manufacturer_address', raw) }),
         ...(col('manufacturer_city', raw) && { city: col('manufacturer_city', raw) }),
+        ...(col('manufacturer_postal_code', raw) && { postalCode: col('manufacturer_postal_code', raw) }),
         ...(col('manufacturer_country', raw) && { country: col('manufacturer_country', raw).toUpperCase() }),
       });
     }

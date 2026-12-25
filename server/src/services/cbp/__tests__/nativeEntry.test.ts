@@ -104,6 +104,19 @@ describe('transmitEntryNative', () => {
     expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
   });
 
+  it('needs the postal code of a maker in China, sends plain letters, and never cuts a province name to a code', async () => {
+    const item = PAYLOAD.manifest[0].invoices[0].items[0];
+    const withMaker = (over: object) => ({ ...DOC, payload: { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [{ ...item, parties: [SELLER, { ...MAKER, ...over }] }] }] }] } });
+    prisma.abiDocument.findFirst.mockResolvedValue(withMaker({ country: 'CN', postalCode: '' }));
+    expect((await transmitEntryNative(ARGS)).body.error).toMatch(/^Line 1 needs the manufacturer's 6-digit Chinese postal code/);
+    prisma.abiDocument.findFirst.mockResolvedValue(withMaker({ name: 'Générale d\u2019Usine', state: 'Guangdong', country: 'CN', postalCode: '518 000' }));
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', lines: [{}] } as never);
+    await transmitEntryNative(ARGS);
+    const maker = engine.buildEntrySummary.mock.calls[0][0].lines[0].cargoEntities[0];
+    expect(maker).toMatchObject({ name: "GENERALE D'USINE", geography: { postalCode: '518000', countryCode: 'CN' } });
+    expect(maker.geography.countrySubEntityCode).toBeUndefined();
+  });
+
   it('types the buyer identifier from the IOR number format instead of assuming an EIN', async () => {
     await transmitEntryNative(ARGS);
     expect(engine.buildEntrySummary.mock.calls[0][0].cargoEntities[1].identifier).toEqual({ qualifier: 'EI', value: '57-123456789' });

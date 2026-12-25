@@ -29,7 +29,7 @@ const COMPLETE = {
       purchaseOrder: 'PO1', invoiceNumber: 'INV1', exportDate: '20261101', relatedParties: 'N', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1,
       items: [{
         sku: 'A', htsNumber: '8507600030', description: 'Batteries', origin: { country: 'CN' }, values: { currency: 'USD', exchangeRate: 1, totalValueOfGoods: 100 },
-        quantity1: '5', weight: { gross: '10', uom: 'K' }, parties: [{ type: 'manufacturer', name: 'Example Works' }],
+        quantity1: '5', weight: { gross: '10', uom: 'K' }, parties: [{ type: 'manufacturer', name: 'Example Works', address: '1 Factory Rd', city: 'Leeds', country: 'GB' }],
       }],
     }],
   }],

@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SectionHeader } from './shared';
 import { InvoiceSummary, declaredTotal } from './InvoiceSummary';
 import { CbpPreflightCard } from './CbpPreflightCard';
-import { currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
+import { manufacturerProblem, currencyDiffers, isManifestUnit, isPartyNumber, needsForeignPortOfLading } from './validators';
 import { bondTypeName, entryTypeName, paymentTypeName, portName, stateName, transportName, unitName } from './codeNames';
 import { readBills, vesselNameError } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
@@ -154,6 +154,7 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
             if (quantities.quantity2) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 1)}`);
             if (!it?.weight?.gross) missing.push(`${ipref}: Gross Weight`);
             if (!(it?.parties?.length)) missing.push(`${ipref}: at least one party`);
+            else if (manufacturerProblem(it.parties)) missing.push(`${ipref}: ${manufacturerProblem(it.parties)}`);
           });
         }
       });

@@ -3044,6 +3044,7 @@ export interface HealthNarrativeResponse {
     pscClosingSoon:  number;
     liquidatingSoon: number;
     awaitingCbp:     number;
+    entriesRejected: number;
   };
   generatedAt: string;
   cached: boolean;

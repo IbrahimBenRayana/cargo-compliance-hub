@@ -16,6 +16,7 @@
  *      rolls back to the previous transmission, UNKNOWN stays awaiting CBP);
  *      CBP's AX/SX settle it (entryVerdicts)
  */
+import { wireText } from '../../abi-engine/payload/wireText.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
@@ -61,15 +62,20 @@ const upper = (v: string | undefined | null) => (v ?? '').trim().toUpperCase();
 
 /** A party by name and address (SE30/35/36, SE50/55/56), or undefined when part of it is missing. */
 function namedEntity(code: 'SE' | 'MF', party: AbiParty | undefined): AeCargoEntity | undefined {
-  if (!party?.name || !party.address || !party.city || !party.country) return undefined;
+  const name = wireText(party?.name).slice(0, 35);
+  const street = wireText(party?.address).slice(0, 35);
+  const city = wireText(party?.city).slice(0, 35);
+  if (!party?.country || !name || !street || !city) return undefined;
+  // An ISO subdivision code or nothing: a province's name cut to three letters is neither.
+  const subdivision = wireText(party.state);
   return {
     code,
-    name: upper(party.name).slice(0, 35),
-    addressComponents: [{ qualifier: '15', information: upper(party.address).slice(0, 35) }],
+    name,
+    addressComponents: [{ qualifier: '15', information: street }],
     geography: {
-      city: upper(party.city).slice(0, 35),
-      countrySubEntityCode: upper(party.state).slice(0, 3) || undefined,
-      postalCode: upper(party.postalCode).replace(/\s/g, '').slice(0, 15) || undefined,
+      city,
+      countrySubEntityCode: /^[A-Z0-9]{1,3}$/.test(subdivision) ? subdivision : undefined,
+      postalCode: wireText(party.postalCode).replace(/\s/g, '').slice(0, 15) || undefined,
       countryCode: upper(party.country).slice(0, 2),
     },
   };
@@ -90,11 +96,21 @@ function releaseEntities(body: AbiDocumentBody): { header: AeCargoEntity[]; line
     return { missing: 'A seller with name, street, city and country is required to certify the entry for cargo release (SE30-SE36).' };
   }
   const lines: AeCargoEntity[] = [];
+  const noMaker: number[] = [];
+  const noPostalCode: number[] = [];
   for (const [index, item] of items.entries()) {
     const maker = namedEntity('MF', item.parties?.find((p) => p.type === 'manufacturer' && p.name));
-    if (!maker) return { missing: `Line ${index + 1} needs a manufacturer with name, street, city and country. CBP does not release the goods without it.` };
-    lines.push(maker);
+    if (!maker) noMaker.push(index + 1);
+    // SE56 Note 1 (UFLPA region alert).
+    else if (maker.geography?.countryCode === 'CN' && !/^\d{6}$/.test(maker.geography.postalCode ?? '')) noPostalCode.push(index + 1);
+    else lines.push(maker);
   }
+  const which = (n: number[]) => (n.length === 1 ? `Line ${n[0]} needs` : `Lines ${n.join(', ')} need`);
+  const missing = [
+    noMaker.length > 0 && `${which(noMaker)} a manufacturer with name, street, city and country. CBP does not release the goods without it.`,
+    noPostalCode.length > 0 && `${which(noPostalCode)} the manufacturer's 6-digit Chinese postal code. CBP requires it for goods made in China.`,
+  ].filter(Boolean).join(' ');
+  if (missing) return { missing };
   const ior = upper(body.ior?.number);
   if (!ior) return { missing: 'The importer of record number is required.' };
   return { header: [seller, { code: 'BY', identifier: { qualifier: canonicalImporterNumber(ior)?.type ?? 'EI', value: ior } }], lines };

@@ -232,6 +232,7 @@ const BILL: Record<string, string> = { M: 'master bill', H: 'house bill', I: 'in
 // We send the importer of record as the buyer (services/cbp/nativeEntry.ts, releaseEntities).
 const RELEASE_PARTY: Record<string, { name: string; step: EntryStepId }> = {
   BY: { name: 'buyer (importer of record)', step: 'importer' }, SE: { name: 'seller', step: 'invoices' },
+  MF: { name: 'manufacturer', step: 'invoices' },
 };
 
 /** E0 reference types: Entry Summary Create/Update, Table 1 (ESF-202 to 206); SE record ids for a release. */

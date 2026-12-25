@@ -60,11 +60,10 @@ describe('a rate that is not CBP\'s rate for the date', () => {
     await expect(convertInvoiceValuesToUsd(body('EUR', 100) as never)).resolves.toMatchObject({ conversions: [{ rateDate: date }] });
   });
 
-  it('uses the quarter\'s rate when the newest daily rate is too old', async () => {
-    prisma.cbpCurrencyRate.findFirst.mockImplementation(async ({ where }: { where: { indicator: string } }) => (
-      where.indicator === 'D' ? { rate: '9', rateDate: new Date('2026-10-01'), indicator: 'D' } : { rate: '1.159200', rateDate: new Date('2026-10-01'), indicator: 'Q' }
-    ));
-    await expect(convertInvoiceValuesToUsd(body('EUR', 100) as never)).resolves.toMatchObject({ conversions: [{ rate: 1.1592, indicator: 'Q' }] });
+  it('takes the newest rate CBP broadcast, daily or quarterly', async () => {
+    rateOn('2026-10-01', 'Q');
+    await convertInvoiceValuesToUsd(body('EUR', 100) as never);
+    expect(prisma.cbpCurrencyRate.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ indicator: { in: ['D', 'Q'] } }), orderBy: { rateDate: 'desc' } }));
   });
 
   it.each([
