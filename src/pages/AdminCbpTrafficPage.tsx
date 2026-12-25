@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Activity, Loader2 } from '@/components/icons';
 import { cbpTrafficApi } from '@/api/client';
 import type { CbpInboundRow, CbpTransmissionRow } from '@/api/client';
+import { ResolveSendForm } from '@/components/admin/ResolveSendForm';
 
 /**
  * CBP traffic console (platform admins): what crossed the wire. Transmissions
@@ -21,6 +22,7 @@ const TX_STATUS_CLASS: Record<string, string> = {
   ACCEPTED: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
   REJECTED: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
   UNKNOWN: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
+  NOT_RECEIVED: 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200',
   FAILED: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
 };
 
@@ -170,6 +172,16 @@ function TransmissionDetail({ id, onClose }: { id: string | null; onClose: () =>
         {t && (
           <div className="mt-4 space-y-4">
             {t.lastError && <p className="text-sm text-red-600">{t.lastError}</p>}
+            {t.status === 'UNKNOWN' && <ResolveSendForm transmissionId={t.id} />}
+            {t.resolution && (
+              <div className="rounded-md border p-3 text-sm">
+                <p className="font-medium">{t.resolution.status === 'NOT_RECEIVED' ? 'Settled: CBP does not have it' : 'Settled: CBP has it'}</p>
+                <p className="mt-1">{t.resolution.reason}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Checked in {t.resolution.checkedWhere}. {t.resolution.by ?? 'Unknown user'}, {fmt(t.resolution.at)}.
+                </p>
+              </div>
+            )}
             <RawBlock label="Wire as sent" text={t.wireText} />
             {t.inbound.map((m) => (
               <RawBlock key={m.id} label={`CBP ${m.application ?? ''} · ${fmt(m.receivedAt)}`} text={m.rawText} />
@@ -181,16 +193,16 @@ function TransmissionDetail({ id, onClose }: { id: string | null; onClose: () =>
   );
 }
 
-function TransmissionsTable() {
+function TransmissionsTable({ status, empty }: { status?: string; empty: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const { data, isLoading } = useQuery({
-    queryKey: ['cbp', 'transmissions'],
-    queryFn: () => cbpTrafficApi.transmissions(),
+    queryKey: ['cbp', 'transmissions', status ?? 'all'],
+    queryFn: () => cbpTrafficApi.transmissions(status),
     refetchInterval: 30_000,
   });
   const rows: CbpTransmissionRow[] = data?.transmissions ?? [];
   if (isLoading) return <Loader2 className="m-6 h-5 w-5 animate-spin text-muted-foreground" />;
-  if (rows.length === 0) return <p className="p-6 text-sm text-muted-foreground">No native transmissions yet.</p>;
+  if (rows.length === 0) return <p className="p-6 text-sm text-muted-foreground">{empty}</p>;
   return (
     <>
       <Table>
@@ -244,12 +256,14 @@ export function AdminCbpTrafficPage() {
               <TabsTrigger value="inbound">CBP messages</TabsTrigger>
               <TabsTrigger value="unmatched">Unmatched</TabsTrigger>
               <TabsTrigger value="transmissions">Transmissions</TabsTrigger>
+              <TabsTrigger value="unknown">Not confirmed</TabsTrigger>
             </TabsList>
           </CardHeader>
           <CardContent className="pt-4">
             <TabsContent value="inbound"><InboundTable filter="all" /></TabsContent>
             <TabsContent value="unmatched"><InboundTable filter="unmatched" /></TabsContent>
-            <TabsContent value="transmissions"><TransmissionsTable /></TabsContent>
+            <TabsContent value="transmissions"><TransmissionsTable empty="No native transmissions yet." /></TabsContent>
+            <TabsContent value="unknown"><TransmissionsTable status="UNKNOWN" empty="CBP's receipt of every send is confirmed." /></TabsContent>
           </CardContent>
         </Tabs>
       </Card>

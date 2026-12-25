@@ -11,7 +11,8 @@
  * the stored answers are then applied to that in the same transaction.
  *
  * Two callers: the sender itself, which knows the bridge refused, and the
- * sweeper, which may only act on a row whose send never began.
+ * sweeper, which may only act on a row whose send never began. Our staff use
+ * the same undo for a send CBP turns out not to have (resolveSend.ts).
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
@@ -66,8 +67,14 @@ export type PriorState =
 
 const toDate = (iso: string | null) => (iso ? new Date(iso) : null);
 
-/** Returns what to do once the transaction is committed, if anything. */
-async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId: string }, prior: PriorState): Promise<(() => Promise<void>) | null> {
+export interface Restored {
+  /** False when the record no longer belongs to this transmission; it is left alone then. */
+  restored: boolean;
+  /** What to do once the transaction is committed, if anything. */
+  after: (() => Promise<void>) | null;
+}
+
+export async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId: string }, prior: PriorState): Promise<Restored> {
   const where = { id: row.entityId, lastTransmissionId: row.id, pendingAction: { not: null } };
   // lastTransmissionId: CBP never saw this one; its responses still belong to the previous.
   if (prior.kind === 'filing') {
@@ -84,7 +91,7 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
       },
     });
     if (count === 0) logMovedOn(row);
-    return null;
+    return { restored: count > 0, after: null };
   }
 
   if (prior.kind === 'inbond') {
@@ -108,7 +115,7 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
         data: { status, transmissionId, rejectionReason, respondedAt: toDate(respondedAt) },
       });
     }
-    return null;
+    return { restored: count > 0, after: null };
   }
 
   if (prior.kind === 'air_house_waybill') {
@@ -126,7 +133,7 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
       },
     });
     if (count === 0) logMovedOn(row);
-    return null;
+    return { restored: count > 0, after: null };
   }
 
   // This update also locks the entry, so no answer can land between the read and the write below.
@@ -136,7 +143,7 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
   });
   if (count === 0) {
     logMovedOn(row);
-    return null;
+    return { restored: false, after: null };
   }
   const doc = await tx.abiDocument.findUniqueOrThrow({ where: { id: row.entityId } });
   const restored = await tx.abiDocument.update({
@@ -151,7 +158,7 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
     },
   });
   const settled = await settleRelease(tx, restored, { before: doc });
-  return () => afterSettling(doc.id, settled);
+  return { restored: true, after: () => afterSettling(doc.id, settled) };
 }
 
 const logMovedOn = (row: { id: string; entityId: string }) =>
@@ -168,7 +175,7 @@ export async function settleUnsent(id: string, lastError: string, by: 'sender' |
     });
     if (failed.count === 0) return false;
     const row = await tx.cbpTransmission.findUniqueOrThrow({ where: { id }, select: { entityId: true, priorState: true } });
-    if (row.priorState && row.entityId) after = await restore(tx, { id, entityId: row.entityId }, row.priorState as unknown as PriorState);
+    if (row.priorState && row.entityId) ({ after } = await restore(tx, { id, entityId: row.entityId }, row.priorState as unknown as PriorState));
     return true;
   });
   // The undo is done either way; the sweeper repeats an announcement that fails here.

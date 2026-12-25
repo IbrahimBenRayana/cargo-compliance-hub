@@ -1498,6 +1498,11 @@ export interface CbpTransmissionRow {
   _count: { inbound: number };
 }
 
+export type ResolveOutcome = 'RECEIVED' | 'NOT_RECEIVED';
+export interface CbpResolution { status: string; reason: string; checkedWhere: string; at: string; by: string | null }
+/** The body of a refused resolve: REVIEW_MESSAGES and CBP_ANSWERED name the messages. */
+export interface ResolveRefusal { code?: string; error?: string; messages?: { id: string; application: string | null; receivedAt: string }[] }
+
 export const cbpTrafficApi = {
   connection() {
     return apiFetch<CbpConnectionInfo>('/api/v1/admin/cbp/connection');
@@ -1512,9 +1517,15 @@ export const cbpTrafficApi = {
     return apiFetch<{ transmissions: CbpTransmissionRow[] }>(`/api/v1/admin/cbp/transmissions${status ? `?status=${encodeURIComponent(status)}` : ''}`);
   },
   transmission(id: string) {
-    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
+    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; resolution: CbpResolution | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
       `/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}`,
     );
+  },
+  resolve(id: string, body: { outcome: ResolveOutcome; reason: string; checkedWhere: string; reviewed: boolean }) {
+    return apiFetch<{ status: string }>(`/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };
 

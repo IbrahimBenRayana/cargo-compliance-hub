@@ -5,6 +5,8 @@
  *   RELEASE   the entry summary was accepted, but its cargo release never answered
  *   UNKNOWN   CBP may or may not have received it: told at once
  *   NOT_SENT  it never left, so it can be sent again
+ *   NOT_RECEIVED  our staff found that CBP does not have it (resolveSend.ts), so it can be sent again
+ *   LATE      CBP answered one of those after all: only staff are told
  *
  * Staff get one email per batch, then the organization is told in the app and
  * by email. What each was told is kept on the row, so a failed alert is tried
@@ -30,7 +32,7 @@ const PAGE = 200;
 const UNPLACED_HOURS = 2;
 
 /** What CBP answers each send with. */
-const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
+export const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
 
 const AIR_MESSAGES: string[] = [...STANDARD_MESSAGE_IDENTIFIERS];
 /** Of the air messages CBP always answers only a question; the rest only when something is wrong (abi-engine/airAms/status.ts). */
@@ -41,14 +43,16 @@ export function isOverdue(t: { status: string; sentAt: Date | string | null; app
   return now.getTime() - new Date(t.sentAt).getTime() > NO_ANSWER_MINUTES * 60_000;
 }
 
-type Reason = 'ANSWER' | 'RELEASE' | 'UNKNOWN' | 'NOT_SENT';
+type Reason = 'ANSWER' | 'RELEASE' | 'UNKNOWN' | 'NOT_SENT' | 'NOT_RECEIVED' | 'LATE';
+/** Good news for the customer: staff hear it only when customers do not. */
+const CAN_SEND_AGAIN: Reason[] = ['NOT_SENT', 'NOT_RECEIVED'];
 interface Alert { reason: Reason; tx: CbpTransmission }
 interface AnswersRead { abi: boolean; air: boolean }
 
 export async function flagUnansweredTransmissions(read: AnswersRead, now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - NO_ANSWER_MINUTES * 60_000);
   let flagged = 0;
-  for (const reason of ['UNKNOWN', 'NOT_SENT', 'ANSWER', 'RELEASE'] as const) {
+  for (const reason of ['LATE', 'UNKNOWN', 'NOT_SENT', 'NOT_RECEIVED', 'ANSWER', 'RELEASE'] as const) {
     for (let after: string | null = null; ;) {
       const ids: string[] = reason === 'RELEASE' ? await releaseIds(cutoff, after) : await idsWhere(whereOf(reason, cutoff), after);
       const rows = await prisma.cbpTransmission.findMany({ where: { id: { in: ids } } });
@@ -65,6 +69,10 @@ function whereOf(reason: Exclude<Reason, 'RELEASE'>, cutoff: Date): Prisma.CbpTr
   if (reason === 'UNKNOWN') return { orgId, status: 'UNKNOWN', alertedFor: null };
   // Called unknown first, then the server that sent it reported that it never left.
   if (reason === 'NOT_SENT') return { orgId, status: 'FAILED', OR: [{ lastError: SEND_INTERRUPTED, alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
+  // Matched to the send itself, not its record: it came after our staff had decided.
+  const answered = { matchedEntityType: 'cbp_transmission' };
+  if (reason === 'NOT_RECEIVED') return { orgId, status: 'NOT_RECEIVED', inbound: { none: answered }, OR: [{ alertedFor: null }, { alertedFor: { notIn: ['NOT_RECEIVED', 'LATE'] } }] };
+  if (reason === 'LATE') return { orgId, status: 'NOT_RECEIVED', inbound: { some: answered }, OR: [{ alertedFor: null }, { alertedFor: { not: 'LATE' } }] };
   // Called unknown first, then the bridge confirmed it after all.
   return { orgId, status: 'SENT', sentAt: { lt: cutoff }, application: { notIn: SILENT_WHEN_GOOD }, OR: [{ alertedFor: null }, { alertedFor: 'UNKNOWN' }] };
 }
@@ -94,16 +102,16 @@ async function tell(alerts: Alert[], read: AnswersRead, cutoff: Date, now: Date)
   for (const alert of alerts) await oneByOne(alert, async () => { silence.set(alert, await silenceOf(alert, read, now)); });
 
   const known = alerts.filter((a) => silence.has(a));
-  const forStaff = known.filter(({ tx, reason }) => tx.staffAlertedFor !== reason && (reason !== 'NOT_SENT' || !customersAreTold()));
+  const forStaff = known.filter(({ tx, reason }) => tx.staffAlertedFor !== reason && (!CAN_SEND_AGAIN.includes(reason) || !customersAreTold()));
   const staffKnow = forStaff.length === 0 || (await tellStaff(forStaff, silence).catch((err) => { logger.error({ err }, '[CBP] Could not email staff; will retry'); return false; }));
 
   let done = 0;
   for (const alert of known) {
     await oneByOne(alert, async () => {
       const waiting = !staffKnow && forStaff.includes(alert);
-      if (customersAreTold() && silence.get(alert) !== 'UNAPPLIED' && alert.tx.entityType !== 'manifest_query') {
+      if (customersAreTold() && alert.reason !== 'LATE' && silence.get(alert) !== 'UNAPPLIED' && alert.tx.entityType !== 'manifest_query') {
         if (silence.get(alert) === 'UNREAD') return;
-        if (await stillTrue(alert, cutoff)) await tellCustomer(alert, !waiting, now);
+        if (await stillTrue(alert, cutoff)) await tellCustomer({ tx: alert.tx, reason: alert.reason }, !waiting, now);
       }
       if (waiting) return;
       await mark('alerted_for', [alert]);
@@ -135,13 +143,15 @@ async function mark(column: 'alerted_for' | 'staff_alerted_for', alerts: Alert[]
 type Silence = 'SILENT' | 'UNREAD' | 'UNAPPLIED';
 
 /** Notices CBP sends on its own. They are linked to the latest send for the record, whatever that was. */
-const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
+export const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
+
+export const isAir = (tx: { application: string }): boolean => AIR_MESSAGES.includes(tx.application);
 
 async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): Promise<Silence> {
-  if (reason === 'NOT_SENT') return 'SILENT';
+  if (CAN_SEND_AGAIN.includes(reason) || reason === 'LATE') return 'SILENT';
   if (await holdsAnswer({ tx, reason })) return 'UNAPPLIED';
   if (reason === 'UNKNOWN') return 'SILENT'; // told at once
-  const air = AIR_MESSAGES.includes(tx.application);
+  const air = isAir(tx);
   if (!(air ? read.air : read.abi)) return 'UNREAD';
   if (now.getTime() - tx.createdAt.getTime() > UNPLACED_HOURS * 3_600_000) return 'SILENT';
   return (await holdsUnplaced(tx, reason, air)) ? 'UNREAD' : 'SILENT';
@@ -189,7 +199,7 @@ async function holdsAnswer({ tx, reason }: Alert): Promise<boolean> {
 async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> {
   if (reason === 'RELEASE') return (await releaseIds(cutoff, null, tx.id)).length > 0;
   if (!(await prisma.cbpTransmission.findFirst({ where: { AND: [{ id: tx.id }, whereOf(reason, cutoff)] }, select: { id: true } }))) return false;
-  if (reason !== 'NOT_SENT') return true;
+  if (!CAN_SEND_AGAIN.includes(reason)) return true;
   const newer = await prisma.cbpTransmission.findFirst({ where: { entityType: tx.entityType, entityId: tx.entityId, createdAt: { gt: tx.createdAt }, ...(tx.application !== 'FSQ' && { application: { not: 'FSQ' } }) }, select: { id: true } });
   return !newer && (await targetOf(tx)).exists;
 }
@@ -200,18 +210,18 @@ const WHAT: Record<string, string> = {
 };
 
 /** What was sent, and whether it was about something CBP already holds. */
-function whatOf(tx: CbpTransmission): { what: string; change: boolean } {
+export function whatOf(tx: CbpTransmission): { what: string; change: boolean } {
   const what = WHAT[tx.application] ?? 'filing';
   if (['SF', 'AE', 'QP'].includes(tx.application) && tx.action === 'R') return { what: `${what} change`, change: true };
   if (['SF', 'AE', 'QP'].includes(tx.application) && tx.action === 'D') return { what: `${what} cancellation`, change: true };
   return { what, change: ['FRC', 'FRX', 'WP'].includes(tx.application) };
 }
 
-async function tellCustomer({ tx, reason }: Alert, staffKnow: boolean, now: Date): Promise<void> {
+async function tellCustomer({ tx, reason }: { tx: CbpTransmission; reason: Exclude<Reason, 'LATE'> }, staffKnow: boolean, now: Date): Promise<void> {
   const { what, change } = whatOf(tx);
   const minutes = Math.round((now.getTime() - (tx.sentAt ?? tx.createdAt).getTime()) / 60_000);
   const support = staffKnow ? ' MyCargoLens support has been alerted.' : '';
-  const words: Record<Reason, { title: string; message: string }> = {
+  const words: Record<Exclude<Reason, 'LATE'>, { title: string; message: string }> = {
     ANSWER: {
       title: `No answer from CBP for your ${what}`,
       message: `Sent under filer code ${tx.filerCode} ${minutes} minutes ago, and we have no answer from CBP that matches it. `
@@ -228,6 +238,10 @@ async function tellCustomer({ tx, reason }: Alert, staffKnow: boolean, now: Date
     NOT_SENT: {
       title: `Your ${what} was not sent to CBP`,
       message: `The send was interrupted before it left. ${change ? 'What CBP already has is unchanged' : 'CBP did not receive it'}, and you can send it again.`,
+    },
+    NOT_RECEIVED: {
+      title: `CBP did not receive your ${what}`,
+      message: `We checked the send that was not confirmed. ${change ? 'What CBP already has is unchanged' : 'CBP does not have it'}, and you can send it again.`,
     },
   };
   const { exists: _exists, ...target } = await targetOf(tx);
@@ -268,6 +282,8 @@ const STAFF_WORDS: Record<Reason, string> = {
   RELEASE: 'entry summary accepted, no cargo release answer',
   UNKNOWN: 'delivery not confirmed, CBP may or may not have it. Do not send it again',
   NOT_SENT: 'interrupted before it left, can be sent again (the customer was not told)',
+  NOT_RECEIVED: 'found not to be with CBP, can be sent again (the customer was not told)',
+  LATE: 'marked as not received, but CBP has now answered it. Check for a double filing before anything is sent again; nothing was changed',
 };
 const SILENCE_WORDS: Record<Silence, string> = {
   SILENT: '',

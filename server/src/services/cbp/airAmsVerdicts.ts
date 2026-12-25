@@ -71,7 +71,9 @@ async function findTransmission(db: Prisma.TransactionClient, environment: strin
     });
     if (tx) return tx;
   }
-  return db.cbpTransmission.findFirst({ where: base, orderBy: { createdAt: 'desc' } });
+  // A notice is about what CBP holds: not a send our staff found it did not receive, unless there is no other.
+  return (await db.cbpTransmission.findFirst({ where: { ...base, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, orderBy: { createdAt: 'desc' } }))
+    ?? db.cbpTransmission.findFirst({ where: base, orderBy: { createdAt: 'desc' } });
 }
 
 /** The key a message is matched on: the AWB line, or for an FER on an FDM the flight it names. */
@@ -199,7 +201,7 @@ export async function applyAirMessage(db: Prisma.TransactionClient, input: {
   if (updated.count === 0) throw stillSending(bill.hawbNumber); // claimed since we read it
   // Found not to have left since it was matched: the bill is back on the message before, so match again.
   const matched = await db.cbpTransmission.findUnique({ where: { id: input.transmissionId }, select: { status: true } });
-  if (matched?.status === 'FAILED') throw stillSending(bill.hawbNumber);
+  if (matched?.status === 'FAILED' || matched?.status === 'NOT_RECEIVED') throw stillSending(bill.hawbNumber);
   const fields = eventFields(input.msg, effect);
   await db.airWaybillEvent.create({
     data: {
@@ -241,7 +243,7 @@ export async function airAmsHandler(row: InboundRow, waiting: Set<string> = new 
 
 function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMatch | null> {
   return prisma.$transaction(async (db) => {
-    const applied: Array<{ smi: string; awbKey: string; status: HouseStatus | 'CERT'; effect: AirEffect['kind'] }> = [];
+    const applied: Array<{ smi: string; awbKey: string; status: HouseStatus | 'CERT' | 'NOT_RECEIVED'; effect: AirEffect['kind'] }> = [];
     let first: InboundMatch | null = null;
 
     for (const msg of messages) {
@@ -258,6 +260,12 @@ function applyRow(row: InboundRow, messages: CamirMessage[]): Promise<InboundMat
       }
       if (!tx?.entityId) continue;
       if (tx.status === 'QUEUED') throw stillSending(key);
+      if (tx.status === 'NOT_RECEIVED') {
+        // CBP answers a send our staff found it did not have: nothing changes, and they are alerted (unanswered.ts).
+        applied.push({ smi: String(msg.smi), awbKey: key, status: 'NOT_RECEIVED', effect: effect.kind });
+        first ??= { entityType: 'cbp_transmission', entityId: tx.id, transmissionId: tx.id };
+        continue;
+      }
       if (tx.entityType === AIR_CERT_ENTITY) {
         await settle(db, tx.id, effect);
         applied.push({ smi: String(msg.smi), awbKey: key, status: 'CERT', effect: effect.kind });

@@ -23,6 +23,7 @@ const STATUS_LOOK: Record<string, { icon: typeof Send; tone: Tone }> = {
   REJECTED: { icon: XCircle, tone: 'urgent' },
   FAILED: { icon: XCircle, tone: 'urgent' },
   UNKNOWN: { icon: AlertTriangle, tone: 'soon' },
+  NOT_RECEIVED: { icon: XCircle, tone: 'calm' },
   SENT: { icon: Clock, tone: 'info' },
   CONDITIONAL: { icon: Info, tone: 'info' },
   QUEUED: { icon: Send, tone: 'calm' },
@@ -36,6 +37,7 @@ const STATUS_TEXT: Record<string, string> = {
   CONDITIONAL: 'CBP responded',
   FAILED: 'Not sent',
   UNKNOWN: 'Outcome unknown, waiting for CBP',
+  NOT_RECEIVED: 'CBP did not receive this',
 };
 
 const PILL = 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium';

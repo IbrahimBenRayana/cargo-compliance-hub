@@ -54,6 +54,7 @@ function whatOf(t: { application: string; action: string | null; entityType: str
 
 function problemOf(status: string, overdue: boolean): string | null {
   if (status === 'FAILED') return 'This could not be sent. Nothing reached CBP.';
+  if (status === 'NOT_RECEIVED') return 'We checked, and CBP did not receive this. It can be sent again.';
   if (status === 'UNKNOWN') return 'We could not confirm that CBP received this. Wait for an answer before sending it again.';
   return overdue ? `CBP has not answered in more than ${NO_ANSWER_MINUTES} minutes. A late answer is still recorded here.` : null;
 }
