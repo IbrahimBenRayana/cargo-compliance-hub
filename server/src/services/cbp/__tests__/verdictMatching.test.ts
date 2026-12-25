@@ -69,7 +69,7 @@ vi.mock('../../webhooks.js', () => w);
 vi.mock('../../shipmentBilling.js', () => b);
 vi.mock('../../compliance/scoreSnapshot.js', () => ({ recordScoreSnapshot: vi.fn(), triggerForStatus: vi.fn() }));
 vi.mock('../../auditLog.js', () => ({ writeAuditLog: vi.fn() }));
-vi.mock('../filerIdentity.js', () => filer);
+vi.mock('../filerIdentity.js', () => ({ ...filer, SIGMA_FILER_CODE: 'S7P' }));
 vi.mock('../transport.js', () => ({ cbpTransport: { send }, cbpTrafficConfig: cfg }));
 vi.mock('../sender.js', () => ({ requireCbpSender: () => ({ siteCode: '1303', idCode: 'S7P', password: 'X' }) }));
 vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: (x: unknown) => x, htsNumbersOf: () => [] }));
@@ -92,10 +92,11 @@ import { applyIsfVerdict } from '../isfVerdicts.js';
 import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
+const MAKER = { ...SELLER, type: 'manufacturer' };
 const FULL = entryBody();
 const PAYLOAD = {
   ...FULL, entryNumber: 'ABC-1234567-6', ior: { number: '57-123456789', name: 'ACCEPTED IOR' },
-  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER] }] }] }],
+  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER, MAKER] }] }] }],
 };
 const EDITED = { ...PAYLOAD, ior: { ...PAYLOAD.ior, name: 'EDITED IOR' } };
 const OLD = '00000000-0000-4000-8000-000000000001';

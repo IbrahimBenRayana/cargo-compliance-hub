@@ -21,7 +21,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   cfg: { transport: 'mqipt', environment: 'CERT' },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
-vi.mock('../filerIdentity.js', () => filer);
+vi.mock('../filerIdentity.js', () => ({ ...filer, SIGMA_FILER_CODE: 'S7P' }));
 vi.mock('../../../abi-engine/payload/migrateV1.js', async (orig) => ({ ...(await orig<object>()), migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
 vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: engine.enrichWithDuty }));
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
@@ -43,10 +43,11 @@ import { convertInvoiceValuesToUsd } from '../currency.js';
 import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
+const MAKER = { type: 'manufacturer', name: 'Example Works', address: '1 Factory Rd', city: 'Leeds', country: 'GB', postalCode: 'LS1 1AA' };
 const FULL = entryBody();
 const PAYLOAD = {
   ...FULL, entryNumber: 'ABC-1234567-6', ior: { ...FULL.ior, number: '57-123456789' },
-  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER] }] }] }],
+  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER, MAKER] }] }] }],
 };
 const DOC = { id: 'd1', orgId: 'o1', status: 'DRAFT', entryType: '01', cbpState: 'NOT_ON_FILE', pendingAction: null, entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: false, payload: PAYLOAD };
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1', action: 'ADD' as const };
@@ -72,6 +73,35 @@ describe('transmitEntryNative', () => {
     expect(input.cargoEntities.map((e: { code: string }) => e.code)).toEqual(['SE', 'BY']);
     expect(transmit.transmitNative).toHaveBeenCalledWith(expect.objectContaining({ application: 'AE', action: 'A', filerCode: 'ABC', entryNumber: 'ABC12345676' }));
     expect(out.httpStatus).toBe(202);
+  });
+
+  it.each([['ABC', '2704'], ['S7P', '1303']])('sends an entry at port 2704 under %s in a block for port %s', async (filerCode, port) => {
+    filer.checkEntryFiler.mockReturnValue({ ok: true, filerCode });
+    engine.buildEntrySummary.mockReturnValueOnce(['10A'.padEnd(80)]);
+    await transmitEntryNative(ARGS);
+    const wire = transmit.transmitNative.mock.calls[0][0].buildWire('MCLTEST');
+    expect(wire.find((l: string) => l.startsWith('B  '))).toMatch(new RegExp(`^B  ${port}${filerCode}AE`));
+  });
+
+  it('names the manufacturer on every line, because CBP refuses the release when only the MID is there', async () => {
+    const item = PAYLOAD.manifest[0].invoices[0].items[0];
+    const payload = { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [item, { ...item, parties: [SELLER, { ...MAKER, name: 'Second Works' }] }] }] }] };
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload });
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', lines: [{}, {}] } as never);
+    await transmitEntryNative(ARGS);
+    const { lines } = engine.buildEntrySummary.mock.calls[0][0];
+    expect(lines.map((l: { cargoEntities: { code: string; name: string }[] }) => l.cargoEntities.map((e) => [e.code, e.name]))).toEqual([[['MF', 'EXAMPLE WORKS']], [['MF', 'SECOND WORKS']]]);
+    expect(lines[0].cargoEntities[0]).toMatchObject({ addressComponents: [{ qualifier: '15', information: '1 FACTORY RD' }], geography: { city: 'LEEDS', postalCode: 'LS11AA', countryCode: 'GB' } });
+  });
+
+  it('says which line has no complete manufacturer before any claim', async () => {
+    const item = PAYLOAD.manifest[0].invoices[0].items[0];
+    const payload = { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [item, { ...item, parties: [SELLER, { ...MAKER, address: '' }] }] }] }] };
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload });
+    const out = await transmitEntryNative(ARGS);
+    expect(out.httpStatus).toBe(422);
+    expect(out.body.error).toMatch(/^Line 2 needs a manufacturer/);
+    expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
   });
 
   it('types the buyer identifier from the IOR number format instead of assuming an EIN', async () => {
