@@ -600,9 +600,9 @@ export function startBackgroundJobs(): void {
       withAdvisoryLock('jobs:cbp-no-answer', tracked('cbp-no-answer', async () => {
         // Read CBP's answers first, or a backlog would look like silence.
         const run = await processInbound().catch(() => null);
-        await alertFailingMessages(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Could not tell staff about CBP messages that cannot be handled; will retry'));
         const flagged = await flagUnansweredTransmissions(answersRead(run));
         if (flagged > 0) logger.warn({ flagged }, '[Jobs:CbpNoAnswer] Flagged unanswered CBP transmissions');
+        await alertFailingMessages(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Could not tell staff about CBP messages that cannot be handled; will retry'));
       })).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Unhandled'));
     }, cronOpts);
     logger.info('[Jobs] CBP no-answer check scheduled — every minute (UTC)');

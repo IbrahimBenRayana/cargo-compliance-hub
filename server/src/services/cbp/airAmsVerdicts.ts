@@ -39,7 +39,7 @@ import {
   type HouseState,
   type HouseStatus,
 } from '../../abi-engine/airAms/status.js';
-import type { InboundMatch, InboundRow } from './dispatcher.js';
+import { NotYetError, type InboundMatch, type InboundRow } from './dispatcher.js';
 import { isChange, latestSend } from './latestSend.js';
 
 export const AIR_ENTITY = 'air_house_waybill';
@@ -178,7 +178,7 @@ function carrierDetailFrom(msg: CamirMessage): Record<string, unknown> | null {
 }
 
 /** Leaves the row pending; the dispatcher offers it again on its next run. */
-class StillSendingError extends Error {}
+class StillSendingError extends NotYetError {}
 class AlreadyAppliedError extends Error {}
 /** An answer that keeps failing must not hold back its shipment for good. */
 const HOLDS_BACK_MS = 60 * 60_000;

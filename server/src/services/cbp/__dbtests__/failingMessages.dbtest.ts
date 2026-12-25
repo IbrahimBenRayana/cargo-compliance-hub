@@ -6,8 +6,8 @@ const sendMail = vi.hoisted(() => vi.fn(async (_mail: { to: string; subject: str
 vi.mock('../../email.js', async (real) => ({ ...(await real<object>()), sendMail }));
 
 import { prisma } from '../../../config/database.js';
-import { dispatchPending } from '../dispatcher.js';
-import { ALERT_AFTER, alertFailingMessages } from '../failingMessages.js';
+import { dispatchPending, NotYetError } from '../dispatcher.js';
+import { alertFailingMessages } from '../failingMessages.js';
 
 const start = new Date();
 const minute = (n: number) => new Date(start.getTime() + n * 60_000);
@@ -30,67 +30,79 @@ function handler() {
 const run = (handle: ReturnType<typeof handler>['handle'], at: Date, limit?: number) => dispatchPending({ environment: 'MOCK', handlers: [handle], now: at, limit });
 
 it('handles a new message even when more old ones keep failing than fit in a run', async () => {
-  for (let i = 0; i < 3; i++) await message('BAD', minute(-10));
+  for (let i = 0; i < 5; i++) await message('BAD', minute(-10));
   const { handle } = handler();
   await run(handle, minute(0), 3);
-  const good = await message('GOOD', minute(0));
   await run(handle, minute(1), 3);
+  const good = await message('GOOD', minute(1));
+  await run(handle, minute(2), 3);
   expect((await now(good.id)).dispatchedAt).not.toBeNull();
 });
 
 it('handles the messages of a run in the order CBP sent them, a failed one included', async () => {
-  const bad = await message('BAD', minute(-3));
+  await message('BAD', minute(-3));
   await run(handler().handle, minute(-2));
   await message('LATER', minute(-1));
   const { seen, handle } = handler();
   await run(handle, minute(0));
   expect(seen).toEqual(['BAD', 'LATER']);
-  expect((await now(bad.id)).failedAttempts).toBe(2);
 });
 
-it('is tried every minute at first, then less often, but at least every hour and never given up', async () => {
-  await message('BAD', minute(-1));
-  const { seen, handle } = handler();
-  const tried: number[] = [];
-  for (let m = 0; m < 400; m++) {
-    const before = seen.length;
-    await run(handle, minute(m));
-    if (seen.length > before) tried.push(m);
+it('tries every failing message in turn, also when there are more than fit in a run', async () => {
+  const bad = [];
+  for (let i = 0; i < 5; i++) bad.push(await message('BAD', minute(-10 + i)));
+  for (let m = 0; m < 4; m++) await run(handler().handle, minute(m), 3);
+  for (const { id } of bad) expect((await now(id)).triedAt!.getTime()).toBeGreaterThanOrEqual(minute(2).getTime());
+});
+
+it('an air answer that keeps failing is in every run, so that later ones for its shipment wait', async () => {
+  const air = (rawText: string, at: Date) => prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', mqMessageId: randomUUID().replaceAll('-', ''), rawText, application: 'FER', receivedAt: at } });
+  for (let i = 0; i < 5; i++) await air('BAD', minute(-10 + i));
+  for (let m = 0; m < 3; m++) {
+    const { seen, handle } = handler();
+    await dispatchPending({ environment: 'MOCK', scope: 'air', handlers: [handle], now: minute(m), limit: 5 });
+    expect(seen).toHaveLength(5);
   }
-  expect(tried.slice(0, 5)).toEqual([0, 1, 2, 3, 4]);
-  const gaps = tried.slice(1).map((m, i) => m - tried[i]);
-  expect(Math.max(...gaps)).toBe(60);
-  expect(tried.length).toBeLessThan(20);
-  expect(tried[tried.length - 1]).toBeGreaterThanOrEqual(340);
+  const { seen, handle } = handler();
+  await dispatchPending({ environment: 'MOCK', scope: 'air', handlers: [handle], now: minute(4), limit: 1 });
+  expect(seen).toHaveLength(5);
 });
 
 it('is handled as usual once it can be, and nothing is left of the failure', async () => {
   const bad = await message('BAD', minute(-1));
-  for (let m = 0; m < 5; m++) await run(handler().handle, minute(m));
-  expect((await now(bad.id)).retryAt).not.toBeNull();
-  await run(async () => null, minute(10));
-  expect(await now(bad.id)).toMatchObject({ dispatchedAt: expect.any(Date), parseError: null, retryAt: null });
+  await run(handler().handle, minute(0));
+  await run(async () => null, minute(1));
+  expect(await now(bad.id)).toMatchObject({ dispatchedAt: expect.any(Date), parseError: null, failingSince: null });
 });
 
-it('staff are told once, after a few tries, without what CBP wrote', async () => {
+it('staff are told once, after five minutes, without what CBP wrote', async () => {
   const bad = await message('BAD', minute(-1));
   const { handle } = handler();
-  for (let m = 0; m < ALERT_AFTER - 1; m++) await run(handle, minute(m));
-  expect(await alertFailingMessages('MOCK')).toBe(0);
-  await run(handle, minute(ALERT_AFTER));
-  expect(await alertFailingMessages('MOCK')).toBe(1);
-  expect(await alertFailingMessages('MOCK')).toBe(0);
+  // Many tries in a short time, as when somebody waits for an answer.
+  for (let i = 0; i < 10; i++) await run(handle, minute(i / 10));
+  expect(await alertFailingMessages('MOCK', minute(1))).toBe(0);
+  await run(handle, minute(5));
+  expect(await alertFailingMessages('MOCK', minute(5))).toBe(1);
+  expect(await alertFailingMessages('MOCK', minute(6))).toBe(0);
   expect(sendMail).toHaveBeenCalledOnce();
   const { text } = sendMail.mock.calls[0][0];
   expect(text).toContain(bad.id);
   expect(text).toContain('AX');
   expect(text).not.toContain('BAD');
+  expect(text).not.toContain('cannot handle it');
+});
+
+it('one that only waits for something else is not reported', async () => {
+  const waits = await message('WAITS', minute(-1));
+  for (let m = 0; m < 10; m++) await run(async () => { throw new NotYetError('still being sent'); }, minute(m));
+  expect(await alertFailingMessages('MOCK', minute(10))).toBe(0);
+  expect((await now(waits.id)).dispatchedAt).toBeNull();
 });
 
 it.each([['says no', () => sendMail.mockResolvedValueOnce(false)], ['breaks', () => sendMail.mockRejectedValueOnce(new Error('smtp'))]])('staff are told later when the mail server %s', async (_how, fail) => {
   await message('BAD', minute(-1));
-  for (let m = 0; m < 5; m++) await run(handler().handle, minute(m));
+  await run(handler().handle, minute(0));
   fail();
-  await alertFailingMessages('MOCK').catch(() => {});
-  expect(await alertFailingMessages('MOCK')).toBe(1);
+  await alertFailingMessages('MOCK', minute(5)).catch(() => {});
+  expect(await alertFailingMessages('MOCK', minute(6))).toBe(1);
 });

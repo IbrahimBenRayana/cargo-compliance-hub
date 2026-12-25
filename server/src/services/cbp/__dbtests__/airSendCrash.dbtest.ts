@@ -195,6 +195,9 @@ describe('an answer that lands during a send', () => {
     void transmitAirHouse(caller, 'FSQ', { fsqCode: '05' });
     await until(async () => Boolean((await rowsFor(bill.id))[1]?.sendStartedAt));
     await expect(airAmsHandler(await answer(bill.hawbNumber, ['ERR/999', 'ERR/075']))).rejects.toThrow(/being sent/);
+    // Waiting is not failing: staff are not told that it could not be applied.
+    await dispatchAir();
+    expect(await prisma.cbpInboundMessage.findMany({ where: { dispatchedAt: null } })).toMatchObject([{ triedAt: expect.any(Date), failingSince: null }]);
   });
 
   it('waits when the send takes the bill while the answer is being applied', async () => {

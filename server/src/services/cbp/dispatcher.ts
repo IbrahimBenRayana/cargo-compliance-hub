@@ -6,9 +6,9 @@
  * claims it records what it matched. Rows no handler claims are marked
  * dispatched with no entity: the "unmatched" list an admin reviews, so no
  * CBP message is silently dropped. A handler error leaves the row pending
- * (with the error recorded) so a transient failure retries next run. One that
- * keeps failing is retried less often, after the messages that never failed,
- * so it cannot hold them back; failingMessages.ts tells staff.
+ * (with the error recorded) so a transient failure retries next run. Those
+ * tried before have places of their own in a run, so they never hold back new
+ * ones; failingMessages.ts tells staff about one that keeps failing.
  */
 import { prisma } from '../../config/database.js';
 import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
@@ -45,12 +45,8 @@ export interface InboundMatch {
 
 export type InboundHandler = (row: InboundRow) => Promise<InboundMatch | null>;
 
-/** Tried every minute at first, then after 1, 2, 4, ... minutes, up to an hour. */
-const QUICK_TRIES = 5;
-function retryAfter(failures: number, now: Date): Date | null {
-  if (failures < QUICK_TRIES) return null;
-  return new Date(now.getTime() + Math.min(60, 2 ** (failures - QUICK_TRIES)) * 60_000);
-}
+/** Thrown by a handler for a message that has to wait for something else: it stays pending, and is not a failure. */
+export class NotYetError extends Error {}
 
 export interface DispatchResult {
   dispatched: number;
@@ -67,14 +63,21 @@ export async function dispatchPending(opts: {
   now?: Date;
 }): Promise<DispatchResult> {
   const now = opts.now ?? new Date();
-  const rows = await prisma.cbpInboundMessage.findMany({
-    where: { environment: opts.environment, dispatchedAt: null, AND: [scopeWhere(opts.scope), { OR: [{ retryAt: null }, { retryAt: { lte: now } }] }] },
-    orderBy: [{ failedAttempts: 'asc' }, { receivedAt: 'asc' }],
-    take: opts.limit ?? 100,
-    select: { id: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true, failedAttempts: true },
-  });
-  // Those that failed are chosen last, but handled in the order CBP sent them.
-  rows.sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
+  const limit = opts.limit ?? 100;
+  const pending = { environment: opts.environment, dispatchedAt: null, ...scopeWhere(opts.scope) };
+  const select = { id: true, environment: true, application: true, userDataTag: true, rawText: true, receivedAt: true, failingSince: true };
+  const [fresh, tried] = await Promise.all([
+    prisma.cbpInboundMessage.findMany({ where: { ...pending, triedAt: null }, orderBy: { receivedAt: 'asc' }, take: limit, select }),
+    prisma.cbpInboundMessage.findMany({
+      where: { ...pending, triedAt: { not: null } },
+      orderBy: { triedAt: 'asc' }, // in turn, when there are more than fit
+      // All of them for air: an answer holds back the later ones for its shipment, so it has to be here (airAmsVerdicts.ts).
+      take: opts.scope === 'air' ? undefined : limit,
+      select,
+    }),
+  ]);
+  // In the order CBP sent them.
+  const rows = [...fresh, ...tried].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
   const result: DispatchResult = { dispatched: 0, matched: 0, unmatched: 0, failed: 0 };
 
   for (const r of rows) {
@@ -97,7 +100,7 @@ export async function dispatchPending(opts: {
         data: {
           dispatchedAt: new Date(),
           parseError: null,
-          retryAt: null,
+          failingSince: null,
           matchedEntityType: match?.entityType ?? null,
           matchedEntityId: match?.entityId ?? null,
           transmissionId: match?.transmissionId ?? null,
@@ -110,7 +113,7 @@ export async function dispatchPending(opts: {
     } catch (err) {
       await prisma.cbpInboundMessage.update({
         where: { id: r.id },
-        data: { parseError: err instanceof Error ? err.message : String(err), failedAttempts: { increment: 1 }, retryAt: retryAfter(r.failedAttempts + 1, now) },
+        data: { parseError: err instanceof Error ? err.message : String(err), triedAt: now, ...(!(err instanceof NotYetError) && { failingSince: r.failingSince ?? now }) },
       });
       result.failed++;
     }

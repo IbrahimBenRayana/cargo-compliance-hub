@@ -1484,10 +1484,10 @@ model CbpInboundMessage {
   matchedEntityId   String?   @map("matched_entity_id") @db.Uuid
   dispatchedAt      DateTime? @map("dispatched_at") @db.Timestamptz()
   /**
-   * Times handling it failed, when it is tried again, and when staff were told.
+   * While it cannot be handled: when it was last tried, since when it fails, and when staff were told.
    */
-  failedAttempts    Int       @default(0) @map("failed_attempts")
-  retryAt           DateTime? @map("retry_at") @db.Timestamptz()
+  triedAt           DateTime? @map("tried_at") @db.Timestamptz()
+  failingSince      DateTime? @map("failing_since") @db.Timestamptz()
   staffAlertedAt    DateTime? @map("staff_alerted_at") @db.Timestamptz()
 
   transmission CbpTransmission? @relation(fields: [transmissionId], references: [id], onDelete: SetNull)

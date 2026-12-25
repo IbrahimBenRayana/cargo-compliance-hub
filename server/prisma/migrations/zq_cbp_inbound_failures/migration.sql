@@ -1,5 +1,5 @@
--- A CBP message we stored but could not handle: how often it failed, when it is tried again, and when our staff were told.
+-- A CBP message we stored but could not handle: when it was last tried, since when it has been failing, and when our staff were told.
 ALTER TABLE "cbp_inbound_messages"
-  ADD COLUMN "failed_attempts" INTEGER NOT NULL DEFAULT 0,
-  ADD COLUMN "retry_at" TIMESTAMPTZ,
+  ADD COLUMN "tried_at" TIMESTAMPTZ,
+  ADD COLUMN "failing_since" TIMESTAMPTZ,
   ADD COLUMN "staff_alerted_at" TIMESTAMPTZ;
