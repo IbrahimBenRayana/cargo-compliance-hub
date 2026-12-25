@@ -1,0 +1,55 @@
+/** Rows the database tests share: each call makes a new organization, so tests never see each other's data. */
+import { randomUUID } from 'node:crypto';
+import { prisma } from '../config/database.js';
+import { computeEntryCheckDigit } from '../abi-engine/ae/checkDigit.js';
+import { entryBody } from '../services/__tests__/fixtures/entryBody.js';
+
+const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+/** Filer codes are unique across organizations. */
+const filerCode = (): string => Array.from({ length: 3 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
+
+export async function makeOrg() {
+  const org = await prisma.organization.create({ data: { name: 'Test Broker', phone: '2025550100' } });
+  const user = await prisma.user.create({
+    data: { orgId: org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'Test', lastName: 'Broker' },
+  });
+  const cbp = await prisma.orgCbpConfig.create({
+    data: { orgId: org.id, filerCode: filerCode(), serviceCenterApprovedAt: new Date() },
+  });
+  return { org, user, filerCode: cbp.filerCode! };
+}
+
+const party = (name: string, country: string) => ({ name, address1: '1 TEST RD', city: 'TESTVILLE', country });
+
+export async function makeIsf(orgId: string, userId: string, over: Record<string, unknown> = {}) {
+  return prisma.filing.create({
+    data: {
+      orgId, createdById: userId, filingType: 'ISF-10', status: 'draft',
+      importerName: 'ACME IMPORTS', importerNumber: '12-3456789', consigneeName: 'ACME IMPORTS', consigneeNumber: '12-3456789',
+      masterBol: 'MAEU123456789', houseBol: 'TEST12345', scacCode: 'MAEU', houseBillScac: 'TEST', bondType: 'continuous',
+      seller: party('SELLER CO', 'CN'), buyer: party('BUYER CO', 'US'), shipToParty: party('SHIP TO CO', 'US'),
+      containerStuffingLocation: party('STUFFER CO', 'CN'), consolidator: party('CONSOLIDATOR CO', 'CN'),
+      manufacturer: [party('MAKER CO', 'CN')], commodities: [{ htsCode: '8507600030', countryOfOrigin: 'CN', description: 'BATTERIES' }],
+      containers: [{ number: 'MSKU1234565', type: '40HC' }],
+      ...over,
+    } as never,
+  });
+}
+
+export async function makeEntry(orgId: string, userId: string, filer: string, over: Record<string, unknown> = {}) {
+  await prisma.htsRateLine.upsert({
+    where: { htsNumber: '8507600030' }, update: {},
+    create: { htsNumber: '8507600030', description: 'Lithium-ion batteries', indent: 3, isRateLine: true, generalRate: '3.4%', specialRate: '', otherRate: '40%', units: ['No.'], revision: 'test' },
+  });
+  const seq = String(Math.floor(Math.random() * 9_000_000) + 1_000_000);
+  const entryNumber = `${filer}-${seq}-${computeEntryCheckDigit(filer, seq)}`;
+  const body = JSON.parse(JSON.stringify(entryBody()));
+  body.manifest[0].invoices[0].items[0].parties.push({ type: 'seller', name: 'SELLER CO', address: '1 TEST RD', city: 'SHENZHEN', country: 'CN' });
+  const payload = {
+    ...body, entryNumber,
+    ior: { ...body.ior, usImporterOfRecord: true, brokerActingAsIor: false, usIorAttestedAt: new Date().toISOString(), usIorAttestedById: userId, usIorAttestedByEmail: 'x@example.test' },
+  };
+  return prisma.abiDocument.create({
+    data: { orgId, userId, status: 'DRAFT', entryType: '01', modeOfTransport: '11', entryNumber, payload, ...over } as never,
+  });
+}
