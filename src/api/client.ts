@@ -1480,6 +1480,7 @@ export interface CbpInboundRow {
   matchedEntityId: string | null;
   transmissionId: string | null;
   parseError: string | null;
+  reviewedAt: string | null;
 }
 export interface CbpTransmissionRow {
   id: string;
@@ -1513,7 +1514,10 @@ export const cbpTrafficApi = {
     return apiFetch<{ messages: CbpInboundRow[] }>(`/api/v1/admin/cbp/inbound?filter=${filter}`);
   },
   inboundMessage(id: string) {
-    return apiFetch<{ message: CbpInboundRow & { rawText: string; parsed: unknown } }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}`);
+    return apiFetch<{ message: CbpInboundRow & { rawText: string; parsed: unknown; review: { reason: string; at: string; by: string | null } | null } }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}`);
+  },
+  review(id: string, reason: string) {
+    return apiFetch<{ ok: true }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}/review`, { method: 'POST', body: JSON.stringify({ reason }) });
   },
   transmissions(status?: string) {
     return apiFetch<{ transmissions: CbpTransmissionRow[] }>(`/api/v1/admin/cbp/transmissions${status ? `?status=${encodeURIComponent(status)}` : ''}`);

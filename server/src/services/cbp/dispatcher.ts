@@ -129,6 +129,7 @@ export async function dispatchPending(opts: {
           dispatchedAt: new Date(),
           parseError: null,
           failingSince: null,
+          staffAlertedAt: null, // that was about the failure
           matchedEntityType: match?.entityType ?? null,
           matchedEntityId: match?.entityId ?? null,
           transmissionId: match?.transmissionId ?? null,

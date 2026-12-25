@@ -309,6 +309,17 @@ describe('when silence may not mean that CBP is silent', () => {
     expect(await noticesOf(tx.id)).toHaveLength(1);
   });
 
+  it('stops waiting for a message our staff found is not the answer', async () => {
+    const [tx, other] = [await isfSent(), await isfSent()];
+    const row = await answer({ application: 'SN', dispatchedAt: now, receivedAt: ago(10) });
+    await check();
+    expect(await noticesOf(tx.id)).toHaveLength(0);
+    await prisma.cbpInboundMessage.update({ where: { id: row.id }, data: { reviewedAt: now } });
+    await check();
+    expect(await noticesOf(tx.id)).toHaveLength(1);
+    expect(await noticesOf(other.id)).toHaveLength(1);
+  });
+
   it('waits for an air answer held back behind another, but only for air', async () => {
     const [isf, query] = [await isfSent(), await sent({ entityType: 'air_house_waybill', application: 'FSQ' })];
     await answer({ application: 'FSC', receivedAt: ago(10) });

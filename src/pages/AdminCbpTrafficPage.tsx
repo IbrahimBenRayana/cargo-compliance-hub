@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Activity, Loader2 } from '@/components/icons';
 import { cbpTrafficApi } from '@/api/client';
 import type { CbpInboundRow, CbpTransmissionRow } from '@/api/client';
+import { ReviewMessageForm } from '@/components/admin/ReviewMessageForm';
 import { ResolveSendForm } from '@/components/admin/ResolveSendForm';
 
 /**
@@ -86,6 +87,7 @@ function RawBlock({ label, text }: { label: string; text: string }) {
 
 /** A message with several answers: each answer has a row of its own. */
 const SPLIT = 'several_answers';
+const unmatchedText = (m: CbpInboundRow) => (m.reviewedAt ? 'unmatched, reviewed' : 'unmatched');
 
 function InboundDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { data } = useQuery({
@@ -105,9 +107,17 @@ function InboundDetail({ id, onClose }: { id: string | null; onClose: () => void
           <div className="mt-4 space-y-4">
             <div className="flex flex-wrap gap-2 text-xs">
               {m.userDataTag && <Badge variant="outline" className="font-mono">{m.userDataTag}</Badge>}
-              <Badge variant="secondary">{m.matchedEntityType === SPLIT ? 'split into its answers' : m.matchedEntityType ? `matched: ${m.matchedEntityType}` : 'unmatched'}</Badge>
+              <Badge variant="secondary">{m.matchedEntityType === SPLIT ? 'split into its answers' : m.matchedEntityType ? `matched: ${m.matchedEntityType}` : m.dispatchedAt ? unmatchedText(m) : 'waiting'}</Badge>
               {m.parseError && <Badge variant="destructive">{m.parseError}</Badge>}
             </div>
+            {m.dispatchedAt && !m.matchedEntityType && !m.reviewedAt && <ReviewMessageForm key={m.id} messageId={m.id} />}
+            {m.review && (
+              <div className="rounded-md border p-3 text-sm">
+                <p className="font-medium">Reviewed</p>
+                <p className="mt-1">{m.review.reason}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{m.review.by ?? 'Unknown user'}, {fmt(m.review.at)}.</p>
+              </div>
+            )}
             <RawBlock label="Raw message" text={m.rawText} />
             {m.parsed != null && <RawBlock label="Parsed" text={JSON.stringify(m.parsed, null, 2)} />}
           </div>
@@ -147,7 +157,7 @@ function InboundTable({ filter }: { filter: 'all' | 'unmatched' | 'pending' }) {
               <TableCell className="text-xs">
                 {r.parseError ? <span className="text-red-600">{r.parseError}</span>
                   : !r.dispatchedAt ? 'waiting'
-                  : r.matchedEntityType === SPLIT ? 'split into its answers' : r.matchedEntityType ?? <span className="text-amber-700 dark:text-amber-300">unmatched</span>}
+                  : r.matchedEntityType === SPLIT ? 'split into its answers' : r.matchedEntityType ?? <span className={r.reviewedAt ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-300'}>{unmatchedText(r)}</span>}
               </TableCell>
             </TableRow>
           ))}

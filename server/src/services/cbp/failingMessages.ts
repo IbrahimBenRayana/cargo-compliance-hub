@@ -3,7 +3,9 @@
  *
  * Those we stored but keep failing to handle: the dispatcher keeps
  * trying them; nothing else would tell anybody, since the send they answer
- * can already read as answered. Staff get one email per batch.
+ * can already read as answered. And those that match no filing: they stand
+ * in the unmatched list of the CBP traffic page until staff settle them
+ * (reviewMessage.ts). Staff get one email per batch.
  */
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
@@ -31,6 +33,29 @@ export async function alertFailingMessages(environment: string, now: Date = new 
   });
   const sent = await tellStaff(`${rows.length} ${rows.length === 1 ? 'message' : 'messages'} from CBP could not be applied`,
     'We received these messages from CBP but could not apply them, so the filings they are about may show an old status. We keep trying. The CBP traffic page shows the error.', lines);
+  if (!sent) return 0;
+  // One handled meanwhile may match nothing, which staff have not heard yet.
+  await prisma.cbpInboundMessage.updateMany({ where: { id: { in: rows.map((r) => r.id) }, dispatchedAt: null }, data: { staffAlertedAt: now } });
+  return rows.length;
+}
+
+/** Messages that match no filing, for staff to look at. */
+export const UNMATCHED = { dispatchedAt: { not: null }, matchedEntityType: null, reviewedAt: null };
+/** So the first run does not report everything from before it existed. */
+const UNMATCHED_FOR_DAYS = 7;
+
+/** Returns how many staff were told about. */
+export async function alertUnmatchedMessages(environment: string, now: Date = new Date()): Promise<number> {
+  const rows = await prisma.cbpInboundMessage.findMany({
+    where: { ...UNMATCHED, environment, staffAlertedAt: null, dispatchedAt: { gte: new Date(now.getTime() - UNMATCHED_FOR_DAYS * 86_400_000) } },
+    orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }],
+    take: BATCH,
+    select: { id: true, application: true, receivedAt: true },
+  });
+  if (rows.length === 0) return 0;
+  const lines = rows.map((r) => `${r.application ?? 'Unknown kind'}, received ${r.receivedAt.toISOString()}, ${environment}, message ${r.id}`);
+  const sent = await tellStaff(`${rows.length} ${rows.length === 1 ? 'message from CBP matches' : 'messages from CBP match'} no filing`,
+    `CBP sent these messages and we cannot tell which filing they are about, so no customer has seen them. Read them under Unmatched on ${env.FRONTEND_URL}/admin/cbp, and mark each as reviewed there.`, lines);
   if (!sent) return 0;
   await prisma.cbpInboundMessage.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { staffAlertedAt: now } });
   return rows.length;

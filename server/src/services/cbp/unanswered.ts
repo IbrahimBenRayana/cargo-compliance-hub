@@ -193,7 +193,7 @@ async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date
       environment: tx.environment,
       AND: [scopeWhere(air ? 'air' : 'abi'), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }],
       // Those from before were read by our staff when they decided, which is when this row last changed.
-      OR: [{ dispatchedAt: null, receivedAt: { gte: tx.createdAt } }, { matchedEntityType: null, receivedAt: { gte: tx.updatedAt } }],
+      OR: [{ dispatchedAt: null, receivedAt: { gte: tx.createdAt } }, { matchedEntityType: null, reviewedAt: null, receivedAt: { gte: tx.updatedAt } }],
     },
     select: { application: true, dispatchedAt: true },
   });
@@ -209,6 +209,7 @@ async function holdsUnplaced(tx: CbpTransmission, reason: Reason, air: boolean):
       environment: tx.environment,
       receivedAt: { gte: tx.createdAt },
       matchedEntityType: null,
+      reviewedAt: null, // staff know what it is about
       OR: [{ application: { in: air ? [...kinds, AIR_UNREADABLE] : kinds } }, ...(air ? [] : [{ application: null }])],
     },
     select: { userDataTag: true },

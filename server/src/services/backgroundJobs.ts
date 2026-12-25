@@ -36,7 +36,7 @@ import { withAdvisoryLock } from './distributedLock.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
-import { alertFailingMessages, alertUnreadableMessages } from './cbp/failingMessages.js';
+import { alertFailingMessages, alertUnmatchedMessages, alertUnreadableMessages } from './cbp/failingMessages.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
 import { sweepStuckSends } from './cbp/stuckSends.js';
 import { retryLeadNotifications } from './leads.js';
@@ -610,7 +610,7 @@ export function startBackgroundJobs(): void {
     // On its own: a mail server that hangs must not hold up the alerts above.
     cbpBadMessagesTask = cron.schedule(CRON.CBP_NO_ANSWER, () => {
       withAdvisoryLock('jobs:cbp-bad-messages', tracked('cbp-bad-messages', async () => {
-        for (const alert of [alertFailingMessages, alertUnreadableMessages]) {
+        for (const alert of [alertFailingMessages, alertUnmatchedMessages, alertUnreadableMessages]) {
           await alert(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpBadMessages] Could not tell staff about CBP messages we cannot use; will retry'));
         }
       })).catch(err => logger.error({ err }, '[Jobs:CbpBadMessages] Unhandled'));
