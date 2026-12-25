@@ -15,6 +15,8 @@ import * as responses from '../responses.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  // Nothing owed by one test may be picked up by the next one's sweep.
+  await prisma.cbpTransmission.updateMany({ data: { undoFollowUp: null } });
   await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_refuse_insert ON cbp_transmissions');
 });
 afterAll(() => prisma.$disconnect());
@@ -391,6 +393,76 @@ describe('a cargo release that lands during a change that never left', () => {
     vi.spyOn(responses, 'summarizeResponse').mockReturnValue({ ...(sx('ACCEPTED') as object), keys: { entryNumber } } as never);
     await businessKeyHandler({ id: 'm', environment: 'MOCK', application: 'SX', userDataTag: null, lines: [] });
     expect(await entryNow(entry.id)).toMatchObject(released);
+  });
+
+  /** A change CBP refused, as the tagged response handler leaves it. */
+  async function refusedChange(entryId: string, args: Omit<Parameters<typeof transmitEntryNative>[0], 'action'>) {
+    vi.restoreAllMocks();
+    await transmitEntryNative({ ...args, action: 'REPLACE' });
+    const id = (await entryNow(entryId)).lastTransmissionId!;
+    await prisma.cbpTransmission.update({ where: { id }, data: { status: 'REJECTED' } });
+    await applyEntryVerdict({ docId: entryId, transmissionId: id, summary: { application: 'AX', verdict: 'REJECTED', conditions: [], keys: {}, narrative: 'NO' } as never });
+    return id;
+  }
+
+  it('a release rejection for a refused change does not touch the accepted entry', async () => {
+    const accepted = { status: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' };
+    const { entry, args } = await heldEntry(accepted);
+    const refused = await refusedChange(entry.id, args);
+    const { entryNumber } = await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: refused } });
+    vi.spyOn(responses, 'summarizeResponse').mockReturnValue({ ...(sx('REJECTED') as object), keys: { entryNumber } } as never);
+    const match = await businessKeyHandler({ id: 'm', environment: 'MOCK', application: 'SX', userDataTag: null, lines: [] });
+    expect(match).toMatchObject({ transmissionId: refused });
+    expect(await entryNow(entry.id)).toMatchObject(accepted);
+    // Nor when it arrives during a later change that never leaves.
+    await unsentChange(entry.id, args, (id) => store(id, sx('REJECTED')));
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(accepted);
+  });
+
+  it('is applied even if a later refused change got a release answer of its own', async () => {
+    const { entry, args } = await heldEntry(waiting);
+    const unsent = await unsentChange(entry.id, args);
+    await store(unsent, sx('ACCEPTED'));
+    const refused = await refusedChange(entry.id, args);
+    await store(refused, sx('REJECTED'));
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject(released);
+  });
+
+  it('stays owed an announcement while another change is waiting for CBP', async () => {
+    const { entry, args, first } = await heldEntry(waiting);
+    const announcing = vi.spyOn(prisma.notification, 'findFirst').mockImplementation((() => dies()) as never);
+    void unsentChange(entry.id, args, () => applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') }));
+    await until(async () => announcing.mock.calls.length > 0);
+    vi.restoreAllMocks();
+    await transmitEntryNative({ ...args, action: 'REPLACE' });
+    const next = (await entryNow(entry.id)).lastTransmissionId!;
+    await sweepStuckSends(later());
+    expect(await acceptedNotices(entry.id)).toBe(0);
+    await applyEntryVerdict({ docId: entry.id, transmissionId: next, summary: { application: 'AX', verdict: 'REJECTED', conditions: [], keys: {}, narrative: 'NO' } as never });
+    await sweepStuckSends(later());
+    expect(await acceptedNotices(entry.id)).toBe(1);
+  });
+
+  it('keeps CBP\'s reason for refusing a change when the release is accepted', async () => {
+    const { entry, args, first } = await heldEntry({ status: 'REJECTED', cargoReleaseStatus: 'REJECTED', lastError: '{"summary":"HOLD"}' });
+    await refusedChange(entry.id, args);
+    await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') });
+    expect((await entryNow(entry.id)).lastError).toContain('NO');
+  });
+
+  it('goes back to looking when a live release wins the race, so it is announced once', async () => {
+    const { entry, args, first } = await heldEntry(waiting);
+    const unsent = await unsentChange(entry.id, args);
+    await store(unsent, sx('ACCEPTED'));
+    const real = prisma.cbpInboundMessage.findMany.bind(prisma.cbpInboundMessage);
+    vi.spyOn(prisma.cbpInboundMessage, 'findMany').mockImplementationOnce((async (q: never) => {
+      await applyEntryVerdict({ docId: entry.id, transmissionId: first, summary: sx('ACCEPTED') });
+      return real(q);
+    }) as never);
+    await sweepStuckSends(later());
+    expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: unsent } })).undoFollowUp).toBe('RECHECK');
   });
 
   it('is still announced when the server dies right after applying it', async () => {

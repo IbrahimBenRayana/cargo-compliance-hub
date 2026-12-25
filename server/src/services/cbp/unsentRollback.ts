@@ -15,7 +15,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { announceEntryAccepted, applyReleaseAsOf, releaseDuringUnsent } from './entryVerdicts.js';
+import { announceEntryAccepted, applyReleaseAsOf, isRefusedChange, releaseDuringUnsent } from './entryVerdicts.js';
 import { deriveEntryStatus } from './entryLifecycle.js';
 
 /** What to write back, stored on the transmission when the record is claimed. Dates are ISO strings (JSON). */
@@ -85,7 +85,7 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
   }
   const status = deriveEntryStatus({ ...doc, status: prior.status });
   // An old release rejection is answered by the new verdict; any other earlier reason still stands.
-  const lastError = doc.lastError ?? (prior.cargoReleaseStatus === 'REJECTED' ? null : prior.lastError);
+  const lastError = doc.lastError ?? (prior.cargoReleaseStatus === 'REJECTED' && !isRefusedChange(prior.lastError) ? null : prior.lastError);
   await tx.abiDocument.update({ where: { id: doc.id }, data: { status, lastError } });
   // A rejection was announced when it landed; an acceptance waited for the change to settle.
   return status === 'ACCEPTED' && prior.status !== 'ACCEPTED' ? 'ACCEPTED' : 'RECHECK';
@@ -135,17 +135,25 @@ export async function followUpUnsent(id: string, by: 'sender' | 'sweeper'): Prom
 
   if (row.undoFollowUp === 'ACCEPTED') {
     const doc = await readDoc();
+    // Another change is in flight: what the entry is shows once that settles.
+    if (doc?.pendingAction) return;
     // CBP can have cancelled or rejected it since.
     if (doc?.status === 'ACCEPTED') await announceEntryAccepted(doc, prior.heldTransmissionId);
     await mark('RECHECK');
   }
 
   const doc = await readDoc();
-  const release = doc && await releaseDuringUnsent(doc, prior.heldTransmissionId, row);
+  const release = doc && await releaseDuringUnsent(doc, prior.heldTransmissionId, prior.lastTransmissionId !== prior.heldTransmissionId, row);
   if (doc && release) {
     // Written first, so a crash between accepting and announcing still announces.
     if (release.verdict === 'ACCEPTED' && doc.status !== 'ACCEPTED') await mark('ACCEPTED');
-    await applyReleaseAsOf(doc, prior.heldTransmissionId, release);
+    try {
+      await applyReleaseAsOf(doc, prior.heldTransmissionId, release);
+    } catch (err) {
+      // Someone else settled the entry, and announced it; look again next time.
+      await mark('RECHECK');
+      throw err;
+    }
   }
   await mark(by === 'sweeper' ? null : 'RECHECK');
 }
