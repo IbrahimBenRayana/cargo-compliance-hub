@@ -189,11 +189,12 @@ const partyNumber = (raw: string | null | undefined) => canonicalImporterNumber(
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
  * consignee, master/house BOL and its issuer, carrier (SCAC), vessel, bond type,
- * estimated arrival date, and one invoice line per ISF commodity (HTS,
+ * estimated arrival date, U.S. port of unlading, vessel transport mode when the
+ * ISF lists containers, and one invoice line per ISF commodity (HTS,
  * country, description, manufacturer, seller, buyer). Bond type is translated from the ISF enum
  * ("continuous" | "single") to the ABI enum ("8" | "9"). Fields the user
  * still has to fill: bond.taxId, payment, firms, location.portOfEntry,
- * destinationStateUS, dates.entryDate / importDate, manifest.ports,
+ * destinationStateUS, dates.entryDate / importDate, the foreign port of lading,
  * quantity / quantityUOM, the invoice's own details, each line's value,
  * quantities and weight (the ISF's are estimates), and the filer-assigned
  * entryNumber.
@@ -242,6 +243,14 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
       ...(filing.scacCode && { code: filing.scacCode }),
       ...(filing.vesselName && { vesselName: filing.vesselName }),
     };
+  }
+  // Despite its name, the ISF's U.S. port of arrival (4-digit CBP code).
+  if (/^\d{4}$/.test(filing.foreignPortOfUnlading ?? '')) {
+    manifestEntry.ports = { portOfUnlading: filing.foreignPortOfUnlading };
+  }
+  // An ISF is always vessel cargo; only a listed container says it is containerized (11).
+  if (Array.isArray(filing.containers) && filing.containers.some((c: any) => c?.number)) {
+    prefill.modeOfTransport = '11';
   }
   const invoices = invoicesFromFiling(filing);
   if (invoices) manifestEntry.invoices = invoices;

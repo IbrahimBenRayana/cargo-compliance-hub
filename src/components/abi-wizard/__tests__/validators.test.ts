@@ -13,6 +13,22 @@ const draft = (entryType: string, parties: Array<Record<string, string>>) => ({
   manifest: [{ invoices: [{ purchaseOrder: 'P', invoiceNumber: 'I', exportDate: '20261001', countryOfExport: 'CN', currency: 'USD', exchangeRate: 1, items: [item(parties)] }] }],
 }) as unknown as ABIDocumentDraft;
 const MFR = { type: 'manufacturer', name: 'EXAMPLE WORKS', address: '1 FACTORY RD', city: 'LEEDS', country: 'GB' };
+const SELLER = { type: 'seller', name: 'EXAMPLE TRADING', address: '1 PORT RD', city: 'LEEDS', country: 'GB' };
+
+describe('validateStep5 seller', () => {
+  const problem = (type: string, ...parties: Array<Record<string, string>>) => validateStep5(draft(type, [MFR, ...parties]))['invoices.0.items.0.parties'];
+  it('asks for a complete seller, as the server does before sending', () => {
+    expect(problem('11')).toMatch(/Add a seller/);
+    expect(problem('11', { ...SELLER, city: '' })).toMatch(/Add a seller/);
+    expect(problem('11', SELLER)).toBeUndefined();
+    expect(problem('86')).toBeUndefined();
+  });
+  it('takes one seller for the whole entry', () => {
+    const d = draft('11', [MFR]);
+    d.manifest![0]!.invoices![0]!.items!.push(item([MFR, SELLER]) as never);
+    expect(Object.keys(validateStep5(d)).filter((k) => k.endsWith('.parties'))).toEqual([]);
+  });
+});
 
 describe('validateStep5 buyer party', () => {
   it('asks for a buyer with tax ID on a type 01 line', () => {
@@ -20,17 +36,17 @@ describe('validateStep5 buyer party', () => {
     expect(Object.entries(e).find(([k]) => k.endsWith('.parties'))?.[1]).toMatch(/Buyer party with its tax ID/);
   });
   it('accepts a type 01 line with a buyer tax ID', () => {
-    const e = validateStep5(draft('01', [MFR, { type: 'buyer', taxId: '57-123456789' }]));
+    const e = validateStep5(draft('01', [MFR, SELLER, { type: 'buyer', taxId: '57-123456789' }]));
     expect(Object.keys(e).filter((k) => k.endsWith('.parties'))).toEqual([]);
   });
   it('does not require a buyer on an informal (11) entry', () => {
-    const e = validateStep5(draft('11', [MFR]));
+    const e = validateStep5(draft('11', [MFR, SELLER]));
     expect(Object.keys(e).filter((k) => k.endsWith('.parties'))).toEqual([]);
   });
 });
 
 describe('validateStep5 manufacturer', () => {
-  const problem = (over: object) => validateStep5(draft('11', [{ ...MFR, ...over }]))['invoices.0.items.0.parties'];
+  const problem = (over: object) => validateStep5(draft('11', [{ ...MFR, ...over }, SELLER]))['invoices.0.items.0.parties'];
   it('asks for what CBP needs to release the goods', () => {
     expect(problem({ address: ' ' })).toMatch(/name, street, city and country/);
   });

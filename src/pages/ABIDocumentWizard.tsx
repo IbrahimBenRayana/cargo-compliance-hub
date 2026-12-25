@@ -245,6 +245,14 @@ export default function ABIDocumentWizard() {
     [docId, autosave, createMut, fromManifest, fromShipment, navigate],
   );
 
+  // Started from an ISF or a manifest: make the draft now, so what was copied shows at once.
+  const copiedRef = useRef(false);
+  useEffect(() => {
+    if (docId || copiedRef.current || !(fromShipment || fromManifest)) return;
+    copiedRef.current = true;
+    onChange({});
+  }, [docId, fromShipment, fromManifest, onChange]);
+
   // The units each HTS number is reported in: labels in step 5, checks in 5 and 6.
   const htsUnits = useHtsUnits(draft, isEdit || step >= 4);
 

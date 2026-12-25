@@ -274,12 +274,11 @@ export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
           <CheckCircle2 className="h-5 w-5 text-done mt-0.5 shrink-0" />
           <div>
             <p className="text-sm font-semibold text-done">
-              Ready to transmit
+              Every field is filled in
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              All required fields are present. You can save as a draft or transmit this
-              filing to CBP now. After CBP accepts it, you can still replace or delete it at CBP
-              while CBP allows it.
+              The check against CBP&apos;s rules is at the top of this page. After CBP accepts it,
+              you can still replace or delete it at CBP while CBP allows it.
             </p>
           </div>
         </div>
