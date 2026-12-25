@@ -6,10 +6,10 @@
  *
  * The message set is submitted as part of another transmission (AE Entry
  * Summary after the 50-record, SE after the 60-record — p.13). Records
- * covered here: OI, PG01, PG02, PG06, PG07, PG08, PG10, PG19, PG20, PG21,
- * PG22, PG23, PG25, PG26, PG27, PG30, PG35, PG50, PG51, PG55, PG60, PG00.
- * (PG04/PG05/PG13/PG14/PG17/PG18/PG24/PG28/PG29/PG31–PG34 are not yet
- * transcribed — none are needed for the FDA minimal sets.)
+ * covered here: OI, PG01, PG02, PG04, PG06, PG07, PG08, PG10, PG14, PG19,
+ * PG20, PG21, PG22, PG23, PG24, PG25, PG26, PG27, PG28, PG30, PG35, PG50,
+ * PG51, PG55, PG60, PG00. (PG05/PG13/PG17/PG18/PG29/PG31–PG34 are not yet
+ * transcribed — none is needed for FDA version 1, docs/specs/fda-pga.md.)
  *
  * Data element classes (chapter p.14): the PGA chapter defines only A, AN,
  * N and X. Formatting rules: A/AN/X are left justified and space filled;
@@ -134,6 +134,29 @@ export const INPUT_PG02: RecordDef = {
   ],
 };
 
+// ── PG04: constituent element / active ingredient ──────────
+
+/**
+ * Constituent element — input PG04-Record (p.23). Conditional, repeatable.
+ * Quantity has two implied decimals; percent has four (Note 1: 0090000 =
+ * 9%). FDA uses it for drug, biologic and animal-drug active ingredients
+ * (SG tables 5-7, 7-7, 14-4). PG04 can parent a group of records (p.61
+ * proximity note). Defined only: the line builder does not emit it yet.
+ */
+export const INPUT_PG04: RecordDef = {
+  id: 'PG04',
+  name: 'PgaConstituentElement',
+  fields: [
+    { name: 'controlIdentifier', start: 1, end: 2, class: 'A', designation: 'M', constant: 'PG' },
+    { name: 'recordType', start: 3, end: 4, class: 'N', designation: 'M', constant: '04' },
+    { name: 'constituentActiveIngredientQualifier', start: 5, end: 5, class: 'A', designation: 'C' }, // Y or blank
+    { name: 'constituentElementName', start: 6, end: 56, class: 'X', designation: 'C' },
+    { name: 'constituentElementQuantity', start: 57, end: 68, class: 'N', designation: 'C' }, // 2 implied decimals
+    { name: 'constituentElementUnitOfMeasure', start: 69, end: 73, class: 'AN', designation: 'C' }, // Appendix PGA / B
+    { name: 'constituentElementPercent', start: 74, end: 80, class: 'N', designation: 'C' }, // 4 implied decimals
+  ],
+};
+
 // ── PG06: source (origin) / processing ─────────────────────
 
 /**
@@ -222,6 +245,35 @@ export const INPUT_PG10: RecordDef = {
     { name: 'commodityQualifierCode', start: 16, end: 19, class: 'X', designation: 'C' },
     { name: 'commodityCharacteristicQualifier', start: 20, end: 23, class: 'AN', designation: 'C' },
     { name: 'commodityCharacteristicDescription', start: 24, end: 80, class: 'X', designation: 'C' },
+  ],
+};
+
+// ── PG14: licenses, permits, certificates or other (LPCO) ──
+
+/**
+ * LPCO — input PG14-Record (p.32). Conditional, repeatable; mandatory if a
+ * PG13 is sent. LPCO quantity has four implied decimals.
+ *
+ * FDA uses it two ways: the Prior Notice confirmation number when PN was
+ * filed separately (SG 10.7, Table 10-10: transaction type 1, LPCO type
+ * PNC, 12-digit number; not repeatable per FDA line; not needed for CCW or
+ * an FTZ type 21), and a privately owned vehicle plate for stand-alone PN
+ * (SG 8.9: type POV). PG14 can parent a group of records (p.61).
+ */
+export const INPUT_PG14: RecordDef = {
+  id: 'PG14',
+  name: 'PgaLpco',
+  fields: [
+    { name: 'controlIdentifier', start: 1, end: 2, class: 'A', designation: 'M', constant: 'PG' },
+    { name: 'recordType', start: 3, end: 4, class: 'N', designation: 'M', constant: '14' },
+    { name: 'lpcoTransactionType', start: 5, end: 5, class: 'N', designation: 'C' }, // 1 single, 2 continuous, 3 general
+    { name: 'lpcoType', start: 6, end: 8, class: 'AN', designation: 'C' }, // Appendix PGA LPCO Type Code
+    { name: 'lpcoNumber', start: 9, end: 41, class: 'X', designation: 'C' },
+    { name: 'lpcoDateQualifier', start: 42, end: 42, class: 'N', designation: 'C' }, // 1 exp, 2 eff, 3 issued, 4 received
+    { name: 'lpcoDate', start: 43, end: 50, class: 'N', designation: 'C' }, // MMDDCCYY
+    { name: 'lpcoQuantity', start: 51, end: 66, class: 'N', designation: 'C' }, // 4 implied decimals
+    { name: 'lpcoUnitOfMeasure', start: 67, end: 71, class: 'AN', designation: 'C' }, // ACE Appendix B
+    { name: 'exemptionCode', start: 72, end: 80, class: 'X', designation: 'C' }, // Appendix PGA
   ],
 };
 
@@ -339,6 +391,26 @@ export const INPUT_PG23: RecordDef = {
   ],
 };
 
+// ── PG24: remarks ──────────────────────────────────────────
+
+/**
+ * Remarks — input PG24-Record (p.40). Optional, repeatable. If a Remarks
+ * Type Code is reported, either a Remarks Code or Remarks Text is required.
+ * FDA (SG 5.12 and each program chapter): at most one PG24 per FDA line,
+ * type code GEN only, free text, processed only at product level.
+ */
+export const INPUT_PG24: RecordDef = {
+  id: 'PG24',
+  name: 'PgaRemarks',
+  fields: [
+    { name: 'controlIdentifier', start: 1, end: 2, class: 'A', designation: 'M', constant: 'PG' },
+    { name: 'recordType', start: 3, end: 4, class: 'N', designation: 'M', constant: '24' },
+    { name: 'remarksTypeCode', start: 5, end: 7, class: 'AN', designation: 'C' }, // Appendix PGA; FDA: GEN
+    { name: 'remarksCode', start: 8, end: 12, class: 'AN', designation: 'C' }, // Appendix PGA
+    { name: 'remarksText', start: 13, end: 80, class: 'X', designation: 'C' },
+  ],
+};
+
 // ── PG25: temperature / lot / value ────────────────────────
 
 /**
@@ -427,6 +499,32 @@ export const INPUT_PG27: RecordDef = {
     { name: 'containerTypeCode3', start: 71, end: 71, class: 'N', designation: 'C' },
     { name: 'containerLength3', start: 72, end: 73, class: 'N', designation: 'C' },
     { name: 'filler', start: 74, end: 80, class: 'S', designation: 'M' },
+  ],
+};
+
+// ── PG28: container dimensions / package tracking ──────────
+
+/**
+ * Can dimensions and package tracking numbers — input PG28-Record (p.44).
+ * Each dimension is 4N: two digits of whole inches, two of sixteenths;
+ * rectangular = width, height, length; cylindrical = diameter, height.
+ * FDA (SG 9.18, 10.16): dimensions only for acidified and low-acid canned
+ * food (or give VOL in PG23 instead); tracking code (SCAC/IATA, 4AN) and
+ * number for PN by mail or express courier, in place of the bill and the
+ * flight number. Not repeatable per FDA line.
+ */
+export const INPUT_PG28: RecordDef = {
+  id: 'PG28',
+  name: 'PgaContainerDimensionsTracking',
+  fields: [
+    { name: 'controlIdentifier', start: 1, end: 2, class: 'A', designation: 'M', constant: 'PG' },
+    { name: 'recordType', start: 3, end: 4, class: 'N', designation: 'M', constant: '28' },
+    { name: 'containerDimension1', start: 5, end: 8, class: 'N', designation: 'C' }, // IISS
+    { name: 'containerDimension2', start: 9, end: 12, class: 'N', designation: 'C' },
+    { name: 'containerDimension3', start: 13, end: 16, class: 'N', designation: 'C' },
+    { name: 'trackingNumberCode', start: 17, end: 20, class: 'AN', designation: 'C' }, // carrier code or ITN
+    { name: 'trackingNumber', start: 21, end: 70, class: 'AN', designation: 'C' },
+    { name: 'filler', start: 71, end: 80, class: 'S', designation: 'M' },
   ],
 };
 
@@ -580,18 +678,22 @@ for (const def of [
   INPUT_OI,
   INPUT_PG01,
   INPUT_PG02,
+  INPUT_PG04,
   INPUT_PG06,
   INPUT_PG07,
   INPUT_PG08,
   INPUT_PG10,
+  INPUT_PG14,
   INPUT_PG19,
   INPUT_PG20,
   INPUT_PG21,
   INPUT_PG22,
   INPUT_PG23,
+  INPUT_PG24,
   INPUT_PG25,
   INPUT_PG26,
   INPUT_PG27,
+  INPUT_PG28,
   INPUT_PG30,
   INPUT_PG35,
   INPUT_PG50,
