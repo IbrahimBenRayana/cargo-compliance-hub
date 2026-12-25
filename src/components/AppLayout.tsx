@@ -1,5 +1,5 @@
-import { Suspense } from 'react';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Suspense, useEffect } from 'react';
+import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { PageLoading } from '@/components/PageLoading';
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { AppSidebar } from '@/components/AppSidebar';
@@ -19,6 +19,16 @@ import { ChatWidget } from '@/components/chat/ChatWidget';
 import { useAuthStore, useLogout } from '@/hooks/useAuth';
 import { useNotificationStream } from '@/hooks/useNotificationStream';
 import { cn } from '@/lib/utils';
+
+/** A page opened by a click starts at the top. Back and Forward keep the browser's own position. */
+export function ScrollToTop() {
+  const { pathname, hash } = useLocation();
+  const how = useNavigationType();
+  useEffect(() => {
+    if (how === 'PUSH' && !hash) window.scrollTo(0, 0);
+  }, [pathname, hash, how]);
+  return null;
+}
 
 function UserAvatar({ user }: { user: any }) {
   const initials = user
@@ -119,6 +129,7 @@ export function AppLayout() {
 
           {/* ── Page Content ── */}
           <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto p-6">
+            <ScrollToTop />
             {/* Keep the sidebar up while a page's code loads. */}
             <Suspense fallback={<PageLoading />}>
               <Outlet />

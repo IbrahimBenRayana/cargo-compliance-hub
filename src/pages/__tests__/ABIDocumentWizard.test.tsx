@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import type { AbiDocument } from '@/api/client';
+import { abiDocumentsApi, type AbiDocument } from '@/api/client';
 import ABIDocumentWizard from '../ABIDocumentWizard';
 
 const flush = vi.hoisted(() => vi.fn(async () => undefined));
@@ -178,4 +178,21 @@ describe('Review', () => {
       doc.payload = partial;
     }
   });
+});
+
+it('sending a replacement refreshes the entry, so its page looks for the new answer', async () => {
+  const before = { ...doc };
+  Object.assign(doc, { status: 'ACCEPTED', cbpState: 'ON_FILE', lastTransmissionId: 't1', pendingAction: null, payload: COMPLETE });
+  const send = vi.spyOn(abiDocumentsApi, 'cbpAction').mockResolvedValue({} as never);
+  const refresh = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+  try {
+    open('/abi-documents/e1/edit?step=review');
+    fireEvent.click(screen.getByRole('button', { name: 'Send replacement to CBP' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Transmit now' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith('e1', 'REPLACE', false));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith({ queryKey: ['abi-documents'] }));
+  } finally {
+    for (const k of Object.keys(doc)) delete (doc as unknown as Record<string, unknown>)[k];
+    Object.assign(doc, before); send.mockRestore(); refresh.mockRestore();
+  }
 });
