@@ -7,8 +7,9 @@
  *   2. filer identity: the entry number carries the org's own filer code
  *      with a valid check digit and an approved service-center queue
  *   3. build: v1 payload -> v2 -> duty -> AE input; for release
- *      certification add the SE13 contact and the SE/BY cargo entities CBP
- *      requires (live SX 11035/11037/11208 on 061), all from real data
+ *      certification add the SE13 contact and the seller, buyer and
+ *      manufacturer entities CBP requires (live SX 11035/11037/11038/11208),
+ *      all from real data
  *   4. the engine's CATAIR validator must pass; issues -> 422 with fields
  *   5. atomic claim that carries the new transmission id, so only a response
  *      to this send can settle it, then transmitNative (row first; FAILED
@@ -36,7 +37,7 @@ import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
 import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
 import { applyStoredRelease } from './entryVerdicts.js';
-import { checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
+import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
@@ -58,36 +59,45 @@ export interface EntryTransmitOutcome {
 
 const upper = (v: string | undefined | null) => (v ?? '').trim().toUpperCase();
 
+/** A party by name and address (SE30/35/36, SE50/55/56), or undefined when part of it is missing. */
+function namedEntity(code: 'SE' | 'MF', party: AbiParty | undefined): AeCargoEntity | undefined {
+  if (!party?.name || !party.address || !party.city || !party.country) return undefined;
+  return {
+    code,
+    name: upper(party.name).slice(0, 35),
+    addressComponents: [{ qualifier: '15', information: upper(party.address).slice(0, 35) }],
+    geography: {
+      city: upper(party.city).slice(0, 35),
+      countrySubEntityCode: upper(party.state).slice(0, 3) || undefined,
+      postalCode: upper(party.postalCode).replace(/\s/g, '').slice(0, 15) || undefined,
+      countryCode: upper(party.country).slice(0, 2),
+    },
+  };
+}
+
 /**
- * Cargo-release header entities from the entry's own parties: the seller by
- * name and address (SE30 Note 2: the identifier route is BY/ST only) and the
- * buyer as the importer's identifier. Never invented: a missing seller is a
- * missing-data error.
+ * Cargo-release entities from the entry's own parties. On the header, the
+ * seller by name and address (SE30 Note 2: the identifier route is BY/ST only)
+ * and the buyer as the importer's identifier. On each line, its manufacturer:
+ * the 47-record MID alone gets SE90 11038 MISSING MANUFACTURER when CBP does
+ * not have that MID on file. Never invented: a missing party is missing data.
  */
-function releaseEntities(body: AbiDocumentBody): { entities: AeCargoEntity[] } | { missing: string } {
-  const parties: AbiParty[] = body.manifest?.flatMap((m) => m.invoices?.flatMap((inv) => inv.items?.flatMap((it) => it.parties ?? []) ?? []) ?? []) ?? [];
-  const seller = parties.find((p) => p.type === 'seller' && p.name);
-  if (!seller?.name || !seller.address || !seller.city || !seller.country) {
+function releaseEntities(body: AbiDocumentBody): { header: AeCargoEntity[]; lines: AeCargoEntity[] } | { missing: string } {
+  // One entry line per item, in this order (migrateV1ToV2).
+  const items = body.manifest?.flatMap((m) => m.invoices?.flatMap((inv) => inv.items ?? []) ?? []) ?? [];
+  const seller = namedEntity('SE', items.flatMap((it) => it.parties ?? []).find((p) => p.type === 'seller' && p.name));
+  if (!seller) {
     return { missing: 'A seller with name, street, city and country is required to certify the entry for cargo release (SE30-SE36).' };
+  }
+  const lines: AeCargoEntity[] = [];
+  for (const [index, item] of items.entries()) {
+    const maker = namedEntity('MF', item.parties?.find((p) => p.type === 'manufacturer' && p.name));
+    if (!maker) return { missing: `Line ${index + 1} needs a manufacturer with name, street, city and country. CBP does not release the goods without it.` };
+    lines.push(maker);
   }
   const ior = upper(body.ior?.number);
   if (!ior) return { missing: 'The importer of record number is required.' };
-  return {
-    entities: [
-      {
-        code: 'SE',
-        name: upper(seller.name).slice(0, 35),
-        addressComponents: [{ qualifier: '15', information: upper(seller.address).slice(0, 35) }],
-        geography: {
-          city: upper(seller.city).slice(0, 35),
-          countrySubEntityCode: upper(seller.state).slice(0, 3) || undefined,
-          postalCode: upper(seller.postalCode).replace(/\s/g, '').slice(0, 15) || undefined,
-          countryCode: upper(seller.country).slice(0, 2),
-        },
-      },
-      { code: 'BY', identifier: { qualifier: canonicalImporterNumber(ior)?.type ?? 'EI', value: ior } },
-    ],
-  };
+  return { header: [seller, { code: 'BY', identifier: { qualifier: canonicalImporterNumber(ior)?.type ?? 'EI', value: ior } }], lines };
 }
 
 type BuildOutcome =
@@ -260,7 +270,8 @@ export async function buildNativeEntry(opts: {
       if ('missing' in entities) return { ok: false, httpStatus: 422, body: { error: entities.missing, code: 'ENTRY_DATA_INCOMPLETE' } };
       input.cargoReleaseCertification = true;
       input.certifyContact = { name, phone };
-      input.cargoEntities = entities.entities;
+      input.cargoEntities = entities.header;
+      input.lines?.forEach((line, i) => { line.cargoEntities = [entities.lines[i]]; });
     }
 
     // 15-Record: sent and required only from CBP's cutover for this environment.
@@ -325,6 +336,10 @@ export async function transmitEntryNative(opts: {
   const filer = { filerCode: built.filerCode };
 
   const sender = requireCbpSender();
+  // CBP processes a block only for a port and filer it has set up together
+  // (Batch & Block Control, B-record Note 1) and drops others without a word.
+  // S7P is set up at our own site port; a client's code at the ports it files in.
+  const processingPort = filer.filerCode === SIGMA_FILER_CODE ? sender.siteCode : districtPort;
   const started = entryStateOnStart(doc, opts.action);
   const transmissionId = randomUUID();
   const claimed = await prisma.abiDocument.updateMany({
@@ -357,7 +372,7 @@ export async function transmitEntryNative(opts: {
     filerCode: filer.filerCode,
     entryNumber: String(body.entryNumber).replace(/-/g, '').toUpperCase(),
     buildWire: (userDataTag) =>
-      buildBatch({ sender, appId: 'AE', blocks: [{ port: districtPort, filerCode: filer.filerCode, userData: userDataTag, transactionLines: lines }] }),
+      buildBatch({ sender, appId: 'AE', blocks: [{ port: processingPort, filerCode: filer.filerCode, userData: userDataTag, transactionLines: lines }] }),
   });
 
   if (result.status === 'FAILED') {
