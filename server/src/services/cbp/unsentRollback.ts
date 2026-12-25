@@ -42,6 +42,16 @@ export type PriorState =
       event: { id: string; status: string; transmissionId: string | null; rejectionReason: string | null; respondedAt: string | null } | null;
     }
   | {
+      kind: 'air_house_waybill';
+      status: string;
+      lastTransmissionId: string | null;
+      aceRecord: boolean;
+      lastAction: string | null;
+      lastErrors: Prisma.JsonValue;
+      wireText: string | null;
+      sentAt: string | null;
+    }
+  | {
       kind: 'abi_document';
       status: string;
       lastTransmissionId: string | null;
@@ -98,6 +108,24 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
         data: { status, transmissionId, rejectionReason, respondedAt: toDate(respondedAt) },
       });
     }
+    return null;
+  }
+
+  if (prior.kind === 'air_house_waybill') {
+    const { count } = await tx.airHouseWaybill.updateMany({
+      // Not only SENDING: the sweeper may have taken the message for sent first. CBP's answers set other statuses.
+      where: { id: row.entityId, lastTransmissionId: row.id, status: { in: ['SENDING', 'SENT', 'CANCEL_SENT'] } },
+      data: {
+        status: prior.status,
+        lastTransmissionId: prior.lastTransmissionId,
+        aceRecord: prior.aceRecord,
+        lastAction: prior.lastAction,
+        lastErrors: prior.lastErrors ?? Prisma.DbNull,
+        wireText: prior.wireText,
+        sentAt: toDate(prior.sentAt),
+      },
+    });
+    if (count === 0) logMovedOn(row);
     return null;
   }
 

@@ -6,10 +6,13 @@
  * reached CBP: it becomes UNKNOWN and is never sent again automatically.
  * That includes rows from earlier versions, which never said when they began.
  *
- * It also announces accepted entries whose announcement a crash interrupted.
+ * It also announces accepted entries whose announcement a crash interrupted,
+ * ends SENDING on air bills whose message left, and closes CBP lookups nobody is waiting for.
  */
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { settleAirBill } from './nativeAirAms.js';
+import { closeAbandonedQueries } from './nativeManifestQuery.js';
 import { announceOwed } from './entryVerdicts.js';
 import { retryOwedUndos, settleUnsent, undoIsOwed } from './unsentRollback.js';
 
@@ -62,5 +65,21 @@ export async function sweepStuckSends(now: Date = new Date()): Promise<{ returne
   for (const entityId of new Set(owed.map((t) => t.entityId!))) {
     await announceOwed(entityId).catch((err) => logger.error({ err, entityId }, '[CBP] An accepted entry is still not announced; will retry'));
   }
+
+  await settleSentAirBills(cutoff).catch((err) => logger.error({ err }, '[CBP] Could not settle air bills left sending; will retry'));
+  await closeAbandonedQueries(cutoff).catch((err) => logger.error({ err }, '[CBP] Could not close abandoned manifest queries; will retry'));
   return { returned, unknown };
+}
+
+async function settleSentAirBills(cutoff: Date): Promise<void> {
+  const bills = await prisma.airHouseWaybill.findMany({
+    where: { status: 'SENDING', lastTransmissionId: { not: null }, updatedAt: { lt: cutoff } },
+    select: { id: true, lastAction: true, lastTransmissionId: true },
+    take: 200,
+  });
+  for (const bill of bills) {
+    const sent = await prisma.cbpTransmission.findUnique({ where: { id: bill.lastTransmissionId! }, select: { sendProtocol: true, status: true } });
+    // Before protocol 2 a claimed bill still named the message before it.
+    if (sent?.sendProtocol === 2 && sent.status !== 'QUEUED') await settleAirBill(bill, bill.lastTransmissionId!);
+  }
 }

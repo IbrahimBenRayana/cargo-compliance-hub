@@ -9,7 +9,11 @@
  *   - FSC answers our latest FSQ when there is one (FSC/10 may be unsolicited)
  *   - FSN / FSI are dispositions on the bill, linked to the latest message
  * One stored row can hold several messages (CBP answers FSQ/05 with a run of
- * FSC), so every message in it is applied.
+ * FSC), so every message in it is applied, all in one transaction.
+ *
+ * With no tag, an answer landing during a send cannot be told apart from one
+ * to the message before it, and the one being sent may never leave. It stays
+ * pending in the dispatcher until the send is settled.
  *
  * Keys beyond the house PPP-SSSSSSSS-HAWB:
  *   - simple and master bills: PPP-SSSSSSSS (the "-M" flag is not part of it)
@@ -20,6 +24,7 @@
  * Cert messages (airAmsCert.ts) have no bill: CBP's answer settles the
  * transmission and is kept on the inbound row.
  */
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { readMessages, isSmi } from '../../abi-engine/airAms/codec.js';
 import { parseCamirMessage, type CamirMessage } from '../../abi-engine/airAms/parser.js';
@@ -52,16 +57,16 @@ function transmissionKinds(effect: AirEffect, msg: CamirMessage): string[] | und
   return undefined;
 }
 
-async function findTransmission(environment: string, key: string, applications?: string[]) {
+async function findTransmission(db: Prisma.TransactionClient, environment: string, key: string, applications?: string[]) {
   const base = { awbKey: key, environment, status: { not: 'FAILED' }, entityType: { in: AIR_ENTITIES } };
   if (applications) {
-    const tx = await prisma.cbpTransmission.findFirst({
+    const tx = await db.cbpTransmission.findFirst({
       where: { ...base, application: { in: applications } },
       orderBy: { createdAt: 'desc' },
     });
     if (tx) return tx;
   }
-  return prisma.cbpTransmission.findFirst({ where: base, orderBy: { createdAt: 'desc' } });
+  return db.cbpTransmission.findFirst({ where: base, orderBy: { createdAt: 'desc' } });
 }
 
 /** The key a message is matched on: the AWB line, or for an FER on an FDM the flight it names. */
@@ -74,11 +79,11 @@ export function correlationKey(msg: CamirMessage): string | null {
 }
 
 /** Settle the transmission a message answers, never overwriting an earlier verdict. */
-async function settle(transmissionId: string, effect: AirEffect) {
+async function settle(db: Prisma.TransactionClient, transmissionId: string, effect: AirEffect) {
   const verdict = transmissionVerdict(effect);
   if (!verdict) return;
-  await prisma.cbpTransmission.updateMany({
-    where: { id: transmissionId, status: { in: ['QUEUED', 'SENT', 'UNKNOWN'] } },
+  await db.cbpTransmission.updateMany({
+    where: { id: transmissionId, status: { in: ['SENT', 'UNKNOWN'] } },
     data: { status: verdict, respondedAt: new Date() },
   });
 }
@@ -143,15 +148,19 @@ function carrierDetailFrom(msg: CamirMessage): Record<string, unknown> | null {
   };
 }
 
+/** Leaves the row pending; the dispatcher offers it again on its next run. */
+const stillSending = (key: string) => new Error(`A message for ${key} is still being sent; this answer waits until it is settled`);
+
 /** Apply one parsed message to one bill. Exported for tests. */
-export async function applyAirMessage(input: {
+export async function applyAirMessage(db: Prisma.TransactionClient, input: {
   waybillId: string;
   transmissionId: string;
   inboundMessageId: string;
   msg: CamirMessage;
 }): Promise<{ status: HouseStatus; effect: AirEffect } | null> {
-  const bill = await prisma.airHouseWaybill.findUnique({ where: { id: input.waybillId } });
+  const bill = await db.airHouseWaybill.findUnique({ where: { id: input.waybillId } });
   if (!bill) return null;
+  if (bill.status === 'SENDING') throw stillSending(bill.hawbNumber);
   const effect = classifyAirMessage(input.msg);
   const prev: HouseState = {
     status: bill.status as HouseStatus,
@@ -162,8 +171,8 @@ export async function applyAirMessage(input: {
   const carrierDetail = carrierDetailFrom(input.msg);
   const errors = effect.kind === 'rejected' || effect.kind === 'warnings' ? input.msg.errors : undefined;
 
-  await prisma.airHouseWaybill.update({
-    where: { id: bill.id },
+  const updated = await db.airHouseWaybill.updateMany({
+    where: { id: bill.id, status: bill.status, lastTransmissionId: bill.lastTransmissionId },
     data: {
       status: next.status,
       aceRecord: next.aceRecord,
@@ -172,8 +181,9 @@ export async function applyAirMessage(input: {
       ...(carrierDetail ? { carrierDetail: carrierDetail as object } : {}),
     },
   });
+  if (updated.count === 0) throw stillSending(bill.hawbNumber); // claimed since we read it
   const fields = eventFields(input.msg, effect);
-  await prisma.airWaybillEvent.create({
+  await db.airWaybillEvent.create({
     data: {
       waybillId: bill.id,
       kind: String(input.msg.smi).slice(0, 3),
@@ -184,39 +194,42 @@ export async function applyAirMessage(input: {
     },
   });
 
-  await settle(input.transmissionId, effect);
+  await settle(db, input.transmissionId, effect);
   return { status: next.status, effect };
 }
 
 /** Dispatcher handler for rows from the air receive queue (dispatch scope 'air'). */
 export const airAmsHandler: InboundHandler = async (row) => {
   const messages = readMessages(row.lines.join('\n')).map((m) => parseCamirMessage(m.lines));
-  const applied: Array<{ smi: string; awbKey: string; status: HouseStatus | 'CERT'; effect: AirEffect['kind'] }> = [];
-  let first: InboundMatch | null = null;
+  return prisma.$transaction(async (db) => {
+    const applied: Array<{ smi: string; awbKey: string; status: HouseStatus | 'CERT'; effect: AirEffect['kind'] }> = [];
+    let first: InboundMatch | null = null;
 
-  for (const msg of messages) {
-    const key = correlationKey(msg);
-    if (!key) continue;
-    const effect = classifyAirMessage(msg);
-    let tx = await findTransmission(row.environment, key, transmissionKinds(effect, msg));
-    // FSC/10 for one house, answering the FSQ/06 sent for its master.
-    if (!tx && msg.smi === 'FSC' && msg.awb?.hawb) {
-      tx = await prisma.cbpTransmission.findFirst({
-        where: { awbKey: awbKey({ prefix: msg.awb.prefix, serial: msg.awb.serial }), environment: row.environment, status: { not: 'FAILED' }, entityType: { in: AIR_ENTITIES }, application: 'FSQ' },
-        orderBy: { createdAt: 'desc' },
-      });
+    for (const msg of messages) {
+      const key = correlationKey(msg);
+      if (!key) continue;
+      const effect = classifyAirMessage(msg);
+      let tx = await findTransmission(db, row.environment, key, transmissionKinds(effect, msg));
+      // FSC/10 for one house, answering the FSQ/06 sent for its master.
+      if (!tx && msg.smi === 'FSC' && msg.awb?.hawb) {
+        tx = await db.cbpTransmission.findFirst({
+          where: { awbKey: awbKey({ prefix: msg.awb.prefix, serial: msg.awb.serial }), environment: row.environment, status: { not: 'FAILED' }, entityType: { in: AIR_ENTITIES }, application: 'FSQ' },
+          orderBy: { createdAt: 'desc' },
+        });
+      }
+      if (!tx?.entityId) continue;
+      if (tx.status === 'QUEUED') throw stillSending(key);
+      if (tx.entityType === AIR_CERT_ENTITY) {
+        await settle(db, tx.id, effect);
+        applied.push({ smi: String(msg.smi), awbKey: key, status: 'CERT', effect: effect.kind });
+        first ??= { entityType: AIR_CERT_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
+        continue;
+      }
+      const result = await applyAirMessage(db, { waybillId: tx.entityId, transmissionId: tx.id, inboundMessageId: row.id, msg });
+      if (!result) continue;
+      applied.push({ smi: String(msg.smi), awbKey: key, status: result.status, effect: result.effect.kind });
+      first ??= { entityType: AIR_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
     }
-    if (!tx?.entityId) continue;
-    if (tx.entityType === AIR_CERT_ENTITY) {
-      await settle(tx.id, effect);
-      applied.push({ smi: String(msg.smi), awbKey: key, status: 'CERT', effect: effect.kind });
-      first ??= { entityType: AIR_CERT_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
-      continue;
-    }
-    const result = await applyAirMessage({ waybillId: tx.entityId, transmissionId: tx.id, inboundMessageId: row.id, msg });
-    if (!result) continue;
-    applied.push({ smi: String(msg.smi), awbKey: key, status: result.status, effect: result.effect.kind });
-    first ??= { entityType: AIR_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
-  }
-  return first ? { ...first, parsed: { messages: applied } } : null;
+    return first ? { ...(first as InboundMatch), parsed: { messages: applied } } : null;
+  });
 };

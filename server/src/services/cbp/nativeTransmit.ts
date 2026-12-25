@@ -55,7 +55,8 @@ export interface NativeTransmitInput {
   /** Build the complete batch with this tag as the B-record user data. */
   buildWire: (userDataTag: string) => string[];
   /**
-   * How to take the record for this send. `take` runs in the transaction that
+   * How to take the record for this send; left out by queries and test
+   * messages, which change no record. `take` runs in the transaction that
    * stores the row and returns false when someone else has the record; nothing
    * is stored or sent then. `prior` is what the record goes back to if the
    * send never leaves.
@@ -109,32 +110,30 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
   };
 
   const { claim } = input;
-  if (claim) {
-    try {
-      await prisma.$transaction(async (tx) => {
-        // Thrown, not returned: a claim refused halfway must leave no trace.
-        if (!(await claim.take(tx, id))) throw new NotClaimed();
-        await tx.cbpTransmission.create({ data: { ...row, sendProtocol: 2, priorState: claim.prior as unknown as Prisma.InputJsonValue } });
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Thrown, not returned: a claim refused halfway must leave no trace.
+      if (claim && !(await claim.take(tx, id))) throw new NotClaimed();
+      await tx.cbpTransmission.create({
+        data: { ...row, sendProtocol: 2, ...(claim && { priorState: claim.prior as unknown as Prisma.InputJsonValue }) },
       });
-    } catch (err) {
-      if (err instanceof NotClaimed) return { id, userDataTag, status: 'NOT_CLAIMED' };
-      throw err;
-    }
+    });
+  } catch (err) {
+    if (err instanceof NotClaimed) return { id, userDataTag, status: 'NOT_CLAIMED' };
+    throw err;
+  }
 
-    // Only the caller that marks the send as begun may send. The sweeper
-    // closes rows that never began, so the two can never both win.
-    let begun = false;
-    try {
-      begun = (await prisma.cbpTransmission.updateMany({ where: { id, status: 'QUEUED', sendStartedAt: null }, data: { sendStartedAt: new Date() } })).count === 1;
-    } catch (err) {
-      logger.error({ err, transmissionId: id }, '[CBP] Could not mark a send as begun; not sending');
-    }
-    if (!begun) {
-      await undoUnsent(id, NEVER_STARTED);
-      return { id, userDataTag, status: 'FAILED', lastError: NEVER_STARTED };
-    }
-  } else {
-    await prisma.cbpTransmission.create({ data: row });
+  // Only the caller that marks the send as begun may send. The sweeper
+  // closes rows that never began, so the two can never both win.
+  let begun = false;
+  try {
+    begun = (await prisma.cbpTransmission.updateMany({ where: { id, status: 'QUEUED', sendStartedAt: null }, data: { sendStartedAt: new Date() } })).count === 1;
+  } catch (err) {
+    logger.error({ err, transmissionId: id }, '[CBP] Could not mark a send as begun; not sending');
+  }
+  if (!begun) {
+    await undoUnsent(id, NEVER_STARTED);
+    return { id, userDataTag, status: 'FAILED', lastError: NEVER_STARTED };
   }
 
   let messageId: string;
@@ -142,13 +141,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
     ({ messageId } = await input.transport.send(lines, { correlationId: userDataTag }));
   } catch (err) {
     const lastError = err instanceof Error ? err.message : String(err);
-    if (provablyNotSent(err)) {
-      if (!claim) {
-        await prisma.cbpTransmission.updateMany({ where: { id, status: 'QUEUED' }, data: { status: 'FAILED', lastError } });
-        return { id, userDataTag, status: 'FAILED', lastError };
-      }
-      return { id, userDataTag, status: await undoUnsent(id, lastError), lastError };
-    }
+    if (provablyNotSent(err)) return { id, userDataTag, status: await undoUnsent(id, lastError), lastError };
     // CBP may have it: say so even if we cannot write it down yet (the sweeper will).
     await afterSend(id, () => withRetry(() => prisma.cbpTransmission.updateMany({ where: { id, status: 'QUEUED' }, data: { status: 'UNKNOWN', lastError } })));
     return { id, userDataTag, status: 'UNKNOWN', lastError };

@@ -5,13 +5,15 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({
-  prisma: {
-    airHouseWaybill: { findUnique: vi.fn(), update: vi.fn() },
+const { prisma } = vi.hoisted(() => {
+  const prisma = {
+    $transaction: (run: (db: unknown) => Promise<unknown>) => run(prisma),
+    airHouseWaybill: { findUnique: vi.fn(), updateMany: vi.fn() },
     airWaybillEvent: { create: vi.fn() },
     cbpTransmission: { findFirst: vi.fn(), updateMany: vi.fn() },
-  },
-}));
+  };
+  return { prisma };
+});
 vi.mock('../../../config/database.js', () => ({ prisma }));
 
 import { airAmsHandler, airEnvelopeKeys, applyAirMessage } from '../airAmsVerdicts.js';
@@ -29,6 +31,7 @@ const SENT = { id: 'w1', status: 'SENT', aceRecord: false, lastAction: 'FRI' };
 beforeEach(() => {
   vi.clearAllMocks();
   prisma.airHouseWaybill.findUnique.mockResolvedValue(SENT);
+  prisma.airHouseWaybill.updateMany.mockResolvedValue({ count: 1 });
   prisma.cbpTransmission.findFirst.mockResolvedValue({ id: 't1', entityId: 'w1' });
   prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 1 });
 });
@@ -49,9 +52,9 @@ describe('airAmsHandler', () => {
       application: { in: ['FRI', 'FRC', 'FRX', 'FXI', 'FXC', 'FXX', 'FSN', 'FDM'] },
     });
     expect(match).toMatchObject({ entityType: 'air_house_waybill', entityId: 'w1', transmissionId: 't1' });
-    expect(prisma.airHouseWaybill.update.mock.calls[0][0].data).toMatchObject({ status: 'REJECTED' });
+    expect(prisma.airHouseWaybill.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'REJECTED' });
     expect(prisma.cbpTransmission.updateMany).toHaveBeenCalledWith({
-      where: { id: 't1', status: { in: ['QUEUED', 'SENT', 'UNKNOWN'] } },
+      where: { id: 't1', status: { in: ['SENT', 'UNKNOWN'] } },
       data: expect.objectContaining({ status: 'REJECTED' }),
     });
   });
@@ -72,7 +75,7 @@ describe('airAmsHandler', () => {
   it('leaves a message for a bill we never sent unmatched', async () => {
     prisma.cbpTransmission.findFirst.mockResolvedValue(null);
     expect(await airAmsHandler(rowOf(inbound(B.FSN_GENERAL_EXAM)))).toBeNull();
-    expect(prisma.airHouseWaybill.update).not.toHaveBeenCalled();
+    expect(prisma.airHouseWaybill.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -87,7 +90,7 @@ describe('airAmsHandler: keys beyond the house set', () => {
     expect(prisma.airHouseWaybill.findUnique).not.toHaveBeenCalled();
     expect(prisma.airWaybillEvent.create).not.toHaveBeenCalled();
     expect(prisma.cbpTransmission.updateMany).toHaveBeenCalledWith({
-      where: { id: 't9', status: { in: ['QUEUED', 'SENT', 'UNKNOWN'] } },
+      where: { id: 't9', status: { in: ['SENT', 'UNKNOWN'] } },
       data: expect.objectContaining({ status: 'REJECTED' }),
     });
   });
@@ -119,8 +122,8 @@ describe('airAmsHandler: keys beyond the house set', () => {
 
 describe('applyAirMessage', () => {
   it('records a CSN disposition with its entry and pieces, and keeps the carrier\'s CCL and flight', async () => {
-    await applyAirMessage({ waybillId: 'w1', transmissionId: 't1', inboundMessageId: 'in1', msg: parseCamirMessage(B.FSN_GENERAL_EXAM) });
-    const data = prisma.airHouseWaybill.update.mock.calls[0][0].data;
+    await applyAirMessage(prisma as never, { waybillId: 'w1', transmissionId: 't1', inboundMessageId: 'in1', msg: parseCamirMessage(B.FSN_GENERAL_EXAM) });
+    const data = prisma.airHouseWaybill.updateMany.mock.calls[0][0].data;
     expect(data.lastDisposition).toBe('1C');
     expect(data.carrierDetail).toMatchObject({ ccl: { airport: 'MIA', carrier: 'KLM' }, arrival: { carrier: 'KLM', flight: '325' } });
     expect(prisma.airWaybillEvent.create.mock.calls[0][0].data).toMatchObject({
@@ -130,8 +133,8 @@ describe('applyAirMessage', () => {
 
   it('marks the bill ON_FILE when the warnings-only FER says the record was established', async () => {
     const msg = parseCamirMessage(['FER', 'ERF/FRI 01120000', '999-12345675-ABC1', 'ERR/040']);
-    const out = await applyAirMessage({ waybillId: 'w1', transmissionId: 't1', inboundMessageId: 'in1', msg });
+    const out = await applyAirMessage(prisma as never, { waybillId: 'w1', transmissionId: 't1', inboundMessageId: 'in1', msg });
     expect(out?.status).toBeDefined();
-    expect(prisma.airHouseWaybill.update.mock.calls[0][0].data).toMatchObject({ aceRecord: true });
+    expect(prisma.airHouseWaybill.updateMany.mock.calls[0][0].data).toMatchObject({ aceRecord: true });
   });
 });
