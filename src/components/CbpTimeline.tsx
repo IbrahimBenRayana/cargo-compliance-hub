@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { entryAnswerPoll } from '@/hooks/useAbiDocument';
 import { CheckCircle2, XCircle, Clock, Loader2, Send, AlertTriangle, Info } from '@/components/icons';
 import { TINT, type Tone } from '@/components/dashboard/tones';
 import { abiDocumentsApi, filingsApi } from '@/api/client';
@@ -260,14 +261,15 @@ const PART_TEXT: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rej
 /** CBP activity for a native entry: the summary (AX) and release (SX) answers. */
 export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId: string; payload?: ABIDocumentDraft; explainedAbove?: boolean }) {
   const { data, isLoading } = useQuery<EntryCbpActivity>({
-    queryKey: ['abi-document', entryId, 'cbp'],
+    // Under the entry's own key, so whatever refreshes the entry refreshes this too.
+    queryKey: ['abi-documents', entryId, 'cbp'],
     queryFn: () => abiDocumentsApi.cbpActivity(entryId),
-    refetchInterval: (q) => (q.state.data?.entry.pendingAction ? 10_000 : false),
+    refetchInterval: (q) => entryAnswerPoll(q.state.data?.entry),
   });
   // When CBP's answer lands, refresh the entry itself (status, actions).
   const queryClient = useQueryClient();
   const wasPending = useRef(false);
-  const pendingNow = !!data?.entry.pendingAction;
+  const pendingNow = entryAnswerPoll(data?.entry) !== false;
   useEffect(() => {
     if (wasPending.current && !pendingNow) {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', entryId] });

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { summarizeResponse } from '../../../server/src/services/cbp/responses';
+import { entryAnswerPoll } from '@/hooks/useAbiDocument';
 import { CbpTimeline, EntryCbpTimeline } from '../CbpTimeline';
 
 const WARNING = 'so-25-warning-06110.txt';
@@ -58,7 +59,33 @@ describe('CbpTimeline (ISF) when CBP never answers (BUG-022)', () => {
   });
 });
 
+describe('waiting for CBP on an entry', () => {
+  it.each([
+    ['sent, no answer yet', { status: 'SENT', pendingAction: 'ADD' }, 10_000],
+    ['sent again after a rejection', { status: 'REJECTED', pendingAction: 'ADD' }, 10_000],
+    ['summary accepted, release still out', { status: 'ACCEPTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: null }, 30_000],
+    ['both answered', { status: 'ACCEPTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: 'ACCEPTED' }, false],
+    ['no release asked for', { status: 'ACCEPTED', pendingAction: null, releaseRequested: false, cargoReleaseStatus: null }, false],
+    ['rejected', { status: 'REJECTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: null }, false],
+    ['draft', { status: 'DRAFT', pendingAction: null, releaseRequested: true }, false],
+    ['not loaded', undefined, false],
+  ])('%s', (_name, entry, every) => expect(entryAnswerPoll(entry)).toBe(every));
+});
+
 describe('EntryCbpTimeline', () => {
+  // Rehearsal, Dec 25: opened after a resend, the page kept the old answer and never looked again.
+  it('refreshes with its entry, so a resend shows at once', async () => {
+    const at = (status: string, pendingAction: string | null) => ({
+      entry: { id: 'd1', status, cbpState: 'NOT_ON_FILE', pendingAction, entryNumber: 'QA190000703', entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: true }, transmissions: [],
+    });
+    entryActivity.mockReset().mockResolvedValueOnce(at('REJECTED', null)).mockResolvedValue(at('SENT', 'ADD'));
+    const qc = new QueryClient();
+    render(<QueryClientProvider client={qc}><EntryCbpTimeline entryId="d1" /></QueryClientProvider>);
+    await waitFor(() => expect(entryActivity).toHaveBeenCalledTimes(1));
+    await qc.invalidateQueries({ queryKey: ['abi-documents', 'd1'] });
+    expect(entryActivity).toHaveBeenCalledTimes(2);
+  });
+
   const show = (status: string, overdue: boolean) => {
     entryActivity.mockReset().mockResolvedValue({
       entry: { id: 'd1', status, cbpState: 'NOT_ON_FILE', pendingAction: null, entryNumber: 'QA190000703', entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: true },
