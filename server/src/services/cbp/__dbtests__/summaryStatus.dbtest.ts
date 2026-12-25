@@ -5,7 +5,7 @@ import { prisma } from '../../../config/database.js';
 import { makeEntry, makeOrg } from '../../../__dbtests__/fixtures.js';
 import { buildBatch } from '../../../abi-engine/envelope/batch.js';
 import { writeRecord } from '../../../abi-engine/records/codec.js';
-import { UC_E1, UC_E3 } from '../../../abi-engine/apps/uc/recordDefs.js';
+import { UC_E1, UC_E3, UC_SO70 } from '../../../abi-engine/apps/uc/recordDefs.js';
 import { dispatchPending } from '../dispatcher.js';
 import { envelopeKeys } from '../inbound.js';
 import { businessKeyHandler, taggedTransmissionHandler } from '../transmissionHandlers.js';
@@ -29,8 +29,9 @@ async function acceptedEntry(over: Record<string, unknown> = {}) {
 const notice = (number: string, code: string, remarks?: string) => [
   writeRecord(UC_E1, { dispositionTypeCode: code, sourceOfActionCode: '1', dateOfAction: '102926', entryFilerCode: number.slice(0, 3), entryNumber: number.slice(3) }),
   ...(remarks ? [writeRecord(UC_E3, { remarks })] : [])];
-async function arrives(...transactionLines: string[]) {
-  const lines = buildBatch({ sender: { siteCode: '1303', idCode: 'S7P', password: 'X' }, appId: 'UC', blocks: [{ port: '1303', filerCode: 'S7P', transactionLines }] });
+async function arrives(...transactionLines: string[]) { return arrivesWith(undefined, ...transactionLines); }
+async function arrivesWith(userData: string | undefined, ...transactionLines: string[]) {
+  const lines = buildBatch({ sender: { siteCode: '1303', idCode: 'S7P', password: 'X' }, appId: 'UC', blocks: [{ port: '1303', filerCode: 'S7P', userData, transactionLines }] });
   return prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', mqMessageId: randomUUID().replaceAll('-', ''), rawText: lines.join('\n'), ...envelopeKeys(lines) } });
 }
 const run = () => dispatchPending({ environment: 'MOCK', scope: 'abi', handlers: [taggedTransmissionHandler, businessKeyHandler] });
@@ -60,12 +61,36 @@ it('tells about a copy of the same notice once, and about another one of the sam
   expect(await told(entry.id)).toHaveLength(2);
 });
 
+it('only records what leaves nothing to do', async () => {
+  const entry = await acceptedEntry();
+  const m = await arrives(...notice(entry.number, 'P'), writeRecord(UC_SO70, { governmentAgencyCode: 'FDA', pgaEntryLevelStatusCode: '07', pgaEntryLevelStatusMessage: 'MAY PROCEED' }));
+  await run();
+  expect(await row(m.id)).toMatchObject({ matchedEntityId: entry.id, dispatchedAt: expect.any(Date), parsed: { conditions: [{ code: 'P' }] } });
+  expect(await told(entry.id)).toHaveLength(0);
+});
+
 it('gives each of two notices in one message to its own entry', async () => {
   const [a, b] = [await acceptedEntry(), await acceptedEntry()];
   await arrives(...notice(a.number, '4'), ...notice(b.number, 'D'));
   await run();
-  expect(await told(a.id)).toMatchObject([{ title: `CBP rejected the summary of entry ${a.number}` }]);
-  expect(await told(b.id)).toMatchObject([{ title: `CBP is detaining goods of entry ${b.number}` }]);
+  expect(await told(a.id)).toMatchObject([{ title: `CBP rejected the summary of entry ${a.number} or a correction to it` }]);
+  expect(await told(b.id)).toMatchObject([{ title: `CBP started a detention process for entry ${b.number}` }]);
+});
+
+it('is told also when it comes back under the tag of our send', async () => {
+  const entry = await acceptedEntry({ userDataTag: `MCL${randomUUID().replaceAll('-', '').slice(0, 17).toUpperCase()}` });
+  await arrivesWith(entry.tx.userDataTag, ...notice(entry.number, 'D'));
+  await run();
+  expect(await told(entry.id)).toHaveLength(1);
+});
+
+it('is told about an entry we took for not received, which stays as it is', async () => {
+  const entry = await acceptedEntry({ status: 'NOT_RECEIVED' });
+  const m = await arrives(...notice(entry.number, 'D'));
+  await run();
+  expect(await told(entry.id)).toHaveLength(1);
+  expect(await row(m.id)).toMatchObject({ matchedEntityType: 'cbp_transmission' });
+  expect(await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: entry.tx.id } })).toMatchObject({ status: 'NOT_RECEIVED' });
 });
 
 it('stays unmatched when we never sent the entry', async () => {

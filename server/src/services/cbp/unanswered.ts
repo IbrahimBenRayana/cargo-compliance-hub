@@ -183,7 +183,10 @@ async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): P
   return (await holdsUnplaced(tx, reason, air)) ? 'UNREAD' : 'SILENT';
 }
 
-/** Before "you can send it again": CBP may have answered since our staff decided, in something not read or not handled yet. */
+/**
+ * Before "you can send it again": CBP may have answered since our staff decided, in something not read or not handled yet.
+ * Also when staff reviewed that message: what they found may be that it is the answer.
+ */
 async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date): Promise<boolean> {
   const air = isAir(tx);
   if (!(air ? read.air : read.abi)) return true;
@@ -193,7 +196,7 @@ async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date
       environment: tx.environment,
       AND: [scopeWhere(air ? 'air' : 'abi'), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }],
       // Those from before were read by our staff when they decided, which is when this row last changed.
-      OR: [{ dispatchedAt: null, receivedAt: { gte: tx.createdAt } }, { matchedEntityType: null, reviewedAt: null, receivedAt: { gte: tx.updatedAt } }],
+      OR: [{ dispatchedAt: null, receivedAt: { gte: tx.createdAt } }, { matchedEntityType: null, receivedAt: { gte: tx.updatedAt } }],
     },
     select: { application: true, dispatchedAt: true },
   });

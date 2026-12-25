@@ -19,17 +19,17 @@ interface Meaning {
 const MEANINGS: Record<string, Meaning> = {
   1: { title: (e) => `CBP wants the invoices of entry ${e}`, says: 'CBP asks for the invoice data of this entry. Send the invoices through DIS (Document Imaging System).' },
   2: { title: (e) => `CBP wants the documents of entry ${e}`, says: 'CBP asks for the entry summary package. Send the documents through DIS (Document Imaging System).' },
-  3: { title: (e) => `CBP wants documents for entry ${e}`, says: 'CBP asks for specific documents. Give them to its import specialist team, or upload them in the ACE Portal.' },
-  4: { title: (e) => `CBP rejected the summary of entry ${e}`, says: 'CBP rejected this entry summary, or the correction to it. You have 2 working days to respond.', blocking: true },
+  3: { title: (e) => `CBP wants documents for entry ${e}`, says: 'CBP asks for specific documents. Give them to its import specialist team, or upload them in the ACE Portal under the entry number.' },
+  4: { title: (e) => `CBP rejected the summary of entry ${e} or a correction to it`, says: 'CBP rejected this entry summary, or the correction to it. You have 2 working days to respond.', blocking: true },
   5: { title: (e) => `CBP inactivated the summary of entry ${e}`, says: 'CBP inactivated this entry summary, which it does when the filer asks for it. If you did not, contact CBP.', blocking: true },
   6: { title: (e) => `CBP cancelled the summary of entry ${e}`, says: 'CBP cancelled this entry summary, which it does when the filer asks for it. If you did not, contact CBP.', blocking: true },
   8: { title: (e) => `Another filer corrected entry ${e}`, says: 'Another filer sent CBP a Post Summary Correction for this entry. Check with the importer that this was meant to happen.' },
   P: { title: (e) => `An agency sent a status for entry ${e}`, says: 'Status from the agencies that review these goods.' },
   Q: { title: (e) => `CBP answered the quota request of entry ${e}`, says: 'CBP processed the quota for this entry summary.' },
-  E: { title: (e) => `CBP denied the TIB extension of entry ${e}`, says: 'CBP denied more time for this temporary import (TIB). The goods still have to be exported or destroyed by the current date.', blocking: true },
+  E: { title: (e) => `CBP denied the TIB extension of entry ${e}`, says: 'CBP denied more time for this temporary import (TIB).', blocking: true },
   R: { title: (e) => `CBP reverted the correction to entry ${e}`, says: 'CBP undid the Post Summary Correction to this entry.', blocking: true },
   C: { title: (e) => `CBP ended the detention of entry ${e}`, says: 'CBP cancelled the detention it had started for this entry.' },
-  D: { title: (e) => `CBP is detaining goods of entry ${e}`, says: 'CBP started a detention for this entry and may send a detention notice (CBP Form 6051D). Contact CBP about what it needs.', blocking: true },
+  D: { title: (e) => `CBP started a detention process for entry ${e}`, says: 'CBP started the detention process for this entry and may send a detention notice (CBP Form 6051D). Contact CBP about what it needs.', blocking: true },
 };
 const UNKNOWN: Meaning = { title: (e) => `CBP sent a notice about entry ${e}`, says: 'CBP sent a notice of a kind we do not know yet. Look this entry up in the ACE Portal.' };
 
@@ -48,21 +48,29 @@ function quotaText(q: UcQuotaLine): string {
   return `Line ${q.lineItemIdentifier ?? 'unknown'}: ${q.statusDescription ?? `status ${q.statusCode ?? 'unknown'}`}${quantity}.`;
 }
 
-/** Everything but "we are looking at it" and "may proceed" could need somebody. */
+/** Everything but "we are looking at it" and "may proceed" could need somebody, and so could what an agency writes with those. */
 function agencyIsContent(g: UcPgaGroup): boolean {
   const statuses = [g.entryLevelStatusCode, g.lineLevelStatusCode].filter((s) => s !== undefined);
-  return statuses.length > 0 && statuses.every((s) => AGENCY_CONTENT.has(s)) && !g.entryHoldType && !g.documentTypeCode;
+  return statuses.length > 0 && statuses.every((s) => AGENCY_CONTENT.has(s)) && !g.entryHoldType && !g.documentTypeCode && g.comments.length === 0;
 }
 
 function agencyText(g: UcPgaGroup): string {
-  const line = number(g.beginningCbpLine);
+  const [line, last] = [number(g.beginningCbpLine), number(g.endingCbpLine)];
+  // Two notices of one day are told apart by all of this.
+  const when = g.statusActionDate && [g.statusActionDate.replace(/(..)(..)(..)/, '$1/$2/$3'), g.statusActionTime?.replace(/(..)(..)/, '$1:$2')].filter(Boolean).join(' ');
+  const subReasons = g.reviews.flatMap((r) => r.subReasonCodes);
+  const references = g.reviews.flatMap((r) => [r.referenceIdNumber, r.referenceIdNumber2]).filter(Boolean);
   const status = [
     g.entryLevelStatusMessage ?? (g.entryLevelStatusCode && `status ${g.entryLevelStatusCode}`),
     g.lineLevelStatusCode && g.lineLevelStatusCode !== g.entryLevelStatusCode && `status ${g.lineLevelStatusCode}`,
   ].filter(Boolean).join(', ') || 'no status given';
   return `${[
-    `${g.agencyCode ?? 'Agency'}: ${status}`,
-    line && line !== '0' && `line ${line}`,
+    `${g.agencyCode ?? 'Agency'}${g.agencyProgramCode ? ` (${g.agencyProgramCode})` : ''}: ${status}`,
+    g.statusReasonCode && `reason code ${g.statusReasonCode}`,
+    subReasons.length > 0 && `further reason codes ${subReasons.join(' ')}`,
+    references.length > 0 && `reference ${references.join(' ')}`,
+    line && line !== '0' && (last && last !== line ? `lines ${line} to ${last}` : `line ${line}`),
+    when,
     g.entryHoldType && 'on hold',
     g.documentTypeCode && `needs document type ${g.documentTypeCode}`,
     g.comments.length > 0 && `"${g.comments.map((c) => c.trim()).join(' ')}"`,

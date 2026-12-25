@@ -12,7 +12,6 @@ import { parseBatch } from '../../envelope/batch.js';
 import {
   UC_E1,
   UC_E2,
-  UC_E3,
   UC_E4,
   UC_SO70,
   UC_SO71,
@@ -101,7 +100,7 @@ export interface UcNotification {
   lineItemIdentifier?: string;
   brokerReferenceNumber?: string;
   cbpAction?: UcCbpAction;
-  /** E3 remarks concatenated in wire order (each record trimmed at end). */
+  /** E3 remarks concatenated in wire order, runs of blanks as one. */
   remarks?: string;
   quotaLines: UcQuotaLine[];
   pgaGroups: UcPgaGroup[];
@@ -128,7 +127,7 @@ export function parseUcNotification(lines: string[]): UcNotification[] {
 
   const flushRemarks = () => {
     if (current && remarks.length > 0) {
-      current.remarks = remarks.join('');
+      current.remarks = remarks.join('').replace(/ {2,}/g, ' ').trim();
       remarks.length = 0;
     }
   };
@@ -174,8 +173,8 @@ export function parseUcNotification(lines: string[]): UcNotification[] {
         current.cbpAction = {};
       }
     } else if (id2 === 'E3' && current) {
-      const v = parseRecord(UC_E3, line).values;
-      if (v.remarks !== undefined) remarks.push(v.remarks);
+      // Untrimmed: a word can end exactly where its record does.
+      remarks.push(line.slice(2, 80));
     } else if (id2 === 'E4' && current) {
       const v = parseRecord(UC_E4, line).values;
       const code = v.quotaLineStatusCode;

@@ -53,9 +53,9 @@ export async function alertUnmatchedMessages(environment: string, now: Date = ne
     select: { id: true, application: true, receivedAt: true },
   });
   if (rows.length === 0) return 0;
-  const lines = rows.map((r) => `${r.application ?? 'Unknown kind'}, received ${r.receivedAt.toISOString()}, ${environment}, message ${r.id}`);
+  const lines = rows.map((r) => `${r.application ?? 'Unknown kind'}, received ${r.receivedAt.toISOString()}, ${environment}: ${env.FRONTEND_URL}/admin/cbp?message=${r.id}`);
   const sent = await tellStaff(`${rows.length} ${rows.length === 1 ? 'message from CBP matches' : 'messages from CBP match'} no filing`,
-    `CBP sent these messages and we cannot tell which filing they are about, so no customer has seen them. Read them under Unmatched on ${env.FRONTEND_URL}/admin/cbp, and mark each as reviewed there.`, lines);
+    `CBP sent these messages and we cannot tell which filing they are about, so no customer has seen them. Read each one and mark it as reviewed.`, lines);
   if (!sent) return 0;
   await prisma.cbpInboundMessage.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { staffAlertedAt: now } });
   return rows.length;

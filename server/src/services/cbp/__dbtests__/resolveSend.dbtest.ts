@@ -221,6 +221,17 @@ describe('CBP answers after all', () => {
     expect(await notices(row.id)).toHaveLength(1);
   });
 
+  it('does not tell the customer to send it again because staff reviewed an answer that matches nothing', async () => {
+    const { row } = await unconfirmed();
+    await settle(row.id);
+    const unplaced = await answer({ application: 'SN', receivedAt: new Date(), dispatchedAt: new Date() });
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect(await notices(row.id)).toHaveLength(0);
+    await prisma.cbpInboundMessage.update({ where: { id: unplaced.id }, data: { reviewedAt: new Date() } });
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect(await notices(row.id)).toHaveLength(0);
+  });
+
   it('does not tell the customer to send it again while an answer may be waiting', async () => {
     const { row } = await unconfirmed();
     await settle(row.id);

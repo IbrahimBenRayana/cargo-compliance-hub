@@ -1,5 +1,6 @@
 import { it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const api = vi.hoisted(() => ({ connection: vi.fn(), inbound: vi.fn(), inboundMessage: vi.fn(), transmissions: vi.fn() }));
@@ -8,11 +9,14 @@ vi.mock('@/api/client', () => ({ cbpTrafficApi: api }));
 import { AdminCbpTrafficPage } from '../AdminCbpTrafficPage';
 
 const MESSAGE = { id: 'm1', application: 'UC', userDataTag: null, receivedAt: '2026-12-25T10:00:00Z', dispatchedAt: '2026-12-25T10:01:00Z', matchedEntityType: null, matchedEntityId: null, transmissionId: null, parseError: null, reviewedAt: null };
-async function open(over: object, review: object | null = null) {
+function show(over: object, review: object | null = null, url = '/admin/cbp') {
   api.inbound.mockResolvedValue({ messages: [{ ...MESSAGE, ...over }] });
   api.inboundMessage.mockResolvedValue({ message: { ...MESSAGE, ...over, rawText: 'RAW', parsed: null, review } });
-  render(<QueryClientProvider client={new QueryClient()}><AdminCbpTrafficPage /></QueryClientProvider>);
-  fireEvent.click(await screen.findByText('UC'));
+  render(<MemoryRouter initialEntries={[url]}><QueryClientProvider client={new QueryClient()}><AdminCbpTrafficPage /></QueryClientProvider></MemoryRouter>);
+}
+async function open(over: object, review: object | null = null) {
+  show(over, review);
+  fireEvent.click(await screen.findByRole('button', { name: /^Open the message/ }));
   await screen.findByText('RAW');
 }
 const button = () => screen.queryByRole('button', { name: 'Mark as reviewed' });
@@ -24,6 +28,12 @@ beforeEach(() => {
 it('offers to review a message that matches no filing', async () => {
   await open({});
   expect(button()).toBeInTheDocument();
+});
+
+it('opens the message an email links to', async () => {
+  show({}, null, '/admin/cbp?message=m1');
+  await screen.findByText('RAW');
+  expect(api.inboundMessage).toHaveBeenCalledWith('m1');
 });
 
 it.each([

@@ -35,6 +35,7 @@ export async function applySummaryStatusNotice(opts: { docId: string; summary: R
   const on = cbpDate(n.date);
   await notifyOrThrow({
     kind: 'entry_cbp_notice',
+    ...(n.code === 'C' && { severity: 'info' as const }), // the detention ended
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: n.title,
     message: `${text}${doc.mbolNumber ? ` Bill ${doc.mbolNumber}.` : ''}${on ? ` Dated ${formatCbpDate(on)}.` : ''}`,
