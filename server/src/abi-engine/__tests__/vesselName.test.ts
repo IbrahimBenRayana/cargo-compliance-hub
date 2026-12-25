@@ -34,6 +34,11 @@ describe('vessel name', () => {
   it.each(['10', '11'])('is required for mode %s', (mode) => {
     for (const blank of [undefined, ' ']) expect(problems(blank, mode)).toEqual(['CBP needs the vessel name for a vessel entry. Fill it in on the Manifest step.']);
   });
+  it.each(['CTN', 'PLT', 'DRM', 'SET'])('stops a draft saved with the old packaging unit %s', (unit) => {
+    const b = entry('EXAMPLE STAR');
+    b.manifest[0].quantityUOM = unit;
+    expect(() => migrateV1ToV2(b, SEND)).toThrow(/packaging codes/);
+  });
   it('is neither asked for nor sent for another mode', async () => {
     expect(problems(undefined, '30')).toEqual([]);
     expect((await record20('EXAMPLE STAR', '30')).slice(20, 40).trim()).toBe('');

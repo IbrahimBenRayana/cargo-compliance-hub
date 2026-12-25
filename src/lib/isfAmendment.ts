@@ -129,6 +129,12 @@ export function isfAmendment(before: Payload, after: Payload, storedIsf5?: unkno
     out.changes.push({ label: f.label, from, to, toCbp });
   }
 
+  // A lone manufacturer made every line. One stored through the API can still
+  // list its old lines, and the server would refuse the new ones against them.
+  if (out.edits.commodities && !out.edits.manufacturer && list(after.manufacturer).length === 1) {
+    out.edits.manufacturer = after.manufacturer;
+  }
+
   if (type === 'ISF-5') {
     const was = (before.isf5Data ?? {}) as Payload;
     const now = (after.isf5Data ?? {}) as Payload;

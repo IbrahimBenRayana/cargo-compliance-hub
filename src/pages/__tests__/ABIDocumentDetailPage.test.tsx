@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import ABIDocumentDetailPage from '../ABIDocumentDetailPage';
 
 const { api } = vi.hoisted(() => ({ api: { get: vi.fn(), estimateDuty: vi.fn(), cbpActivity: vi.fn(), reopenRejected: vi.fn() } }));
-vi.mock('@/api/client', async (orig) => ({ ...(await orig<typeof import('@/api/client')>()), abiDocumentsApi: api }));
+vi.mock('@/api/client', async (orig) => ({ ...(await orig<typeof import('@/api/client')>()), abiDocumentsApi: api, organizationApi: { cbpIdentity: async () => ({ cbp: { environment: 'CERT' } }) } }));
 vi.mock('@/components/shipment-detail/usePortName', () => ({ usePortName: () => null }));
 
 const lastError = JSON.stringify({ summary: 'TRANSACTION DATA REJECTED', errors: [{
@@ -73,5 +73,6 @@ describe('ABIDocumentDetailPage', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).queryByText(/cannot be undone/)).not.toBeInTheDocument();
     expect(within(dialog).getByText(/send a replacement/)).toBeInTheDocument();
+    expect(await within(dialog).findByText('CBP certification (test)')).toBeInTheDocument();
   });
 });

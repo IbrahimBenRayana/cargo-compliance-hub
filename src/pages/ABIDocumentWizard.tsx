@@ -46,6 +46,7 @@ import type {
   CbpWarning,
   HtsUnitsByNumber,
 } from '@/api/client';
+import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
 import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
 import {
   useAbiDocument,
@@ -493,6 +494,7 @@ export default function ABIDocumentWizard() {
                         : 'After CBP accepts it, you can still replace or delete it at CBP while CBP allows it. Check the summary before you send.'}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
+                  <EntrySendFacts entryNumber={draft.entryNumber} importer={draft.ior?.name} />
                   <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction onClick={() => handleTransmit()}>

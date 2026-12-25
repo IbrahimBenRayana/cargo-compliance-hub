@@ -36,7 +36,8 @@ export function CbpPreflightCard({ docId }: { docId: string }) {
         </div>
         {data && !data.ready && (
           <div className="space-y-2 text-sm">
-            {data.error && <p>{data.error}</p>}
+            {/* With one issue the server's sentence is that issue. */}
+            {data.error && !data.issues?.some((i) => i.message === data.error) && <p>{data.error}</p>}
             {data.issues && data.issues.length > 0 && (
               <ul className="space-y-1.5">
                 {data.issues.map((i, k) => (
