@@ -18,6 +18,12 @@ describe('summarizeEntry', () => {
     const s = summarizeEntry(doc({ status: 'ACCEPTED', respondedAt: T, entrySummaryStatus: 'ACCEPTED', releaseRequested: true, cargoReleaseStatus: 'ACCEPTED' }));
     expect(s).toEqual({ tone: 'done', title: 'CBP accepted this entry.', detail: `Accepted ${stamp(T)}. Entry summary accepted, cargo release accepted.` });
   });
+  it('never calls an entry accepted after CBP rejected its replacement', () => {
+    const lastError = JSON.stringify({ action: 'REPLACE', errors: [{ code: '771', narrative: 'X', blocking: true, source: 'entry-summary' }] });
+    const s = summarizeEntry(doc({ status: 'ACCEPTED', cbpState: 'ON_FILE', lastError }));
+    expect(s).toMatchObject({ tone: 'urgent', title: 'CBP rejected your replacement.' });
+    expect(s.detail).toContain('may have deleted');
+  });
   it('does not mention a release that was never requested', () => {
     expect(summarizeEntry(doc({ status: 'ACCEPTED', respondedAt: T, entrySummaryStatus: 'ACCEPTED' })).detail).toBe(`Accepted ${stamp(T)}. Entry summary accepted.`);
   });

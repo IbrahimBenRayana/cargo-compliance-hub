@@ -84,9 +84,12 @@ describe('applyEntryVerdict', () => {
       expect(event.kind).toBe('entry_rejected');
       expect(event.title).toBe('Entry Replace Rejected by CBP');
       expect(event.message).toContain('Prelim Stmt Date is Sat, Sun, or Hol');
-      expect(event.message).toContain('stays on file');
+      // CBP may delete the accepted summary when it rejects the replacement (AX usage note c).
+      expect(event.message).toContain('CBP may have deleted the version it accepted before');
+      expect(event.message).not.toContain('stays on file');
+      expect(event.severity).toBe('critical');
       expect(event.audience).toEqual({ orgId: 'o1', roles: ['OPERATOR', 'ADMIN', 'OWNER'] });
-      expect(w.emitWebhook).toHaveBeenCalledWith('o1', 'entry.rejected', expect.objectContaining({ abiDocumentId: 'd1', action: 'REPLACE', onFile: true }));
+      expect(w.emitWebhook).toHaveBeenCalledWith('o1', 'entry.rejected', expect.objectContaining({ abiDocumentId: 'd1', action: 'REPLACE', onFile: null }));
       expect(w.emitWebhook).not.toHaveBeenCalledWith('o1', 'entry.accepted', expect.anything());
     });
 

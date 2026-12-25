@@ -34,7 +34,8 @@ info:
     When CBP rejects a change to something it already holds (an ISF amendment or
     delete, an entry replace or delete), `filing.rejected` and `entry.rejected`
     carry `action` (`REPLACE` or `DELETE`) and `onFile: true`: the earlier version
-    stays on file at CBP.
+    stays on file at CBP. For a rejected entry replace `onFile` is `null`: CBP may
+    have deleted the earlier version, so correct the entry and send it again.
     When CBP accepts the delete of an ISF, `filing.accepted` carries
     `action: DELETE` and `onFile: false`: the ISF is no longer on file at CBP.
 servers:

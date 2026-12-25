@@ -92,7 +92,7 @@ describe('counts', () => {
 
 describe('rejected entries', () => {
   const entry = { id: 'e9', entryNumber: 'XYZ12345678', mbolNumber: 'MB', iorName: 'IMPORTER', lastError: null, cbpState: 'NOT_ON_FILE', cargoReleaseStatus: null, respondedAt: new Date(), updatedAt: new Date() };
-  const answer = (over = {}) => prisma.abiDocument.findMany.mockImplementation((async (q: { where: { status: string } }) => (q.where.status === 'REJECTED' ? [{ ...entry, ...over }] : [])) as never);
+  const answer = (over = {}) => prisma.abiDocument.findMany.mockImplementation((async (q: { where: { status?: string } }) => (q.where.status !== 'ACCEPTED' ? [{ ...entry, ...over }] : [])) as never);
   beforeEach(() => { prisma.filing.findMany.mockResolvedValue([]); });
   afterEach(() => { prisma.abiDocument.findMany.mockImplementation(async () => []); });
 
@@ -103,6 +103,12 @@ describe('rejected entries', () => {
     expect(actionQueue[0]).toMatchObject({ kind: 'rejection', severity: 'critical', title: 'Entry rejected by CBP: XYZ-1234567-8', actions: [{ href: '/abi-documents/e9' }] });
     expect(score).toBeNull();
     expect((await get('/health-narrative')).narrative).toMatch(/^1 entry rejected by CBP/);
+  });
+  it('counts a rejected replacement, since CBP may have deleted the entry', async () => {
+    answer({ cbpState: 'ON_FILE', lastError: JSON.stringify({ action: 'REPLACE', errors: [] }) });
+    const [card] = (await get('/action-queue')).actionQueue;
+    expect(card.title).toMatch(/^Entry replacement rejected/);
+    expect(card.context).toContain('may have deleted');
   });
   it('says when only the release was rejected', async () => {
     answer({ cbpState: 'ON_FILE', cargoReleaseStatus: 'REJECTED' });

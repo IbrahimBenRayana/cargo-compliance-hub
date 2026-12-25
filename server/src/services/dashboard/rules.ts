@@ -140,7 +140,7 @@ export function classifyEntry(e: EntryFacts, ctx: { transmission?: TransmissionF
   if (e.pendingAction) return inFlight(ctx.transmission, now);
   switch (e.status) {
     case 'ACCEPTED':
-      // A rejected replace leaves the status ACCEPTED: the earlier summary stands.
+      // A rejected replace leaves the status ACCEPTED: CBP may have deleted the earlier summary.
       return e.lastTransmissionId && e.lastError ? { kind: 'entry_change_rejected', lane: 'now', due: null } : null;
     case 'REJECTED':
       return e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED'

@@ -11,9 +11,13 @@
  * transition into ACCEPTED or REJECTED, and billing is idempotent at the
  * database, so duplicate or late responses change nothing twice.
  *
- * A rejected replace or delete is the exception: the entry keeps its status
- * because the accepted summary stays on file, but people still hear that CBP
- * refused the change, in those words, and never that the entry was accepted.
+ * A rejected replace or delete is the exception: the entry keeps its status,
+ * but people still hear that CBP refused the change, in those words, and never
+ * that the entry was accepted. After a rejected delete the summary stays on
+ * file. After a rejected replace we cannot know: CBP deletes it while it is in
+ * Trade Control and keeps it once under CBP Control (AE/AX guide v1.14,
+ * response usage note c, the "implicit" delete). Sending again as R works
+ * either way, since R adds or replaces (10-record).
  *
  * The entry's payload can hold unsent edits, so each accepted summary is kept
  * as acceptedVersion. A rejected replace falls back to it and keeps the edits
@@ -141,10 +145,13 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: refusedChange ? `Entry ${refusedChange} Rejected by CBP` : accepted ? 'Entry Accepted by CBP' : 'Entry Rejected by CBP',
     message: refusedChange
-      ? `CBP rejected the ${refusedChange.toLowerCase()} of entry ${ref}: ${reasons}. The accepted entry stays on file at CBP, so the change is not in effect.`
+      ? `CBP rejected the ${refusedChange.toLowerCase()} of entry ${ref}: ${reasons}. ${refusedChange === 'Replace'
+        ? 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.'
+        : 'The accepted entry stays on file at CBP, so the change is not in effect.'}`
       : accepted
         ? `Entry ${ref} has been accepted by CBP.`
         : `Entry ${ref} was rejected by CBP: ${reasons}.`,
+    ...(refusedChange === 'Replace' && { severity: 'critical' as const }),
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber },
     abiDocumentId: doc.id,
@@ -152,7 +159,7 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
   });
   emitWebhook(doc.orgId, accepted ? 'entry.accepted' : 'entry.rejected', {
     abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
-    ...(refusedChange && { action: doc.pendingAction, onFile: true }),
+    ...(refusedChange && { action: doc.pendingAction, onFile: refusedChange === 'Delete' ? true : null }),
   });
   if (becameTerminal && next.status === 'ACCEPTED') {
     // Priced by what was filed: shipmentBilling reads the entry's ISF link itself.

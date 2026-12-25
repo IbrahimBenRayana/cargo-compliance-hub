@@ -782,7 +782,7 @@ export default function ABIDocumentDetailPage() {
             <AlertDialogDescription>
               {cbpAction === 'DELETE'
                 ? 'CBP is asked to delete the entry summary it holds for this entry number. CBP only allows this before the entry is scheduled for a statement or liquidation; if it refuses, the summary stays on file.'
-                : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, the version on file stays.'}
+                : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, it may also delete the version on file, so you would need to fix the entry and send it again right away.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

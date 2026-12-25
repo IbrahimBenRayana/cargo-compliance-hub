@@ -42,10 +42,10 @@ function loadAcceptedEntries(orgId: string) {
   });
 }
 
-/** Entries CBP rejected, summary or release: still owed however old they are. */
+/** Entries CBP rejected, summary, release or replacement: still owed however old they are. */
 function loadRejectedEntries(orgId: string) {
   return prisma.abiDocument.findMany({
-    where: { orgId, status: 'REJECTED' },
+    where: { orgId, pendingAction: null, OR: [{ status: 'REJECTED' }, { status: 'ACCEPTED', cbpState: 'ON_FILE', lastError: { contains: '"action":"REPLACE"' } }] },
     select: { id: true, entryNumber: true, mbolNumber: true, iorName: true, lastError: true, cbpState: true, cargoReleaseStatus: true, respondedAt: true, updatedAt: true },
     orderBy: { updatedAt: 'desc' },
   });
@@ -498,15 +498,18 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
 
   // 2b. Rejected entries. The entry page explains each CBP error, so the card links there.
   for (const e of await loadRejectedEntries(orgId)) {
-    const releaseOnly = e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED';
+    const replacement = e.cbpState === 'ON_FILE' && !!e.lastError?.includes('"action":"REPLACE"');
+    const releaseOnly = !replacement && e.cbpState === 'ON_FILE' && e.cargoReleaseStatus === 'REJECTED';
     const ref = canonicaliseEntryNumber(e.entryNumber ?? '') || e.mbolNumber || REF_NONE;
     const ts = (e.respondedAt ?? e.updatedAt).getTime();
     items.push({
       id: `entry-rejection:${e.id}`,
       kind: 'rejection',
       severity: 'critical',
-      title: releaseOnly ? `Cargo release rejected: ${ref}` : `Entry rejected by CBP: ${ref}`,
-      context: releaseOnly
+      title: replacement ? `Entry replacement rejected: ${ref}` : releaseOnly ? `Cargo release rejected: ${ref}` : `Entry rejected by CBP: ${ref}`,
+      context: replacement
+        ? 'CBP may have deleted the version it accepted before. Fix the entry and send it again now, or check it in ACE.'
+        : releaseOnly
         ? 'CBP has the entry summary but rejected the cargo release. Open the entry to see why, then replace it.'
         : "Open the entry to see CBP's reasons, then fix it and send it again.",
       bol: ref,
