@@ -36,7 +36,7 @@ beforeEach(() => {
   prisma.abiDocument.findUnique.mockImplementation(async () => row);
   prisma.abiDocument.update.mockImplementation(async ({ data }: { data: object }) => (row = { ...row, ...data }));
   prisma.cbpTransmission.findMany.mockImplementation(async ({ where }: { where: { acceptanceOwed?: boolean } }) => (where.acceptanceOwed ? owed.map((id) => ({ id })) : []));
-  prisma.cbpTransmission.updateMany.mockImplementation(async ({ where, data }: { where: { id: string }; data: { acceptanceOwed: boolean } }) => { owed = data.acceptanceOwed ? [...owed, where.id] : []; });
+  prisma.cbpTransmission.updateMany.mockImplementation(async ({ where, data }: { where: { id: string }; data: { acceptanceOwed: boolean } }) => { owed = data.acceptanceOwed ? [...owed, where.id] : []; return { count: 1 }; });
   given = (doc) => { row = doc; };
 });
 let owed: string[] = [];

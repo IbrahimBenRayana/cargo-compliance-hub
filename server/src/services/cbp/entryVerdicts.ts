@@ -314,10 +314,11 @@ async function announceNow(docId: string): Promise<void> {
   const doc = await prisma.abiDocument.findUnique({ where: { id: docId } });
   // Another change is in flight: what the entry is shows once that settles.
   if (doc?.pendingAction) return;
+  let news: string | null = null;
   if (doc) {
     // CBP can have cancelled or rejected it since, or taken a newer version.
     const held = doc.status === 'ACCEPTED' ? await heldTransmissionId(doc) : null;
-    const news = held && owed.some((t) => t.id === held) ? held : null;
+    news = held && owed.some((t) => t.id === held) ? held : null;
     // Neither waits for the other; what fails stays owed, and the sweeper calls again.
     const told = !news || (await notifyEntryAccepted(doc, news).then(() => true, (err) => {
       logger.error({ err, abiDocumentId: doc.id }, '[CBP] Could not store the notice of an accepted entry; will retry');
@@ -326,11 +327,13 @@ async function announceNow(docId: string): Promise<void> {
     // Priced by what was filed: shipmentBilling reads the entry's ISF link itself.
     const billed = (await billShipment({ abiDocumentId: doc.id }, doc.orgId)) !== false;
     if (!told || !billed) return;
-    // Last, since nothing remembers that it was sent: a retry must not send it every minute.
-    if (news) emitWebhook(doc.orgId, 'entry.accepted', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
   }
   // Marked again since we looked: that one is still to do.
-  for (const { id, updatedAt } of owed) await prisma.cbpTransmission.updateMany({ where: { id, updatedAt }, data: { acceptanceOwed: false } });
+  for (const { id, updatedAt } of owed) {
+    const { count } = await prisma.cbpTransmission.updateMany({ where: { id, updatedAt, acceptanceOwed: true }, data: { acceptanceOwed: false } });
+    // By whoever clears the mark, so it is sent once even when two servers or a retry got here.
+    if (doc && id === news && count > 0) emitWebhook(doc.orgId, 'entry.accepted', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
+  }
 }
 
 async function announceRejected(tx: Tx, doc: AbiDocument, sourceId: string, summary: ResponseSummary, refusedChange: string | null): Promise<() => void> {

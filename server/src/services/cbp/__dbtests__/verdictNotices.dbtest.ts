@@ -149,6 +149,13 @@ describe('CBP asks for two documents in the same minute', () => {
     for (let i = 0; i < 2; i++) await applyEntryStatusNotice({ docId: id, summary });
     expect((await notices(id)).map((n) => n.message?.match(/AAA|BBB/)?.[0]).sort()).toEqual(['AAA', 'BBB']);
   });
+
+  it('two rejected requests with different reasons are both told', async () => {
+    const { id } = await KINDS.entry();
+    const refuse = (reason: string) => ({ application: 'SO', verdict: 'INFO', conditions: [], keys: {}, reason, notices: [{ code: '86', narrative: 'REQUEST REJECTED', date: '122526', time: '1000' }] }) as unknown as ResponseSummary;
+    for (const reason of ['TOO LATE', 'RELEASED', 'TOO LATE']) await applyEntryStatusNotice({ docId: id, summary: refuse(reason) });
+    expect(await notices(id)).toHaveLength(2);
+  });
 });
 
 describe('CBP accepts an ISF', () => {
@@ -199,6 +206,22 @@ describe('CBP accepts an entry', () => {
     } finally {
       await prisma.user.updateMany({ where: { orgId: o.id }, data: { isActive: true } });
     }
+  });
+
+  it('sends its webhook once when a slow charge lets the sweeper overtake', async () => {
+    const { id, tx } = await accepted();
+    let finish = (_ok: boolean) => {};
+    billShipment.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const other = await vi.importActual<typeof import('../entryVerdicts.js')>('../entryVerdicts.js');
+    vi.resetModules();
+    const sweeper = await import('../entryVerdicts.js'); // as another server: its own turns
+    const slow = other.announceOwed(id);
+    await vi.waitFor(() => expect(billed('abiDocumentId', id)).toBe(1));
+    await sweeper.announceOwed(id);
+    finish(true);
+    await slow;
+    expect(emitWebhook).toHaveBeenCalledOnce();
+    expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: tx.id } })).acceptanceOwed).toBe(false);
   });
 
   it('is billed even when its notice cannot be stored, and the notice follows', async () => {

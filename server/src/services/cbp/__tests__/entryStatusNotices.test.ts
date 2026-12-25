@@ -44,7 +44,7 @@ describe('applyEntryStatusNotice', () => {
       title: 'CBP will cancel entry S7P00006102',
       linkUrl: '/abi-documents/d1',
       abiDocumentId: 'd1',
-      dedupeKey: 'so_d1_25_1024260000',
+      dedupeKey: expect.stringMatching(/^so_d1_25_1024260000_/),
     });
     expect(e.message).toMatch(/Oct 31, 2026/);
     expect(e.message).toMatch(/MAEU123/);
@@ -57,7 +57,7 @@ describe('applyEntryStatusNotice', () => {
       data: { cargoReleaseStatus: 'CANCELLED', status: 'CANCELLED', pendingAction: null, lastError: 'Cancelled by CBP: ENTRY CANCELLED (no bill match after 30 days)' },
     });
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP cancelled entry S7P00006102', dedupeKey: 'so_d1_23_1024260000' });
+    expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP cancelled entry S7P00006102', dedupeKey: expect.stringMatching(/^so_d1_23_1024260000_/) });
     expect(notify.mock.calls[0][0].message).toBe('CBP cancelled entry S7P00006102 (bill MAEU123) because of no bill match after 30 days. It cannot be changed; file a new entry if the goods still need one.');
   });
 

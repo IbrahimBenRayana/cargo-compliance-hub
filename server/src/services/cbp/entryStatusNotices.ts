@@ -9,6 +9,7 @@
  * alerts once (deduped on entry, code and CBP's date and time). The notices
  * themselves stay on the entry's CBP record (the matched inbound row).
  */
+import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
 import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
@@ -29,6 +30,8 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   const bill = doc.mbolNumber ? ` (bill ${doc.mbolNumber})` : '';
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
+  /** CBP can send the same code twice in a minute, about different things. */
+  const wording = (n: StatusNotice) => createHash('sha256').update(JSON.stringify([n.documentType ?? '', n.narrative, opts.summary.reason ?? ''])).digest('hex').slice(0, 16);
   // A notice that cannot be stored throws: the message is then handled again, and each notice is stored once.
   const notice = (n: StatusNotice, title: string, message: string): NotifyEvent => ({
     kind: 'entry_cbp_notice',
@@ -38,7 +41,7 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
     abiDocumentId: doc.id,
-    dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}${n.documentType ? `_${n.documentType}` : ''}`,
+    dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}_${wording(n)}`,
   });
   const alert = (n: StatusNotice, title: string, message: string) => notifyOrThrow(notice(n, title, message));
 
