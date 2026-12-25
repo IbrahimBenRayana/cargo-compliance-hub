@@ -35,7 +35,8 @@ import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
-import { answersRead, processInbound } from './cbp/inboundJob.js';
+import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
+import { alertFailingMessages } from './cbp/failingMessages.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
 import { sweepStuckSends } from './cbp/stuckSends.js';
 import { retryLeadNotifications } from './leads.js';
@@ -599,6 +600,7 @@ export function startBackgroundJobs(): void {
       withAdvisoryLock('jobs:cbp-no-answer', tracked('cbp-no-answer', async () => {
         // Read CBP's answers first, or a backlog would look like silence.
         const run = await processInbound().catch(() => null);
+        await alertFailingMessages(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Could not tell staff about CBP messages that cannot be handled; will retry'));
         const flagged = await flagUnansweredTransmissions(answersRead(run));
         if (flagged > 0) logger.warn({ flagged }, '[Jobs:CbpNoAnswer] Flagged unanswered CBP transmissions');
       })).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Unhandled'));

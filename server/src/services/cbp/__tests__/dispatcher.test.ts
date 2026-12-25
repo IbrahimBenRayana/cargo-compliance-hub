@@ -13,7 +13,7 @@ vi.mock('../../../config/database.js', () => ({ prisma }));
 
 import { dispatchPending } from '../dispatcher.js';
 
-const row = (id: string) => ({ id, environment: 'CERT', application: 'SN', userDataTag: 'SCENARIO 090', rawText: 'A\nZ' });
+const row = (id: string) => ({ id, environment: 'CERT', application: 'SN', userDataTag: 'SCENARIO 090', rawText: 'A\nZ', receivedAt: new Date(), failedAttempts: 0 });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -50,12 +50,12 @@ describe('dispatchPending', () => {
     expect(out.failed).toBe(1);
   });
 
-  it('only reads undispatched rows of this environment, oldest first', async () => {
+  it('only reads undispatched rows of this environment, those that never failed first, then oldest first', async () => {
     prisma.cbpInboundMessage.findMany.mockResolvedValue([]);
     await dispatchPending({ environment: 'PROD', handlers: [] });
     expect(prisma.cbpInboundMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { environment: 'PROD', dispatchedAt: null },
-      orderBy: { receivedAt: 'asc' },
+      where: expect.objectContaining({ environment: 'PROD', dispatchedAt: null }),
+      orderBy: [{ failedAttempts: 'asc' }, { receivedAt: 'asc' }],
     }));
   });
 });
