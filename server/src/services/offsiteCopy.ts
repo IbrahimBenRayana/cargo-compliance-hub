@@ -13,7 +13,7 @@
  * is taken can be a copy of ours we did not hear back about; it is passed over
  * once. Otherwise, or twice in a row, the database is older than the storage:
  * it was restored. That is written down, and everything stays stopped until a
- * person has settled what was sent since the backup. One server process per database is assumed.
+ * person has settled what was sent since the backup (settleRestore.ts). One server process per database is assumed.
  */
 import { createHash } from 'node:crypto';
 import { createMessage, encrypt, readKey, type Key } from 'openpgp';
@@ -57,7 +57,9 @@ export function offsiteCopyOn(setting: 'on' | 'off' | undefined, cfg: { transpor
   return setting ? setting === 'on' : cfg.transport === 'mqipt' && cfg.environment === 'PROD';
 }
 
-export type OffsiteCopy = (kind: 'sent' | 'received' | 'entry-number', data: Record<string, unknown>) => Promise<void>;
+/** `data` can be a function, so that what it reads is only read when copies are on. */
+export type OffsiteCopy = (kind: 'sent' | 'received' | 'entry-number', data: Data | (() => Promise<Data>)) => Promise<void>;
+type Data = Record<string, unknown>;
 
 /** The numbering, kept in the database (OffsiteCopyState). */
 export interface CopyNumbers {
@@ -150,7 +152,7 @@ export function createOffsiteCopy(config: OffsiteCopyConfig, { numbers, onFailur
       // Whoever waited behind a failure hears it now, not after a timeout of their own.
       if (failed && failed.at >= cameAt) throw failed.err;
       try {
-        await save(kind, data);
+        await save(kind, typeof data === 'function' ? await data() : data);
       } catch (err) {
         const failure = err instanceof OffsiteCopyError ? err : new OffsiteCopyError(`unexpected ${(err as Error).name}`);
         failed = { at: performance.now(), err: failure };

@@ -55,9 +55,19 @@ async function processAir(environment: InboundEnvironment): Promise<InboundRun['
   } catch (err) {
     out.error = err instanceof Error ? err.message : String(err);
   }
-  const waiting = new Set<string>();
-  out.dispatch = await dispatchPending({ environment, handlers: [(row) => airAmsHandler(row, waiting)], scope: 'air' });
+  out.dispatch = await dispatchAir(environment);
   return out;
+}
+
+function dispatchAir(environment: InboundEnvironment): Promise<DispatchResult> {
+  const waiting = new Set<string>();
+  return dispatchPending({ environment, handlers: [(row) => airAmsHandler(row, waiting)], scope: 'air' });
+}
+
+/** Handles what is stored, without reading the queue: after a restore (settleRestore.ts). */
+export async function dispatchStored(environment: InboundEnvironment): Promise<void> {
+  await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
+  await dispatchAir(environment);
 }
 
 /** Whether everything CBP had answered was read: only then does silence mean CBP has not answered. */

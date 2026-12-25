@@ -1,0 +1,284 @@
+/** The server is lost and yesterday's backup restored: nothing is filed, numbered or charged twice. The backup is a real copy of the database. */
+import pg from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const storage = await vi.hoisted(async () => {
+  const { startFakeStorage } = await import('../../__dbtests__/fakeStorage.js');
+  const s = await startFakeStorage();
+  Object.assign(process.env, {
+    OFFSITE_COPY: 'on', OFFSITE_COPY_URL: s.config.url, OFFSITE_COPY_TOKEN: s.config.token,
+    OFFSITE_COPY_PREFIX: 'test', OFFSITE_COPY_PUBLIC_KEY: s.config.publicKey,
+  });
+  return s;
+});
+const { chargeSavedCard } = vi.hoisted(() => ({ chargeSavedCard: vi.fn(async (_c: { amountCents: number }) => ({ status: 'paid', paymentIntentId: 'pi_test' })) }));
+vi.mock('../stripe.js', async (original) => ({ ...(await original<object>()), chargeSavedCard, stripeConfigured: () => true }));
+vi.mock('../email.js', async (original) => ({ ...(await original<object>()), sendMail: vi.fn(async () => true) }));
+
+import { prisma } from '../../config/database.js';
+import { makeAirBill, makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
+import { MockTransport } from '../../abi-engine/transport/mockTransport.js';
+import { SN_ACCEPTED } from '../cbp/__dbtests__/lateAnswers.js';
+import { CbpTransportUnavailableError } from '../cbp/guardedTransport.js';
+import { pullInbound } from '../cbp/inbound.js';
+import * as inboundJob from '../cbp/inboundJob.js';
+import { transmitAirHouse } from '../cbp/nativeAirAms.js';
+import { transmitEntryNative } from '../cbp/nativeEntry.js';
+import { transmitInbondAdd } from '../cbp/nativeInbond.js';
+import { transmitIsfNative } from '../cbp/nativeIsf.js';
+import * as recordCopy from '../cbp/recordCopy.js';
+import { STUCK_AFTER_MS, sweepStuckSends } from '../cbp/stuckSends.js';
+import { cbpTransport } from '../cbp/transport.js';
+import { drawEntryNumber } from '../entryNumberBlocks.js';
+import { HELD_AFTER_RESTORE, sweepUnsettledCharges } from '../shipmentBilling.js';
+import { readCopies, reportRestore, settleRestore } from '../settleRestore.js';
+
+const live = new URL(process.env.DATABASE_URL!);
+const name = live.pathname.slice(1);
+const onServer = async (...statements: string[]) => {
+  await prisma.$disconnect();
+  const client = new pg.Client({ connectionString: Object.assign(new URL(live.href), { pathname: '/postgres' }).href });
+  await client.connect();
+  try { for (const sql of statements) await client.query(sql); } finally { await client.end(); }
+};
+const backUp = () => onServer(`DROP DATABASE IF EXISTS ${name}_bak`, `CREATE DATABASE ${name}_bak TEMPLATE ${name}`);
+const loseServerAndRestore = () => onServer(`DROP DATABASE ${name} WITH (FORCE)`, `CREATE DATABASE ${name} TEMPLATE ${name}_bak`);
+
+const copiesNow = async () => (await storage.copies()).map((c) => JSON.stringify(c)).join('\n');
+const settle = async () => {
+  const said: string[] = [];
+  await settleRestore(await readCopies(await copiesNow()), (line) => said.push(line));
+  return said;
+};
+const state = () => prisma.offsiteCopyState.findUniqueOrThrow({ where: { id: 1 } });
+const isfNow = (id: string) => prisma.filing.findUniqueOrThrow({ where: { id } });
+const sendsOf = (entityId: string) => prisma.cbpTransmission.findMany({ where: { entityId }, orderBy: { createdAt: 'asc' } });
+
+/** An organization that pays each accepted shipment by card. */
+async function payingOrg() {
+  const made = await makeOrg();
+  await prisma.plan.upsert({ where: { id: 'test' }, update: {}, create: { id: 'test', name: 'Test', perFilingCents: 100, capabilities: [], features: [] } });
+  await prisma.subscription.create({ data: { orgId: made.org.id, planId: 'test', status: 'card_on_file', stripeCustomerId: made.org.id, defaultPaymentMethodId: 'pm', isfCents: 4500, entryLinkedCents: 100, entryOnlyCents: 100 } });
+  return made;
+}
+const sendIsf = (filing: { id: string; orgId: string; createdById: string }, action: 'ADD' | 'REPLACE' = 'ADD', edits?: object) =>
+  transmitIsfNative({ filingId: filing.id, orgId: filing.orgId, userId: filing.createdById, action, ...(edits && { edits }) } as never);
+/** CBP accepts the last send of this record. */
+async function accept(entityId: string) {
+  const transport = new MockTransport();
+  transport.prime(SN_ACCEPTED((await sendsOf(entityId)).at(-1)!.userDataTag).split('\n'));
+  await pullInbound({ transport, environment: 'MOCK' });
+  await inboundJob.dispatchStored('MOCK');
+}
+
+beforeAll(() => prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 1, maybeStored: false, skippedOne: false, restoredAt: null } }));
+beforeEach(() => { vi.restoreAllMocks(); chargeSavedCard.mockClear(); });
+afterAll(async () => { await onServer(`DROP DATABASE IF EXISTS ${name}_bak`); await storage.stop(); });
+
+describe('what was sent since the backup', () => {
+  it('comes back as it was: an ISF made, filed, accepted and changed after it', async () => {
+    const { org, user } = await payingOrg();
+    await backUp();
+    const { id } = await makeIsf(org.id, user.id);
+    await sendIsf(await isfNow(id));
+    await accept(id);
+    await sendIsf(await isfNow(id), 'REPLACE', { vesselName: 'NEW VESSEL' });
+    await accept(id);
+    const [before, sends] = [await isfNow(id), await sendsOf(id)];
+    expect(before).toMatchObject({ status: 'accepted', cbpState: 'ON_FILE' });
+    expect(before.amendedAt).not.toBeNull();
+
+    await loseServerAndRestore();
+    expect(await prisma.filing.count({ where: { id } })).toBe(0);
+    await settle();
+
+    const when = expect.any(Date);
+    expect(await isfNow(id)).toEqual({ ...before, acceptedAt: when, amendedAt: when, updatedAt: when });
+    expect((await sendsOf(id)).map(({ id: tx, status, wireText }) => ({ tx, status, wireText }))).toEqual(sends.map(({ id: tx, status, wireText }) => ({ tx, status, wireText })));
+  });
+
+  it('is not charged again: that is left to a person', async () => {
+    const { org, user } = await payingOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await sendIsf(isf);
+    await backUp(); // sent before it, answered after it
+    await accept(isf.id);
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+
+    await loseServerAndRestore();
+    const said = await settle();
+    await sweepUnsettledCharges();
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+    expect(await prisma.shipmentCharge.findUniqueOrThrow({ where: { filingId: isf.id } })).toMatchObject({ status: 'skipped', amountCents: 4500, lastError: HELD_AFTER_RESTORE });
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`CHECK IN STRIPE: ISF ${isf.id}, \\$45.00`)));
+
+    // What is filed from now on is charged as always.
+    const next = await makeIsf(org.id, user.id);
+    await sendIsf(next);
+    await accept(next.id);
+    expect(chargeSavedCard).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not charged again when a charge was being tried at the backup', async () => {
+    const { org, user } = await payingOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await prisma.shipmentCharge.create({ data: { orgId: org.id, filingId: isf.id, planId: 'test', amountCents: 4500, status: 'failed', attemptCount: 1 } });
+    await backUp();
+    await loseServerAndRestore();
+    await settle();
+    await sweepUnsettledCharges();
+    expect(chargeSavedCard).not.toHaveBeenCalled();
+  });
+
+  it('cannot be sent again while nobody knows whether CBP has it', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    const args = { docId: entry.id, orgId: org.id, userId: user.id, action: 'ADD' as const, acknowledgeWarnings: true };
+    await transmitEntryNative(args);
+    await loseServerAndRestore();
+    const said = await settle();
+
+    const [tx] = await sendsOf(entry.id);
+    expect(tx).toMatchObject({ status: 'UNKNOWN', sendProtocol: 2, sendStartedAt: expect.any(Date), priorState: { status: 'DRAFT' } });
+    expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({ status: 'SENT', pendingAction: 'ADD', lastTransmissionId: tx.id, sentAt: expect.any(Date) });
+    expect(said).toContainEqual(expect.stringContaining(`CHECK IN ACE: entry ${tx.entryNumber}`));
+    const send = vi.spyOn(cbpTransport, 'send');
+    expect(await transmitEntryNative(args)).toMatchObject({ httpStatus: 409 });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('knows that a send the bridge refused never reached CBP, once it was sent again', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id, { houseBol: 'REFUSEDONCE' });
+    await backUp();
+    vi.spyOn(cbpTransport, 'send').mockRejectedValueOnce(new CbpTransportUnavailableError('refused'));
+    await sendIsf(isf);
+    await sendIsf(isf);
+    await loseServerAndRestore();
+    const said = await settle();
+    expect((await sendsOf(isf.id)).map((t) => t.status)).toEqual(['NOT_RECEIVED', 'UNKNOWN']);
+    expect(said.filter((l) => l.includes('CHECK IN ACE') && l.includes(isf.houseBol!))).toHaveLength(1);
+  });
+
+  it('includes what was leaving at the moment of the backup', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const { readRecord } = await vi.importActual<typeof recordCopy>('../cbp/recordCopy.js');
+    vi.spyOn(recordCopy, 'readRecord').mockImplementationOnce(async (...of) => { await backUp(); return readRecord(...of); });
+    expect(await sendIsf(isf)).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    expect(await sendsOf(isf.id)).toMatchObject([{ status: 'QUEUED', sendStartedAt: null }]);
+    expect(await reportRestore(await readCopies(await copiesNow()))).toContainEqual(expect.stringContaining('Being sent when the backup was made'));
+    await settle();
+    await sweepStuckSends(new Date(Date.now() + STUCK_AFTER_MS + 60_000));
+    expect(await sendsOf(isf.id)).toMatchObject([{ status: 'UNKNOWN', sendStartedAt: expect.any(Date) }]);
+    expect(await isfNow(isf.id)).toMatchObject({ pendingAction: 'ADD' });
+  });
+
+  it('includes in-bonds and air waybills', async () => {
+    const { org, user } = await makeOrg();
+    await backUp();
+    const inbond = await makeInbond(org.id, user.id);
+    const bill = await makeAirBill(org.id, user.id);
+    expect(await transmitInbondAdd({ filingId: inbond.id, orgId: org.id, userId: user.id, isPlatformAdmin: true })).toMatchObject({ httpStatus: 202 });
+    expect(await transmitAirHouse({ billId: bill.id, orgId: org.id, userId: user.id, isPlatformAdmin: true } as never, 'FRI')).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    await settle();
+    expect(await prisma.inbondFiling.findUniqueOrThrow({ where: { id: inbond.id } })).toMatchObject({ pendingAction: 'ADD' });
+    expect(await prisma.airHouseWaybill.findUniqueOrThrow({ where: { id: bill.id } })).toMatchObject({ status: 'SENDING', aceRecord: true });
+  });
+
+  it('is kept and reported when its organization is not in the backup', async () => {
+    await backUp();
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await sendIsf(isf);
+    await loseServerAndRestore();
+    const said = await settle();
+    expect(await sendsOf(isf.id)).toMatchObject([{ status: 'UNKNOWN', orgId: null }]);
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`COULD NOT PUT BACK: ISF ${isf.houseBol}.*\\(Error 23503\\)$`)));
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`NOT IN THE DATABASE: ISF ${isf.houseBol}`)));
+  });
+});
+
+describe('entry numbers', () => {
+  it('assigned since the backup are never assigned again', async () => {
+    const { org, filerCode } = await makeOrg();
+    await prisma.entryNumberBlock.create({ data: { orgId: org.id, filerCode, rangeStart: 100, rangeEnd: 199, nextSequence: 100 } });
+    await drawEntryNumber(org.id);
+    await backUp();
+    const lost = [await drawEntryNumber(org.id), await drawEntryNumber(org.id)];
+    await loseServerAndRestore();
+    const said = await settle();
+    expect((await drawEntryNumber(org.id)).sequence).toBe('0000103');
+    for (const { entryNumber } of lost) expect(said).toContainEqual(expect.stringContaining(`CHECK IN ACE: entry number ${entryNumber}`));
+  });
+
+  it('are reported when their block is not in the backup', async () => {
+    const { org, filerCode } = await makeOrg();
+    await backUp();
+    await prisma.entryNumberBlock.create({ data: { orgId: org.id, filerCode, rangeStart: 100, rangeEnd: 199, nextSequence: 100 } });
+    const { entryNumber } = await drawEntryNumber(org.id);
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringContaining(`NO BLOCK for entry number ${entryNumber}`));
+  });
+});
+
+describe('the lock', () => {
+  it('stays on until everything is done, and a run that broke off can be repeated', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await backUp();
+    await sendIsf(isf);
+    await accept(isf.id);
+    await loseServerAndRestore();
+    const { nextNumber } = await state();
+    const once = vi.spyOn(prisma.cbpInboundMessage, 'create').mockRejectedValueOnce(new Error('database went away') as never);
+    await expect(settle()).rejects.toThrow('database went away');
+    once.mockRestore();
+    expect(await state()).toMatchObject({ nextNumber, restoredAt: expect.any(Date) });
+    expect(await sendIsf(await makeIsf(org.id, user.id))).toMatchObject({ httpStatus: 502 });
+
+    await settle();
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'accepted' });
+    expect(await sendsOf(isf.id)).toMatchObject([{ status: 'ACCEPTED' }]);
+    expect(await state()).toMatchObject({ nextNumber: storage.files.size + 1, restoredAt: null });
+    expect(await sendIsf(await makeIsf(org.id, user.id))).toMatchObject({ httpStatus: 202 });
+  });
+
+  it('is not touched by the report, which says what is missing', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await backUp();
+    await sendIsf(isf);
+    await accept(isf.id);
+    await loseServerAndRestore();
+    const before = await state();
+    const said = await reportRestore(await readCopies(await copiesNow()));
+    expect(said[0]).toContain('does not know 1 sends, 1 messages from CBP and 0 entry numbers');
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`Send .* ISF ${isf.houseBol}, CBP answered`)));
+    expect(await state()).toEqual(before);
+    expect(await sendsOf(isf.id)).toHaveLength(0);
+    await settle();
+  });
+});
+
+describe('the copies', () => {
+  const some = (...numbers: number[]) => numbers.map((number) => JSON.stringify({ kind: 'entry-number', number })).join('\n');
+  it.each([
+    ['there are none', () => '', 'There are no copies'],
+    ['one in the middle is missing', (n: number) => some(n - 1, n + 1), 'missing right before'],
+    ['those right after the backup are missing', (n: number) => some(n + 1, n + 2), 'are missing'],
+    ['they end before the backup', (n: number) => some(n - 3, n - 2), 'Are these the copies of this server'],
+    ['a line is not a copy', () => '{"error":1}', 'Line 1 is not a copy'],
+  ])('are refused when %s', async (_what, text, error) => {
+    await prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 10 } });
+    await expect(readCopies(text(10))).rejects.toThrow(error);
+  });
+
+  it('can start before the backup, in any order', async () => {
+    await prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 10 } });
+    expect((await readCopies(some(11, 9, 10, 8, 9))).map((c) => c.number)).toEqual([8, 9, 10, 11]);
+  });
+});

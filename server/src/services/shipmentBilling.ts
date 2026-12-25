@@ -29,6 +29,9 @@
  * shipment is recorded 'accrued' at its locked price, and the monthly Stripe
  * invoice (services/invoicing.ts) bills them.
  *
+ * After the database was restored from a backup, what was sent before that is
+ * recorded but not charged: we may have forgotten that it was (settleRestore.ts).
+ *
  * Nothing here throws: by acceptance time the filing is done at CBP.
  */
 import { randomUUID } from 'node:crypto';
@@ -148,6 +151,18 @@ async function insertEntryCharge(abiDocumentId: string, orgId: string, ent: OrgE
   return insertCharge({ orgId, ent, kind: 'entry', abiDocumentId });
 }
 
+/** On a charge we leave to a person: the database was restored, and may have lost that it was paid. */
+export const HELD_AFTER_RESTORE = 'Not charged: sent before the database was restored. Look in Stripe whether it was paid.';
+
+async function sentBeforeRestore({ filingId, abiDocumentId }: { filingId?: string; abiDocumentId?: string }): Promise<boolean> {
+  const before = (await prisma.offsiteCopyState.findUnique({ where: { id: 1 }, select: { billByHandBefore: true } }))?.billByHandBefore;
+  if (!before) return false;
+  const sentAt = filingId
+    ? (await prisma.filing.findUnique({ where: { id: filingId }, select: { submittedAt: true } }))?.submittedAt
+    : (await prisma.abiDocument.findUnique({ where: { id: abiDocumentId }, select: { sentAt: true } }))?.sentAt;
+  return !!sentAt && sentAt < before;
+}
+
 async function insertCharge(opts: {
   orgId: string;
   ent: OrgEntitlements;
@@ -158,7 +173,8 @@ async function insertCharge(opts: {
 }): Promise<(ChargeRow & { status: Initial['status']; lastError: string | null }) | null> {
   const { orgId, ent, kind } = opts;
   const amount = priceFor(kind, ent.pricing);
-  const init = initialChargeState(amount, ent, stripeConfigured());
+  let init = initialChargeState(amount, ent, stripeConfigured());
+  if (['processing', 'failed'].includes(init.status) && (await sentBeforeRestore(opts))) init = { status: 'skipped', attempt: 0, lastError: HELD_AFTER_RESTORE };
   const id = randomUUID();
   // ON CONFLICT DO NOTHING (no target) covers every unique index: the filing /
   // entry anchors AND the one-linked-entry-per-ISF partial index.

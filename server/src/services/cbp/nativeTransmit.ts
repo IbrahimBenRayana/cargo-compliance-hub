@@ -26,6 +26,7 @@ import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 import { CbpEnvironmentMismatchError, CbpTransportUnavailableError } from './guardedTransport.js';
 import { BRIDGE_REFUSED } from '../../abi-engine/transport/mqiptTransport.js';
 import { copyOffsite, OffsiteCopyError } from '../offsiteCopy.js';
+import { readRecord } from './recordCopy.js';
 import { undoUnsent, withRetry, type PriorState } from './unsentRollback.js';
 
 /** B-record user data is 21 characters: "MCL" + 18 hex of the transmission id. */
@@ -143,7 +144,8 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
   }
 
   try {
-    await copyOffsite('sent', { ...row });
+    // With the record as it is now: after a restore it can be put back, also one made after the backup.
+    await copyOffsite('sent', async () => ({ ...row, priorState: claim?.prior ?? null, record: await readRecord(input.entityType, input.entityId) }));
   } catch (err) {
     if (!(err instanceof OffsiteCopyError)) throw err;
     const message = err.forCustomer('Nothing was sent to CBP');

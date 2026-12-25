@@ -15,6 +15,7 @@ const { prisma, stripe, entitlements } = vi.hoisted(() => ({
     abiDocument: { findUnique: vi.fn() },
     shipmentCharge: { update: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
     subscription: { update: vi.fn(), updateMany: vi.fn() },
+    offsiteCopyState: { findUnique: vi.fn(async () => null) },
   },
   stripe: { chargeSavedCard: vi.fn(), stripeConfigured: vi.fn(() => true) },
   entitlements: { getOrgEntitlements: vi.fn() },

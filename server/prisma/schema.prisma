@@ -1535,6 +1535,8 @@ model OffsiteCopyState {
   skippedOne  Boolean   @default(false) @map("skipped_one")
   /// This database turned out older than the copies. Nothing is copied or sent until a person clears it.
   restoredAt  DateTime? @map("restored_at") @db.Timestamptz()
+  /// When a restore was last settled. A shipment sent before it may have been charged already, so its card is not charged.
+  billByHandBefore DateTime? @map("bill_by_hand_before") @db.Timestamptz()
 
   @@map("offsite_copy_state")
 }

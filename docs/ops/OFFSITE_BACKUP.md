@@ -87,17 +87,9 @@ OFFSITE_COPY_PUBLIC_KEY=   # base64 < backup-public.asc | tr -d '\n'
 copies. Remove the line afterwards: blank means on in production. Never do this on a restored server.
 
 **If the email says the database was restored**, do not switch the copies off: a filing could go out twice.
-Sending stays stopped, also after a restart, until someone has done this:
-
-1. Read the copies in `prod/log/` that are newer than the backup.
-2. Compare each message to CBP with ACE, and correct the filing here.
-3. Move each entry number block past the highest number in the copies (`entry_number_blocks.next_sequence`).
-4. Only then let sending start again, with N the highest number in `prod/log/` plus one:
-   `UPDATE offsite_copy_state SET next_number = N, maybe_stored = false, skipped_one = false, restored_at = NULL;`
-   (as one statement: an open transaction on this row holds up all sending)
-
-It is noticed within a few copies, before any of them is sent. If only one copy was made since the backup
-it can be missed, so do these steps after every restore. A later change brings a tool for them.
+Stop the app and do "Catch up after a restore" below. Sending stays stopped, also after a restart, until then.
+It is noticed within a few copies, before any of them is sent, but it can be missed if only one copy was
+made since the backup. So always catch up after a restore, whether or not there was an email.
 
 To read a copy, on the computer with the private key: `gpg --decrypt 0000000001.gpg`. A copy means the
 message was about to be sent, not that it was.
@@ -105,8 +97,8 @@ message was about to be sent, not that it was.
 ## Restore
 
 On a clean machine that has the private key. Do not let a restored server send anything to CBP until
-someone has compared it with ACE and with the copies in `prod/log/`: what was sent after the backup is
-missing from it, and entry numbers drawn since then would be used again.
+it has caught up (step 6): what was sent after the backup is missing from it, and entry numbers assigned since
+then would be used again. **Do not start the app before that.**
 
 **For a rehearsal, never start the app with production's settings.** Its first copy would take production's
 next number, and production would stop sending. Blank `OFFSITE_COPY_TOKEN` and set `ABI_TRANSPORT=mock` first.
@@ -118,10 +110,48 @@ next number, and production would stop sending. Blank `OFFSITE_COPY_TOKEN` and s
    `gpg --decrypt TIME-database.dump.gpg | docker exec -i mycargolens-db pg_restore -U mycargolens --exit-on-error -d mycargolens`
 4. Documents: unpack **every** `*-uploads.tar.gpg`, oldest first, into the uploads volume. Each night holds
    only the documents that were new.
-5. Compare the number of filings, entries and documents with what you expect, and open a document.
+5. Compare the number of filings, entries and documents with what you expect.
+6. Catch up, below. Then start the app and open a document.
+
+### Catch up after a restore
+
+This puts back every filing sent to CBP since the backup, applies the answers that came, and moves the entry
+numbers past the last one assigned. The old server must be off for good, and the app stopped.
+
+1. On the computer with the private key, after `az login`:
+
+   ```bash
+   ACCOUNT=<storage account> bash deploy/scripts/read-offsite-copies.sh prod > copies.jsonl
+   ```
+
+2. See what is missing. This changes nothing:
+
+   ```bash
+   ssh SERVER 'cd /opt/mycargolens && docker compose run --rm -T --no-deps --entrypoint "" server node dist/scripts/settleRestore.js' < copies.jsonl
+   ```
+
+   If the restored backup is from before the latest release, first run the same with
+   `npx prisma migrate deploy --schema=./prisma/schema.prisma` in place of `node ...`.
+3. Do it: the same command with `--apply` at its end, inside the quotes. **Keep what it prints.** It can be
+   run again if it breaks off; sending stays locked until it is done.
+4. Start the app, then go through the list:
+
+   | It says | Do |
+   |---|---|
+   | CHECK IN ACE | Look the filing up. Settle it on the CBP traffic page: CBP has it, or does not |
+   | COULD NOT PUT BACK, NOT IN THE DATABASE | Its organization or user is newer than the backup. Add those, enter the filing from its copy, and do not send it again unless ACE does not have it |
+   | NO BLOCK | Add the entry number block again, starting after that number |
+   | CHECK IN STRIPE | The card may have been charged already. We never charge it by ourselves: if it was not, do it in Stripe |
+   | READ | Open the messages on the CBP traffic page |
+
+5. Delete `copies.jsonl`: it is readable customer data.
+
+What it cannot bring back: work that was never sent, filings sent through CustomsCity, decisions of our staff,
+and invoices made since the backup (compare those with Stripe). Customers can get a notice a second time.
 
 ## Test
 
 ```bash
 bash deploy/scripts/__tests__/offsite-backup.test.sh
+bash deploy/scripts/__tests__/read-offsite-copies.test.sh
 ```

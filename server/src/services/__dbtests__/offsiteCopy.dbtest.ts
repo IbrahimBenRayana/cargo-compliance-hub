@@ -42,6 +42,7 @@ describe('sending', () => {
     expect(savedBefore).toMatchObject({
       kind: 'sent', id: row.id, orgId: org.id, entityType: row.entityType, entityId: entry.id, action: row.action, environment: row.environment,
       application: row.application, entryNumber: row.entryNumber, userDataTag: row.userDataTag, wireText: row.wireText,
+      priorState: { status: 'DRAFT' }, record: [{ table: 'abi_documents', row: { id: entry.id, last_transmission_id: row.id } }],
     });
   });
 
@@ -85,8 +86,8 @@ describe('receiving', () => {
     let saved: unknown[] = [];
     const ack = vi.spyOn(transport, 'ack').mockImplementation(async (ids) => { saved = (await storage.copies()).slice(-2); return { acked: ids, missing: [] }; });
     await pullInbound({ transport, environment: 'MOCK' });
-    expect(saved).toMatchObject([{ kind: 'received', environment: 'MOCK', lines: ['A3001S7P ONE'] }, { lines: ['A3001S7P TWO'] }]);
-    expect(ack).toHaveBeenCalledWith(saved.map((m) => (m as { msgId: string }).msgId));
+    expect(saved).toMatchObject([{ kind: 'received', environment: 'MOCK', rawText: 'A3001S7P ONE' }, { rawText: 'A3001S7P TWO' }]);
+    expect(ack).toHaveBeenCalledWith(saved.map((m) => (m as { mqMessageId: string }).mqMessageId));
   });
 
   it('takes those it could save off the queue when a later one cannot be', async () => {

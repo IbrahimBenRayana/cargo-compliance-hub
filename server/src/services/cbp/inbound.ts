@@ -59,7 +59,7 @@ function isAltered(m: BrowsedMessage): boolean {
 const blankNul = (text: string): string => text.replaceAll('\u0000', ' ');
 
 /** Keep the original bytes, once. Safe to repeat. */
-async function keepOriginals(environment: InboundEnvironment, messages: BrowsedMessage[]): Promise<void> {
+export async function keepOriginals(environment: InboundEnvironment, messages: Array<Pick<BrowsedMessage, 'msgId' | 'raw' | 'unreadable'>>): Promise<void> {
   if (messages.length === 0) return;
   const idsOf = async (where: Prisma.CbpUnreadableMessageWhereInput) => new Set((await prisma.cbpUnreadableMessage.findMany({
     where: { environment, mqMessageId: { in: messages.map((m) => m.msgId) }, ...where },
@@ -83,12 +83,13 @@ async function keepOriginals(environment: InboundEnvironment, messages: BrowsedM
 const copiedNotAcked = new Set<string>();
 
 /** Saves the messages outside this server, one by one: one that cannot be saved does not keep the others on the queue. Returns the ids of those saved. */
-async function copyEach(environment: InboundEnvironment, messages: BrowsedMessage[]): Promise<string[]> {
+async function copyEach(messages: Array<Prisma.CbpInboundMessageUncheckedCreateInput & { raw?: string }>): Promise<string[]> {
   const saved: string[] = [];
   let failures = 0;
-  for (const { msgId, raw, text, lines } of messages) {
+  for (const message of messages) {
+    const msgId = message.mqMessageId;
     try {
-      if (!copiedNotAcked.has(msgId)) await copyOffsite('received', { environment, msgId, ...(raw !== undefined ? { raw } : { text, lines }) });
+      if (!copiedNotAcked.has(msgId)) await copyOffsite('received', { ...message });
     } catch (err) {
       if (!(err instanceof OffsiteCopyError)) throw err; // reported there
       if (++failures === 2) break; // it is the storage, not the message
@@ -128,7 +129,8 @@ export async function pullInbound(opts: {
     if (unreadable) logger.error({ msgId, environment: opts.environment, ...unreadable }, '[CBP] A message could not be read; it stays on the queue');
   }
   await keepOriginals(opts.environment, browsed.filter((m) => m.unreadable)).catch((err) => logger.error({ err, environment: opts.environment }, '[CBP] Could not keep the bytes of a message that cannot be read; will retry'));
-  const safeToAck: string[] = [];
+  /** Stored: they may go off the queue once they are copied, with their bytes if the text we could store differs. */
+  const storedNow: Parameters<typeof copyEach>[0] = [];
   let stored = 0;
   let duplicates = 0;
   let failure: unknown;
@@ -139,23 +141,17 @@ export async function pullInbound(opts: {
     // On the queue is the only original until we have its bytes; what we could read is handled meanwhile.
     const canGo = !odd || received.raw !== undefined;
     const { application, userDataTag } = opts.keysOf ? opts.keysOf(m.lines, m.text) : envelopeKeys(m.lines);
+    const data = { environment: opts.environment, mqMessageId: m.msgId, rawText: m.text ?? m.lines.join('\n'), application, userDataTag };
+    const toCopy = { ...data, ...(odd && { raw: received.raw }) };
     try {
       if (odd) await keepOriginals(opts.environment, [received]);
-      await prisma.cbpInboundMessage.create({
-        data: {
-          environment: opts.environment,
-          mqMessageId: m.msgId,
-          rawText: m.text ?? m.lines.join('\n'),
-          application,
-          userDataTag,
-        },
-      });
+      await prisma.cbpInboundMessage.create({ data });
       stored++;
-      if (canGo) safeToAck.push(m.msgId);
+      if (canGo) storedNow.push(toCopy);
     } catch (err) {
       if (isUniqueViolation(err)) {
         duplicates++;
-        if (canGo) safeToAck.push(m.msgId);
+        if (canGo) storedNow.push(toCopy);
         continue;
       }
       failure = err;
@@ -165,7 +161,7 @@ export async function pullInbound(opts: {
 
   let acked = 0;
   let missing = 0;
-  const copied = await copyEach(opts.environment, messages.filter((m) => safeToAck.includes(m.msgId)));
+  const copied = await copyEach(storedNow);
   if (copied.length > 0) {
     const result = await opts.transport.ack(copied);
     copied.forEach((id) => copiedNotAcked.delete(id));
