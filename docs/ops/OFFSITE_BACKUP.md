@@ -5,7 +5,7 @@ Every night the server sends an encrypted copy of the database, new uploaded doc
 nothing else.
 
 **Status (Dec 25 2026): storage created, not locked. Both tokens' limits and one restore of test data were
-proven on Azure. Not installed on the server yet, so nothing real is backed up.**
+proven on Azure. Installed on production; restoring a production backup is still to be done.**
 
 | | |
 |---|---|
