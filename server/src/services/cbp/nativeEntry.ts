@@ -34,6 +34,7 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
 import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
+import { heldTransmissionId } from './entryVerdicts.js';
 import { checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
@@ -363,9 +364,7 @@ export async function transmitEntryNative(opts: {
         kind: 'abi_document',
         status: doc.status,
         lastTransmissionId: doc.lastTransmissionId,
-        heldTransmissionId: doc.cbpState === 'ON_FILE'
-          ? (doc.acceptedVersion as { transmissionId?: string } | null)?.transmissionId ?? doc.lastTransmissionId
-          : null,
+        heldTransmissionId: heldTransmissionId(doc),
         entrySummaryStatus: doc.entrySummaryStatus,
         cargoReleaseStatus: doc.cargoReleaseStatus,
         releaseRequested: doc.releaseRequested,

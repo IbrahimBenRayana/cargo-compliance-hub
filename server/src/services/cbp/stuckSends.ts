@@ -6,12 +6,12 @@
  * reached CBP: it becomes UNKNOWN and is never sent again automatically.
  * That includes rows from earlier versions, which never said when they began.
  *
- * It also finishes undoing entry changes that never left, for a cargo release
- * that landed while they were being sent (unsentRollback).
+ * It also announces accepted entries whose announcement a crash interrupted.
  */
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { followUpUnsent, retryOwedUndos, settleUnsent, undoIsOwed } from './unsentRollback.js';
+import { announceOwed } from './entryVerdicts.js';
+import { retryOwedUndos, settleUnsent, undoIsOwed } from './unsentRollback.js';
 
 /** Well past the bridge's 30 second timeout, so a live send is never swept. */
 export const STUCK_AFTER_MS = 2 * 60_000;
@@ -53,14 +53,14 @@ export async function sweepStuckSends(now: Date = new Date()): Promise<{ returne
     }
   }
 
-  const unsent = await prisma.cbpTransmission.findMany({
-    where: { status: 'FAILED', undoFollowUp: { not: null }, updatedAt: { lt: cutoff } },
-    select: { id: true },
-    orderBy: { createdAt: 'asc' },
+  const owed = await prisma.cbpTransmission.findMany({
+    where: { acceptanceOwed: true, entityId: { not: null }, updatedAt: { lt: cutoff } },
+    select: { entityId: true },
+    orderBy: { updatedAt: 'desc' },
     take: 200,
   });
-  for (const { id } of unsent) {
-    await followUpUnsent(id, 'sweeper').catch((err) => logger.error({ err, transmissionId: id }, '[CBP] Follow-up of an unsent change failed; will retry'));
+  for (const entityId of new Set(owed.map((t) => t.entityId!))) {
+    await announceOwed(entityId).catch((err) => logger.error({ err, entityId }, '[CBP] An accepted entry is still not announced; will retry'));
   }
   return { returned, unknown };
 }

@@ -7,7 +7,8 @@
  * still belongs to this transmission.
  *
  * CBP can answer the cargo release of the summary it already holds while a
- * change to that entry is being sent. That answer is kept, never put back.
+ * change to that entry is being sent. That answer is kept, never put back, and
+ * one that waited for the change is applied in the same transaction.
  *
  * Two callers: the sender itself, which knows the bridge refused, and the
  * sweeper, which may only act on a row whose send never began.
@@ -15,7 +16,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
-import { EntryChangedError, announceEntryAccepted, applyReleaseAsOf, isRefusedChange, releaseDuringUnsent } from './entryVerdicts.js';
+import { afterSettling, isRefusedChange, settleRelease } from './entryVerdicts.js';
 import { deriveEntryStatus } from './entryLifecycle.js';
 
 /** What to write back, stored on the transmission when the record is claimed. Dates are ISO strings (JSON). */
@@ -43,10 +44,8 @@ export type PriorState =
 
 const toDate = (iso: string | null) => (iso ? new Date(iso) : null);
 
-type FollowUp = 'ACCEPTED' | 'RECHECK' | null;
-
-/** Returns what is still owed, or null when nothing is (or the record had moved on). */
-async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId: string }, prior: PriorState): Promise<FollowUp> {
+/** Returns what to do once the transaction is committed, if anything. */
+async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId: string }, prior: PriorState): Promise<(() => Promise<void>) | null> {
   const where = { id: row.entityId, lastTransmissionId: row.id, pendingAction: { not: null } };
   // lastTransmissionId: CBP never saw this one; its responses still belong to the previous.
   if (prior.kind === 'filing') {
@@ -78,17 +77,19 @@ async function restore(tx: Prisma.TransactionClient, row: { id: string; entityId
   const doc = await tx.abiDocument.findUniqueOrThrow({ where: { id: row.entityId } });
   // The claim cleared lastError, so a reason here is CBP's, from the same release answer.
   const released = prior.heldTransmissionId !== null && doc.cbpState === 'ON_FILE' && (doc.cargoReleaseStatus !== prior.cargoReleaseStatus || doc.lastError !== null);
-  if (!released) {
-    // Our send error stays on the transmission; here it would read as CBP's.
-    await tx.abiDocument.update({ where: { id: doc.id }, data: { status: prior.status, cargoReleaseStatus: prior.cargoReleaseStatus, lastError: prior.lastError } });
-    return prior.heldTransmissionId ? 'RECHECK' : null;
-  }
-  const status = deriveEntryStatus({ ...doc, status: prior.status });
-  // An old release rejection is answered by the new verdict; any other earlier reason still stands.
-  const lastError = doc.lastError ?? (prior.cargoReleaseStatus === 'REJECTED' && !isRefusedChange(prior.lastError) ? null : prior.lastError);
-  await tx.abiDocument.update({ where: { id: doc.id }, data: { status, lastError } });
-  // A rejection was announced when it landed; an acceptance waited for the change to settle.
-  return status === 'ACCEPTED' && prior.status !== 'ACCEPTED' ? 'ACCEPTED' : 'RECHECK';
+  const restored = await tx.abiDocument.update({
+    where: { id: doc.id },
+    data: released
+      ? {
+          status: deriveEntryStatus({ ...doc, status: prior.status }),
+          // An old release rejection is answered by the new verdict; any other earlier reason still stands.
+          lastError: doc.lastError ?? (prior.cargoReleaseStatus === 'REJECTED' && !isRefusedChange(prior.lastError) ? null : prior.lastError),
+        }
+      // Our send error stays on the transmission; here it would read as CBP's.
+      : { status: prior.status, cargoReleaseStatus: prior.cargoReleaseStatus, lastError: prior.lastError },
+  });
+  const settled = await settleRelease(tx, restored);
+  return () => afterSettling(doc.id, settled);
 }
 
 const logMovedOn = (row: { id: string; entityId: string }) =>
@@ -96,6 +97,7 @@ const logMovedOn = (row: { id: string; entityId: string }) =>
 
 /** Returns false when the row had already moved on (CBP answered, or someone else settled it); nothing is changed then. */
 export async function settleUnsent(id: string, lastError: string, by: 'sender' | 'sweeper'): Promise<boolean> {
+  let after: (() => Promise<void>) | null = null;
   const settled = await prisma.$transaction(async (tx) => {
     const failed = await tx.cbpTransmission.updateMany({
       // The sender knows nothing left even when the sweeper has already called the outcome unknown.
@@ -104,59 +106,12 @@ export async function settleUnsent(id: string, lastError: string, by: 'sender' |
     });
     if (failed.count === 0) return false;
     const row = await tx.cbpTransmission.findUniqueOrThrow({ where: { id }, select: { entityId: true, priorState: true } });
-    if (row.priorState && row.entityId) {
-      const undoFollowUp = await restore(tx, { id, entityId: row.entityId }, row.priorState as unknown as PriorState);
-      if (undoFollowUp) await tx.cbpTransmission.update({ where: { id }, data: { undoFollowUp } });
-    }
+    if (row.priorState && row.entityId) after = await restore(tx, { id, entityId: row.entityId }, row.priorState as unknown as PriorState);
     return true;
   });
-  // Now for the usual case; the sweeper repeats whatever is still marked as owed.
-  if (settled) {
-    await followUpUnsent(id, 'sender').catch((err) => logger.warn({ err, transmissionId: id }, '[CBP] Follow-up of an unsent change failed; the sweeper repeats it'));
-  }
+  // The undo is done either way; the sweeper repeats an announcement that fails here.
+  await (after as (() => Promise<void>) | null)?.().catch((err) => logger.warn({ err, transmissionId: id }, '[CBP] Could not announce a release that landed during an unsent change; the sweeper repeats it'));
   return settled;
-}
-
-/**
- * What an undone entry change still owes: announcing an acceptance that landed
- * during it, then applying a release that was filed under it. The sender does
- * both at once; only the sweeper, minutes later, may call the second one done,
- * because a response could still have been on its way to being stored.
- */
-export async function followUpUnsent(id: string, by: 'sender' | 'sweeper'): Promise<void> {
-  const row = await prisma.cbpTransmission.findUniqueOrThrow({
-    where: { id },
-    select: { id: true, createdAt: true, environment: true, entityId: true, priorState: true, undoFollowUp: true },
-  });
-  const prior = row.priorState as unknown as PriorState | null;
-  if (!row.undoFollowUp || prior?.kind !== 'abi_document' || !prior.heldTransmissionId || !row.entityId) return;
-  const mark = (undoFollowUp: FollowUp) => prisma.cbpTransmission.update({ where: { id }, data: { undoFollowUp } });
-  const readDoc = () => prisma.abiDocument.findUnique({ where: { id: row.entityId! } });
-
-  if (row.undoFollowUp === 'ACCEPTED') {
-    const doc = await readDoc();
-    // Another change is in flight: what the entry is shows once that settles.
-    if (doc?.pendingAction) return;
-    // CBP can have cancelled or rejected it since.
-    if (doc?.status === 'ACCEPTED') await announceEntryAccepted(doc, prior.heldTransmissionId);
-    await mark('RECHECK');
-  }
-
-  const doc = await readDoc();
-  const release = doc && await releaseDuringUnsent(doc, prior.heldTransmissionId, row);
-  if (doc && release) {
-    // Written first, so a crash between accepting and announcing still announces.
-    if (release.verdict === 'ACCEPTED' && doc.status !== 'ACCEPTED') await mark('ACCEPTED');
-    try {
-      await applyReleaseAsOf(doc, prior.heldTransmissionId, release);
-    } catch (err) {
-      // Someone else settled the entry, and announced it; look again next time.
-      // After any other error it may have been applied, so it stays owed.
-      if (err instanceof EntryChangedError) await mark('RECHECK');
-      throw err;
-    }
-  }
-  await mark(by === 'sweeper' ? null : 'RECHECK');
 }
 
 /** Sends this process knows never left but could not undo yet. Lost if it dies; the rows are then called unknown. */

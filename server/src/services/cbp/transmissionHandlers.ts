@@ -13,12 +13,24 @@
  * what they mean.
  */
 import { prisma } from '../../config/database.js';
-import type { InboundHandler } from './dispatcher.js';
-import { summarizeResponse } from './responses.js';
+import type { InboundHandler, InboundRow } from './dispatcher.js';
+import { summarizeResponse, type ResponseSummary } from './responses.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
-import { applyEntryVerdict, releaseAcceptanceOwed, releaseTransmissionId } from './entryVerdicts.js';
+import { applyCargoRelease, applyEntryVerdict } from './entryVerdicts.js';
 import { applyEntryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
+
+/**
+ * The release is worked out from the stored answers, so this one is recorded
+ * first. Returns the transmission it turned out to be about.
+ */
+async function storeAndApplyRelease(row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary): Promise<string> {
+  await prisma.cbpInboundMessage.update({
+    where: { id: row.id },
+    data: { matchedEntityType: 'abi_document', matchedEntityId: docId, transmissionId, parsed: JSON.parse(JSON.stringify(summary)) },
+  });
+  return (await applyCargoRelease({ docId, messageId: row.id })) ?? transmissionId;
+}
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
   if (!row.userDataTag?.startsWith('MCL')) return null;
@@ -41,7 +53,8 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
       await applyIsfVerdict({ filingId: tx.entityId, transmissionId: tx.id, filerCode: tx.filerCode, summary });
     }
     if (tx.entityType === 'abi_document' && tx.entityId) {
-      await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
+      if (summary.application === 'SX') await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
+      else await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
     }
     if ((tx.entityType === 'inbond_filing' || tx.entityType === 'inbond_event') && tx.entityId) {
       await applyInbondVerdict({ entityType: tx.entityType, entityId: tx.entityId, transmissionId: tx.id, summary });
@@ -66,15 +79,11 @@ export const businessKeyHandler: InboundHandler = async (row) => {
     orderBy: { createdAt: 'desc' },
   });
   if (!tx) return null;
-  // A cargo release response (SX) may come without our tag: it settles the
-  // entry's release by entry number. Other unsolicited messages are recorded only.
+  // A cargo release response (SX) may come without our tag. Other unsolicited
+  // messages are recorded only.
   let transmissionId = tx.id;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
-    // The newest transmission can be a change CBP rejected; the release is not about that one.
-    const doc = await prisma.abiDocument.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, pendingAction: true, cargoReleaseStatus: true, acceptedVersion: true } });
-    // An acceptance not applied yet is protected like one that is.
-    if (doc && !(summary.verdict === 'REJECTED' && await releaseAcceptanceOwed(tx.entityId))) transmissionId = releaseTransmissionId(doc, tx.id, summary.verdict);
-    await applyEntryVerdict({ docId: tx.entityId, transmissionId, summary });
+    transmissionId = await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
   }
   // Cargo release status notices (holds, documents, CBP cancelling the entry).
   if (summary.application === 'SO' && tx.entityType === 'abi_document' && tx.entityId) {

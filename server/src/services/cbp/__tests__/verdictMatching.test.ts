@@ -6,8 +6,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
-  const db: { doc: any; filing: any; tx: Map<string, any>; inbound: any[]; beforeRead: (() => void) | null } =
-    { doc: null, filing: null, tx: new Map(), inbound: [], beforeRead: null };
+  const db: { doc: any; filing: any; tx: Map<string, any>; inbound: any[] } =
+    { doc: null, filing: null, tx: new Map(), inbound: [] };
   const matches = (row: any, where: any) =>
     Object.entries(where).every(([key, want]: [string, any]) =>
       key === 'payload' ? true
@@ -17,9 +17,6 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
   const table = (name: 'doc' | 'filing') => {
     const read = async () => {
       const snapshot = db[name] && { ...db[name] };
-      const hook = db.beforeRead;
-      db.beforeRead = null;
-      hook?.();
       return snapshot;
     };
     return {
@@ -39,11 +36,13 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     filing: table('filing'),
     filingStatusHistory: { create: vi.fn() },
     cbpTransmission: {
-      create: vi.fn(async ({ data }: any) => { db.tx.set(data.id, { ...data }); return data; }),
+      create: vi.fn(async ({ data }: any) => { db.tx.set(data.id, { createdAt: new Date(), ...data }); return data; }),
       findUniqueOrThrow: vi.fn(async ({ where }: any) => db.tx.get(where.id)),
       findUnique: vi.fn(async ({ where }: any) => db.tx.get(where.id) ?? null),
+      findMany: vi.fn(async ({ where }: any) => [...db.tx.values()].filter((t) => !where.acceptanceOwed || t.acceptanceOwed)),
       update: vi.fn(async ({ where, data }: any) => Object.assign(db.tx.get(where.id), data)),
       updateMany: vi.fn(async ({ where, data }: any) => {
+        for (const id of where.id.in ?? []) Object.assign(db.tx.get(id), data);
         const row = db.tx.get(where.id);
         if (!row || !matches(row, where)) return { count: 0 };
         Object.assign(row, data);
@@ -51,13 +50,14 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
       }),
     },
     cbpInboundMessage: {
-      count: vi.fn(async () => 0),
-      findMany: vi.fn(async ({ where }: any) => db.inbound.filter((m) => (where.transmissionId.in ?? [where.transmissionId]).includes(m.transmissionId) && m.application === where.application)),
+      findMany: vi.fn(async ({ where }: any) => db.inbound.filter((m) => m.application === where.application)),
+      update: vi.fn(async ({ where, data }: any) => Object.assign(db.inbound.find((m) => m.id === where.id), data)),
     },
     user: { findUnique: vi.fn(async () => ({ firstName: 'Ibrahim', lastName: 'Rayana' })) },
     organization: { findUnique: vi.fn(async () => ({ phone: '(202) 341-7574' })) },
     htsRateLine: { findMany: vi.fn(async () => []) },
   };
+  prisma.$queryRaw = vi.fn();
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
   return {
     prisma, db,
@@ -94,7 +94,7 @@ vi.mock('../currency.js', async (orig) => ({
 
 import { transmitEntryNative } from '../nativeEntry.js';
 import { transmitIsfNative } from '../nativeIsf.js';
-import { applyEntryVerdict } from '../entryVerdicts.js';
+import { applyCargoRelease, applyEntryVerdict } from '../entryVerdicts.js';
 import { applyIsfVerdict } from '../isfVerdicts.js';
 import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
@@ -123,7 +123,14 @@ const ISF_ARGS = { filingId: 'f1', orgId: 'o1', userId: 'u1' };
 
 const verdict = (application: string, v: 'ACCEPTED' | 'REJECTED', narrative = 'CBP SAYS NO') =>
   ({ application, verdict: v, conditions: [], keys: {}, narrative }) as never;
-const onEntry = (transmissionId: string, summary: never) => applyEntryVerdict({ docId: 'd1', transmissionId, summary });
+/** CBP answers with our tag. A release is stored first, like the dispatcher does. */
+const onEntry = async (transmissionId: string, summary: never) => {
+  const { application } = summary as { application: string };
+  if (application !== 'SX') return applyEntryVerdict({ docId: 'd1', transmissionId, summary });
+  const id = `m${db.inbound.length}`;
+  db.inbound.push({ id, application, parsed: summary, transmissionId, userDataTag: `TAG-${transmissionId}`, receivedAt: new Date() });
+  await applyCargoRelease({ docId: 'd1', messageId: id });
+};
 const onIsf = (transmissionId: string, summary: never) => applyIsfVerdict({ filingId: 'f1', transmissionId, filerCode: 'S7P', summary });
 const inFlightId = () => [...db.tx.keys()].at(-1)!;
 
@@ -131,9 +138,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.doc = { ...HELD_ENTRY };
   db.filing = { ...HELD_ISF };
-  db.tx = new Map();
+  db.tx = new Map([OLD, 't2'].map((id) => [id, { id, status: 'SENT', userDataTag: `TAG-${id}`, createdAt: new Date(0) }]));
   db.inbound = [];
-  db.beforeRead = null;
   send.mockReset();
   send.mockResolvedValue({ messageId: 'm1' });
   filer.resolveIsfFiler.mockReturnValue({ ok: true, filerCode: 'S7P', mode: 'SIGMA' });
@@ -213,7 +219,6 @@ describe('a release landing during a send that then fails', () => {
     db.doc = { ...HELD_ENTRY, status: 'SENT', cargoReleaseStatus: null };
     send.mockImplementation(async () => {
       await onEntry(OLD, verdict('SX', 'ACCEPTED'));
-      db.inbound.push({ transmissionId: OLD, application: 'SX', parsed: verdict('SX', 'ACCEPTED') });
       throw new Error('mq-bridge unreachable at http://mq-bridge:8080: ECONNREFUSED');
     });
     await transmitEntryNative({ ...ENTRY_ARGS, action: 'REPLACE' });
@@ -224,9 +229,6 @@ describe('a release landing during a send that then fails', () => {
 
 describe('a cargo release around a replace', () => {
   const REPLACING = { ...HELD_ENTRY, status: 'SENT', pendingAction: 'REPLACE', lastTransmissionId: 't2' };
-  /** The dispatcher keeps every SX on its stored row. */
-  const stored = (transmissionId: string, v: 'ACCEPTED' | 'REJECTED') =>
-    db.inbound.push({ transmissionId, application: 'SX', parsed: verdict('SX', v) });
 
   it('an SX after CBP rejected the replace changes nothing and bills nothing', async () => {
     db.doc = { ...HELD_ENTRY, cargoReleaseStatus: null, status: 'SENT', lastTransmissionId: 't2' };
@@ -245,7 +247,6 @@ describe('a cargo release around a replace', () => {
   it('an SX rejection that beats the AX rejection leaves the held entry accepted', async () => {
     db.doc = { ...REPLACING };
     await onEntry('t2', verdict('SX', 'REJECTED'));
-    stored('t2', 'REJECTED');
     await onEntry('t2', verdict('AX', 'REJECTED'));
     expect(db.doc).toMatchObject({ cargoReleaseStatus: 'ACCEPTED', status: 'ACCEPTED', pendingAction: null, payload: PAYLOAD });
   });
@@ -253,7 +254,6 @@ describe('a cargo release around a replace', () => {
   it('an SX acceptance that beats the AX rejection bills nothing', async () => {
     db.doc = { ...REPLACING, cargoReleaseStatus: null };
     await onEntry('t2', verdict('SX', 'ACCEPTED'));
-    stored('t2', 'ACCEPTED');
     await onEntry('t2', verdict('AX', 'REJECTED'));
     expect(db.doc.cargoReleaseStatus).toBeNull();
     expect(b.billShipment).not.toHaveBeenCalled();
@@ -263,7 +263,6 @@ describe('a cargo release around a replace', () => {
     db.doc = { ...REPLACING };
     await onEntry('t2', verdict('SX', 'REJECTED'));
     expect(db.doc.cargoReleaseStatus).toBe('ACCEPTED');
-    stored('t2', 'REJECTED');
     await onEntry('t2', verdict('AX', 'ACCEPTED'));
     expect(db.doc).toMatchObject({ cargoReleaseStatus: 'REJECTED', status: 'REJECTED', pendingAction: null });
   });
@@ -271,7 +270,6 @@ describe('a cargo release around a replace', () => {
   it('an SX that beats the acceptance of an add accepts and bills the entry once', async () => {
     db.doc = { ...REPLACING, pendingAction: 'ADD', cbpState: 'NOT_ON_FILE', entrySummaryStatus: null, cargoReleaseStatus: null, acceptedVersion: null };
     await onEntry('t2', verdict('SX', 'ACCEPTED'));
-    stored('t2', 'ACCEPTED');
     await onEntry('t2', verdict('AX', 'ACCEPTED'));
     expect(db.doc).toMatchObject({ cargoReleaseStatus: 'ACCEPTED', status: 'ACCEPTED' });
     expect(b.billShipment).toHaveBeenCalledOnce();
@@ -297,27 +295,20 @@ describe('a cargo release around a replace', () => {
 });
 
 describe('writing a cargo release', () => {
-  it('never clears a replace claimed after the row was read, and still lands', async () => {
-    db.doc = { ...HELD_ENTRY, status: 'SENT', cargoReleaseStatus: null };
-    db.beforeRead = () => Object.assign(db.doc, { pendingAction: 'REPLACE', lastTransmissionId: 't2' });
-    await onEntry(OLD, verdict('SX', 'ACCEPTED'));
-    expect(db.doc).toMatchObject({ pendingAction: 'REPLACE', lastTransmissionId: 't2', cargoReleaseStatus: 'ACCEPTED', status: 'SENT' });
-  });
-
   it('a repeated acceptance rewrites nothing', async () => {
     const respondedAt = new Date('2026-10-01');
     db.doc = { ...HELD_ENTRY, respondedAt };
     await onEntry(OLD, verdict('SX', 'ACCEPTED'));
     expect(db.doc.respondedAt).toBe(respondedAt);
-    expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+    expect(prisma.abiDocument.update).not.toHaveBeenCalled();
   });
 
   it('a repeated rejection rewrites nothing', async () => {
     db.doc = { ...HELD_ENTRY, status: 'SENT', cargoReleaseStatus: null };
     await onEntry(OLD, verdict('SX', 'REJECTED'));
-    prisma.abiDocument.updateMany.mockClear();
+    prisma.abiDocument.update.mockClear();
     await onEntry(OLD, verdict('SX', 'REJECTED'));
-    expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+    expect(prisma.abiDocument.update).not.toHaveBeenCalled();
   });
 
   it('a new rejection of the same release still records CBP\'s new reason', async () => {

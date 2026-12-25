@@ -1,15 +1,18 @@
 /**
  * Apply CBP's entry responses (native go-live 4.2; audit D5).
  *
- * AX settles the entry summary (only for the transmission still pending);
- * SX settles the certified cargo release, and only counts for a summary CBP
- * accepted. CBP answers the two separately and in no promised order, so an SX
- * for a summary still in flight waits on its stored inbound row until the AX:
- * accepted, it applies then; rejected, it is never applied. An SX for any
- * other summary is logged and ignored. The entry's status is derived from
- * both (entryLifecycle). Notification, webhook and billing fire only on the
- * transition into ACCEPTED or REJECTED, and billing is idempotent at the
- * database, so duplicate or late responses change nothing twice.
+ * AX settles the entry summary, only for the transmission still pending. SX
+ * settles the certified cargo release of the summary CBP holds; which stored
+ * SX that is, is always worked out from all of them (cargoRelease). The
+ * entry's status is derived from both (entryLifecycle).
+ *
+ * Every change is made in one transaction that locks the entry, and works the
+ * release out again. So a late, repeated or failed message, a change that
+ * never left and a crash all end in the same place, whatever came first.
+ *
+ * An acceptance to announce is marked on its transmission in that same
+ * transaction and cleared once it is announced; the sweeper repeats whatever
+ * a crash left. Billing is idempotent at the database.
  *
  * A rejected replace or delete is the exception: the entry keeps its status
  * because the accepted summary stays on file, but people still hear that CBP
@@ -27,125 +30,42 @@ import { notify } from '../notifications.js';
 import { emitWebhook } from '../webhooks.js';
 import { billShipment } from '../shipmentBilling.js';
 import { extractDenormFromPayload } from '../abiDocumentMapper.js';
-import { entryStateOnReleaseVerdict, entryStateOnSummaryVerdict } from './entryLifecycle.js';
+import { releaseForHeld, type ReleaseAnswer } from './cargoRelease.js';
+import { deriveEntryStatus, entryStateOnReleaseVerdict, entryStateOnSummaryVerdict } from './entryLifecycle.js';
 import type { ResponseSummary } from './responses.js';
-import type { PriorState } from './unsentRollback.js';
 
-interface AcceptedEntryVersion { payload: Prisma.InputJsonValue; releaseRequested: boolean; transmissionId?: string }
-type VerdictOpts = {
-  docId: string;
-  transmissionId: string;
-  summary: ResponseSummary;
-  /**
-   * A stored response, applied later: the entry as it was before we looked for
-   * newer ones. If it changed since, this response may be the old one: throw.
-   */
-  asOf?: AbiDocument;
+interface AcceptedEntryVersion {
+  payload: Prisma.InputJsonValue;
+  releaseRequested: boolean;
+  transmissionId?: string;
+  /** The versions it replaced, newest first. */
+  replaced?: string[];
+}
+type Tx = Prisma.TransactionClient;
+type Settled = {
+  /** Announcements to make once the transaction is committed. */
+  announce: Array<() => Promise<void>>;
+  /** The stored release answer that counts, and the transmission it is about. */
+  release: { messageId: string; transmissionId: string } | null;
 };
+const NOTHING: Settled = { announce: [], release: null };
 
-/** Whether the summary CBP holds for this entry is the one this transmission sent. */
-function holdsSummary(
-  doc: { cbpState: string; pendingAction: string | null; lastTransmissionId: string | null; acceptedVersion: unknown },
-  transmissionId: string,
-): boolean {
-  if (doc.cbpState !== 'ON_FILE') return false;
-  const held = (doc.acceptedVersion as AcceptedEntryVersion | null)?.transmissionId;
+const versionOf = (doc: AbiDocument) => doc.acceptedVersion as unknown as AcceptedEntryVersion | null;
+
+/** The transmission of the summary CBP holds; not the last one after a rejected change. */
+export function heldTransmissionId(doc: Pick<AbiDocument, 'cbpState' | 'pendingAction' | 'lastTransmissionId' | 'acceptedVersion'>): string | null {
+  if (doc.cbpState !== 'ON_FILE') return null;
   // Accepted before versions recorded their transmission: the latest settled one.
-  return held ? held === transmissionId : doc.lastTransmissionId === transmissionId && !doc.pendingAction;
+  return (doc.acceptedVersion as AcceptedEntryVersion | null)?.transmissionId ?? (doc.pendingAction ? null : doc.lastTransmissionId);
 }
 
-export async function applyEntryVerdict(opts: VerdictOpts): Promise<void> {
-  const summaryAccepted = await settleVerdict(opts);
-  // CBP may have answered the release first; it counts now the summary does.
-  if (summaryAccepted) await applyStoredRelease(opts.docId, opts.transmissionId);
+/** CBP accepted everything asked of the summary it holds, whatever change is waiting. */
+function acceptedInFull(doc: AbiDocument): boolean {
+  const releaseRequested = doc.pendingAction ? versionOf(doc)?.releaseRequested ?? doc.releaseRequested : doc.releaseRequested;
+  return doc.cbpState === 'ON_FILE' && deriveEntryStatus({ ...doc, pendingAction: null, releaseRequested }) === 'ACCEPTED';
 }
 
-/** Apply CBP's latest stored release verdict for this transmission, if there is one. */
-export async function applyStoredRelease(docId: string, transmissionId: string): Promise<void> {
-  const stored = await prisma.cbpInboundMessage.findMany({
-    where: { transmissionId, application: 'SX' },
-    orderBy: { receivedAt: 'desc' },
-    select: { parsed: true },
-  });
-  const latest = latestVerdict(stored);
-  if (latest) await settleVerdict({ docId, transmissionId, summary: latest });
-}
-
-const latestVerdict = (newestFirst: Array<{ parsed: unknown }>) =>
-  newestFirst.map((m) => m.parsed as ResponseSummary | null).find((s) => s?.verdict === 'ACCEPTED' || s?.verdict === 'REJECTED');
-
-/**
- * A change that never left us may still have had a cargo release filed under
- * it: a release without our tag is matched to the newest transmission. It can
- * only be about the summary CBP holds, so it belongs there. The exception is a
- * rejection filed under a change made after CBP refused another one: it may be
- * about the refused one, so it does not undo a release CBP already accepted,
- * applied or still stored here.
- * Returns the newest release that counts, or null; throws while a release is
- * still being handled, because that one may be newer.
- * `doc` must have been read before calling.
- */
-export async function releaseDuringUnsent(
-  doc: AbiDocument,
-  heldId: string,
-  unsent: { createdAt: Date; environment: string },
-): Promise<ResponseSummary | null> {
-  const inHandling = await prisma.cbpInboundMessage.count({
-    // One message that keeps failing must not hold this up for good.
-    where: { application: 'SX', environment: unsent.environment, dispatchedAt: null, receivedAt: { gt: new Date(Date.now() - 3_600_000) } },
-  });
-  if (inHandling > 0) throw new Error('A cargo release is still being handled');
-  const stored = await prisma.cbpInboundMessage.findMany({
-    where: {
-      matchedEntityId: doc.id, application: 'SX', dispatchedAt: { gte: unsent.createdAt },
-      transmission: { OR: [{ id: heldId }, { status: 'FAILED' }] },
-    },
-    orderBy: { receivedAt: 'desc' },
-    select: { parsed: true, transmissionId: true, transmission: { select: { priorState: true } } },
-  });
-  const accepted = doc.cargoReleaseStatus === 'ACCEPTED' || stored.some((m) => latestVerdict([m])?.verdict === 'ACCEPTED');
-  const counts = (m: (typeof stored)[number]): boolean => {
-    if (m.transmissionId === heldId || !accepted || latestVerdict([m])?.verdict === 'ACCEPTED') return true;
-    // A change made after a refusal started from the refused transmission, not from the held one.
-    const prior = m.transmission?.priorState as unknown as PriorState | null;
-    return prior?.kind === 'abi_document' && prior.lastTransmissionId === prior.heldTransmissionId;
-  };
-  return latestVerdict(stored.filter(counts)) ?? null;
-}
-
-/** Whether an acceptance filed under a change that never left still has to be applied to this entry. */
-export async function releaseAcceptanceOwed(docId: string): Promise<boolean> {
-  const stored = await prisma.cbpInboundMessage.findMany({
-    where: { matchedEntityId: docId, application: 'SX', transmission: { status: 'FAILED', undoFollowUp: { not: null } } },
-    select: { parsed: true },
-  });
-  return stored.some((m) => latestVerdict([m])?.verdict === 'ACCEPTED');
-}
-
-/** Another answer or send got to the entry first; nothing was applied. */
-export class EntryChangedError extends Error {}
-
-/** Settle the held summary's release with a response found by releaseDuringUnsent. */
-export async function applyReleaseAsOf(doc: AbiDocument, heldId: string, summary: ResponseSummary): Promise<void> {
-  await settleVerdict({ docId: doc.id, transmissionId: heldId, summary, asOf: doc });
-}
-
-/**
- * The transmission an untagged release is about: the summary CBP holds, unless
- * a change is still in flight. Once that release is accepted, a rejection stays
- * on record with the refused change it was matched to: it may be about that one.
- */
-export function releaseTransmissionId(
-  doc: { cbpState: string; pendingAction: string | null; cargoReleaseStatus: string | null; acceptedVersion: unknown },
-  matchedId: string,
-  verdict: string,
-): string {
-  if (doc.cbpState !== 'ON_FILE' || doc.pendingAction) return matchedId;
-  if (verdict !== 'ACCEPTED' && doc.cargoReleaseStatus === 'ACCEPTED') return matchedId;
-  return (doc.acceptedVersion as AcceptedEntryVersion | null)?.transmissionId ?? matchedId;
-}
-
-/** Whether an entry's lastError is CBP refusing a change, not its release (see `refused` below). */
+/** Whether an entry's lastError is CBP refusing a change, not its release. */
 export function isRefusedChange(lastError: string | null): boolean {
   try {
     return Boolean((JSON.parse(lastError ?? 'null') as { action?: string } | null)?.action);
@@ -154,85 +74,182 @@ export function isRefusedChange(lastError: string | null): boolean {
   }
 }
 
-/** Returns true when this call put a newly accepted summary on file. */
-async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> {
-  const { summary } = opts;
-  if (summary.verdict !== 'ACCEPTED' && summary.verdict !== 'REJECTED') return false;
-  const isRelease = summary.application === 'SX';
-  if (!isRelease && summary.application !== 'AX') return false;
+const reasonOf = (summary: ResponseSummary, action?: string) =>
+  JSON.stringify({ summary: summary.narrative ?? 'Rejected by CBP', ...(action && { action }), errors: summary.conditions });
 
-  const doc = opts.asOf ?? await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
-  if (!doc) return false;
-  // CBP cancelled the entry: final, whatever release arrives or is handled late.
-  if (isRelease && doc.cargoReleaseStatus === 'CANCELLED') return false;
-  // The entry page needs to know when it was a change that CBP refused, not the entry.
-  const refused = !isRelease && (doc.pendingAction === 'REPLACE' || doc.pendingAction === 'DELETE') ? { action: doc.pendingAction } : {};
-  const reason = summary.verdict === 'REJECTED'
-    ? JSON.stringify({ summary: summary.narrative ?? 'Rejected by CBP', ...refused, errors: summary.conditions })
-    : null;
+/** CBP's answer to the entry summary (AX). */
+export async function applyEntryVerdict(opts: { docId: string; transmissionId: string; summary: ResponseSummary }): Promise<void> {
+  if (opts.summary.application !== 'AX') return;
+  await settle(opts.docId, (tx, doc) => settleSummary(tx, doc, opts));
+}
 
-  if (isRelease) {
-    if (doc.pendingAction && doc.lastTransmissionId === opts.transmissionId) return false;
-    if (!holdsSummary(doc, opts.transmissionId)) {
-      logger.warn({ docId: doc.id, transmissionId: opts.transmissionId, verdict: summary.verdict }, '[CBP] Cargo release response for a summary CBP does not hold; ignored');
-      return false;
-    }
-    if (doc.cargoReleaseStatus === summary.verdict && (!reason || doc.lastError === reason)) return false;
-  } else if (doc.lastTransmissionId !== opts.transmissionId || !doc.pendingAction) {
-    // The summary verdict only counts while that transaction is pending.
-    return false;
+/**
+ * A cargo release answer (SX), already stored on its inbound row. Returns the
+ * transmission it is about, or null while it does not count.
+ */
+export async function applyCargoRelease(opts: { docId: string; messageId: string }): Promise<string | null> {
+  const { release } = await settle(opts.docId, (tx, doc) => settleRelease(tx, doc, { deliveredId: opts.messageId }));
+  return release?.messageId === opts.messageId ? release.transmissionId : null;
+}
+
+async function settle(docId: string, run: (tx: Tx, doc: AbiDocument) => Promise<Settled>): Promise<Settled> {
+  const settled = await prisma.$transaction(async (tx) => {
+    const doc = await lockEntry(tx, docId);
+    return doc ? run(tx, doc) : NOTHING;
+  });
+  await afterSettling(docId, settled);
+  return settled;
+}
+
+/** For whoever settles an entry inside its own transaction: call once that is committed. */
+export async function afterSettling(docId: string, settled: Settled): Promise<void> {
+  for (const announce of settled.announce) await announce();
+  await announceOwed(docId);
+}
+
+/** Answers, sends and undos of one entry take turns from here to the end of the transaction. */
+async function lockEntry(tx: Tx, docId: string): Promise<AbiDocument | null> {
+  await tx.$queryRaw`SELECT id FROM abi_documents WHERE id = ${docId}::uuid FOR UPDATE`;
+  return tx.abiDocument.findUnique({ where: { id: docId } });
+}
+
+async function settleSummary(tx: Tx, before: AbiDocument, opts: { transmissionId: string; summary: ResponseSummary }): Promise<Settled> {
+  const { summary, transmissionId } = opts;
+  if (summary.verdict !== 'ACCEPTED' && summary.verdict !== 'REJECTED') return NOTHING;
+  // The summary verdict only counts while that transaction is pending.
+  if (before.lastTransmissionId !== transmissionId || !before.pendingAction) return NOTHING;
+
+  const change = before.pendingAction === 'ADD' ? null : before.pendingAction;
+  const refusedChange = summary.verdict === 'REJECTED' ? change : null;
+  const fallback = refusedChange === 'REPLACE' ? versionOf(before) : null;
+  if (refusedChange === 'REPLACE' && !fallback) {
+    logger.warn({ docId: before.id }, '[CBP] Rejected replace of an entry with no accepted version on record; its data was left as sent');
   }
+  const newVersion = summary.verdict === 'ACCEPTED' && change !== 'DELETE';
+  const replaced = change ? [before.cbpState === 'ON_FILE' ? versionOf(before)?.transmissionId : null, ...(versionOf(before)?.replaced ?? [])].filter((id) => id != null) : [];
+  const next = entryStateOnSummaryVerdict(fallback ? { ...before, releaseRequested: fallback.releaseRequested } : before, summary.verdict);
 
-  const rejectedReplace = !isRelease && summary.verdict === 'REJECTED' && doc.pendingAction === 'REPLACE';
-  const fallback = rejectedReplace ? (doc.acceptedVersion as unknown as AcceptedEntryVersion | null) : null;
-  if (rejectedReplace && !fallback) {
-    logger.warn({ docId: doc.id }, '[CBP] Rejected replace of an entry with no accepted version on record; its data was left as sent');
-  }
-  const acceptedSummary = !isRelease && summary.verdict === 'ACCEPTED' && doc.pendingAction !== 'DELETE';
-
-  const settling = fallback ? { ...doc, releaseRequested: fallback.releaseRequested } : doc;
-  const next = isRelease ? entryStateOnReleaseVerdict(doc, summary.verdict) : entryStateOnSummaryVerdict(settling, summary.verdict);
-
-  const claimed = await prisma.abiDocument.updateMany({
-    where: { id: doc.id, lastTransmissionId: doc.lastTransmissionId, pendingAction: doc.pendingAction, ...(isRelease && { cargoReleaseStatus: doc.cargoReleaseStatus }), ...(opts.asOf && { lastError: doc.lastError }) },
+  const doc = await tx.abiDocument.update({
+    where: { id: before.id },
     data: {
       status: next.status,
-      cargoReleaseStatus: next.cargoReleaseStatus,
+      cbpState: next.cbpState,
+      pendingAction: next.pendingAction,
+      entrySummaryStatus: next.entrySummaryStatus,
       respondedAt: new Date(),
-      ...(!isRelease && { cbpState: next.cbpState, pendingAction: next.pendingAction, entrySummaryStatus: next.entrySummaryStatus }),
+      // The entry page needs to know when it was a change that CBP refused, not the entry.
       // An accepted summary settles whatever an unconfirmed send left here.
-      // An accepted release answers the rejection of the same release.
-      ...(reason ? { lastError: reason } : (!isRelease || (doc.cargoReleaseStatus === 'REJECTED' && !isRefusedChange(doc.lastError))) && { lastError: null }),
+      lastError: summary.verdict === 'REJECTED' ? reasonOf(summary, refusedChange ?? undefined) : null,
       ...(fallback && {
         payload: fallback.payload,
         ...extractDenormFromPayload(fallback.payload),
         releaseRequested: fallback.releaseRequested,
         // Resending what CBP holds carries no edits; keep the ones already saved.
-        ...(!isDeepStrictEqual(doc.payload, fallback.payload) && { rejectedPayload: doc.payload as Prisma.InputJsonValue }),
+        ...(!isDeepStrictEqual(before.payload, fallback.payload) && { rejectedPayload: before.payload as Prisma.InputJsonValue }),
       }),
-      ...(acceptedSummary && {
-        acceptedVersion: { payload: doc.payload, releaseRequested: doc.releaseRequested, transmissionId: opts.transmissionId } as Prisma.InputJsonValue,
+      ...(newVersion && {
+        acceptedVersion: { payload: before.payload, releaseRequested: before.releaseRequested, transmissionId, ...(replaced.length > 0 && { replaced }) } as unknown as Prisma.InputJsonValue,
         rejectedPayload: Prisma.DbNull,
       }),
     },
   });
-  if (claimed.count === 0) {
-    if (opts.asOf) throw new EntryChangedError('The entry changed while a stored release was being applied');
-    // A release is not spent by losing the race: the row moved, so judge it again.
-    return isRelease && retry ? settleVerdict(opts, false) : false;
+
+  const settled = await settleRelease(tx, doc, { before, newVersion });
+  if (summary.verdict === 'ACCEPTED') return settled;
+  return { ...settled, announce: [() => announceRejected(before, transmissionId, summary, refusedChange), ...settled.announce] };
+}
+
+/**
+ * Bring the release of the summary CBP holds in line with its stored answers.
+ * `before` is the entry as the caller found it, when it changed it since; a
+ * `newVersion` is announced even if the one before was accepted too.
+ * `deliveredId` is the message being handled, whose reason is news.
+ */
+export async function settleRelease(
+  tx: Tx,
+  doc: AbiDocument,
+  { before = doc, newVersion = false, deliveredId }: { before?: AbiDocument; newVersion?: boolean; deliveredId?: string } = {},
+): Promise<Settled> {
+  const heldId = heldTransmissionId(doc);
+  // CBP cancelled the entry: final, whatever release arrives or is handled late.
+  if (!heldId || doc.cargoReleaseStatus === 'CANCELLED') return NOTHING;
+
+  const transmissions = await tx.cbpTransmission.findMany({
+    where: { entityType: 'abi_document', entityId: doc.id },
+    select: { id: true, status: true, createdAt: true, userDataTag: true },
+  });
+  const stored = await tx.cbpInboundMessage.findMany({
+    where: { matchedEntityType: 'abi_document', matchedEntityId: doc.id, application: 'SX' },
+    select: { id: true, parsed: true, receivedAt: true, userDataTag: true, transmissionId: true },
+  });
+  const answers: Array<ReleaseAnswer & { summary: ResponseSummary; filedUnder: string | null }> = [];
+  for (const m of stored) {
+    const summary = m.parsed as unknown as ResponseSummary | null;
+    if (!summary) continue;
+    const about = m.userDataTag ? transmissions.find((t) => t.userDataTag === m.userDataTag)?.id ?? null : null;
+    answers.push({ id: m.id, verdict: summary.verdict, about, receivedAt: m.receivedAt, summary, filedUnder: m.transmissionId });
+  }
+  // A replacement keeps the release of the version before it until CBP answers its own.
+  let about = heldId;
+  let answer: (typeof answers)[number] | null = null;
+  for (about of [heldId, ...(versionOf(doc)?.replaced ?? [])]) {
+    answer = releaseForHeld({
+      heldId: about, pendingId: doc.pendingAction ? doc.lastTransmissionId : null, current: doc.cargoReleaseStatus, transmissions, answers,
+    });
+    if (answer) break;
   }
 
-  const becameTerminal = next.status !== doc.status && (next.status === 'ACCEPTED' || next.status === 'REJECTED');
-  const refusedChange = !isRelease && summary.verdict === 'REJECTED' && doc.pendingAction !== 'ADD'
-    ? (doc.pendingAction === 'REPLACE' ? 'Replace' : 'Delete')
-    : null;
-  if (!becameTerminal && !refusedChange) return acceptedSummary;
-
-  if (becameTerminal && next.status === 'ACCEPTED' && !refusedChange) {
-    await announceEntryAccepted(doc, opts.transmissionId);
-    return acceptedSummary;
+  let after = doc;
+  const announce: Settled['announce'] = [];
+  if (answer) {
+    if (answer.filedUnder !== about) await tx.cbpInboundMessage.update({ where: { id: answer.id }, data: { transmissionId: about } });
+    after = await writeRelease(tx, doc, answer, answer.id === deliveredId);
+    if (after.status === 'REJECTED' && after.cargoReleaseStatus === 'REJECTED' && after !== doc && before.status !== 'REJECTED') {
+      announce.push(() => announceRejected(doc, answer.id, answer.summary, null));
+    }
   }
+  if (acceptedInFull(after) && (newVersion || !acceptedInFull(before))) await oweAnnouncement(tx, heldId);
+  return { announce, release: answer && { messageId: answer.id, transmissionId: about } };
+}
 
+async function writeRelease(tx: Tx, doc: AbiDocument, answer: { verdict: string; summary: ResponseSummary }, delivered: boolean): Promise<AbiDocument> {
+  const verdict = answer.verdict as 'ACCEPTED' | 'REJECTED';
+  const changed = doc.cargoReleaseStatus !== verdict;
+  const reason = verdict === 'REJECTED' ? reasonOf(answer.summary) : null;
+  // The same rejection again must not hide why CBP refused a change, or what a change being sent cleared.
+  const newReason = reason !== null && doc.lastError !== reason && (changed || delivered || (!doc.pendingAction && !isRefusedChange(doc.lastError)));
+  if (!changed && !newReason) return doc;
+  const next = entryStateOnReleaseVerdict(doc, verdict);
+  return tx.abiDocument.update({
+    where: { id: doc.id },
+    data: {
+      status: next.status,
+      cargoReleaseStatus: verdict,
+      respondedAt: new Date(),
+      ...(newReason && { lastError: reason }),
+      // An accepted release answers the rejection of the same release.
+      ...(verdict === 'ACCEPTED' && doc.cargoReleaseStatus === 'REJECTED' && !isRefusedChange(doc.lastError) && { lastError: null }),
+    },
+  });
+}
+
+const oweAnnouncement = (tx: Tx, id: string) => tx.cbpTransmission.updateMany({ where: { id }, data: { acceptanceOwed: true } });
+
+/** Announce an acceptance CBP gave, once no change is waiting. Safe to repeat. */
+export async function announceOwed(docId: string): Promise<void> {
+  const owed = await prisma.cbpTransmission.findMany({ where: { entityType: 'abi_document', entityId: docId, acceptanceOwed: true }, select: { id: true } });
+  if (owed.length === 0) return;
+  const doc = await prisma.abiDocument.findUnique({ where: { id: docId } });
+  // Another change is in flight: what the entry is shows once that settles.
+  if (doc?.pendingAction) return;
+  // CBP can have cancelled or rejected it since, or taken a newer version.
+  const held = doc?.status === 'ACCEPTED' ? heldTransmissionId(doc) : null;
+  if (doc && held && owed.some((t) => t.id === held)) await announceEntryAccepted(doc, held);
+  await prisma.cbpTransmission.updateMany({ where: { id: { in: owed.map((t) => t.id) } }, data: { acceptanceOwed: false } });
+}
+
+async function announceRejected(doc: AbiDocument, sourceId: string, summary: ResponseSummary, refusedChange: string | null): Promise<void> {
+  const change = refusedChange && (refusedChange === 'REPLACE' ? 'Replace' : 'Delete');
   const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
   // CBP lists warnings next to the errors that caused the rejection.
   const causes = summary.conditions.filter((c) => c.blocking);
@@ -240,26 +257,23 @@ async function settleVerdict(opts: VerdictOpts, retry = true): Promise<boolean> 
   await notify({
     kind: 'entry_rejected',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
-    title: refusedChange ? `Entry ${refusedChange} Rejected by CBP` : 'Entry Rejected by CBP',
-    message: refusedChange
-      ? `CBP rejected the ${refusedChange.toLowerCase()} of entry ${ref}: ${reasons}. The accepted entry stays on file at CBP, so the change is not in effect.`
+    title: change ? `Entry ${change} Rejected by CBP` : 'Entry Rejected by CBP',
+    message: change
+      ? `CBP rejected the ${change.toLowerCase()} of entry ${ref}: ${reasons}. The accepted entry stays on file at CBP, so the change is not in effect.`
       : `Entry ${ref} was rejected by CBP: ${reasons}.`,
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber },
     abiDocumentId: doc.id,
-    dedupeKey: `abi_${doc.id}_${opts.transmissionId}_rejected`,
+    dedupeKey: `abi_${doc.id}_${sourceId}_rejected`,
   });
   emitWebhook(doc.orgId, 'entry.rejected', {
     abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber,
-    ...(refusedChange && { action: doc.pendingAction, onFile: true }),
+    ...(refusedChange && { action: refusedChange, onFile: true }),
   });
-  // A refused change can still leave the entry accepted for the first time (its release came first).
-  if (becameTerminal && next.status === 'ACCEPTED') await billShipment({ abiDocumentId: doc.id }, doc.orgId);
-  return acceptedSummary;
 }
 
 /** Tell the org and bill the shipment: CBP accepted everything asked of it. */
-export async function announceEntryAccepted(
+async function announceEntryAccepted(
   doc: { id: string; orgId: string; entryNumber: string | null; entryType: string; mbolNumber: string | null },
   transmissionId: string,
 ): Promise<void> {

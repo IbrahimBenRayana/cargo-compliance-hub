@@ -13,7 +13,7 @@ vi.mock('../../../config/database.js', () => ({ prisma }));
 const { summary, applyIsf } = vi.hoisted(() => ({ summary: vi.fn(), applyIsf: vi.fn() }));
 vi.mock('../responses.js', () => ({ summarizeResponse: summary }));
 vi.mock('../isfVerdicts.js', () => ({ applyIsfVerdict: applyIsf }));
-vi.mock('../entryVerdicts.js', () => ({ applyEntryVerdict: vi.fn() }));
+vi.mock('../entryVerdicts.js', () => ({ applyEntryVerdict: vi.fn(), applyCargoRelease: vi.fn() }));
 const { applyNotice } = vi.hoisted(() => ({ applyNotice: vi.fn() }));
 vi.mock('../entryStatusNotices.js', () => ({ applyEntryStatusNotice: applyNotice }));
 const { inbond } = vi.hoisted(() => ({ inbond: { applyInbondVerdict: vi.fn(), applyInbondStatusNotification: vi.fn() } }));

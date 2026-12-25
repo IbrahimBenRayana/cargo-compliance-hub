@@ -5,7 +5,7 @@ ALTER TABLE "cbp_transmissions"
   ADD COLUMN "send_protocol" SMALLINT,
   ADD COLUMN "send_started_at" TIMESTAMPTZ,
   ADD COLUMN "prior_state" JSONB,
-  ADD COLUMN "undo_follow_up" VARCHAR(10);
+  ADD COLUMN "acceptance_owed" BOOLEAN NOT NULL DEFAULT false;
 
 -- The sweeper looks for rows still waiting to be sent, oldest first.
 CREATE INDEX "cbp_transmissions_status_created_at_idx" ON "cbp_transmissions" ("status", "created_at");
