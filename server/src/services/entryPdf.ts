@@ -378,7 +378,7 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
         index === 0 && manifest?.quantity ? `${manifest.quantity} ${manifest.quantityUOM ?? ''}`.trim() : '',
       ].join('\n'),
       [item.quantity1?.trim(), quantity2?.trim()].filter(Boolean).join('\n'),
-      [fmtDollars(item.values?.totalValueOfGoods), inv.relatedParties].filter(Boolean).join('\n'),
+      [fmtDollars(item.values?.totalValueOfGoods), item.chargesUsd !== undefined && `C ${fmtDollars(item.chargesUsd)}`, inv.relatedParties].filter(Boolean).join('\n'),
       [...tariffs.map((t) => rateByHts.get(t.htsNumber) ?? ''), ...cases.map((c) => (c.rateType === 'A' ? `${c.rate}%` : `$${c.rate}/unit`))].join('\n'),
       [...tariffs.map((t) => fmtCents(t.dutyCents)), caseAmount && cases[0].bondOrCash === 'B' ? `(${caseAmount})` : caseAmount].join('\n'),
     ];

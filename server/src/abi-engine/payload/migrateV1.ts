@@ -83,6 +83,7 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
     spiClaimCode: item.spiClaimCode || undefined,
     adCvdCases: item.adCvdCases?.length ? item.adCvdCases.map((c) => adCvdCase(c, item)) : undefined,
     foreignPortOfLading: foreignPortOfLading || undefined,
+    chargesDollars: item.chargesUsd,
     grossWeightKg: toKilograms(item.weight.gross, item.weight.uom),
     descriptions: item.description ? [item.description.slice(0, 70)] : undefined,
     parties: parties.length > 0 ? parties : undefined,

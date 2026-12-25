@@ -126,7 +126,8 @@ describe('second quantity column', () => {
   it('is carried when filled, and older sheets without it still import', () => {
     const [header, row] = LINE_IMPORT_TEMPLATE.split('\n');
     expect(parseLineImportCsv(LINE_IMPORT_TEMPLATE).items[0].quantity2).toBe('1150 KG');
-    const old = [header.replace(/,quantity2$/, ''), row.replace(/,1150 KG$/, '')].join('\n');
+    expect(parseLineImportCsv(LINE_IMPORT_TEMPLATE).items[0].chargesUsd).toBe(400);
+    const old = [header.replace(/,quantity2,charges_usd$/, ''), row.replace(/,1150 KG,400$/, '')].join('\n');
     expect(parseLineImportCsv(old)).toMatchObject({ errors: [], items: [{ quantity1: '500 NO' }] });
     expect(parseLineImportCsv(old).items[0]).not.toHaveProperty('quantity2');
   });

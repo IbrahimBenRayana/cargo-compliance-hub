@@ -267,6 +267,7 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
         }
         for (const [field, message] of Object.entries(quantityErrors(it ?? {}, units[it?.htsNumber ?? '']))) e[`${ip}.${field}`] = message;
         if (!it?.weight?.gross) e[`${ip}.weight.gross`] = 'Required';
+        if (it?.chargesUsd !== undefined && !(Number.isInteger(it.chargesUsd) && it.chargesUsd >= 0)) e[`${ip}.chargesUsd`] = 'Whole dollars, 0 or more';
         if (!(it?.parties?.length)) {
           e[`${ip}.parties`] = 'Add at least one party';
         } else if ((d.entryType === '01' || d.entryType === '03')
@@ -310,3 +311,8 @@ export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft, units?: HtsUnitsByNumb
   validateStep5,
   validateStep6,
 ];
+
+/** CBP asks for freight and insurance on lines over $1,250 of formal entries (AE usage note v). */
+export function chargesExpected(entryType: string | undefined, item: { values?: { totalValueOfGoods?: number } }): boolean {
+  return entryType !== '11' && (item.values?.totalValueOfGoods ?? 0) > 1250;
+}
