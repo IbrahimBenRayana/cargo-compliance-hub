@@ -20,6 +20,8 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   gate: { iorDeclarationRequired: vi.fn((_env?: unknown, _at?: Date) => true) },
   cfg: { transport: 'mqipt', environment: 'CERT' },
 }));
+// Proven against a real database in routes/__dbtests__/sameBill.dbtest.ts.
+vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../filerIdentity.js', () => ({ ...filer, SIGMA_FILER_CODE: 'S7P' }));
 vi.mock('../../../abi-engine/payload/migrateV1.js', async (orig) => ({ ...(await orig<object>()), migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));

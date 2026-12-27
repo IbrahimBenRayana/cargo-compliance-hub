@@ -475,6 +475,7 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     orgId: req.user!.orgId,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
+    duplicateReason: req.body?.duplicateReason,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -542,7 +543,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason });
     res.status(out.httpStatus).json(out.body);
     return;
   }

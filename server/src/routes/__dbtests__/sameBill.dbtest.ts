@@ -1,0 +1,168 @@
+/** One bill, one live ISF and one live entry: a second one goes to CBP only with a typed reason. */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { serve } from '../../__dbtests__/http.js';
+import { makeEntry, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
+import { prisma } from '../../config/database.js';
+import { CAPABILITIES } from '../../config/plans.js';
+import * as entitlements from '../../services/entitlements.js';
+import { cbpTransport } from '../../services/cbp/transport.js';
+import abiDocuments from '../abiDocuments.js';
+import filings from '../filings.js';
+
+vi.mock('../../middleware/rateLimiter.js', async (original) =>
+  Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, (_req: unknown, _res: unknown, next: () => void) => next()])));
+
+let api: Awaited<ReturnType<typeof serve>>;
+beforeAll(async () => {
+  vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ hasActiveTier: true, canFile: true, entryPricingSet: true, capabilities: Object.values(CAPABILITIES) } as never);
+  api = await serve({ '/isf': filings, '/entry': abiDocuments });
+});
+afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
+
+async function broker() {
+  const made = await makeOrg();
+  await prisma.user.update({ where: { id: made.user.id }, data: { role: 'owner', isPlatformAdmin: true, emailVerified: true } });
+  return { ...made, orgId: made.org.id, userId: made.user.id };
+}
+type Broker = Awaited<ReturnType<typeof broker>>;
+type Json = Record<string, any>;
+interface Bill { master: string; masterScac?: string; house?: string; houseScac?: string }
+
+const KINDS = {
+  isf: {
+    make: (b: Broker, bill: Bill, over: Json = {}) => makeIsf(b.orgId, b.userId, {
+      masterBol: bill.master, scacCode: bill.masterScac ?? 'MAEU', houseBol: bill.house ?? null, houseBillScac: bill.houseScac ?? null, ...over,
+    }),
+    send: (b: Broker, id: string, body?: object) => api.call(b.userId, 'POST', `/isf/${id}/submit`, body),
+    state: (id: string) => prisma.filing.findUniqueOrThrow({ where: { id }, select: { status: true, pendingAction: true, lastTransmissionId: true } }),
+    onFile: (id: string, over: Json = {}) => prisma.filing.update({ where: { id }, data: { status: 'accepted', cbpState: 'ON_FILE', pendingAction: null, cbpTransactionId: `S7P-261227000${String(++n).slice(-2)}`, isfFilerCode: 'S7P', ...over } }),
+    rejected: (id: string) => prisma.filing.update({ where: { id }, data: { status: 'rejected', cbpState: 'NOT_ON_FILE', pendingAction: null } }),
+    deleted: (id: string) => prisma.filing.update({ where: { id }, data: { status: 'cancelled', cbpState: 'DELETED', pendingAction: null } }),
+  },
+  entry: {
+    make: async (b: Broker, bill: Bill, over: Json = {}) => {
+      const entry = await makeEntry(b.orgId, b.userId, b.filerCode);
+      const p = entry.payload as Json;
+      const payload = { ...p, ior: { ...p.ior, usIorAttested: true }, manifest: [{
+        ...p.manifest[0], carrier: { ...p.manifest[0].carrier, code: bill.masterScac ?? 'MAEU' },
+        bill: { type: 'M', mBOL: bill.master, groupBOL: 'N', ...(bill.masterScac && { issuerCode: bill.masterScac }), hBOL: bill.house ?? bill.master, ...(bill.house && { houseIssuerCode: bill.houseScac }) },
+      }] };
+      return prisma.abiDocument.update({ where: { id: entry.id }, data: { payload, ...over } as never });
+    },
+    send: (b: Broker, id: string, body?: object) => api.call(b.userId, 'POST', `/entry/${id}/send`, body),
+    state: (id: string) => prisma.abiDocument.findUniqueOrThrow({ where: { id }, select: { status: true, pendingAction: true, lastTransmissionId: true } }),
+    onFile: (id: string, over: Json = {}) => prisma.abiDocument.update({ where: { id }, data: { status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED', ...over } as never }),
+    rejected: (id: string) => prisma.abiDocument.update({ where: { id }, data: { status: 'REJECTED', cbpState: 'NOT_ON_FILE', pendingAction: null, entrySummaryStatus: 'REJECTED' } }),
+    deleted: (id: string) => prisma.abiDocument.update({ where: { id }, data: { status: 'CANCELLED', cbpState: 'DELETED', pendingAction: null } }),
+  },
+};
+const kinds = Object.keys(KINDS) as Array<keyof typeof KINDS>;
+let n = 1000000;
+const straight = (): Bill => ({ master: `MAEU${++n}` });
+const REASON = 'Split shipment, second part';
+const refused = (id: string) => ({ status: 409, body: { code: 'SAME_BILL_LIVE', matches: [{ id }] } });
+
+describe.each(kinds)('a second %s for a bill', (kind) => {
+  const K = KINDS[kind];
+
+  it('is stopped, sends nothing, and names the first one', async () => {
+    const b = await broker(); const bill = straight();
+    const first = await K.make(b, bill); const second = await K.make(b, bill);
+    expect((await K.send(b, first.id)).status).toBe(200);
+    expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
+    expect(await K.state(second.id)).toMatchObject({ pendingAction: null, lastTransmissionId: null });
+    expect(await prisma.cbpTransmission.count({ where: { entityId: second.id } })).toBe(0);
+  });
+
+  it('goes with a typed reason, which is kept with who and what', async () => {
+    const b = await broker(); const bill = straight();
+    const first = await K.make(b, bill); const second = await K.make(b, bill);
+    await K.onFile(first.id);
+    for (const duplicateReason of ['', '   ', 'ok', 7]) expect((await K.send(b, second.id, { duplicateReason })).status).toBe(409);
+    expect((await K.send(b, second.id, { duplicateReason: `  ${REASON} ` })).status).toBe(200);
+    const [log] = await prisma.auditLog.findMany({ where: { entityId: second.id, action: { endsWith: 'native_add' } } });
+    expect(log).toMatchObject({ userId: b.userId, newValue: { sameBill: { reason: REASON, others: [first.id] } } });
+  });
+
+  it('cannot slip past when both are sent at the same moment', async () => {
+    const b = await broker();
+    for (let i = 0; i < 6; i++) {
+      const bill = straight();
+      const two = [await K.make(b, bill), await K.make(b, bill)];
+      const answers = await Promise.all(two.map((r) => K.send(b, r.id)));
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    }
+  });
+
+  it.each([
+    ['while the first waits for CBP', async (id: string) => K.onFile(id, { pendingAction: 'REPLACE' }), true],
+    ['however old the first is', async (id: string) => K.onFile(id, { createdAt: new Date('2019-01-01') }), true],
+    ['not after CBP rejected the first', K.rejected, false],
+    ['not after the first was deleted at CBP', K.deleted, false],
+    ['not when the first was never sent', async () => undefined, false],
+  ] as Array<[string, (id: string) => Promise<unknown>, boolean]>)('is stopped %s', async (_name, prepare, stopped) => {
+    const b = await broker(); const bill = straight();
+    const first = await K.make(b, bill); const second = await K.make(b, bill);
+    await prepare(first.id);
+    expect((await K.send(b, second.id)).status).toBe(stopped ? 409 : 200);
+  });
+
+  it.each([
+    ['the same number without its code', { master: 'MAEU7000001' }, { master: '7000001', masterScac: 'MAEU' }, true],
+    ['small letters and spaces', { master: 'MAEU7000002' }, { master: ' maeu7000002 ' }, true],
+    ['the same house under another master', { master: 'MAEU7000003', house: 'HB700003', houseScac: 'HLCU' }, { master: 'MAEU7000004', house: 'HLCUHB700003', houseScac: 'HLCU' }, true],
+    ['another house under the same master', { master: 'MAEU7000005', house: 'HB700005', houseScac: 'HLCU' }, { master: 'MAEU7000005', house: 'HB700006', houseScac: 'HLCU' }, false],
+    ['the same house number of another company', { master: 'MAEU7000007', house: 'HB700007', houseScac: 'HLCU' }, { master: 'MAEU7000008', house: 'HB700007', houseScac: 'ABCD' }, false],
+  ] as Array<[string, Bill, Bill, boolean]>)('%s', async (_name, one, other, same) => {
+    const b = await broker();
+    const first = await K.make(b, one); const second = await K.make(b, other);
+    await K.onFile(first.id);
+    expect((await K.send(b, second.id)).status).toBe(same ? 409 : 200);
+  });
+
+  it('of another organization is no business of ours', async () => {
+    const [a, b] = [await broker(), await broker()]; const bill = straight();
+    await K.onFile((await K.make(a, bill)).id);
+    expect((await K.send(b, (await K.make(b, bill)).id)).status).toBe(200);
+  });
+
+  it('is stopped also when a send that never left is tried again', async () => {
+    const b = await broker(); const bill = straight();
+    const first = await K.make(b, bill); const second = await K.make(b, bill);
+    vi.spyOn(cbpTransport, 'send').mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+    await K.send(b, first.id);
+    if ((await K.state(first.id)).pendingAction) return; // not provably unsent: covered above
+    expect((await K.send(b, second.id)).status).toBe(200);
+    expect((await K.send(b, first.id)).status).toBe(409);
+  });
+});
+
+it('an ISF and an entry for the same bill belong together', async () => {
+  const b = await broker(); const bill = straight();
+  await KINDS.isf.onFile((await KINDS.isf.make(b, bill)).id);
+  expect((await KINDS.entry.send(b, (await KINDS.entry.make(b, bill)).id)).status).toBe(200);
+});
+
+it('a change that moves an ISF onto a bill that has one is stopped; any other change is not', async () => {
+  const b = await broker(); const [x, y] = [straight(), straight()];
+  const first = await KINDS.isf.make(b, x); await KINDS.isf.onFile(first.id);
+  const twin = await KINDS.isf.make(b, x); await KINDS.isf.onFile(twin.id);
+  const other = await KINDS.isf.make(b, y); await KINDS.isf.onFile(other.id);
+  const amend = (id: string, edits: object) => api.call(b.userId, 'POST', `/isf/${id}/amend`, edits);
+  expect(await amend(other.id, { masterBol: x.master })).toMatchObject({ status: 409, body: { code: 'SAME_BILL_LIVE' } });
+  expect((await amend(twin.id, { vesselName: 'OTHER' })).status).toBe(202);
+  expect((await amend(other.id, { masterBol: x.master, duplicateReason: REASON })).status).toBe(202);
+});
+
+it('a change that moves an entry onto a bill that has one is stopped; any other change is not', async () => {
+  const b = await broker(); const [x, y] = [straight(), straight()];
+  const first = await KINDS.entry.make(b, x); await KINDS.entry.onFile(first.id);
+  const replace = (id: string, body = {}) => api.call(b.userId, 'POST', `/entry/${id}/cbp-action`, { action: 'REPLACE', acknowledgeWarnings: true, ...body });
+  const accepted = (payload: unknown) => ({ acceptedVersion: { payload, releaseRequested: true } });
+  const twin = await KINDS.entry.make(b, x); await KINDS.entry.onFile(twin.id, accepted(twin.payload));
+  expect((await replace(twin.id)).status).toBe(202);
+  const other = await KINDS.entry.make(b, y); await KINDS.entry.onFile(other.id, { ...accepted(other.payload), payload: twin.payload });
+  await prisma.abiDocument.update({ where: { id: other.id }, data: { payload: { ...(twin.payload as Json), entryNumber: (other.payload as Json).entryNumber } } });
+  expect(await replace(other.id)).toMatchObject({ status: 409, body: { code: 'SAME_BILL_LIVE' } });
+  expect((await replace(other.id, { duplicateReason: REASON })).status).toBe(202);
+});

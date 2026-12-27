@@ -94,6 +94,7 @@ router.post('/shipments/:id/submit', requireScope('filings:write'), async (req: 
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
+    duplicateReason: req.body?.duplicateReason,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -145,6 +146,8 @@ router.post('/entries/:id/send', requireScope('entries:write'), async (req: ApiR
     // CTPAT warnings (foreign IOR rule) answer 409 CBP_WARNINGS_UNACKNOWLEDGED
     // until the caller resends with acknowledgeWarnings: true.
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    // A second live entry for the bill answers 409 SAME_BILL_LIVE until it says why.
+    duplicateReason: req.body?.duplicateReason,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });

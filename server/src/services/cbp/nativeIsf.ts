@@ -14,6 +14,7 @@
  *      stays awaiting CBP, SENT waits for CBP's response (isfVerdicts)
  */
 import { Prisma } from '@prisma/client';
+import { isfBills, newBills, othersOnBill, sameBillRefusal, typedReason, type Bill, type SameBill } from './sameBill.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
@@ -46,6 +47,8 @@ export async function transmitIsfNative(opts: {
   sentDespite?: string[];
   /** The API key that asked for it, when it was not a person in the app. */
   apiKeyId?: string;
+  /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
 }): Promise<IsfTransmitOutcome> {
   // A production server not connected to CBP must say so, never pretend.
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
@@ -71,8 +74,11 @@ export async function transmitIsfNative(opts: {
   }
 
   let transactionLines: string[];
+  let bills: Bill[] = [];
   try {
     const toSend = opts.edits ? { ...filing, ...isfEditsToRow(opts.edits, filing) } : filing;
+    if (opts.action === 'ADD') bills = isfBills(filing);
+    if (opts.action === 'REPLACE') bills = newBills(isfBills(toSend as typeof filing), isfBills(filing));
     const input = mapFilingToIsfInput(toSend as unknown as PlatformIsfFiling, {
       action: ACTION_CODE[opts.action],
       isfTransactionNumber: filing.cbpTransactionId ?? undefined,
@@ -90,6 +96,13 @@ export async function transmitIsfNative(opts: {
 
   const sender = requireCbpSender();
   const started = isfStateOnStart(filing, opts.action);
+  const reason = typedReason(opts.duplicateReason);
+  const details: Record<string, unknown> = {
+    ...(opts.edits && { changedFields: Object.keys(opts.edits) }),
+    ...(opts.sentDespite?.length && { sentDespite: opts.sentDespite }),
+    ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
+  };
+  let others: SameBill[] = [];
   const result = await transmitNative({
     transport: cbpTransport,
     orgId: opts.orgId,
@@ -108,6 +121,9 @@ export async function transmitIsfNative(opts: {
       }),
     claim: {
       take: async (tx, transmissionId) => {
+        others = await othersOnBill(tx, 'filing', filing, bills);
+        if (others.length > 0 && !reason) return false;
+        if (others.length > 0) details.sameBill = { reason, others: others.map((o) => o.id) };
         const claimed = await tx.filing.updateMany({
           where: { id: filing.id, version: filing.version, pendingAction: null, status: filing.status, lastTransmissionId: filing.lastTransmissionId },
           data: {
@@ -130,15 +146,12 @@ export async function transmitIsfNative(opts: {
         rejectionReason: filing.rejectionReason,
         dropPendingChanges: Boolean(opts.edits),
       },
-      audit: { userId: opts.userId, action: `filing.native_${opts.action.toLowerCase()}`, details: {
-        ...(opts.edits && { changedFields: Object.keys(opts.edits) }),
-        ...(opts.sentDespite?.length && { sentDespite: opts.sentDespite }),
-        ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
-      } },
+      audit: { userId: opts.userId, action: `filing.native_${opts.action.toLowerCase()}`, details },
     },
   });
 
   if (result.status === 'NOT_CLAIMED') {
+    if (others.length > 0 && !reason) return sameBillRefusal('ISF', others);
     const now = await prisma.filing.findUnique({ where: { id: filing.id }, select: { version: true } });
     if (now && now.version !== filing.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This ISF is already being transmitted.', code: 'ISF_ALREADY_PENDING' } };

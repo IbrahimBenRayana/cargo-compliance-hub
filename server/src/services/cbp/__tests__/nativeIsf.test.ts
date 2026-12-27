@@ -11,6 +11,8 @@ const { prisma, transmit, mapper, filer, cfg } = vi.hoisted(() => ({
   filer: { loadOrgCbpConfig: vi.fn(), resolveIsfFiler: vi.fn() },
   cfg: { transport: 'mqipt', environment: 'CERT' },
 }));
+// Proven against a real database in routes/__dbtests__/sameBill.dbtest.ts.
+vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../nativeTransmit.js', () => transmit);
 vi.mock('../../../abi-engine/isf/fromFiling.js', () => ({ mapFilingToIsfInput: mapper.mapFilingToIsfInput }));

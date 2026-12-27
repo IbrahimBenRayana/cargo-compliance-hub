@@ -183,6 +183,8 @@ export async function sendAbiDocumentToCBP(params: {
   acknowledgeWarnings?: boolean;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). */
   requireUsAttestation?: boolean;
+  /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
 }): Promise<AbiWriteOutcome> {
   const { docId, orgId, userId, requestMeta = {} } = params;
 
@@ -265,7 +267,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (((await loadOrgCbpConfig(orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
     // Keep the list columns (entry number, MBOL, ports) in step with the payload.
     await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId });
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
     // CBP has it: failing to read our copy back must not look like a failed send.

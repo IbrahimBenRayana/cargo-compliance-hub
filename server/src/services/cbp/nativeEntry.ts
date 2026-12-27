@@ -16,6 +16,7 @@
  *      (FAILED has already put the entry back as it was, UNKNOWN stays
  *      awaiting CBP); CBP's AX/SX settle it (entryVerdicts)
  */
+import { entryBills, newBills, othersOnBill, sameBillRefusal, typedReason, type SameBill } from './sameBill.js';
 import { wireText } from '../../abi-engine/payload/wireText.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
@@ -330,6 +331,8 @@ export async function transmitEntryNative(opts: {
   /** The API key that asked for it, when it was not a person in the app. */
   apiKeyId?: string;
   requireUsAttestation?: boolean;
+  /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };
@@ -351,6 +354,15 @@ export async function transmitEntryNative(opts: {
   // S7P is set up at our own site port; a client's code at the ports it files in.
   const processingPort = filer.filerCode === SIGMA_FILER_CODE ? sender.siteCode : districtPort;
   const started = entryStateOnStart(doc, opts.action);
+  const held = (doc.acceptedVersion as { payload?: unknown } | null)?.payload;
+  const bills = opts.action === 'ADD' ? entryBills(doc.payload) : opts.action === 'REPLACE' && held ? newBills(entryBills(doc.payload), entryBills(held)) : [];
+  const reason = typedReason(opts.duplicateReason);
+  let others: SameBill[] = [];
+  const details: Record<string, unknown> = {
+    releaseRequested, currencyConversions: conversions,
+    ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
+    ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
+  };
   const result = await transmitNative({
     transport: cbpTransport,
     orgId: opts.orgId,
@@ -365,6 +377,9 @@ export async function transmitEntryNative(opts: {
       buildBatch({ sender, appId: 'AE', blocks: [{ port: processingPort, filerCode: filer.filerCode, userData: userDataTag, transactionLines: lines }] }),
     claim: {
       take: async (tx, transmissionId) => {
+        others = await othersOnBill(tx, 'abi_document', doc, bills);
+        if (others.length > 0 && !reason) return false;
+        if (others.length > 0) details.sameBill = { reason, others: others.map((o) => o.id) };
         const claimed = await tx.abiDocument.updateMany({
           // payload: an edit landing after the build must not go out unsent, or the
           // row would record as CBP's version something CBP never received.
@@ -401,16 +416,13 @@ export async function transmitEntryNative(opts: {
       audit: {
         userId: opts.userId,
         action: `entry.native_${opts.action.toLowerCase()}`,
-        details: {
-          releaseRequested, currencyConversions: conversions,
-          ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
-          ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
-        },
+        details,
       },
     },
   });
 
   if (result.status === 'NOT_CLAIMED') {
+    if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
     const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
     if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };

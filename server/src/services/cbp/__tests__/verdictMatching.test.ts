@@ -73,6 +73,8 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     cfg: { transport: 'mqipt', environment: 'CERT' },
   };
 });
+// Proven against a real database in routes/__dbtests__/sameBill.dbtest.ts.
+vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../../config/logger.js', () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../notifications.js', () => ({ ...n, notifyOrThrow: n.notify, notifyIn: async (_db: unknown, event: unknown) => { n.notify(event); return () => {}; }, ...isfNotify }));

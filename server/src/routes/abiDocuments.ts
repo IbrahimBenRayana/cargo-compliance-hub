@@ -583,6 +583,7 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -601,6 +602,7 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
   const outcome = await transmitEntryNative({
     docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action,
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);

@@ -2,6 +2,7 @@
  * API Client — Typed fetch wrapper with auto-refresh JWT tokens
  */
 
+import { withSameBillReason } from '@/lib/sameBill';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
@@ -487,20 +488,20 @@ export const filingsApi = {
   },
 
   submit(id: string) {
-    return apiFetch<{
+    return withSameBillReason('isf', (duplicateReason) => apiFetch<{
       filing: Filing;
       ccFilingId: string | null;
       sendResponse?: { success?: boolean; 'Documents sent'?: number } & Record<string, unknown>;
       /** Present when the org files through the native engine. */
       native?: { transmissionId: string; outcome: 'SENT' | 'UNKNOWN'; filerCode: string; status: string; pendingAction: string | null };
-    }>(`/api/v1/filings/${id}/submit`, { method: 'POST' });
+    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...(duplicateReason && { body: JSON.stringify({ duplicateReason }) }) }));
   },
 
   amend(id: string, data?: Partial<Filing> & Record<string, unknown>) {
-    return apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
+    return withSameBillReason('isf', (duplicateReason) => apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
       method: 'POST',
-      body: data ? JSON.stringify(data) : undefined,
-    });
+      body: data || duplicateReason ? JSON.stringify({ ...data, ...(duplicateReason && { duplicateReason }) }) : undefined,
+    }));
   },
 
   cancel(id: string, reason?: string) {
@@ -2534,10 +2535,10 @@ export const abiDocumentsApi = {
 
   /** Replace or delete the entry summary CBP holds (native entries). */
   cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings = false) {
-    return apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
+    return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
       method: 'POST',
-      body: JSON.stringify({ action, ...(acknowledgeWarnings && { acknowledgeWarnings }) }),
-    });
+      body: JSON.stringify({ action, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }));
   },
 
   list(params?: AbiDocumentListParams) {
@@ -2590,10 +2591,10 @@ export const abiDocumentsApi = {
   },
 
   send(id: string, acknowledgeWarnings = false) {
-    return apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
+    return withSameBillReason('entry', (duplicateReason) => apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
       method: 'POST',
-      ...(acknowledgeWarnings && { body: JSON.stringify({ acknowledgeWarnings }) }),
-    });
+      ...((acknowledgeWarnings || duplicateReason) && { body: JSON.stringify({ ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }) }),
+    }));
   },
 
   poll(id: string) {

@@ -103,6 +103,8 @@ export async function submitFilingToCBP(params: {
   requestMeta?: AuditMeta;
   /** The API key that asked for it, when it was not a person in the app. */
   apiKeyId?: string;
+  /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
 }): Promise<SubmitOutcome> {
   const { filingId, orgId, userId, requestMeta = {} } = params;
 
@@ -155,7 +157,7 @@ export async function submitFilingToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   const cbpConfig = await loadOrgCbpConfig(orgId);
   if ((cbpConfig?.gateway ?? 'NATIVE') === 'NATIVE') {
-    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId });
+    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason });
     if (native.httpStatus >= 300) return native;
     // CBP has it: failing to read our copy back must not look like a failed send.
     const updated = await prisma.filing.findUnique({ where: { id: filing.id } }).catch(() => ({ ...filing, status: 'submitted' }));

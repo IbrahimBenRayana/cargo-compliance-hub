@@ -236,11 +236,24 @@ paths:
         plan. An ISF past its cutoff is sent and the 200 response lists
         `warnings`. Earlier versions refused it with a 400, so do not rely on a
         400 to catch a late ISF: read `warnings`.
+
+
+        When another ISF for the same bill is already with CBP, the call returns
+        409 SAME_BILL_LIVE with the `matches` and sends nothing; repeat it with a
+        `duplicateReason` to send this one as well.
       parameters:
         - name: id
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                duplicateReason: { type: string, minLength: 5, maxLength: 500, description: "Why a second ISF for this bill is needed, after a 409 SAME_BILL_LIVE." }
       responses:
         "200":
           description: Submitted (or transmitted-and-rejected — see filing.status)
@@ -352,6 +365,11 @@ paths:
         it with `acknowledgeWarnings: true` to send anyway.
 
 
+        When another entry for the same bill is already with CBP, the call
+        returns 409 SAME_BILL_LIVE with the `matches` and sends nothing; repeat
+        it with a `duplicateReason` to send this one as well.
+
+
         What CBP needs that a send now checks. Each of these returns 422
         ENTRY_DATA_INCOMPLETE and sends nothing:
 
@@ -391,6 +409,7 @@ paths:
               type: object
               properties:
                 acknowledgeWarnings: { type: boolean, default: false, description: "Send despite the warnings a previous call returned with 409." }
+                duplicateReason: { type: string, minLength: 5, maxLength: 500, description: "Why a second entry for this bill is needed, after a 409 SAME_BILL_LIVE." }
       responses:
         "200":
           description: Transmitted (or already in a terminal/in-flight status)
