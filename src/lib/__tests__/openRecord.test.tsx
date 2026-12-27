@@ -95,4 +95,34 @@ describe('the screens', () => {
     await act(async () => { arrive({ id: 'r', version: 2, vesselName: 'NEW' }); });
     expect(openedAs('r').version).toBe(2);
   });
+
+  it('with two edits on their way the newer one stays on screen', async () => {
+    openedRecord({ id: 's', version: 1 });
+    client.setQueryData(['filing', 's'], { id: 's', version: 1, vesselName: 'OLD' });
+    const arrive: Array<(saved: object) => void> = [];
+    api.isf.mockImplementation(() => new Promise((done) => { arrive.push(done); }));
+    const { result } = renderHook(() => useUpdateFiling(), { wrapper });
+    act(() => { result.current.mutate({ id: 's', data: { vesselName: 'FIRST' } }); result.current.mutate({ id: 's', data: { vesselName: 'SECOND' } }); });
+    await waitFor(() => expect(arrive).toHaveLength(1));
+    await act(async () => { arrive[0]({ id: 's', version: 2, vesselName: 'FIRST' }); });
+    await waitFor(() => expect(arrive).toHaveLength(2));
+    expect(client.getQueryData(['filing', 's'])).toMatchObject({ vesselName: 'SECOND' });
+    await act(async () => { arrive[1]({ id: 's', version: 3, vesselName: 'SECOND' }); });
+    await waitFor(() => expect(client.getQueryData(['filing', 's'])).toMatchObject({ version: 3, vesselName: 'SECOND' }));
+  });
+
+  it('an edit that was not saved does not stay on screen as if it was', async () => {
+    client.setQueryData(['filing', 'x'], { id: 'x', vesselName: 'OLD' });
+    client.setQueryData(['inbond', 'y'], { filing: { id: 'y', entryType: '61' } });
+    api.isf.mockRejectedValue(new Error('offline'));
+    let refuse!: (e: Error) => void;
+    api.inbond.mockReturnValue(new Promise((_done, fail) => { refuse = fail; }));
+    const { result } = renderHook(() => ({ f: useUpdateFiling(), i: useUpdateInbond() }), { wrapper });
+    await act(async () => { await result.current.f.mutateAsync({ id: 'x', data: { vesselName: 'NEW' } }).catch(() => undefined); });
+    expect(client.getQueryData(['filing', 'x'])).toMatchObject({ vesselName: 'OLD' });
+    act(() => { result.current.i.mutate({ id: 'y', entryType: '62' } as never); });
+    await waitFor(() => expect(client.getQueryData(['inbond', 'y'])).toMatchObject({ filing: { entryType: '62' } }));
+    await act(async () => { refuse(new Error('offline')); });
+    await waitFor(() => expect(client.getQueryData(['inbond', 'y'])).toMatchObject({ filing: { entryType: '61' } }));
+  });
 });

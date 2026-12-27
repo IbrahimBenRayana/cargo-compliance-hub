@@ -2,7 +2,7 @@
  * API Client — Typed fetch wrapper with auto-refresh JWT tokens
  */
 
-import { withSameBillReason } from '@/lib/sameBill';
+import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
@@ -867,15 +867,31 @@ export interface EntryNumberBlock {
 
 // ─── Bulk Operations API ──────────────────────────────────
 export const bulkApi = {
-  submit(filingIds: string[]) {
-    return apiFetch<{
+  async submit(filingIds: string[]) {
+    const answer = await apiFetch<{
       submitted: number; failed: number; skipped: number;
-      results: Array<{ filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string }>;
+      results: Array<{
+        filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string;
+        sameBill?: { matches: SameBillMatch[]; total: number };
+      }>;
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
       method: 'POST',
       body: JSON.stringify({ filingIds }),
     });
+    for (const r of answer.results ?? []) {
+      const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill);
+      if (!duplicateReason) continue;
+      try {
+        await apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ duplicateReason }) });
+        Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
+        answer.submitted += 1;
+        answer.failed -= 1;
+      } catch (err) {
+        r.error = (err as { body?: { error?: string } }).body?.error ?? (err as Error).message;
+      }
+    }
+    return answer;
   },
 
   delete(filingIds: string[]) {

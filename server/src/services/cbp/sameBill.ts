@@ -10,7 +10,8 @@ import type { AbiManifest } from '../abi/types.js';
 import { wireBills } from '../../abi-engine/payload/bills.js';
 import { isfEditsToRow } from './isfLifecycle.js';
 
-export interface Bill { issuer?: string; number: string }
+/** `under`: the master of an air house bill. Those have no issuer code, and two forwarders can use the same number. */
+export interface Bill { issuer?: string; number: string; under?: string }
 export interface SameBill { id: string; status: string; createdAt: Date; entryNumber?: string | null; bill: string }
 
 const flat = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -20,11 +21,12 @@ export function isfBills(f: Pick<Filing, 'masterBol' | 'houseBol' | 'scacCode' |
   const [master, house] = [flat(f.masterBol), flat(f.houseBol)];
   const number = house || master;
   if (!number) return [];
-  // Whose bill it is, as the message to CBP says it (abi-engine/isf/fromFiling.ts).
-  const prefix = number.length > 4 ? /^[A-Z]{4}/.exec(number)?.[0] : undefined;
-  const issuer = (house && (flat(f.houseBillScac) || prefix)) || flat(f.scacCode);
+  // Only what was typed: the carrier is a guess for a house bill, and a guess must not make it another bill.
+  const issuer = flat(house ? f.houseBillScac : f.scacCode);
   return [{ number, ...(issuer && { issuer }) }];
 }
+
+const AIR = new Set(['40', '41']);
 
 export function entryBills(payload: unknown): Bill[] {
   const body = payload as { manifest?: AbiManifest[]; modeOfTransport?: string } | null;
@@ -32,7 +34,8 @@ export function entryBills(payload: unknown): Bill[] {
     if (!m?.bill?.mBOL && !m?.bill?.hBOL) return [];
     const last = wireBills(m, body!.modeOfTransport).bills.at(-1)!;
     const number = flat(last.identifier);
-    return number ? [{ number, ...(last.issuerCode && { issuer: flat(last.issuerCode) }) }] : [];
+    const under = last.type === 'H' && AIR.has(body!.modeOfTransport ?? '') ? flat(m.bill.mBOL) : '';
+    return number ? [{ number, ...(last.issuerCode && { issuer: flat(last.issuerCode) }), ...(under && { under }) }] : [];
   });
 }
 
@@ -40,12 +43,16 @@ const full = ({ issuer, number }: Bill) => (issuer && !number.startsWith(issuer)
 
 /** The same bill, however it was typed: with the issuer's code in front, beside it, or left out. In doubt it is the same, and a person decides. */
 export function isSameBill(a: Bill, b: Bill): boolean {
-  if (full(a) === full(b)) return true;
-  if (a.issuer && b.issuer) return false;
-  const bare = ({ issuer, number }: Bill) => (issuer && number.startsWith(issuer) && number.length > 4 ? number.slice(4) : number);
-  const coded = (long: string, short: string) => /^[A-Z]{4}/.test(long) && long.slice(4) === short;
-  return bare(a) === bare(b) || coded(full(a), bare(b)) || coded(full(b), bare(a));
+  if (a.under && b.under && a.under !== b.under) return false;
+  // Every way to read it as a number with its issuer in front.
+  const whole = ({ issuer, number }: Bill) => [...(CODED.test(number) ? [number] : []), ...(issuer ? [full({ issuer, number })] : [])];
+  const [x, y] = [whole(a), whole(b)];
+  if (x.length > 0 && y.length > 0) return x.some((v) => y.includes(v));
+  if (x.length === 0 && y.length === 0) return a.number === b.number;
+  const [coded, bare] = x.length > 0 ? [a, b] : [b, a];
+  return coded.number === bare.number || [...x, ...y].some((v) => v.slice(4) === bare.number);
 }
+const CODED = /^[A-Z]{4}./;
 
 type Kind = 'filing' | 'abi_document';
 
@@ -64,7 +71,9 @@ async function liveIsfs(tx: Prisma.TransactionClient, self: { id: string; orgId:
   const rows = await tx.filing.findMany({
     where: {
       orgId: self.orgId, id: { not: self.id }, status: { not: 'cancelled' }, cbpState: { not: 'DELETED' },
-      OR: [{ pendingAction: { not: null } }, { cbpState: 'ON_FILE' }, { status: { in: ['submitted', 'pending_cbp', 'accepted', 'on_hold', 'amended'] } }],
+      OR: [{ pendingAction: { not: null } }, { cbpState: 'ON_FILE' }, { status: { in: ['submitted', 'pending_cbp', 'accepted', 'on_hold', 'amended'] } },
+        // A CustomsCity send that broke off: a draft again, but it may have arrived.
+        { status: 'draft', submissionLogs: { some: { method: 'POST', url: { startsWith: '/api/documents' }, OR: [{ errorMessage: { not: null } }, { responseStatus: null }] } } }],
     },
     orderBy: { createdAt: 'desc' },
     select: { id: true, status: true, createdAt: true, masterBol: true, houseBol: true, scacCode: true, houseBillScac: true, estimatedDeparture: true, estimatedLading: true, pendingChanges: true },
@@ -84,7 +93,8 @@ async function liveEntries(tx: Prisma.TransactionClient, self: { id: string; org
     SELECT id, status, created_at AS "createdAt", entry_number AS "entryNumber", ${slim('payload')} AS now, ${slim(`(accepted_version->'payload')`)} AS accepted
     FROM abi_documents
     WHERE org_id = $1::uuid AND id <> $2::uuid AND status <> 'CANCELLED'
-      AND (pending_action IS NOT NULL OR cbp_state = 'ON_FILE' OR on_file_uncertain OR status IN ('SENDING', 'SENT', 'ACCEPTED'))
+      AND (pending_action IS NOT NULL OR cbp_state = 'ON_FILE' OR on_file_uncertain OR status IN ('SENDING', 'SENT', 'ACCEPTED')
+        OR (status = 'DRAFT' AND last_transmission_id IS NULL AND (cc_document_id IS NOT NULL OR sent_at IS NOT NULL)))
     ORDER BY created_at DESC`, self.orgId, self.id);
   // What CBP holds counts as well as what is being changed.
   return rows.map(({ now, accepted, ...r }) => ({ ...r, bills: [...entryBills(now), ...entryBills(accepted)] }));
@@ -100,11 +110,11 @@ export function typedReason(value: unknown): string | undefined {
 }
 
 export function sameBillRefusal(what: 'ISF' | 'entry', others: SameBill[]) {
-  const which = others.length === 1 ? `Another ${what} for bill ${others[0].bill} is` : `${others.length} other ${what === 'ISF' ? 'ISFs' : 'entries'} for bill ${others[0].bill} are`;
+  const which = others.length === 1 ? `Another ${what} for bill ${others[0].bill} was` : `${others.length} other ${what === 'ISF' ? 'ISFs' : 'entries'} for bill ${others[0].bill} were`;
   return {
     httpStatus: 409,
     body: {
-      error: `Not sent. ${which} already with CBP. To send this one as well, give a reason.`,
+      error: `Not sent. ${which} already sent to CBP. To send this one as well, give a reason.`,
       code: 'SAME_BILL_LIVE', matches: others.slice(0, 5), total: others.length,
     },
   };

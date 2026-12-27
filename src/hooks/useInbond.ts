@@ -1,3 +1,4 @@
+import { optimisticSave } from '@/lib/optimisticSave';
 import { saveRecord } from '@/lib/openRecord';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -42,6 +43,11 @@ export function useCreateInbond() {
 
 export function useUpdateInbond() {
   const queryClient = useQueryClient();
+  const show = optimisticSave<{ id: string; entryType?: InbondEntryType; payload?: InbondPayloadDraft }, { filing: object }, { filing?: object }>(queryClient, {
+    key: ({ id }) => ['inbond', id],
+    edit: (old, { entryType, payload }) => ({ ...old, filing: { ...old.filing, ...(entryType && { entryType }), ...(payload && { payload }) } }),
+    saved: (old, saved) => ({ ...old, filing: { ...old.filing, ...saved?.filing } }),
+  });
   return useMutation({
     mutationFn: ({
       id,
@@ -52,16 +58,9 @@ export function useUpdateInbond() {
       entryType?: InbondEntryType;
       payload?: InbondPayloadDraft;
     }) => saveRecord(id, (opened) => inbondApi.update(id, { entryType, payload, ...opened }), (saved) => saved?.filing?.version),
-    // A form opened again before the answer is back must show this edit.
-    onMutate: async ({ id, payload }) => {
-      await queryClient.cancelQueries({ queryKey: ['inbond', id] });
-      if (payload) queryClient.setQueryData(['inbond', id], (old: { filing: object } | undefined) => old && { ...old, filing: { ...old.filing, payload } });
-    },
-    onError: (_err, { id }) => { queryClient.invalidateQueries({ queryKey: ['inbond', id] }); },
-    onSuccess: (saved, { id }) => {
-      // Reopening the form must start from what was just saved.
-      queryClient.setQueryData(['inbond', id], (old: { filing: object } | undefined) => old && { ...old, filing: { ...old.filing, ...saved?.filing } });
-      queryClient.invalidateQueries({ queryKey: ['inbond', id] });
+    ...show,
+    onSuccess: (saved, variables) => {
+      show.onSuccess(saved, variables);
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
     },
   });

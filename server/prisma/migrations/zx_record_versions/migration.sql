@@ -8,6 +8,10 @@ ALTER TABLE "abi_documents" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "inbond_filings" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "air_house_waybills" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 
+-- 'CC': an ISF on its way through CustomsCity (services/customsCityClaim.ts).
+ALTER TABLE "filings" DROP CONSTRAINT "filings_pending_action_check";
+ALTER TABLE "filings" ADD CONSTRAINT "filings_pending_action_check" CHECK ("pending_action" IS NULL OR "pending_action" IN ('ADD', 'REPLACE', 'DELETE', 'CC'));
+
 -- The browser tab that made the last change. A tab whose own save arrived, but
 -- whose answer got lost, must not be told that somebody else was there.
 ALTER TABLE "filings" ADD COLUMN "last_editor" VARCHAR(36);

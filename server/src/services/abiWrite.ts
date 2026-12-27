@@ -30,6 +30,7 @@ import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from 
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
 import { CHANGED_WHILE_SENDING } from './editRecord.js';
+import { keepReason } from './customsCityClaim.js';
 import { entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { captureNativeShadow } from './abiShadow.js';
@@ -271,7 +272,7 @@ export async function sendAbiDocumentToCBP(params: {
     // What was checked above is this version; after an edit it is checked again.
     const { count } = await prisma.abiDocument.updateMany({ where: { id: doc.id, version: doc.version }, data: denorm });
     if (count === 0) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason });
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, checkedVersion: doc.version });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
     // CBP has it: failing to read our copy back must not look like a failed send.
@@ -294,10 +295,12 @@ export async function sendAbiDocumentToCBP(params: {
   const { others, count } = await prisma.$transaction(async (tx) => {
     const others = await othersOnBill(tx, 'abi_document', doc, entryBills(doc.payload));
     if (others.length > 0 && !reason) return { others, count: 0 };
-    return { others, ...(await tx.abiDocument.updateMany({
+    const { count } = await tx.abiDocument.updateMany({
       where: { id: doc.id, status: 'DRAFT', version: doc.version },
       data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
-    })) };
+    });
+    if (count > 0 && others.length > 0) await keepReason(tx, 'abi_document', doc, userId, reason!, others);
+    return { others, count };
   });
   if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
   if (count === 0) {

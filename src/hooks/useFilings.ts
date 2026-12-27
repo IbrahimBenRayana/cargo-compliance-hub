@@ -1,3 +1,4 @@
+import { optimisticSave } from '@/lib/optimisticSave';
 import { openedAs, saveRecord } from '@/lib/openRecord';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
@@ -76,21 +77,17 @@ export function useConsolidationSiblings(consolidationId: string | null | undefi
 
 export function useUpdateFiling() {
   const queryClient = useQueryClient();
+  const show = optimisticSave<{ id: string; data: any }, object, object>(queryClient, {
+    key: ({ id }) => ['filing', id], edit: (old, { data }) => ({ ...old, ...data }), saved: (old, saved) => ({ ...old, ...saved }),
+  });
   return useMutation({
     // Autosave: fail at once offline instead of pausing on "Saving...".
     networkMode: 'always',
     mutationFn: ({ id, data }: { id: string; data: any }) => saveRecord(id, (opened) => filingsApi.update(id, { ...data, ...opened }), (saved) => saved?.version),
-    // A form opened again before the answer is back must show this edit, or it would save the old value over it.
-    onMutate: async ({ id, data }) => {
-      await queryClient.cancelQueries({ queryKey: ['filing', id] });
-      queryClient.setQueryData(['filing', id], (old: object | undefined) => old && { ...old, ...data });
-    },
-    onError: (_err, { id }) => { queryClient.invalidateQueries({ queryKey: ['filing', id] }); },
+    ...show,
     onSuccess: (saved, variables) => {
-      // Reopening the form must start from what was just saved.
-      queryClient.setQueryData(['filing', variables.id], (old: object | undefined) => old && { ...old, ...saved });
+      show.onSuccess(saved, variables);
       queryClient.invalidateQueries({ queryKey: ['filings'] });
-      queryClient.invalidateQueries({ queryKey: ['filing', variables.id] });
     },
   });
 }

@@ -33,6 +33,7 @@ import { invalidateAddCvdCache } from './compliance/addCvd.js';
 import { CRON, ABI_SENDING_TIMEOUT_MS } from '../config/schedules.js';
 import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
+import { AT_CUSTOMSCITY } from './customsCityClaim.js';
 import { checkNewFiles } from './documents/fileCheck.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
@@ -435,9 +436,9 @@ export async function reapStuckAbiDocuments(): Promise<void> {
   try {
     const cutoff = new Date(Date.now() - ABI_SENDING_TIMEOUT_MS);
     // An ISF CustomsCity was sent when the server stopped: free it again.
-    // A native send has its transmission, and waits for CBP however long that takes.
+    // A native send has another marker, and waits for CBP however long that takes.
     await prisma.filing.updateMany({
-      where: { pendingAction: 'ADD', status: { in: ['draft', 'rejected'] }, lastTransmissionId: null, updatedAt: { lt: cutoff } },
+      where: { pendingAction: AT_CUSTOMSCITY, updatedAt: { lt: cutoff } },
       data: { pendingAction: null },
     });
     const stuck = await prisma.abiDocument.findMany({

@@ -44,7 +44,7 @@ describe('saving a copy', () => {
       try { execFileSync('gpgconf', ['--homedir', home, '--kill', 'all'], { stdio: 'ignore' }); } catch { /* not running */ }
       rmSync(home, { recursive: true, force: true });
     }
-  });
+  }, 30_000); // starts a real gpg
 
   it('tries once more when the storage does not answer well', async () => {
     storage.faults.push('down');

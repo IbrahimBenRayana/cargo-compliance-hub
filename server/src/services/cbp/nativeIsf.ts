@@ -49,6 +49,8 @@ export async function transmitIsfNative(opts: {
   apiKeyId?: string;
   /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
+  /** The version the caller checked: only that one goes. */
+  checkedVersion?: number;
 }): Promise<IsfTransmitOutcome> {
   // A production server not connected to CBP must say so, never pretend.
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
@@ -58,6 +60,7 @@ export async function transmitIsfNative(opts: {
   const filing = await prisma.filing.findFirst({ where: { id: opts.filingId, orgId: opts.orgId } });
   if (!filing) return { httpStatus: 404, body: { error: 'Filing not found' } };
 
+  if (opts.checkedVersion !== undefined && opts.checkedVersion !== filing.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
   const allowed = canStartIsfAction(filing, opts.action);
   if (!allowed.ok) return { httpStatus: 409, body: { error: allowed.reason, code: 'ISF_ACTION_NOT_ALLOWED' } };
 

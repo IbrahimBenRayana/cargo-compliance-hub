@@ -205,13 +205,33 @@ describe('an edit while it is being sent', () => {
 
   it('CustomsCity: an ISF the server left behind mid-send is freed; one that waits for CBP is not', async () => {
     const b = await broker();
-    const left = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD' });
-    const waiting = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD', status: 'rejected', lastTransmissionId: randomUUID() });
-    const justNow = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD' });
-    await prisma.$executeRaw`UPDATE filings SET updated_at = now() - interval '1 hour' WHERE id IN (${left.id}::uuid, ${waiting.id}::uuid)`;
+    // Also one that was sent natively before, and one whose answer was already saved.
+    const left = [await makeIsf(b.orgId, b.userId, { pendingAction: 'CC', status: 'rejected', lastTransmissionId: randomUUID() }), await makeIsf(b.orgId, b.userId, { pendingAction: 'CC', status: 'submitted' })];
+    const waiting = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD', status: 'submitted' });
+    const justNow = await makeIsf(b.orgId, b.userId, { pendingAction: 'CC' });
+    await prisma.$executeRaw`UPDATE filings SET updated_at = now() - interval '1 hour' WHERE org_id = ${b.orgId}::uuid AND id <> ${justNow.id}::uuid`;
     await reapStuckAbiDocuments();
-    const pending = async (id: string) => (await prisma.filing.findUniqueOrThrow({ where: { id } })).pendingAction;
-    expect([await pending(left.id), await pending(waiting.id), await pending(justNow.id)]).toEqual([null, 'ADD', 'ADD']);
+    const pending = async ({ id }: { id: string }) => (await prisma.filing.findUniqueOrThrow({ where: { id } })).pendingAction;
+    expect(await Promise.all([...left, waiting, justNow].map(pending))).toEqual([null, null, 'ADD', 'CC']);
+  });
+
+  it('NATIVE: an ISF changed while its data is being checked does not go out', async () => {
+    const b = await broker();
+    const isf: Payload = await KINDS.isf.make(b);
+    const ent = await entitlements.getOrgEntitlements(b.orgId);
+    let asked = 0;
+    vi.mocked(entitlements.getOrgEntitlements).mockImplementation(async () => {
+      asked += 1;
+      expect((await api.call(b.userId, 'PATCH', `/isf/${isf.id}`, KINDS.isf.edit(`LATE ${asked}`))).status).toBe(200);
+      return ent;
+    });
+    try {
+      expect(await api.call(b.userId, 'POST', `/isf/${isf.id}/submit`)).toMatchObject({ status: 409, body: { code: 'CHANGED_WHILE_SENDING' } });
+    } finally {
+      vi.mocked(entitlements.getOrgEntitlements).mockReset().mockResolvedValue(ent);
+    }
+    expect(asked).toBeGreaterThan(0);
+    expect(await prisma.cbpTransmission.count({ where: { entityId: isf.id } })).toBe(0);
   });
 
   it.each(['NATIVE', 'CC'])('%s: an entry changed while its data is being checked does not go out', async (gateway) => {

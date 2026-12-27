@@ -1,3 +1,4 @@
+import { optimisticSave } from '@/lib/optimisticSave';
 import { saveRecord } from '@/lib/openRecord';
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -73,37 +74,11 @@ export function useUpdateAbiDocument() {
       id: string;
       payload: ABIDocumentDraft;
     }) => saveRecord(id, (opened) => abiDocumentsApi.update(id, { payload, ...opened }), (saved) => saved?.data?.version),
-    // Optimistically patch the cached envelope so autosave feels instant.
-    onMutate: async ({ id, payload }) => {
-      await queryClient.cancelQueries({ queryKey: ['abi-documents', id] });
-      const previous = queryClient.getQueryData<AbiDocumentEnvelope>([
-        'abi-documents',
-        id,
-      ]);
-      if (previous?.data) {
-        queryClient.setQueryData<AbiDocumentEnvelope>(['abi-documents', id], {
-          ...previous,
-          data: {
-            ...previous.data,
-            payload: { ...previous.data.payload, ...payload },
-            updatedAt: new Date().toISOString(),
-          },
-        });
-      }
-      return { previous };
-    },
-    // Reopening the form must start from what was just saved.
-    onSuccess: (saved, { id }) => {
-      queryClient.setQueryData<AbiDocumentEnvelope>(['abi-documents', id], (old) => old && { ...old, data: { ...old.data, version: saved?.data?.version } });
-    },
-    onError: (_err, { id }, ctx) => {
-      if (ctx?.previous) {
-        queryClient.setQueryData(['abi-documents', id], ctx.previous);
-      }
-    },
-    onSettled: (_data, _err, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
-    },
+    ...optimisticSave<{ id: string; payload: ABIDocumentDraft }, AbiDocumentEnvelope, AbiDocumentEnvelope>(queryClient, {
+      key: ({ id }) => ['abi-documents', id],
+      edit: (old, { payload }) => ({ ...old, data: { ...old.data, payload: { ...old.data.payload, ...payload }, updatedAt: new Date().toISOString() } }),
+      saved: (old, saved) => ({ ...old, data: { ...old.data, ...saved?.data } }),
+    }),
   });
 }
 

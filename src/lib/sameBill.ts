@@ -18,17 +18,28 @@ export function onSameBillQuestion(show: typeof ask): () => void {
   return () => { if (ask === show) ask = null; };
 }
 
-type ServerError = { status?: number; body?: { code?: string; matches?: SameBillMatch[]; total?: number } };
+type Refused = { matches?: SameBillMatch[]; total?: number };
+let line: Promise<unknown> = Promise.resolve();
+
+/** Several sends can be stopped at once: one question after the other. Null when the person decides not to send. */
+export function askSameBill(kind: SameBillQuestion['kind'], refused: Refused): Promise<string | null> {
+  const turn = line.then(async () => {
+    const show = ask;
+    if (!show) return null;
+    const reason = await new Promise<string | null>((answer) => show({ kind, matches: refused.matches ?? [], total: refused.total ?? 0, answer }));
+    show(null);
+    return reason;
+  });
+  line = turn;
+  return turn;
+}
 
 export async function withSameBillReason<T>(kind: SameBillQuestion['kind'], send: (duplicateReason?: string) => Promise<T>): Promise<T> {
   try {
     return await send();
   } catch (err) {
-    const body = (err as ServerError)?.body;
-    if (body?.code !== 'SAME_BILL_LIVE' || !ask) throw err;
-    const show = ask;
-    const reason = await new Promise<string | null>((answer) => show({ kind, matches: body.matches ?? [], total: body.total ?? 0, answer }));
-    show(null);
+    const body = (err as { body?: Refused & { code?: string } })?.body;
+    const reason = body?.code === 'SAME_BILL_LIVE' ? await askSameBill(kind, body) : null;
     if (reason === null) throw err;
     return send(reason);
   }

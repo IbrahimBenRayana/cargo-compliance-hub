@@ -6,8 +6,8 @@
  * (callers pass userId + audit meta, and submit returns a {httpStatus, body}
  * outcome the caller maps to its response).
  */
-import { CHANGED_WHILE_SENDING } from './editRecord.js';
-import { isfBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
+import { claimIsf, releaseIsf } from './customsCityClaim.js';
+import { isfBills } from './cbp/sameBill.js';
 import { loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { transmitIsfNative } from './cbp/nativeIsf.js';
 import { isfFilingDeadline } from './isfDeadline.js';
@@ -159,7 +159,7 @@ export async function submitFilingToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   const cbpConfig = await loadOrgCbpConfig(orgId);
   if ((cbpConfig?.gateway ?? 'NATIVE') === 'NATIVE') {
-    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason });
+    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, checkedVersion: filing.version });
     if (native.httpStatus >= 300) return native;
     // CBP has it: failing to read our copy back must not look like a failed send.
     const updated = await prisma.filing.findUnique({ where: { id: filing.id } }).catch(() => ({ ...filing, status: 'submitted' }));
@@ -171,19 +171,12 @@ export async function submitFilingToCBP(params: {
     return { httpStatus: 200, body: { filing: updated, native: native.body, ...lateWarning } };
   }
 
-  // Taken and logged before anything leaves: until it is settled nobody can
-  // edit, delete or send it again. Released at the end, or by the reaper.
-  const reason = typedReason(params.duplicateReason);
-  const { others, log } = await prisma.$transaction(async (tx) => {
-    const others = await othersOnBill(tx, 'filing', filing, isfBills(filing));
-    if (others.length > 0 && !reason) return { others, log: null };
-    const { count } = await tx.filing.updateMany({
-      where: { id: filing.id, version: filing.version, status: filing.status, pendingAction: null }, data: { pendingAction: 'ADD' },
-    });
-    return { others, log: count === 0 ? null : await tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents' } }) };
+  // Taken and logged before anything leaves (customsCityClaim.ts).
+  let log = { id: '' };
+  const refused = await claimIsf(filing, { userId, bills: isfBills(filing), duplicateReason: params.duplicateReason }, async (tx) => {
+    log = await tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents' } });
   });
-  if (others.length > 0 && !reason) return sameBillRefusal('ISF', others);
-  if (!log) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
+  if (refused) return refused;
   try {
     const ccPayload = mapFilingToCCPayload(filing);
     const createResult = await abiGateway.createDocument(ccPayload);
@@ -315,7 +308,7 @@ export async function submitFilingToCBP(params: {
       orgId, userId,
       action: `filing.${newStatus}`, entityType: 'filing', entityId: filing.id,
       oldValue: { status: filing.status },
-      newValue: { status: newStatus, ccFilingId, ...(late.length > 0 && { late: true }), ...(others.length > 0 && { sameBill: { reason, others: others.map((o) => o.id) } }) },
+      newValue: { status: newStatus, ccFilingId, ...(late.length > 0 && { late: true }) },
       ...requestMeta,
     });
     if (newStatus === 'submitted') {
@@ -336,6 +329,6 @@ export async function submitFilingToCBP(params: {
       body: { error: 'Failed to communicate with the CBP filing system. Please try again later.', message: err.message },
     };
   } finally {
-    await prisma.filing.updateMany({ where: { id: filing.id, pendingAction: 'ADD', lastTransmissionId: filing.lastTransmissionId }, data: { pendingAction: null } });
+    await releaseIsf(filing.id);
   }
 }

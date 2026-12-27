@@ -1,3 +1,5 @@
+import { claimIsf, releaseIsf } from '../services/customsCityClaim.js';
+import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
 import { withGuidance } from '../services/cbp/conditions.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
@@ -526,6 +528,11 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     return;
   }
 
+  if (isStale(req.body, filing)) {
+    res.status(409).json({ ...STALE, error: STALE.error.replace('Not saved.', 'Not sent.') });
+    return;
+  }
+
   // Native gateway: an amendment is a CBP REPLACE of the ISF on file. The
   // edits are sent but held off the filing; CBP's verdict settles it (a
   // rejected replace leaves the filing as the version CBP still holds).
@@ -545,12 +552,8 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       res.status(400).json({ error: 'Validation failed', details: { fieldErrors: Object.fromEntries(badDates.map((f) => [f, ['Invalid date']])) } });
       return;
     }
-    if (isStale(req.body, filing)) {
-      res.status(409).json({ ...STALE, error: STALE.error.replace('Not saved.', 'Not sent.') });
-      return;
-    }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, checkedVersion: filing.version });
     res.status(out.httpStatus).json(out.body);
     return;
   }
@@ -569,6 +572,8 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     return;
   }
 
+  // Released before the answer, so that whoever gets it can go on at once.
+  let release = async (): Promise<unknown> => undefined;
   try {
     // Apply any updated fields from the request body
     const updates = createFilingSchema.partial().parse(req.body);
@@ -579,6 +584,15 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
       return;
     }
+
+    const refused = await claimIsf(filing, {
+      userId: req.user!.id, duplicateReason: req.body?.duplicateReason, bills: newBills(isfBills({ ...filing, ...updates } as typeof filing), isfBills(filing)),
+    });
+    if (refused) {
+      res.status(refused.httpStatus).json(refused.body);
+      return;
+    }
+    release = () => releaseIsf(filing.id);
 
     // Recalculate deadline if departure or lading changed
     let filingDeadline = filing.filingDeadline;
@@ -631,6 +645,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
         where: { id: filing.id },
         data: { status: 'accepted', amendedAt: null },
       });
+      await release();
       res.status(422).json({
         error: 'Amendment was rejected due to validation errors. Please review and correct the issues.',
         validationErrors: translateValidationErrors(
@@ -684,12 +699,14 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     });
     notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, updatedFiling);
 
+    await release();
     res.json({ filing: updatedFiling, ccResponse: ccResult.data });
   } catch (err: any) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.flatten() });
       return;
     }
+    await release().catch(() => undefined); // the reaper does it later
     res.status(502).json({ error: 'Amendment failed', message: err.message });
     notifyApiError(req.user!.orgId, req.user!.id, `Failed to amend filing: ${err.message}`);
   }
@@ -720,6 +737,13 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
       error: `Filing cannot be cancelled from "${filing.status}" status`,
       allowedTransitions: getAllowedTransitions(filing.status),
     });
+    return;
+  }
+
+  // Taken first, so it cannot be cancelled here while it is being sent.
+  const refused = await claimIsf(filing, { userId: req.user!.id });
+  if (refused) {
+    res.status(refused.httpStatus).json(refused.body);
     return;
   }
 
@@ -777,6 +801,7 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
     data: {
       status: 'cancelled',
       cancelledAt: new Date(),
+      pendingAction: null,
     },
   });
 
@@ -1398,6 +1423,8 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       error?: string;
       issues?: Array<{ field: string; message: string }>;
       newStatus?: string;
+      /** Another ISF for the bill was sent: the screen asks for the reason. */
+      sameBill?: { matches: unknown; total: unknown };
     }> = [];
 
     // Each filing goes through the same service as the single Submit button
@@ -1409,7 +1436,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       try {
         const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta });
         const body = outcome.body as {
-          filing?: { status?: string }; error?: string;
+          filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown;
           issues?: Array<{ field: string; message: string }>;
           validationErrors?: Array<{ field: string; message: string; severity?: string }>;
         } | undefined;
@@ -1418,7 +1445,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

@@ -1,0 +1,43 @@
+/**
+ * CustomsCity has no transmission row to hold an ISF while it is on its way.
+ * So the ISF itself is marked, before anything leaves: until it is released
+ * nobody can edit, delete, cancel or send it again. The reaper releases what a
+ * crash left behind; it knows it from a native send by this marker.
+ */
+import type { Filing, Prisma } from '@prisma/client';
+import { prisma } from '../config/database.js';
+import { othersOnBill, sameBillRefusal, typedReason, type Bill } from './cbp/sameBill.js';
+import { CHANGED_WHILE_SENDING } from './editRecord.js';
+
+export const AT_CUSTOMSCITY = 'CC';
+export const BEING_SENT = { error: 'This ISF is being sent. Wait until that is done, then try again.', code: 'ISF_ALREADY_PENDING' };
+
+type Refusal = { httpStatus: number; body: Record<string, unknown> };
+
+/** Null when the ISF is ours to send. `also` is written together with the claim. */
+export async function claimIsf(
+  filing: Filing, by: { userId: string; bills?: Bill[]; duplicateReason?: unknown }, also?: (tx: Prisma.TransactionClient) => Promise<unknown>,
+): Promise<Refusal | null> {
+  if (filing.pendingAction) return { httpStatus: 409, body: BEING_SENT };
+  const reason = typedReason(by.duplicateReason);
+  return prisma.$transaction(async (tx) => {
+    const others = await othersOnBill(tx, 'filing', filing, by.bills ?? []);
+    if (others.length > 0 && !reason) return sameBillRefusal('ISF', others);
+    const { count } = await tx.filing.updateMany({
+      where: { id: filing.id, version: filing.version, status: filing.status, pendingAction: null }, data: { pendingAction: AT_CUSTOMSCITY },
+    });
+    if (count === 0) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
+    if (others.length > 0) await keepReason(tx, 'filing', filing, by.userId, reason!, others);
+    await also?.(tx);
+    return null;
+  });
+}
+
+export const releaseIsf = (id: string) => prisma.filing.updateMany({ where: { id, pendingAction: AT_CUSTOMSCITY }, data: { pendingAction: null } });
+
+/** Kept however the send ends. */
+export function keepReason(tx: Prisma.TransactionClient, entityType: 'filing' | 'abi_document', record: { id: string; orgId: string }, userId: string, reason: string, others: Array<{ id: string }>) {
+  return tx.auditLog.create({
+    data: { orgId: record.orgId, userId, action: `${entityType}.same_bill_sent`, entityType, entityId: record.id, newValue: { sameBill: { reason, others: others.map((o) => o.id) } } },
+  });
+}

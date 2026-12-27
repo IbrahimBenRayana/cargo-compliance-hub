@@ -21,7 +21,7 @@ export function SameBillDialog() {
       <DialogContent className="sm:max-w-md">
         <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (typed.length >= 5) answer(typed); }} className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>{one ? `Another ${isf ? 'ISF' : 'entry'} for this bill is already with CBP` : `${total} other ${isf ? 'ISFs' : 'entries'} for this bill are already with CBP`}</DialogTitle>
+            <DialogTitle>{one ? `Another ${isf ? 'ISF' : 'entry'} for this bill was already sent` : `${total} other ${isf ? 'ISFs' : 'entries'} for this bill were already sent`}</DialogTitle>
             <DialogDescription>Nothing was sent. Check the {one ? 'other one' : 'others'} first. If you do need to send this one as well, say why.</DialogDescription>
           </DialogHeader>
           <ul className="divide-y rounded-md border text-sm">

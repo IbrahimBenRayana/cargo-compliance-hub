@@ -333,6 +333,8 @@ export async function transmitEntryNative(opts: {
   requireUsAttestation?: boolean;
   /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
+  /** The version the caller checked: only that one goes. */
+  checkedVersion?: number;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };
@@ -346,6 +348,7 @@ export async function transmitEntryNative(opts: {
     };
   }
   const { doc, body, lines, districtPort, releaseRequested, conversions } = built;
+  if (opts.checkedVersion !== undefined && opts.checkedVersion !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
   const filer = { filerCode: built.filerCode };
 
   const sender = requireCbpSender();
