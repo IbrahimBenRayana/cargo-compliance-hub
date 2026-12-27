@@ -27,6 +27,8 @@ export const CRON = {
   ABI_REAPER: '*/5 * * * *',
   /** Every 5 minutes at :03 offset: fail document extractions stuck reading, delete expired unapplied ones. */
   DOC_EXTRACTION_SWEEP: '3-58/5 * * * *',
+  /** Every 5 minutes at :04 offset: keep the checksum of new uploads and note missing files. */
+  DOCUMENT_FILE_CHECK: '4-59/5 * * * *',
   /** Every 5 min at :02 offset — sweep SENT ABI documents for CBP responses.
    *  Offset from STATUS_POLL so the two CC sweeps don't burst together. */
   ABI_STATUS_POLL: '2-57/5 * * * *',

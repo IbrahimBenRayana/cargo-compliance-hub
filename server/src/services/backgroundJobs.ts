@@ -33,6 +33,7 @@ import { invalidateAddCvdCache } from './compliance/addCvd.js';
 import { CRON, ABI_SENDING_TIMEOUT_MS } from '../config/schedules.js';
 import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
+import { checkNewFiles } from './documents/fileCheck.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
@@ -482,6 +483,7 @@ let staleCheckTask: ScheduledTask | null = null;
 let deliveryDrainTask: ScheduledTask | null = null;
 let addCvdSyncTask: ScheduledTask | null = null;
 let abiReaperTask: ScheduledTask | null = null;
+let documentFileCheckTask: ScheduledTask | null = null;
 let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
@@ -560,6 +562,13 @@ export function startBackgroundJobs(): void {
       .catch(err => logger.error({ err }, '[Jobs:AbiReaper] Unhandled'));
   }, cronOpts);
   logger.info('[Jobs] ABI document reaper scheduled — every 5 minutes (UTC)');
+
+  // Checksums of new uploads, and whether each file is really there.
+  documentFileCheckTask = cron.schedule(CRON.DOCUMENT_FILE_CHECK, () => {
+    withAdvisoryLock('jobs:document-file-check', tracked('document-file-check', async () => { await checkNewFiles(); }))
+      .catch(err => logger.error({ err }, '[Jobs:DocumentFileCheck] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] Document file check scheduled — every 5 minutes (UTC)');
 
   // Document extraction housekeeping. With the feature off there is nothing to
   // sweep, so the job is not scheduled at all.
@@ -650,6 +659,7 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask?.stop();
   addCvdSyncTask?.stop();
   abiReaperTask?.stop();
+  documentFileCheckTask?.stop();
   docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
@@ -664,6 +674,7 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask = null;
   addCvdSyncTask = null;
   abiReaperTask = null;
+  documentFileCheckTask = null;
   docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;

@@ -44,6 +44,7 @@ model Organization {
   apiKeys           ApiKey[]
   htsClassifications HtsClassification[]
   documentExtractions DocumentExtraction[]
+  storedDocuments     Document[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -132,6 +133,7 @@ model User {
   filingTemplates         FilingTemplate[]
   invitations             OrgInvitation[]          @relation("InvitationCreator")
   uploadedDocs            FilingDocument[]         @relation("DocumentUploader")
+  storedDocuments         Document[]               @relation("StoredDocumentUploader")
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -754,6 +756,51 @@ model FilingDocument {
 
   @@index([filingId])
   @@map("filing_documents")
+}
+
+/// An uploaded file, linked to whatever it belongs to. ISF documents are
+/// mirrored here from filing_documents by a database trigger, with the same id.
+model Document {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @map("org_id") @db.Uuid
+  fileName      String    @map("file_name") @db.VarChar(255)
+  fileType      String    @map("file_type") @db.VarChar(100)
+  fileSizeBytes Int       @map("file_size_bytes")
+  /// Null until the file check has read the file.
+  sha256        String?   @db.VarChar(64)
+  /// What the file check found: missing | size. Null when all is well.
+  fileProblem   String?   @map("file_problem") @db.VarChar(20)
+  storagePath   String    @map("storage_path") @db.VarChar(500)
+  documentType  String    @map("document_type") @db.VarChar(50)
+  uploadedById  String?   @map("uploaded_by") @db.Uuid
+  /// Must be kept at least until this day.
+  retainUntil   DateTime? @map("retain_until") @db.Date
+  legalHold     Boolean   @default(false) @map("legal_hold")
+  /// Hidden from everyone; the file is kept.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  deletedById   String?   @map("deleted_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  organization Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  uploadedBy   User?          @relation("StoredDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  links        DocumentLink[]
+
+  @@index([orgId, createdAt])
+  @@map("documents")
+}
+
+/// entityType: filing. More kinds follow with client records.
+model DocumentLink {
+  documentId String   @map("document_id") @db.Uuid
+  entityType String   @map("entity_type") @db.VarChar(30)
+  entityId   String   @map("entity_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@map("document_links")
 }
 
 // ─── Billing ─────────────────────────────────────────────
