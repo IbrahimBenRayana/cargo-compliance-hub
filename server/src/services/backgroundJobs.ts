@@ -428,7 +428,7 @@ async function checkStaleFilings(): Promise<void> {
 // user can retry. The 15-minute threshold is comfortably larger than
 // any legitimate CC round-trip (typical 2-3s, p99 well under a minute).
 let isAbiReaperRunning = false;
-async function reapStuckAbiDocuments(): Promise<void> {
+export async function reapStuckAbiDocuments(): Promise<void> {
   if (isAbiReaperRunning) return; // re-entrant guard
   isAbiReaperRunning = true;
   try {
@@ -451,7 +451,7 @@ async function reapStuckAbiDocuments(): Promise<void> {
         where: { id: doc.id, status: 'SENDING', sentAt: { lt: cutoff } },
         data: {
           status: 'DRAFT',
-          sentAt: null,
+          // sentAt stays: CustomsCity may have it, so it must not be deleted.
           lastError: 'Send timed out — automatic rollback by reaper. Please retry.',
         },
       });

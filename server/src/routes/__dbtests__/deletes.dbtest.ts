@@ -13,6 +13,10 @@ import { transmitEntryNative } from '../../services/cbp/nativeEntry.js';
 import { transmitInbondAdd } from '../../services/cbp/nativeInbond.js';
 import { transmitIsfNative } from '../../services/cbp/nativeIsf.js';
 import { cbpAirTransport, cbpTransport } from '../../services/cbp/transport.js';
+import { submitFilingToCBP } from '../../services/filingWrite.js';
+import { getExtraction, listExtractions } from '../../services/docExtraction/store.js';
+import { abiGateway } from '../../services/abi/gateway.js';
+import { reapStuckAbiDocuments } from '../../services/backgroundJobs.js';
 import * as entitlements from '../../services/entitlements.js';
 import abiDocuments from '../abiDocuments.js';
 import airManifest from '../airManifest.js';
@@ -22,7 +26,7 @@ import inbond from '../inbond.js';
 
 let api: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
-  vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ hasActiveTier: true, capabilities: Object.values(CAPABILITIES) } as never);
+  vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ hasActiveTier: true, canFile: true, entryPricingSet: true, capabilities: Object.values(CAPABILITIES) } as never);
   api = await serve({ '/isf': filings, '/entry': abiDocuments, '/inbond': inbond, '/air': airManifest, '/documents': documents });
 });
 afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
@@ -108,12 +112,72 @@ describe('deleting', () => {
     expect(await api.call(b.userId, 'DELETE', `/inbond/${id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
   });
 
-  it('one that went out through CustomsCity stays', async () => {
+  it.each([['isf', { ccFilingId: 'cc1' }], ['isf', { submittedAt: new Date() }], ['entry', { ccDocumentId: 'cc2' }], ['entry', { sentAt: new Date() }]] as const)('%s: one that went out through CustomsCity stays (%o)', async (kind, trace) => {
     const b = await broker();
-    const isf = await makeIsf(b.orgId, b.userId, { ccFilingId: 'cc1' });
-    const entry = await makeEntry(b.orgId, b.userId, b.filerCode, { ccDocumentId: 'cc2' });
-    expect((await api.call(b.userId, 'DELETE', `/isf/${isf.id}`)).status).toBe(409);
-    expect((await api.call(b.userId, 'DELETE', `/entry/${entry.id}`)).status).toBe(409);
+    const { id } = kind === 'isf' ? await makeIsf(b.orgId, b.userId, trace) : await makeEntry(b.orgId, b.userId, b.filerCode, trace);
+    expect(await api.call(b.userId, 'DELETE', `/${kind}/${id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
+  });
+
+  it('entry: one whose CustomsCity send never came back is a draft again, and stays', async () => {
+    const b = await broker();
+    const { id } = await makeEntry(b.orgId, b.userId, b.filerCode, { status: 'SENDING', sentAt: new Date(Date.now() - 3_600_000) });
+    await reapStuckAbiDocuments();
+    expect(await prisma.abiDocument.findUnique({ where: { id } })).toMatchObject({ status: 'DRAFT' });
+    expect(await api.call(b.userId, 'DELETE', `/entry/${id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
+  });
+
+  it('entry: one that CustomsCity may have, known only from the log of the call, stays', async () => {
+    const b = await broker();
+    const { id } = await KINDS.entry.make(b);
+    await prisma.submissionLog.create({ data: { orgId: b.orgId, userId: b.userId, correlationId: id, method: 'POST', url: '/api/abi/send' } });
+    expect(await api.call(b.userId, 'DELETE', `/entry/${id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
+  });
+
+  it('isf: a lookup or a status check is no send', async () => {
+    const b = await broker();
+    const { id } = await KINDS.isf.make(b);
+    const log = { orgId: b.orgId, userId: b.userId, filingId: id };
+    await prisma.submissionLog.createMany({ data: [{ ...log, method: 'POST', url: '/api/manifest-query' }, { ...log, method: 'GET', url: '/api/document-status' }] });
+    expect((await api.call(b.userId, 'DELETE', `/isf/${id}`)).status).toBe(200);
+  });
+
+  it('isf: one that CustomsCity may have taken before the call broke off stays, also while it is being sent', async () => {
+    const b = await broker();
+    await prisma.orgCbpConfig.update({ where: { orgId: b.orgId }, data: { gateway: 'CC' } });
+    const { id } = await KINDS.isf.make(b);
+    const during: number[] = [];
+    vi.spyOn(abiGateway, 'createDocument').mockImplementationOnce(async () => {
+      during.push((await api.call(b.userId, 'DELETE', `/isf/${id}`)).status);
+      throw new Error('timed out');
+    });
+    expect((await submitFilingToCBP({ filingId: id, orgId: b.orgId, userId: b.userId })).httpStatus).toBe(502);
+    expect(during).toEqual([409]);
+    expect(await prisma.filing.findUnique({ where: { id } })).toMatchObject({ status: 'draft' });
+    expect(await api.call(b.userId, 'DELETE', `/isf/${id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
+    expect(await prisma.submissionLog.findMany({ where: { filingId: id } })).toMatchObject([{ errorMessage: 'timed out' }]);
+  });
+
+  it('isf: one whose entry was sent stays, with its documents', async () => {
+    const b = await broker();
+    const isf = await KINDS.isf.make(b);
+    await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id });
+    const sent = await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id });
+    await KINDS.entry.send(b, sent.id);
+    expect(await api.call(b.userId, 'DELETE', `/isf/${isf.id}`)).toMatchObject({ status: 409, body: { code: 'ENTRY_WAS_SENT' } });
+    expect((await prisma.abiDocument.findUniqueOrThrow({ where: { id: sent.id } })).filingId).toBe(isf.id);
+  });
+
+  it.each(kinds)('%s: a delete while the message is leaving is refused', async (kind) => {
+    const b = await broker();
+    const { id } = await KINDS[kind].make(b);
+    const during: number[] = [];
+    vi.spyOn(kind === 'air' ? cbpAirTransport : cbpTransport, 'send').mockImplementationOnce(async () => {
+      during.push((await api.call(b.userId, 'DELETE', `/${kind}/${id}`)).status);
+      return { messageId: 'mq1' };
+    });
+    expect((await KINDS[kind].send(b, id)).httpStatus).toBe(202);
+    expect(during[0]).toBeGreaterThanOrEqual(400);
+    expect(await KINDS[kind].find(id)).not.toBeNull();
   });
 
   it('a send that starts at the same moment wins or loses, never both', async () => {
@@ -154,6 +218,15 @@ describe('a deleted document', () => {
       expect((await api.call(b.userId, 'GET', `${url}/download`)).status).toBe(404);
       expect((await api.call(b.userId, 'DELETE', url)).status).toBe(404);
       expect(fs.readFileSync(file, 'utf8')).toBe('invoice');
+      // Nor is it shown where it was read from.
+      const read = await prisma.documentExtraction.create({
+        data: {
+          orgId: b.orgId, userId: b.userId, filingId: isf.id, filingType: 'ISF-10', status: 'ready', pipelineVersion: 'test', appliedAt: new Date(),
+          documents: { create: [doc.id, null].map((filingDocumentId, i) => ({ orgId: b.orgId, fileName: `file${i}`, fileType: 'text/plain', fileSizeBytes: 7, sha256: 'x', storagePath: 'x', filingDocumentId })) },
+        },
+      });
+      expect((await getExtraction(read.id, b.orgId))!.documents.map((d) => d.fileName)).toEqual(['file1']);
+      expect((await listExtractions({ orgId: b.orgId, userId: b.userId }, isf.id))[0].documents.map((d) => d.fileName)).toEqual(['file1']);
       expect(await prisma.filingDocument.findUnique({ where: { id: doc.id } })).toMatchObject({ deletedAt: expect.any(Date), deletedById: b.userId });
     } finally {
       fs.rmSync(file, { force: true });

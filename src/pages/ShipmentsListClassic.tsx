@@ -200,7 +200,9 @@ export default function ShipmentsList() {
       const result = await bulkDelete.mutateAsync(selectedDraftIds);
       setSelectedIds(new Set());
       if (result.deleted > 0) toast.success(`${result.deleted} draft filing(s) deleted`);
-      if (result.wereSent) toast.info(`${result.wereSent} kept: sent to CBP before, so ${result.wereSent === 1 ? 'it stays' : 'they stay'} in your records.`);
+      if (result.wereSent) toast.info(`${result.wereSent} kept for your records: sent to CBP before, or used for an entry that was.`);
+      const left = result.requested - result.deleted - (result.wereSent ?? 0);
+      if (left > 0) toast.error(`${left} not deleted. Reload the page to see what changed.`);
     } catch (err: any) {
       toast.error('Bulk delete failed');
     }

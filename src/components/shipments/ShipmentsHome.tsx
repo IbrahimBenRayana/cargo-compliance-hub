@@ -112,7 +112,9 @@ export default function ShipmentsHome() {
       const r = await bulkDelete.mutateAsync(draftIds);
       setSelected(new Set());
       if (r.deleted > 0) toast.success(`${r.deleted} ${r.deleted === 1 ? 'draft' : 'drafts'} deleted.`);
-      if (r.wereSent) toast.info(`${r.wereSent} kept: sent to CBP before, so ${r.wereSent === 1 ? 'it stays' : 'they stay'} in your records.`);
+      if (r.wereSent) toast.info(`${r.wereSent} kept for your records: sent to CBP before, or used for an entry that was.`);
+      const left = r.requested - r.deleted - (r.wereSent ?? 0);
+      if (left > 0) toast.error(`${left} not deleted. Reload the page to see what changed.`);
     } catch {
       toast.error('The drafts were not deleted.');
     }

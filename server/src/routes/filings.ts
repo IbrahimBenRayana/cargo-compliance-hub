@@ -25,7 +25,8 @@ import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
-import { deleteDraft, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
+import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
+import logger from '../config/logger.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
 const router = Router();
@@ -471,6 +472,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
   if (outcome === 'not_found') res.status(404).json({ error: 'Filing not found' });
   else if (outcome === 'not_a_draft') res.status(400).json({ error: 'Only draft filings can be deleted' });
   else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else if (outcome === 'entry_was_sent') res.status(409).json(ENTRY_WAS_SENT);
   else res.json({ message: 'Filing deleted' });
 });
 
@@ -1460,12 +1462,15 @@ router.post('/bulk-delete', filingMutationLimiter, async (req: AuthRequest, res:
       return;
     }
 
-    const outcomes: Deleted[] = [];
-    for (const id of new Set(filingIds)) outcomes.push(await deleteDraft('filing', String(id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) }));
+    const outcomes: Array<Deleted | 'failed'> = [];
+    for (const id of new Set(filingIds)) outcomes.push(await deleteDraft('filing', String(id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) }).catch((err) => {
+      logger.error({ err, filingId: id }, '[BulkDelete] One draft could not be deleted');
+      return 'failed' as const;
+    }));
 
     res.json({
       deleted: outcomes.filter((o) => o === 'deleted').length,
-      wereSent: outcomes.filter((o) => o === 'was_sent').length,
+      wereSent: outcomes.filter((o) => o === 'was_sent' || o === 'entry_was_sent').length,
       requested: filingIds.length,
     });
   } catch (err: any) {

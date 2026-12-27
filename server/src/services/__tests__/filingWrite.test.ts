@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() => ({
   prisma: {
     filing: { findFirst: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
-    submissionLog: { create: vi.fn() },
+    submissionLog: { create: vi.fn(), update: vi.fn() },
     filingStatusHistory: { create: vi.fn() },
   },
   abiGateway: { createDocument: vi.fn(), sendDocument: vi.fn() },
@@ -47,7 +47,7 @@ beforeEach(() => {
   prisma.filing.findFirst.mockResolvedValue(DRAFT);
   prisma.filing.update.mockResolvedValue({ ...DRAFT, status: 'submitted' });
   prisma.filing.findUnique.mockResolvedValue({ ...DRAFT, status: 'rejected' });
-  prisma.submissionLog.create.mockResolvedValue({});
+  prisma.submissionLog.create.mockResolvedValue({ id: 'log1' });
   prisma.filingStatusHistory.create.mockResolvedValue({});
   validation.isValidTransition.mockReturnValue(true);
   validation.validateFiling.mockReturnValue({ valid: true, errors: [], score: 100 });

@@ -167,14 +167,21 @@ export async function submitFilingToCBP(params: {
     return { httpStatus: 200, body: { filing: updated, native: native.body, ...lateWarning } };
   }
 
+  // Logged before anything leaves: from here on the ISF cannot be deleted, and one deleted meanwhile is not sent.
+  let log: { id: string };
+  try {
+    log = await prisma.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents' } });
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'P2003') throw err;
+    return { httpStatus: 404, body: { error: 'Filing not found' } };
+  }
   try {
     const ccPayload = mapFilingToCCPayload(filing);
     const createResult = await abiGateway.createDocument(ccPayload);
 
-    await prisma.submissionLog.create({
+    await prisma.submissionLog.update({
+      where: { id: log.id },
       data: {
-        orgId, filingId: filing.id, userId,
-        method: 'POST', url: '/api/documents',
         requestPayload: ccPayload as any,
         responseStatus: createResult.status,
         responseBody: (createResult.validationErrors ?? createResult.data) as any,
@@ -313,13 +320,7 @@ export async function submitFilingToCBP(params: {
       body: { filing: updatedFiling, ccFilingId, sendResponse: sendResult?.data ?? createResult.data, ...lateWarning },
     };
   } catch (err: any) {
-    await prisma.submissionLog.create({
-      data: {
-        orgId, filingId: filing.id, userId,
-        method: 'POST', url: '/api/documents',
-        errorMessage: err.message, latencyMs: 0,
-      },
-    });
+    await prisma.submissionLog.update({ where: { id: log.id }, data: { errorMessage: err.message } });
     notifyApiError(orgId, userId, `Failed to submit filing: ${err.message}`);
     return {
       httpStatus: 502,

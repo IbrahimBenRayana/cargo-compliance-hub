@@ -153,6 +153,7 @@ async function apiFetch<T = any>(
     throw error;
   }
 
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 
