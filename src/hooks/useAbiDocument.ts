@@ -72,7 +72,7 @@ export function useUpdateAbiDocument() {
     }: {
       id: string;
       payload: ABIDocumentDraft;
-    }) => saveRecord(id, (version) => abiDocumentsApi.update(id, { payload, version }), (saved) => saved?.data?.version),
+    }) => saveRecord(id, (opened) => abiDocumentsApi.update(id, { payload, ...opened }), (saved) => saved?.data?.version),
     // Optimistically patch the cached envelope so autosave feels instant.
     onMutate: async ({ id, payload }) => {
       await queryClient.cancelQueries({ queryKey: ['abi-documents', id] });

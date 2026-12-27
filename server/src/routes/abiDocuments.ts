@@ -260,7 +260,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = updateABIDocumentSchema.safeParse(req.body);
   let entryNumber: string | undefined;
   try {
-    const saved = await editRecord('abi_documents', id, orgId, async (db) => {
+    const saved = await editRecord('abi_documents', id, orgId, req.body, async (db) => {
       const existing = await db.abiDocument.findFirst({ where: { id, orgId } });
       if (!existing) {
         return { status: 404, body: { error: 'ABI document not found' } };
@@ -449,7 +449,7 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
   }
 
   // Append valid items to the target invoice inside the stored payload.
-  const saved = await editRecord('abi_documents', doc.id, doc.orgId, async (db) => {
+  const saved = await editRecord('abi_documents', doc.id, doc.orgId, req.body, async (db) => {
     const now = await db.abiDocument.findFirst({ where: { id: doc.id, status: 'DRAFT' } });
     if (!now) {
       return { status: 409, body: { error: 'This entry is not a draft any more, so no lines were imported.' } };

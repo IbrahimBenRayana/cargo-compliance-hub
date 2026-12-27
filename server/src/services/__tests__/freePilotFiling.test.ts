@@ -44,6 +44,7 @@ beforeEach(() => {
   prisma.subscription.findUnique.mockResolvedValue(FREE);
   prisma.orgCbpConfig.findUnique.mockResolvedValue({ filerCode: 'ABC', gateway: 'NATIVE', isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: new Date() });
   prisma.$queryRaw.mockResolvedValue([{ id: 'c1' }]);
+  prisma.abiDocument.updateMany.mockResolvedValue({ count: 1 });
   native.transmitIsfNative.mockResolvedValue({ httpStatus: 202, body: {} });
   native.transmitEntryNative.mockResolvedValue({ httpStatus: 202, body: {} });
   prisma.filing.findFirst.mockResolvedValue({ id: 'f1', orgId: 'o1', status: 'draft', filingType: 'ISF-10' });

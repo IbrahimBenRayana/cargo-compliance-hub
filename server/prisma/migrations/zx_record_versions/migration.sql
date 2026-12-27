@@ -8,15 +8,25 @@ ALTER TABLE "abi_documents" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "inbond_filings" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "air_house_waybills" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 
--- The arguments are the columns a person fills in. Nobody sets the version by hand.
+-- The browser tab that made the last change. A tab whose own save arrived, but
+-- whose answer got lost, must not be told that somebody else was there.
+ALTER TABLE "filings" ADD COLUMN "last_editor" VARCHAR(36);
+ALTER TABLE "abi_documents" ADD COLUMN "last_editor" VARCHAR(36);
+ALTER TABLE "inbond_filings" ADD COLUMN "last_editor" VARCHAR(36);
+ALTER TABLE "air_house_waybills" ADD COLUMN "last_editor" VARCHAR(36);
+
+-- The arguments are the columns a person fills in. Nobody sets the version or
+-- the editor by hand: a save names its tab in app.editor for its transaction.
 CREATE FUNCTION raise_record_version() RETURNS trigger AS $$
 DECLARE
   before JSONB := to_jsonb(OLD);
   after JSONB := to_jsonb(NEW);
 BEGIN
   NEW.version := OLD.version;
+  NEW.last_editor := OLD.last_editor;
   IF EXISTS (SELECT 1 FROM unnest(TG_ARGV) AS c WHERE after -> c IS DISTINCT FROM before -> c) THEN
     NEW.version := OLD.version + 1;
+    NEW.last_editor := NULLIF(current_setting('app.editor', true), '');
   END IF;
   RETURN NEW;
 END;

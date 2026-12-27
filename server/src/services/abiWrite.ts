@@ -29,6 +29,8 @@ import { sanitizeErrorMessage } from './errorTranslator.js';
 import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from '../schemas/abiDocument.js';
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
+import { CHANGED_WHILE_SENDING } from './editRecord.js';
+import { entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { captureNativeShadow } from './abiShadow.js';
 import { pollABIDocumentStatus } from './abiPolling.js';
@@ -266,7 +268,9 @@ export async function sendAbiDocumentToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   if (((await loadOrgCbpConfig(orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
     // Keep the list columns (entry number, MBOL, ports) in step with the payload.
-    await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
+    // What was checked above is this version; after an edit it is checked again.
+    const { count } = await prisma.abiDocument.updateMany({ where: { id: doc.id, version: doc.version }, data: denorm });
+    if (count === 0) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
@@ -286,12 +290,19 @@ export async function sendAbiDocumentToCBP(params: {
 
   // Atomic DRAFT→SENDING (single UPDATE with a status predicate — exactly one
   // concurrent caller wins; the loser short-circuits with the current status).
-  const claim = await prisma.abiDocument.updateMany({
-    where: { id: doc.id, status: 'DRAFT' },
-    data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
+  const reason = typedReason(params.duplicateReason);
+  const { others, count } = await prisma.$transaction(async (tx) => {
+    const others = await othersOnBill(tx, 'abi_document', doc, entryBills(doc.payload));
+    if (others.length > 0 && !reason) return { others, count: 0 };
+    return { others, ...(await tx.abiDocument.updateMany({
+      where: { id: doc.id, status: 'DRAFT', version: doc.version },
+      data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
+    })) };
   });
-  if (claim.count === 0) {
+  if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
+  if (count === 0) {
     const current = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
+    if (current && current.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return {
       httpStatus: 200,
       body: { data: current, note: `Another request already transitioned the document (now ${current?.status}).` },

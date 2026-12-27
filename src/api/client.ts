@@ -2579,7 +2579,7 @@ export const abiDocumentsApi = {
     });
   },
 
-  update(id: string, body: { payload: ABIDocumentDraft; version?: number }) {
+  update(id: string, body: { payload: ABIDocumentDraft; version?: number; editor?: string }) {
     return apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -2969,7 +2969,7 @@ export const inbondApi = {
     return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
-  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft; version?: number }) {
+  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft; version?: number; editor?: string }) {
     return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -3690,7 +3690,7 @@ export const airManifestApi = {
   create(body: AirHouseKeys & { payload: AirHousePayload }) {
     return apiFetch<{ data: AirHouseWaybill }>('/api/v1/air-manifest', { method: 'POST', body: JSON.stringify(body) });
   },
-  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload; version?: number }) {
+  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload; version?: number; editor?: string }) {
     return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
   },
   remove(id: string) {

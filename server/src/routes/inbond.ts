@@ -161,7 +161,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
   const where = { id: String(req.params.id), orgId: req.user!.orgId };
-  const saved = await editRecord('inbond_filings', where.id, where.orgId, async (db) => {
+  const saved = await editRecord('inbond_filings', where.id, where.orgId, req.body, async (db) => {
     const existing = await db.inbondFiling.findFirst({ where });
     if (!existing) {
       return { status: 404, body: { error: 'In-bond filing not found' } };

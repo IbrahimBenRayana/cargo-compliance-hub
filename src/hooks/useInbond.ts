@@ -51,7 +51,13 @@ export function useUpdateInbond() {
       id: string;
       entryType?: InbondEntryType;
       payload?: InbondPayloadDraft;
-    }) => saveRecord(id, (version) => inbondApi.update(id, { entryType, payload, version }), (saved) => saved?.filing?.version),
+    }) => saveRecord(id, (opened) => inbondApi.update(id, { entryType, payload, ...opened }), (saved) => saved?.filing?.version),
+    // A form opened again before the answer is back must show this edit.
+    onMutate: async ({ id, payload }) => {
+      await queryClient.cancelQueries({ queryKey: ['inbond', id] });
+      if (payload) queryClient.setQueryData(['inbond', id], (old: { filing: object } | undefined) => old && { ...old, filing: { ...old.filing, payload } });
+    },
+    onError: (_err, { id }) => { queryClient.invalidateQueries({ queryKey: ['inbond', id] }); },
     onSuccess: (saved, { id }) => {
       // Reopening the form must start from what was just saved.
       queryClient.setQueryData(['inbond', id], (old: { filing: object } | undefined) => old && { ...old, filing: { ...old.filing, ...saved?.filing } });

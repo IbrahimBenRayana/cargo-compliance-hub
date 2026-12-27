@@ -406,13 +406,16 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = updateFilingSchema.safeParse(req.body);
   const where = { id: paramId(req), orgId: req.user!.orgId };
-  const saved = await editRecord('filings', where.id, where.orgId, async (db) => {
+  const saved = await editRecord('filings', where.id, where.orgId, req.body, async (db) => {
     const existing = await db.filing.findFirst({ where });
     if (!existing) {
       return { status: 404, body: { error: 'Filing not found' } };
     }
     if (existing.status !== 'draft' && existing.status !== 'rejected') {
       return { status: 400, body: { error: 'Only draft or rejected filings can be edited' } };
+    }
+    if (existing.pendingAction) { // a draft on its way through CustomsCity
+      return { status: 409, body: { error: 'Not saved. This ISF is being sent.', code: 'ISF_ALREADY_PENDING' } };
     }
     if (!parsed.success) {
       return { status: 400, body: { error: 'Validation failed', details: parsed.error.flatten() } };
@@ -540,6 +543,10 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     const badDates = invalidIsfDates(parsedUpdates.data);
     if (badDates.length > 0) {
       res.status(400).json({ error: 'Validation failed', details: { fieldErrors: Object.fromEntries(badDates.map((f) => [f, ['Invalid date']])) } });
+      return;
+    }
+    if (isStale(req.body, filing)) {
+      res.status(409).json({ ...STALE, error: STALE.error.replace('Not saved.', 'Not sent.') });
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;

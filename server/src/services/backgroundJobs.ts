@@ -433,6 +433,12 @@ export async function reapStuckAbiDocuments(): Promise<void> {
   isAbiReaperRunning = true;
   try {
     const cutoff = new Date(Date.now() - ABI_SENDING_TIMEOUT_MS);
+    // An ISF CustomsCity was sent when the server stopped: free it again.
+    // A native send has its transmission, and waits for CBP however long that takes.
+    await prisma.filing.updateMany({
+      where: { pendingAction: 'ADD', status: { in: ['draft', 'rejected'] }, lastTransmissionId: null, updatedAt: { lt: cutoff } },
+      data: { pendingAction: null },
+    });
     const stuck = await prisma.abiDocument.findMany({
       where: { status: 'SENDING', sentAt: { lt: cutoff }, lastTransmissionId: null },
       select: { id: true, orgId: true, ccDocumentId: true, sentAt: true },

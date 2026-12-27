@@ -304,6 +304,8 @@ model Filing {
   orgId            String  @map("org_id") @db.Uuid
   /// Raised by the database with every change of what a person entered; never set it.
   version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   createdById      String  @map("created_by") @db.Uuid
   filingType       String  @map("filing_type") @db.VarChar(10) // ISF-10 | ISF-5
   /** Who files this ISF: SIGMA (S7P, Sigma as ISF filer) or CLIENT (the org's own filer code). Null = org default. */
@@ -968,6 +970,8 @@ model AbiDocument {
   orgId  String @map("org_id") @db.Uuid
   /// Raised by the database with every change of what a person entered; never set it.
   version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   userId String @map("user_id") @db.Uuid
 
   // Local lifecycle status: DRAFT | SENDING | SENT | ACCEPTED | REJECTED | CANCELLED
@@ -1226,6 +1230,8 @@ model InbondFiling {
   orgId             String   @map("org_id") @db.Uuid
   /// Raised by the database with every change of what a person entered; never set it.
   version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   createdById       String   @map("created_by") @db.Uuid
   // DRAFT | READY | TRANSMITTED | AUTHORIZED | ARRIVED | EXPORTED | REJECTED | CANCELLED
   status            String   @default("DRAFT") @db.VarChar(20)
@@ -1718,6 +1724,8 @@ model AirHouseWaybill {
   orgId              String    @map("org_id") @db.Uuid
   /// Raised by the database with every change of what a person entered; never set it.
   version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   createdById        String    @map("created_by") @db.Uuid
   mawbPrefix         String    @map("mawb_prefix") @db.VarChar(3)
   mawbSerial         String    @map("mawb_serial") @db.VarChar(8)

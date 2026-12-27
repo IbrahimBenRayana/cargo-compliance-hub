@@ -34,6 +34,8 @@ export default async function setup(): Promise<() => Promise<void>> {
     process.env.DATABASE_URL = url.href;
     // Test values: the loopback transport never reaches CBP.
     process.env.ABI_TRANSPORT = 'mock';
+    // Nor does a call that a test forgot to fake reach CustomsCity.
+    process.env.CC_API_BASE_URL = 'http://127.0.0.1:9';
     process.env.NODE_ENV = 'test';
     process.env.INBOND_NATIVE = 'staff';
     process.env.AIR_AMS_NATIVE = 'staff';

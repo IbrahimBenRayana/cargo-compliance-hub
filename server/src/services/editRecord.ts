@@ -9,17 +9,28 @@ import { prisma } from '../config/database.js';
 
 type Table = 'filings' | 'abi_documents' | 'inbond_filings' | 'air_house_waybills';
 
-export async function editRecord<T>(table: Table, id: string, orgId: string, work: (db: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+/** `body` is the request: it may say which version the screen opened, and which browser tab it is. */
+export async function editRecord<T>(table: Table, id: string, orgId: string, body: unknown, work: (db: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (db) => {
+    await db.$queryRaw`SELECT set_config('app.editor', ${opened(body).editor ?? ''}, true)`;
     await db.$queryRaw`SELECT 1 FROM ${Prisma.raw(table)} WHERE id = ${id}::uuid AND org_id = ${orgId}::uuid FOR UPDATE`;
     return work(db);
   });
 }
 
-/** The screen opened an older version than the one saved now. A screen that does not say which one it opened is let through. */
-export function isStale(body: unknown, record: { version: number }): boolean {
-  const opened = (body as { version?: unknown } | null | undefined)?.version;
-  return opened !== undefined && opened !== record.version;
+function opened(body: unknown): { version?: unknown; editor?: string } {
+  const { version, editor } = (body ?? {}) as { version?: unknown; editor?: unknown };
+  return { version, ...(typeof editor === 'string' && /^[0-9a-f-]{36}$/.test(editor) && { editor }) };
+}
+
+/**
+ * Somebody else saved after this screen opened the record. Not when that was
+ * this tab itself: its save arrived, but the answer got lost on the way back.
+ * A screen that does not say what it opened is let through.
+ */
+export function isStale(body: unknown, record: { version: number; lastEditor: string | null }): boolean {
+  const { version, editor } = opened(body);
+  return version !== undefined && version !== record.version && !(editor && editor === record.lastEditor);
 }
 export const STALE = {
   error: 'Not saved. This was changed somewhere else after you opened it. Reload the page to see the latest, then make your change again.',

@@ -1,4 +1,4 @@
-import { saveRecord } from '@/lib/openRecord';
+import { openedAs, saveRecord } from '@/lib/openRecord';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { filingsApi, FilingListParams, notificationsApi, templatesApi, settingsApi, integrationsApi, bulkApi, organizationApi, documentsApi, exportApi } from '../api/client';
@@ -79,7 +79,13 @@ export function useUpdateFiling() {
   return useMutation({
     // Autosave: fail at once offline instead of pausing on "Saving...".
     networkMode: 'always',
-    mutationFn: ({ id, data }: { id: string; data: any }) => saveRecord(id, (version) => filingsApi.update(id, { ...data, version }), (saved) => saved?.version),
+    mutationFn: ({ id, data }: { id: string; data: any }) => saveRecord(id, (opened) => filingsApi.update(id, { ...data, ...opened }), (saved) => saved?.version),
+    // A form opened again before the answer is back must show this edit, or it would save the old value over it.
+    onMutate: async ({ id, data }) => {
+      await queryClient.cancelQueries({ queryKey: ['filing', id] });
+      queryClient.setQueryData(['filing', id], (old: object | undefined) => old && { ...old, ...data });
+    },
+    onError: (_err, { id }) => { queryClient.invalidateQueries({ queryKey: ['filing', id] }); },
     onSuccess: (saved, variables) => {
       // Reopening the form must start from what was just saved.
       queryClient.setQueryData(['filing', variables.id], (old: object | undefined) => old && { ...old, ...saved });
@@ -233,7 +239,7 @@ export function useCheckAllFilingStatuses() {
 export function useAmendFiling() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data?: any }) => filingsApi.amend(id, data),
+    mutationFn: ({ id, data }: { id: string; data?: any }) => filingsApi.amend(id, { ...data, ...openedAs(id) }),
     // onSettled — amendment failures still update server-side status / rejection
     // reason, so the UI needs the fresh record either way.
     onSettled: (_data, _err, variables) => {

@@ -2,8 +2,12 @@
  * What this tab has open for editing. A save says which version it started
  * from, and the server refuses it when somebody else saved in between
  * (409 STALE_VERSION). Saves of one record run one after the other, so a tab
- * never overtakes itself.
+ * never overtakes itself. A save also names the tab: when it arrived but its
+ * answer got lost, the next one is not mistaken for somebody else's.
  */
+export interface Opened { version?: number; editor?: string }
+
+const editor = crypto.randomUUID();
 const versions = new Map<string, number | undefined>();
 const lastSave = new Map<string, Promise<unknown>>();
 
@@ -12,10 +16,15 @@ export function openedRecord(record: { id: string; version?: number }): void {
   versions.set(record.id, record.version);
 }
 
-/** Saves with the version this tab has open; a tab that opened none saves without. */
-export function saveRecord<T>(id: string, save: (version: number | undefined) => Promise<T>, versionOf: (saved: T) => number | undefined): Promise<T> {
+/** What a save or an amendment of this record starts from; nothing when this tab did not open it. */
+export function openedAs(id: string): Opened {
+  const version = versions.get(id);
+  return version === undefined ? {} : { version, editor };
+}
+
+export function saveRecord<T>(id: string, save: (opened: Opened) => Promise<T>, versionOf: (saved: T) => number | undefined): Promise<T> {
   const turn = (lastSave.get(id) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-    const saved = await save(versions.get(id));
+    const saved = await save(openedAs(id));
     versions.set(id, versionOf(saved));
     return saved;
   });

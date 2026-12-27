@@ -115,8 +115,10 @@ export function HouseAwbDetail({ id }: { id: string }) {
     refetchInterval: (q) => (q.state.data?.data.status === 'SENT' || q.state.data?.data.status === 'CANCEL_SENT' ? 30_000 : false),
   });
   const save = useMutation({
-    mutationFn: (v: Parameters<typeof airManifestApi.update>[1]) => saveRecord(id, (version) => airManifestApi.update(id, { ...v, version }), (saved) => saved?.data?.version),
-    onSuccess: () => {
+    mutationFn: (v: Parameters<typeof airManifestApi.update>[1]) => saveRecord(id, (opened) => airManifestApi.update(id, { ...v, ...opened }), (saved) => saved?.data?.version),
+    onSuccess: (saved) => {
+      // Editing again right away starts from what was just saved.
+      qc.setQueryData(['air-manifest', 'detail', id], saved);
       toast.success('Saved');
       setEditing(false);
       qc.invalidateQueries({ queryKey: ['air-manifest'] });

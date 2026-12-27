@@ -1,4 +1,5 @@
 /** An edit never overwrites what somebody else saved, and never lands on something that is on its way to CBP. */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { serve } from '../../__dbtests__/http.js';
 import { makeAirBill, makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
@@ -6,6 +7,8 @@ import { prisma } from '../../config/database.js';
 import { CAPABILITIES } from '../../config/plans.js';
 import { applyEntryVerdict } from '../../services/cbp/entryVerdicts.js';
 import type { ResponseSummary } from '../../services/cbp/responses.js';
+import { reapStuckAbiDocuments } from '../../services/backgroundJobs.js';
+import { abiGateway } from '../../services/abi/gateway.js';
 import * as entitlements from '../../services/entitlements.js';
 import { updateFilingSchema } from '../../schemas/filing.js';
 import abiDocuments from '../abiDocuments.js';
@@ -99,6 +102,20 @@ describe('two people editing', () => {
     expect(value(await find(opened.id))).toBe('THREE');
   });
 
+  it.each(kinds)('%s: a tab whose answer got lost can go on, until somebody else saves', async (kind) => {
+    const { make, edit, find, value } = KINDS[kind];
+    const b = await broker();
+    const opened: Payload = await make(b);
+    const { version } = await find(opened.id);
+    const [mine, theirs] = [randomUUID(), randomUUID()];
+    const save = (name: string, editor: string, from: number) => api.call(b.userId, 'PATCH', `/${kind}/${opened.id}`, { ...edit(name, opened), version: from, editor });
+    expect((await save('LOST', mine, version)).status).toBe(200);
+    expect((await save('RETRIED', mine, version)).status).toBe(200); // it never heard of version + 1
+    expect((await save('THEIRS', theirs, version + 2)).status).toBe(200);
+    expect(await save('MINE AGAIN', mine, version)).toMatchObject({ status: 409, body: { code: 'STALE_VERSION' } });
+    expect(value(await find(opened.id))).toBe('THEIRS');
+  });
+
   it.each(kinds)('%s: a screen that does not say its version still saves', async (kind) => {
     const { make, edit, find, value } = KINDS[kind];
     const b = await broker();
@@ -161,6 +178,56 @@ describe('an edit while it is being sent', () => {
       if (saved.status === 200) expect(value(await find(opened.id))).toBe(name);
     }
     expect(together).toBeGreaterThan(0);
+  });
+
+  it('an ISF amendment that started from an older version is not sent', async () => {
+    const b = await broker();
+    const isf = await makeIsf(b.orgId, b.userId, { status: 'accepted', cbpState: 'ON_FILE', cbpTransactionId: 'S7P-26122700001', isfFilerCode: 'S7P' });
+    await prisma.filing.update({ where: { id: isf.id }, data: { vesselName: 'BY SOMEBODY ELSE' } });
+    const amend = (version: number) => api.call(b.userId, 'POST', `/isf/${isf.id}/amend`, { vesselName: 'MINE', version });
+    expect(await amend(isf.version)).toMatchObject({ status: 409, body: { code: 'STALE_VERSION' } });
+    expect((await amend(isf.version + 1)).status).toBe(202);
+  });
+
+  it('CustomsCity: an ISF cannot be edited, or sent again, while it is on its way, and is free after', async () => {
+    const b = await broker();
+    await prisma.orgCbpConfig.update({ where: { orgId: b.orgId }, data: { gateway: 'CC' } });
+    const { id } = await KINDS.isf.make(b);
+    const during: number[] = [];
+    vi.spyOn(abiGateway, 'createDocument').mockImplementationOnce(async () => {
+      during.push((await api.call(b.userId, 'PATCH', `/isf/${id}`, KINDS.isf.edit('LATE'))).status, (await api.call(b.userId, 'POST', `/isf/${id}/submit`)).status);
+      throw new Error('timed out');
+    });
+    expect((await api.call(b.userId, 'POST', `/isf/${id}/submit`)).status).toBe(502);
+    expect(during).toEqual([409, 409]);
+    expect((await api.call(b.userId, 'PATCH', `/isf/${id}`, KINDS.isf.edit('AFTER'))).status).toBe(200);
+  });
+
+  it('CustomsCity: an ISF the server left behind mid-send is freed; one that waits for CBP is not', async () => {
+    const b = await broker();
+    const left = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD' });
+    const waiting = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD', status: 'rejected', lastTransmissionId: randomUUID() });
+    const justNow = await makeIsf(b.orgId, b.userId, { pendingAction: 'ADD' });
+    await prisma.$executeRaw`UPDATE filings SET updated_at = now() - interval '1 hour' WHERE id IN (${left.id}::uuid, ${waiting.id}::uuid)`;
+    await reapStuckAbiDocuments();
+    const pending = async (id: string) => (await prisma.filing.findUniqueOrThrow({ where: { id } })).pendingAction;
+    expect([await pending(left.id), await pending(waiting.id), await pending(justNow.id)]).toEqual([null, 'ADD', 'ADD']);
+  });
+
+  it.each(['NATIVE', 'CC'])('%s: an entry changed while its data is being checked does not go out', async (gateway) => {
+    const b = await broker();
+    await prisma.orgCbpConfig.update({ where: { orgId: b.orgId }, data: { gateway } });
+    const entry: Payload = await KINDS.entry.make(b);
+    const create = vi.spyOn(abiGateway, 'createABIDocument').mockRejectedValue(new Error('not in tests'));
+    const ent = await entitlements.getOrgEntitlements(b.orgId);
+    // The first question is the route's, before the entry is read.
+    vi.mocked(entitlements.getOrgEntitlements).mockResolvedValueOnce(ent).mockImplementationOnce(async () => {
+      expect((await api.call(b.userId, 'PATCH', `/entry/${entry.id}`, KINDS.entry.edit('LATE', entry))).status).toBe(200);
+      return ent;
+    });
+    expect(await api.call(b.userId, 'POST', `/entry/${entry.id}/send`)).toMatchObject({ status: 409, body: { code: 'CHANGED_WHILE_SENDING' } });
+    expect(create).not.toHaveBeenCalled();
+    expect(await prisma.cbpTransmission.count({ where: { entityId: entry.id } })).toBe(0);
   });
 
   it('an ISF changed between building and claiming does not go out', async () => {

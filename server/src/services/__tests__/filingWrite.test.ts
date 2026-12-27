@@ -11,9 +11,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 // vi.mock factories run (vi.mock is lifted above normal const declarations).
 const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() => ({
   prisma: {
-    filing: { findFirst: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
+    filing: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
     submissionLog: { create: vi.fn(), update: vi.fn() },
     filingStatusHistory: { create: vi.fn() },
+    $transaction: vi.fn(),
   },
   abiGateway: { createDocument: vi.fn(), sendDocument: vi.fn() },
   validation: { validateFiling: vi.fn(), isValidTransition: vi.fn(), getAllowedTransitions: vi.fn(() => []) },
@@ -21,6 +22,7 @@ const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() 
   entitlements: { getOrgEntitlements: vi.fn() },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
+vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
 vi.mock('../abi/gateway.js', () => ({ abiGateway }));
 vi.mock('../validation.js', () => validation);
 vi.mock('../shipmentBilling.js', () => billing);
@@ -45,6 +47,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   // Happy defaults — individual tests override.
   prisma.filing.findFirst.mockResolvedValue(DRAFT);
+  prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) => work(prisma));
+  prisma.filing.updateMany.mockResolvedValue({ count: 1 });
   prisma.filing.update.mockResolvedValue({ ...DRAFT, status: 'submitted' });
   prisma.filing.findUnique.mockResolvedValue({ ...DRAFT, status: 'rejected' });
   prisma.submissionLog.create.mockResolvedValue({ id: 'log1' });

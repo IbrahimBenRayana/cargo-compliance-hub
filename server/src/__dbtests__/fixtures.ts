@@ -22,11 +22,13 @@ export async function makeOrg() {
 const party = (name: string, country: string) => ({ name, address1: '1 TEST RD', city: 'TESTVILLE', country });
 
 export async function makeIsf(orgId: string, userId: string, over: Record<string, unknown> = {}) {
+  // Its own bill: a second live ISF for one bill needs a reason.
+  const houseBol = `TEST${Math.floor(Math.random() * 9e7) + 1e7}`;
   return prisma.filing.create({
     data: {
       orgId, createdById: userId, filingType: 'ISF-10', status: 'draft',
       importerName: 'ACME IMPORTS', importerNumber: '12-3456789', consigneeName: 'ACME IMPORTS', consigneeNumber: '12-3456789',
-      masterBol: 'MAEU123456789', houseBol: 'TEST12345', scacCode: 'MAEU', houseBillScac: 'TEST', bondType: 'continuous',
+      masterBol: 'MAEU123456789', houseBol, scacCode: 'MAEU', houseBillScac: 'TEST', bondType: 'continuous',
       seller: party('SELLER CO', 'CN'), buyer: party('BUYER CO', 'US'), shipToParty: party('SHIP TO CO', 'US'),
       containerStuffingLocation: party('STUFFER CO', 'CN'), consolidator: party('CONSOLIDATOR CO', 'CN'),
       manufacturer: [party('MAKER CO', 'CN')], commodities: [{ htsCode: '8507600030', countryOfOrigin: 'CN', description: 'BATTERIES' }],
@@ -44,6 +46,8 @@ export async function makeEntry(orgId: string, userId: string, filer: string, ov
   const seq = String(Math.floor(Math.random() * 9_000_000) + 1_000_000);
   const entryNumber = `${filer}-${seq}-${computeEntryCheckDigit(filer, seq)}`;
   const body = JSON.parse(JSON.stringify(entryBody()));
+  // Its own bill: a second live entry for one bill needs a reason.
+  body.manifest[0].bill.mBOL = body.manifest[0].bill.hBOL = `MAEU${entryNumber.replace(/\D/g, '').slice(-8)}${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`;
   body.manifest[0].invoices[0].items[0].parties.push({ type: 'seller', name: 'SELLER CO', address: '1 TEST RD', city: 'SHENZHEN', country: 'CN' });
   const payload = {
     ...body, entryNumber,
