@@ -33,6 +33,7 @@ import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEdit
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { editRecord, isStale, STALE } from '../services/editRecord.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import logger from '../config/logger.js';
 import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js';
@@ -254,54 +255,47 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 // ── PATCH /:id — Update DRAFT ──────────────────────────
 
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-
-  const existing = await prisma.abiDocument.findFirst({
-    where: { id, orgId: req.user!.orgId },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'ABI document not found' });
-    return;
-  }
-  if (!isEntryEditable(existing)) {
-    res.status(400).json({ error: notEditableReason(existing) });
-    return;
-  }
-
+  const id = String(req.params.id);
+  const { orgId } = req.user!;
   const parsed = updateABIDocumentSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
-    return;
-  }
-
-  const unstamped = mergePayload(existing.payload, parsed.data.payload);
-  const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
-  const denorm = extractDenormFromPayload(merged);
-
-  let updated;
+  let entryNumber: string | undefined;
   try {
-    updated = await prisma.abiDocument.update({
-      where: { id: existing.id },
-      data: {
-        payload: merged,
-        ...denorm,
-      },
+    const saved = await editRecord('abi_documents', id, orgId, async (db) => {
+      const existing = await db.abiDocument.findFirst({ where: { id, orgId } });
+      if (!existing) {
+        return { status: 404, body: { error: 'ABI document not found' } };
+      }
+      if (!isEntryEditable(existing)) {
+        return { status: 400, body: { error: notEditableReason(existing) } };
+      }
+      if (!parsed.success) {
+        return { status: 400, body: { error: draftSaveMessage(parsed.error), details: parsed.error.flatten() } };
+      }
+      if (isStale(req.body, existing)) {
+        return { status: 409, body: STALE };
+      }
+      const unstamped = mergePayload(existing.payload, parsed.data.payload);
+      const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
+      entryNumber = merged.entryNumber;
+      return { doc: await db.abiDocument.update({ where: { id }, data: { payload: merged, ...extractDenormFromPayload(merged) } }) };
     });
+    if (!saved.doc) {
+      res.status(saved.status).json(saved.body);
+      return;
+    }
+    // Saved importers: remember a completed declaration for the next entry.
+    rememberImporter(orgId, (saved.doc.payload as { ior?: never }).ior, req.user!).catch((err) =>
+      logger.warn({ err, docId: id }, '[AbiDocuments] saving the importer profile failed')
+    );
+    res.json({ data: saved.doc });
   } catch (err) {
     // The only unique column a save writes is the entry number.
     if ((err as { code?: string }).code !== 'P2002') throw err;
     res.status(409).json({
-      error: `Not saved. Entry number ${merged.entryNumber} is already on another entry.`,
+      error: `Not saved. Entry number ${entryNumber} is already on another entry.`,
       code: 'ENTRY_NUMBER_TAKEN',
     });
-    return;
   }
-  // Saved importers: remember a completed declaration for the next entry.
-  rememberImporter(req.user!.orgId, merged.ior, req.user!).catch((err) =>
-    logger.warn({ err, docId: existing.id }, '[AbiDocuments] saving the importer profile failed')
-  );
-
-  res.json({ data: updated });
 });
 
 // ── DELETE /:id — a draft that was never sent ────────────────────
@@ -455,21 +449,26 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
   }
 
   // Append valid items to the target invoice inside the stored payload.
-  const payload: any = doc.payload ?? {};
-  const manifest = Array.isArray(payload.manifest) && payload.manifest[0] ? payload.manifest[0] : null;
-  const invoice = manifest?.invoices?.[invoiceIndex];
-  if (!invoice) {
-    res.status(400).json({
-      error: `Invoice ${invoiceIndex + 1} does not exist on this draft yet — add the invoice header in the wizard first.`,
-    });
+  const saved = await editRecord('abi_documents', doc.id, doc.orgId, async (db) => {
+    const now = await db.abiDocument.findFirst({ where: { id: doc.id, status: 'DRAFT' } });
+    if (!now) {
+      return { status: 409, body: { error: 'This entry is not a draft any more, so no lines were imported.' } };
+    }
+    const payload: any = now.payload ?? {};
+    const manifest = Array.isArray(payload.manifest) && payload.manifest[0] ? payload.manifest[0] : null;
+    const invoice = manifest?.invoices?.[invoiceIndex];
+    if (!invoice) {
+      return { status: 400, body: {
+        error: `Invoice ${invoiceIndex + 1} does not exist on this draft yet — add the invoice header in the wizard first.`,
+      } };
+    }
+    invoice.items = [...(Array.isArray(invoice.items) ? invoice.items : []), ...result.items];
+    return { doc: await db.abiDocument.update({ where: { id: doc.id }, data: { payload, ...extractDenormFromPayload(payload) } }) };
+  });
+  if (!saved.doc) {
+    res.status(saved.status).json(saved.body);
     return;
   }
-  invoice.items = [...(Array.isArray(invoice.items) ? invoice.items : []), ...result.items];
-
-  const updated = await prisma.abiDocument.update({
-    where: { id: doc.id },
-    data: { payload, ...extractDenormFromPayload(payload) },
-  });
 
   await writeAuditLog({
     orgId: req.user!.orgId,
@@ -487,7 +486,7 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
       imported: result.items.length,
       totalRows: result.totalRows,
       errors: result.errors,
-      doc: updated,
+      doc: saved.doc,
     },
   });
 });

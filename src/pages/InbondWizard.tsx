@@ -15,6 +15,7 @@
  *     back as structured 422 issues and are rendered above the buttons; on
  *     success the wire preview is shown and the filing is READY.
  */
+import { openedRecord } from '@/lib/openRecord';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -368,6 +369,7 @@ export default function InbondWizard() {
   useEffect(() => {
     if (filing && !hydratedRef.current) {
       const payload = filing.payload ?? {};
+      openedRecord(filing);
       setDraft({
         bills: [newBill()],
         ...payload,

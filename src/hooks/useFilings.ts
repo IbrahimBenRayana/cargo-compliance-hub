@@ -1,3 +1,4 @@
+import { saveRecord } from '@/lib/openRecord';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { filingsApi, FilingListParams, notificationsApi, templatesApi, settingsApi, integrationsApi, bulkApi, organizationApi, documentsApi, exportApi } from '../api/client';
@@ -78,8 +79,10 @@ export function useUpdateFiling() {
   return useMutation({
     // Autosave: fail at once offline instead of pausing on "Saving...".
     networkMode: 'always',
-    mutationFn: ({ id, data }: { id: string; data: any }) => filingsApi.update(id, data),
-    onSuccess: (_, variables) => {
+    mutationFn: ({ id, data }: { id: string; data: any }) => saveRecord(id, (version) => filingsApi.update(id, { ...data, version }), (saved) => saved?.version),
+    onSuccess: (saved, variables) => {
+      // Reopening the form must start from what was just saved.
+      queryClient.setQueryData(['filing', variables.id], (old: object | undefined) => old && { ...old, ...saved });
       queryClient.invalidateQueries({ queryKey: ['filings'] });
       queryClient.invalidateQueries({ queryKey: ['filing', variables.id] });
     },

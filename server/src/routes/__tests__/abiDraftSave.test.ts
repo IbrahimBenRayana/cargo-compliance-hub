@@ -1,7 +1,10 @@
 /** PATCH /abi-documents/:id: a half-typed draft saves, and a refusal says why. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({ prisma: { abiDocument: { findFirst: vi.fn(), update: vi.fn() } } }));
+const { prisma } = vi.hoisted(() => {
+  const tables = { abiDocument: { findFirst: vi.fn(), update: vi.fn() }, $queryRaw: vi.fn() };
+  return { prisma: { ...tables, $transaction: async (run: (tx: unknown) => unknown) => run(tables) } };
+});
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('../../services/importerProfiles.js', () => ({ rememberImporter: vi.fn(async () => undefined) }));

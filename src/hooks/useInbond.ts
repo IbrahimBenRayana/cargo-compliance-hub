@@ -1,3 +1,4 @@
+import { saveRecord } from '@/lib/openRecord';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   inbondApi,
@@ -50,8 +51,10 @@ export function useUpdateInbond() {
       id: string;
       entryType?: InbondEntryType;
       payload?: InbondPayloadDraft;
-    }) => inbondApi.update(id, { entryType, payload }),
-    onSuccess: (_data, { id }) => {
+    }) => saveRecord(id, (version) => inbondApi.update(id, { entryType, payload, version }), (saved) => saved?.filing?.version),
+    onSuccess: (saved, { id }) => {
+      // Reopening the form must start from what was just saved.
+      queryClient.setQueryData(['inbond', id], (old: { filing: object } | undefined) => old && { ...old, filing: { ...old.filing, ...saved?.filing } });
       queryClient.invalidateQueries({ queryKey: ['inbond', id] });
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
     },

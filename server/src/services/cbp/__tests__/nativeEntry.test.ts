@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   prisma: {
-    abiDocument: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    abiDocument: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     cbpInboundMessage: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
@@ -397,8 +397,11 @@ describe('transmitEntryNative', () => {
     expect(prisma.abiDocument.updateMany.mock.calls[0][0].where).toMatchObject({ payload: { equals: PAYLOAD } });
   });
 
-  it('returns 409 when the entry was taken by another send or edited meanwhile', async () => {
+  it('returns 409 when the entry was taken by another send, or edited meanwhile', async () => {
     prisma.abiDocument.updateMany.mockResolvedValue({ count: 0 });
     expect(await transmitEntryNative(ARGS)).toMatchObject({ httpStatus: 409, body: { code: 'ENTRY_ALREADY_PENDING' } });
+    prisma.abiDocument.findUnique.mockResolvedValue({ version: 9 });
+    expect(await transmitEntryNative(ARGS)).toMatchObject({ httpStatus: 409, body: { code: 'CHANGED_WHILE_SENDING' } });
+    prisma.abiDocument.findUnique.mockReset();
   });
 });

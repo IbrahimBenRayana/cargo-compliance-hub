@@ -23,6 +23,7 @@ import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { isStale, STALE } from '../services/editRecord.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { AWB_PREFIX, AWB_SERIAL, normaliseHawb } from '../abi-engine/airAms/awb.js';
 import { allowedHouseActions, type HouseAction, type HouseState, type HouseStatus } from '../abi-engine/airAms/status.js';
@@ -215,6 +216,10 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     res.status(409).json({ error: `This bill cannot be edited while it is ${bill.status}.`, code: 'AIR_AMS_ACTION_NOT_ALLOWED' });
     return;
   }
+  if (isStale(req.body, bill)) {
+    res.status(409).json(STALE);
+    return;
+  }
   const { payload, ...awb } = parsed.data;
   const changesKey = Object.entries(awb).some(([k, v]) => v !== undefined && v !== bill[k as keyof typeof awb]);
   if (changesKey && bill.aceRecord) {
@@ -224,7 +229,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     // Only an unchanged row is written, so an edit never lands on a bill mid-send.
     const updated = await prisma.airHouseWaybill.updateMany({
-      where: { id: bill.id, status: bill.status },
+      where: { id: bill.id, status: bill.status, version: bill.version },
       data: { ...awb, ...(payload ? { payload: payload as Prisma.InputJsonValue } : {}) },
     });
     if (updated.count === 0) {

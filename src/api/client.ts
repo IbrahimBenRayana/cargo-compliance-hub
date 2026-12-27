@@ -2350,6 +2350,8 @@ export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody>;
  */
 export interface AbiDocument {
   id: string;
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   orgId: string;
   userId: string;
 
@@ -2576,7 +2578,7 @@ export const abiDocumentsApi = {
     });
   },
 
-  update(id: string, body: { payload: ABIDocumentDraft }) {
+  update(id: string, body: { payload: ABIDocumentDraft; version?: number }) {
     return apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -2883,6 +2885,8 @@ export interface InbondHistoryEntry {
 /** Full filing returned by GET /:id (events included) and mutations. */
 export interface InbondFiling {
   id: string;
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   orgId: string;
   createdById: string;
   status: InbondStatus;
@@ -2964,7 +2968,7 @@ export const inbondApi = {
     return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
-  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft }) {
+  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft; version?: number }) {
     return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -3606,6 +3610,8 @@ export interface AirWaybillEvent {
 }
 
 export interface AirHouseWaybill extends AirHouseListItem {
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   payload: AirHousePayload;
   carrierDetail: { ccl?: { airport: string; carrier: string } | null; arrival?: { carrier: string; flight: string; date: string } | null } | null;
   lastErrors: Array<{ code: string; text?: string }> | null;
@@ -3683,7 +3689,7 @@ export const airManifestApi = {
   create(body: AirHouseKeys & { payload: AirHousePayload }) {
     return apiFetch<{ data: AirHouseWaybill }>('/api/v1/air-manifest', { method: 'POST', body: JSON.stringify(body) });
   },
-  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload }) {
+  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload; version?: number }) {
     return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
   },
   remove(id: string) {

@@ -6,7 +6,7 @@ const { prisma, n, w, b, log } = vi.hoisted(() => ({
     abiDocument: { findUnique: vi.fn(), update: vi.fn() },
     cbpInboundMessage: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     shipmentCharge: { findUnique: vi.fn() },
-    cbpTransmission: { findMany: vi.fn(), updateMany: vi.fn() },
+    cbpTransmission: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },

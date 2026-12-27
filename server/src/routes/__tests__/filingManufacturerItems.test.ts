@@ -8,6 +8,7 @@ const { prisma, native, gateway, config } = vi.hoisted(() => ({
       create: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'f1', ...a.data })),
     },
     filingTemplate: { findFirst: vi.fn(), create: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 't1', ...a.data })) },
+    $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
   native: { transmitIsfNative: vi.fn(async () => ({ httpStatus: 202, body: {} })) },

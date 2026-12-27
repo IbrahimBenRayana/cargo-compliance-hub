@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, transmit, mapper, filer, cfg } = vi.hoisted(() => ({
-  prisma: { filing: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() }, filingStatusHistory: { create: vi.fn() } },
+  prisma: { filing: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() }, filingStatusHistory: { create: vi.fn() } },
   transmit: { transmitNative: vi.fn(), afterSend: async (_id: string, record: () => Promise<unknown>) => { await record(); } },
   mapper: { mapFilingToIsfInput: vi.fn(() => ({})), buildIsf: vi.fn(() => ['SF10']) },
   filer: { loadOrgCbpConfig: vi.fn(), resolveIsfFiler: vi.fn() },

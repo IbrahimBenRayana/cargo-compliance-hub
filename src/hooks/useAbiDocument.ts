@@ -1,3 +1,4 @@
+import { saveRecord } from '@/lib/openRecord';
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -71,7 +72,7 @@ export function useUpdateAbiDocument() {
     }: {
       id: string;
       payload: ABIDocumentDraft;
-    }) => abiDocumentsApi.update(id, { payload }),
+    }) => saveRecord(id, (version) => abiDocumentsApi.update(id, { payload, version }), (saved) => saved?.data?.version),
     // Optimistically patch the cached envelope so autosave feels instant.
     onMutate: async ({ id, payload }) => {
       await queryClient.cancelQueries({ queryKey: ['abi-documents', id] });
@@ -90,6 +91,10 @@ export function useUpdateAbiDocument() {
         });
       }
       return { previous };
+    },
+    // Reopening the form must start from what was just saved.
+    onSuccess: (saved, { id }) => {
+      queryClient.setQueryData<AbiDocumentEnvelope>(['abi-documents', id], (old) => old && { ...old, data: { ...old.data, version: saved?.data?.version } });
     },
     onError: (_err, { id }, ctx) => {
       if (ctx?.previous) {

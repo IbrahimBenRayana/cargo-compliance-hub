@@ -30,6 +30,7 @@ import {
 } from '../abi-engine/index.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
+import { editRecord, isStale, STALE } from '../services/editRecord.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
@@ -159,37 +160,39 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     return;
   }
-  const existing = await prisma.inbondFiling.findFirst({
-    where: { id: String(req.params.id), orgId: req.user!.orgId },
+  const where = { id: String(req.params.id), orgId: req.user!.orgId };
+  const saved = await editRecord('inbond_filings', where.id, where.orgId, async (db) => {
+    const existing = await db.inbondFiling.findFirst({ where });
+    if (!existing) {
+      return { status: 404, body: { error: 'In-bond filing not found' } };
+    }
+    if (!EDITABLE_STATUSES.has(existing.status)) {
+      return { status: 409, body: { error: `A filing in status ${existing.status} can no longer be edited` } };
+    }
+    if (isStale(req.body, existing)) {
+      return { status: 409, body: STALE };
+    }
+    const entryType = parsed.data.entryType ?? existing.entryType;
+    if (!ENTRY_TYPES.has(entryType)) {
+      return { status: 400, body: { error: 'Invalid entry type' } };
+    }
+    const payload = parsed.data.payload
+      ? { ...parsed.data.payload, entryType }
+      : { ...(existing.payload as Record<string, unknown>), entryType };
+    const filing = await db.inbondFiling.update({
+      where: { id: existing.id },
+      data: {
+        entryType,
+        payload: JSON.parse(JSON.stringify(payload)),
+        // Any edit sends it back to draft until rebuilt.
+        status: 'DRAFT',
+        wireText: null,
+        ...denorm(payload),
+      },
+    });
+    return { status: 200, body: { filing } };
   });
-  if (!existing) {
-    res.status(404).json({ error: 'In-bond filing not found' });
-    return;
-  }
-  if (!EDITABLE_STATUSES.has(existing.status)) {
-    res.status(409).json({ error: `A filing in status ${existing.status} can no longer be edited` });
-    return;
-  }
-  const entryType = parsed.data.entryType ?? existing.entryType;
-  if (!ENTRY_TYPES.has(entryType)) {
-    res.status(400).json({ error: 'Invalid entry type' });
-    return;
-  }
-  const payload = parsed.data.payload
-    ? { ...parsed.data.payload, entryType }
-    : { ...(existing.payload as Record<string, unknown>), entryType };
-  const filing = await prisma.inbondFiling.update({
-    where: { id: existing.id },
-    data: {
-      entryType,
-      payload: JSON.parse(JSON.stringify(payload)),
-      // Any edit sends it back to draft until rebuilt.
-      status: 'DRAFT',
-      wireText: null,
-      ...denorm(payload),
-    },
-  });
-  res.json({ filing });
+  res.status(saved.status).json(saved.body);
 });
 
 // ─── DELETE /:id ──────────────────────────────────────────
@@ -232,10 +235,16 @@ router.post('/:id/build', async (req: AuthRequest, res: Response): Promise<void>
       input.bills = asSent.bills;
     }
     const lines = buildInbond(input);
-    const filing = await prisma.inbondFiling.update({
-      where: { id: existing.id },
+    // Only what was built is ready: an edit or a send meanwhile wins.
+    const { count } = await prisma.inbondFiling.updateMany({
+      where: { id: existing.id, version: existing.version, status: existing.status, pendingAction: null },
       data: { status: 'READY', wireText: lines.join('\n'), ...denorm(existing.payload as Record<string, unknown>) },
     });
+    if (count === 0) {
+      res.status(409).json(STALE);
+      return;
+    }
+    const filing = await prisma.inbondFiling.findUnique({ where: { id: existing.id } });
     res.json({ filing, wireLines: lines });
   } catch (err) {
     const issues = issuesFrom(err);

@@ -249,6 +249,9 @@ async function settleSummary(tx: Tx, entry: AbiDocument, opts: { transmissionId:
     logger.warn({ docId: before.id }, '[CBP] Rejected replace of an entry with no accepted version on record; its data was left as sent');
   }
   const newVersion = summary.verdict === 'ACCEPTED' && change !== 'DELETE';
+  // What was sent; before sends kept it, the entry itself is all there is.
+  const kept = newVersion ? (await tx.cbpTransmission.findUnique({ where: { id: transmissionId }, select: { payloadSnapshot: true } }))?.payloadSnapshot : null;
+  const sent = (kept ?? before) as Pick<AbiDocument, 'payload' | 'releaseRequested'>;
   const replaced = change ? [await heldTransmissionId(before, tx), ...(versionOf(before)?.replaced ?? [])].filter((id) => id != null) : [];
   // A rejected release was about the version CBP has now replaced.
   const from = { ...before, ...(newVersion && before.cargoReleaseStatus === 'REJECTED' && { cargoReleaseStatus: null }) };
@@ -285,7 +288,7 @@ async function settleSummary(tx: Tx, entry: AbiDocument, opts: { transmissionId:
         ...(!isDeepStrictEqual(before.payload, fallback.payload) && { rejectedPayload: before.payload as Prisma.InputJsonValue }),
       }),
       ...(newVersion && {
-        acceptedVersion: { payload: before.payload, releaseRequested: before.releaseRequested, transmissionId, acceptedAt: receivedAt.toISOString(), ...(replaced.length > 0 && { replaced }) } as unknown as Prisma.InputJsonValue,
+        acceptedVersion: { payload: sent.payload, releaseRequested: sent.releaseRequested, transmissionId, acceptedAt: receivedAt.toISOString(), ...(replaced.length > 0 && { replaced }) } as unknown as Prisma.InputJsonValue,
         rejectedPayload: Prisma.DbNull,
       }),
     },

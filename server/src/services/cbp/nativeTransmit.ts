@@ -69,6 +69,8 @@ export interface NativeTransmitInput {
   claim?: {
     take: (tx: Prisma.TransactionClient, transmissionId: string) => Promise<boolean>;
     prior: PriorState;
+    /** What the record says as it is sent, when CBP's version of it is kept. */
+    sent?: unknown;
     audit: { userId: string; action: string; details?: Record<string, unknown> };
   };
 }
@@ -123,6 +125,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
     reference: input.reference,
     awbKey: input.awbKey,
     wireText: lines.join('\n'),
+    ...(input.claim?.sent !== undefined && { payloadSnapshot: input.claim.sent as Prisma.InputJsonValue }),
     status: 'QUEUED',
   };
 

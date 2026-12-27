@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, transmit, filer, cfg, envMock } = vi.hoisted(() => ({
   prisma: {
-    inbondFiling: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    inbondFiling: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     inbondEvent: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     inbondStatusHistory: { create: vi.fn() },
   },

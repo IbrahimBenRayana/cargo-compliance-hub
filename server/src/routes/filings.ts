@@ -26,6 +26,7 @@ import { CAPABILITIES } from '../config/plans.js';
 import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
+import { editRecord, isStale, STALE } from '../services/editRecord.js';
 import logger from '../config/logger.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
@@ -403,23 +404,25 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // ─── PATCH /api/v1/filings/:id — Update draft filing ──────
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const existing = await prisma.filing.findFirst({
-    where: { id: paramId(req), orgId: req.user!.orgId },
-  });
+  const parsed = updateFilingSchema.safeParse(req.body);
+  const where = { id: paramId(req), orgId: req.user!.orgId };
+  const saved = await editRecord('filings', where.id, where.orgId, async (db) => {
+    const existing = await db.filing.findFirst({ where });
+    if (!existing) {
+      return { status: 404, body: { error: 'Filing not found' } };
+    }
+    if (existing.status !== 'draft' && existing.status !== 'rejected') {
+      return { status: 400, body: { error: 'Only draft or rejected filings can be edited' } };
+    }
+    if (!parsed.success) {
+      return { status: 400, body: { error: 'Validation failed', details: parsed.error.flatten() } };
+    }
+    if (isStale(req.body, existing)) {
+      return { status: 409, body: STALE };
+    }
 
-  if (!existing) {
-    res.status(404).json({ error: 'Filing not found' });
-    return;
-  }
-
-  if (existing.status !== 'draft' && existing.status !== 'rejected') {
-    res.status(400).json({ error: 'Only draft or rejected filings can be edited' });
-    return;
-  }
-
-  try {
     // undefined = not sent, keep it; null = cleared.
-    const data = updateFilingSchema.parse(req.body);
+    const data = parsed.data;
     const json = <T,>(v: T | null | undefined) => (v === null ? Prisma.DbNull : v);
     const date = (v: string | null | undefined) => (v ? new Date(v) : v === null ? null : undefined);
 
@@ -432,10 +435,8 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       );
     }
 
-    // Atomic org-scoped write (updateMany accepts the orgId in its where; the
-    // by-id `update` cannot), then re-read the row to return it.
-    await prisma.filing.updateMany({
-      where: { id: paramId(req), orgId: req.user!.orgId },
+    await db.filing.updateMany({
+      where,
       data: {
         ...data,
         consigneeAddress: json(data.consigneeAddress),
@@ -452,18 +453,9 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
         filingDeadline,
       },
     });
-    const filing = await prisma.filing.findFirst({
-      where: { id: paramId(req), orgId: req.user!.orgId },
-    });
-
-    res.json(filing);
-  } catch (err) {
-    if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.flatten() });
-      return;
-    }
-    throw err;
-  }
+    return { status: 200, body: await db.filing.findFirst({ where }) };
+  });
+  res.status(saved.status).json(saved.body);
 });
 
 // ─── DELETE /api/v1/filings/:id — Delete draft filing ─────

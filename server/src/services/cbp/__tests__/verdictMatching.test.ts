@@ -118,7 +118,7 @@ const HELD_ENTRY = {
   cargoReleaseStatus: 'ACCEPTED', releaseRequested: true, lastTransmissionId: OLD, entryType: '01', entryNumber: 'ABC12345676',
   mbolNumber: 'M', payload: EDITED, acceptedVersion: VERSION, rejectedPayload: null, releaseAnswerId: null, lastError: null, respondedAt: null,
 };
-const HELD_ISF = {
+const HELD_ISF = { version: 1,
   id: 'f1', orgId: 'o1', createdById: 'u1', status: 'accepted', cbpState: 'ON_FILE', pendingAction: null, lastTransmissionId: OLD,
   isfFilerCode: 'S7P', cbpTransactionId: 'S7P-1', houseBol: 'HB1', masterBol: 'MB1', pendingChanges: null, rejectedChanges: null,
   rejectedAt: null, rejectionReason: null, vesselName: 'OLD VESSEL', estimatedDeparture: null, estimatedLading: null,

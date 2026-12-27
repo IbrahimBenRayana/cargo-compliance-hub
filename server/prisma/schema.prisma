@@ -302,6 +302,8 @@ model MfaEmailCode {
 model Filing {
   id               String  @id @default(uuid()) @db.Uuid
   orgId            String  @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
   createdById      String  @map("created_by") @db.Uuid
   filingType       String  @map("filing_type") @db.VarChar(10) // ISF-10 | ISF-5
   /** Who files this ISF: SIGMA (S7P, Sigma as ISF filer) or CLIENT (the org's own filer code). Null = org default. */
@@ -964,6 +966,8 @@ model ManifestQuery {
 model AbiDocument {
   id     String @id @default(uuid()) @db.Uuid
   orgId  String @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
   userId String @map("user_id") @db.Uuid
 
   // Local lifecycle status: DRAFT | SENDING | SENT | ACCEPTED | REJECTED | CANCELLED
@@ -1220,6 +1224,8 @@ model ChatMessage {
 model InbondFiling {
   id                String   @id @default(uuid()) @db.Uuid
   orgId             String   @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
   createdById       String   @map("created_by") @db.Uuid
   // DRAFT | READY | TRANSMITTED | AUTHORIZED | ARRIVED | EXPORTED | REJECTED | CANCELLED
   status            String   @default("DRAFT") @db.VarChar(20)
@@ -1443,6 +1449,8 @@ model CbpTransmission {
   sendStartedAt        DateTime? @map("send_started_at") @db.Timestamptz()
   /** What to restore on the record if this send never left (services/cbp/unsentRollback). */
   priorState           Json?     @map("prior_state")
+  /** The entry as it was sent, { payload, releaseRequested }: what CBP accepts is this, whatever the entry says by then. */
+  payloadSnapshot      Json?     @map("payload_snapshot")
   /** CBP accepted this entry summary and its release; people have not been told, or the shipment billed, yet. */
   acceptanceOwed       Boolean   @default(false) @map("acceptance_owed")
   /** What the customer, and our staff, were last alerted about: UNKNOWN | ANSWER | RELEASE | NOT_SENT (services/cbp/unanswered). */
@@ -1708,6 +1716,8 @@ model ImporterProfile {
 model AirHouseWaybill {
   id                 String    @id @default(uuid()) @db.Uuid
   orgId              String    @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
   createdById        String    @map("created_by") @db.Uuid
   mawbPrefix         String    @map("mawb_prefix") @db.VarChar(3)
   mawbSerial         String    @map("mawb_serial") @db.VarChar(8)

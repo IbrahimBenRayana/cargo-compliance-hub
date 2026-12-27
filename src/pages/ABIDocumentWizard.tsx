@@ -18,6 +18,7 @@
  *   - On terminal step: Save Draft flushes + navigates; Transmit calls
  *     `useSendAbiDocument` after a confirm dialog.
  */
+import { openedRecord } from '@/lib/openRecord';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -166,6 +167,7 @@ export default function ABIDocumentWizard() {
   useEffect(() => {
     if (doc && !hydratedRef.current) {
       setDraft(doc.payload ?? { entryType: '01' });
+      openedRecord(doc);
       hydratedRef.current = true;
     }
   }, [doc]);

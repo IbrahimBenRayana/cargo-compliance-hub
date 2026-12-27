@@ -19,6 +19,7 @@
  *      SENT wait for CBP
  */
 import type { InbondEvent, InbondFiling, Prisma } from '@prisma/client';
+import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { buildInbond, type InbondAddInput, type InbondBill, type InbondInput } from '../../abi-engine/inbond/builder.js';
@@ -202,7 +203,10 @@ async function claimAndSend(c: Send): Promise<InbondTransmitOutcome> {
     },
   });
 
-  if (result.status === 'NOT_CLAIMED') return ALREADY_PENDING;
+  if (result.status === 'NOT_CLAIMED') {
+    const now = await prisma.inbondFiling.findUnique({ where: { id: filing.id }, select: { version: true } });
+    return now && now.version !== filing.version ? { httpStatus: 409, body: CHANGED_WHILE_SENDING } : ALREADY_PENDING;
+  }
 
   if (result.status === 'FAILED') {
     return { httpStatus: 502, body: { error: result.message ?? 'Nothing was sent to CBP; you can try again.', detail: result.lastError } };

@@ -1,3 +1,5 @@
+import { openedRecord } from '@/lib/openRecord';
+import { saveErrorText } from '@/components/abi-wizard/saveError';
 import { useState, useEffect, useCallback, useMemo, memo, useId, useRef } from 'react';
 import { billTypeOf } from '@/lib/isfBillType';
 import { partyFieldErrors, perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
@@ -822,6 +824,7 @@ export default function ShipmentWizard() {
     // A regular bill shows no house number, so one still stored goes with the first change.
     if (existing.houseBol) savedFieldsRef.current.add('houseBol');
     setForm(loaded);
+    openedRecord(existing);
     baseRef.current = existing;
     // Flag the form as hydrated AFTER setForm so the autosave effect below
     // doesn't fire on the first existing-row hydration cycle.
@@ -2596,7 +2599,7 @@ export default function ShipmentWizard() {
           {isEdit && autosave.error && (
             <span className="inline-flex items-center gap-1.5 text-[12.5px] text-urgent">
               <AlertCircle className="h-3 w-3" />
-              Save failed
+              {saveErrorText(autosave.error)}
             </span>
           )}
           {canUseDocuments && !documentsOpen && (

@@ -3,6 +3,7 @@
  * CAMIR-Air lines that would go to CBP, the actions the bill's state allows,
  * and every message exchanged with CBP. Status moves on CBP's answers only.
  */
+import { openedRecord, saveRecord } from '@/lib/openRecord';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -114,7 +115,7 @@ export function HouseAwbDetail({ id }: { id: string }) {
     refetchInterval: (q) => (q.state.data?.data.status === 'SENT' || q.state.data?.data.status === 'CANCEL_SENT' ? 30_000 : false),
   });
   const save = useMutation({
-    mutationFn: (v: Parameters<typeof airManifestApi.update>[1]) => airManifestApi.update(id, v),
+    mutationFn: (v: Parameters<typeof airManifestApi.update>[1]) => saveRecord(id, (version) => airManifestApi.update(id, { ...v, version }), (saved) => saved?.data?.version),
     onSuccess: () => {
       toast.success('Saved');
       setEditing(false);
@@ -159,7 +160,7 @@ export function HouseAwbDetail({ id }: { id: string }) {
             {bill.carrierDetail.arrival.carrier}{bill.carrierDetail.arrival.flight} · {bill.carrierDetail.arrival.date}
           </Badge>
         )}
-        {editable && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setEditing(true)}>Edit</Button>}
+        {editable && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { openedRecord(bill); setEditing(true); }}>Edit</Button>}
       </div>
 
       {bill.lastErrors && bill.lastErrors.length > 0 && (

@@ -112,11 +112,11 @@ describe('building', () => {
     bills: [{ issuerCode: 'ABCD', billNumber: 'BILL00000001' }],
   };
   const READY = { ...AUTHORIZED, status: 'READY', cbpState: 'NOT_ON_FILE', payload: PAYLOAD };
-  const storedWire = () => prisma.inbondFiling.update.mock.calls[0][0].data.wireText as string;
+  const storedWire = () => prisma.inbondFiling.updateMany.mock.calls[0][0].data.wireText as string;
 
   beforeEach(() => {
     prisma.inbondFiling.findFirst.mockResolvedValue(READY);
-    prisma.inbondFiling.update.mockImplementation(async ({ data }: { data: object }) => ({ id: 'b1', ...data }));
+    prisma.inbondFiling.updateMany.mockResolvedValue({ count: 1 });
   });
 
   it('refuses to rebuild an in-bond CBP already holds', async () => {
@@ -132,7 +132,7 @@ describe('building', () => {
     await handler('/:id/build', 'post')({ user: staff, headers: {}, params: { id: 'b1' } }, r, vi.fn());
     expect(cbp.addBillsAsSent).toHaveBeenCalledWith('o1', PAYLOAD.bills);
     expect(storedWire().split('\n').some((l) => l.startsWith('32') && l.includes('1303S7P'))).toBe(true);
-    expect(prisma.inbondFiling.update.mock.calls[0][0].data.payload).toBeUndefined(); // the saved filing is not changed
+    expect(prisma.inbondFiling.updateMany.mock.calls[0][0].data.payload).toBeUndefined(); // the saved filing is not changed
   });
 
   it('builds the saved bills as before while native sending is off', async () => {

@@ -14,6 +14,7 @@
  *      stays awaiting CBP, SENT waits for CBP's response (isfVerdicts)
  */
 import { Prisma } from '@prisma/client';
+import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { mapFilingToIsfInput, type PlatformIsfFiling } from '../../abi-engine/isf/fromFiling.js';
@@ -108,7 +109,7 @@ export async function transmitIsfNative(opts: {
     claim: {
       take: async (tx, transmissionId) => {
         const claimed = await tx.filing.updateMany({
-          where: { id: filing.id, pendingAction: null, status: filing.status, lastTransmissionId: filing.lastTransmissionId },
+          where: { id: filing.id, version: filing.version, pendingAction: null, status: filing.status, lastTransmissionId: filing.lastTransmissionId },
           data: {
             status: started.status,
             pendingAction: started.pendingAction,
@@ -138,6 +139,8 @@ export async function transmitIsfNative(opts: {
   });
 
   if (result.status === 'NOT_CLAIMED') {
+    const now = await prisma.filing.findUnique({ where: { id: filing.id }, select: { version: true } });
+    if (now && now.version !== filing.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This ISF is already being transmitted.', code: 'ISF_ALREADY_PENDING' } };
   }
 

@@ -17,6 +17,7 @@
  *      awaiting CBP); CBP's AX/SX settle it (entryVerdicts)
  */
 import { wireText } from '../../abi-engine/payload/wireText.js';
+import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
@@ -385,6 +386,7 @@ export async function transmitEntryNative(opts: {
         });
         return claimed.count === 1;
       },
+      ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested } }),
       prior: {
         kind: 'abi_document',
         status: doc.status,
@@ -409,6 +411,8 @@ export async function transmitEntryNative(opts: {
   });
 
   if (result.status === 'NOT_CLAIMED') {
+    const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
+    if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };
   }
 
