@@ -69,11 +69,12 @@ export async function makeInbond(orgId: string, userId: string, over: Record<str
 
 export async function makeAirBill(orgId: string, userId: string, over: Record<string, unknown> = {}) {
   // CBP's air answers are matched on the bill number alone, so every test needs its own.
-  const bills = await prisma.airHouseWaybill.count();
-  await prisma.orgCbpConfig.updateMany({ where: { orgId, airAmsOriginator: null }, data: { airAmsOriginator: `TST${String(bills).padStart(4, '0')}` } });
+  const hawbNumber = `HAWB${Math.floor(Math.random() * 1e6)}`;
+  const originators = await prisma.orgCbpConfig.count({ where: { airAmsOriginator: { not: null } } });
+  await prisma.orgCbpConfig.updateMany({ where: { orgId, airAmsOriginator: null }, data: { airAmsOriginator: `TST${String(originators).padStart(4, '0')}` } });
   return prisma.airHouseWaybill.create({
     data: {
-      orgId, createdById: userId, mawbPrefix: '999', mawbSerial: '12345675', hawbNumber: `HAWB${bills}`,
+      orgId, createdById: userId, mawbPrefix: '999', mawbSerial: '12345675', hawbNumber,
       payload: {
         originAirport: 'NRT', pieces: 10, weightCode: 'K', weight: '2.125', description: 'WIDGETS',
         shipper: { name: 'Maker Ltd', street: '12 Test Court', city: 'Taipei', country: 'TW' },

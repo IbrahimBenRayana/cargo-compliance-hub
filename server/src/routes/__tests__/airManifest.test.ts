@@ -1,14 +1,13 @@
 /**
  * Air manifest routes (docs/specs/air-ams-native.md): hidden (404) outside the
  * rollout, org-scoped, the engine's preview or issues on read, AWB keys locked
- * once CBP holds the record, drafts-only delete, and send delegated to the
- * native service.
+ * once CBP holds the record, and send delegated to the native service.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, cbp, envMock } = vi.hoisted(() => ({
   prisma: {
-    airHouseWaybill: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    airHouseWaybill: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
   },
   cbp: { transmitAirHouse: vi.fn() },
   envMock: { AIR_AMS_NATIVE: 'staff' },
@@ -170,14 +169,6 @@ describe('edit and delete', () => {
     prisma.airHouseWaybill.findFirst.mockResolvedValue({ ...DRAFT, status: 'SENDING' });
     const r = res();
     await handler('/:id', 'patch')({ user: staff, headers: {}, params: { id: 'w1' }, body: { payload: PAYLOAD } }, r);
-    expect(r.statusCode).toBe(409);
-  });
-
-  it('deletes only an unsent draft of the caller\'s org', async () => {
-    prisma.airHouseWaybill.deleteMany.mockResolvedValue({ count: 0 });
-    const r = res();
-    await handler('/:id', 'delete')({ user: staff, headers: {}, params: { id: 'w1' } }, r);
-    expect(prisma.airHouseWaybill.deleteMany).toHaveBeenCalledWith({ where: { id: 'w1', orgId: 'o1', status: 'DRAFT', lastTransmissionId: null } });
     expect(r.statusCode).toBe(409);
   });
 });

@@ -740,6 +740,9 @@ model FilingDocument {
   fileSizeBytes Int      @map("file_size_bytes")
   storagePath   String   @map("storage_path") @db.VarChar(500) // Local path or S3 key
   documentType  String   @map("document_type") @db.VarChar(50) // bol, commercial_invoice, packing_list, other
+  /// Hidden from everyone; the file is kept.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  deletedById   String?   @map("deleted_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   filing     Filing @relation(fields: [filingId], references: [id], onDelete: Cascade)

@@ -17,6 +17,8 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
+import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
+import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
@@ -28,6 +30,7 @@ import {
 } from '../abi-engine/index.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
+import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
@@ -191,24 +194,11 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // ─── DELETE /:id ──────────────────────────────────────────
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const existing = await prisma.inbondFiling.findFirst({
-    where: { id: String(req.params.id), orgId: req.user!.orgId },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'In-bond filing not found' });
-    return;
-  }
-  if (!EDITABLE_STATUSES.has(existing.status)) {
-    res.status(409).json({ error: `A filing in status ${existing.status} cannot be deleted` });
-    return;
-  }
-  await prisma.inbondFiling.delete({ where: { id: existing.id } });
-  await writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'inbond.deleted', entityType: 'inbond_filing', entityId: existing.id,
-    ...getRequestMeta(req),
-  });
-  res.json({ success: true });
+  const outcome = await deleteDraft('inbond_filing', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  if (outcome === 'not_found') res.status(404).json({ error: 'In-bond filing not found' });
+  else if (outcome === 'not_a_draft') res.status(409).json({ error: 'Only a draft in-bond can be deleted.' });
+  else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else res.json({ success: true });
 });
 
 // ─── POST /:id/build ──────────────────────────────────────
@@ -346,21 +336,21 @@ async function audit(req: AuthRequest, action: string, status: number) {
 }
 
 // ─── POST /:id/transmit ── send the in-bond (QP add) ──────
-router.post('/:id/transmit', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondAdd(caller(req));
   await audit(req, 'inbond.transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 
 // ─── POST /:id/cancel ── QP delete; CANCELLED only when CBP accepts ──
-router.post('/:id/cancel', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/cancel', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondDelete(caller(req));
   await audit(req, 'inbond.cancel_transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 
 // ─── POST /:id/events/:eventId/transmit ── send a recorded event (WP) ──
-router.post('/:id/events/:eventId/transmit', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/events/:eventId/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondEvent({ ...caller(req), eventId: String(req.params.eventId) });
   await audit(req, 'inbond.event_transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);

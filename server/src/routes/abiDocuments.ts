@@ -33,6 +33,7 @@ import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEdit
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import logger from '../config/logger.js';
 import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js';
 import { estimateDutyForBody } from '../services/dutyEstimate.js';
@@ -303,25 +304,14 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   res.json({ data: updated });
 });
 
-// ── DELETE /:id — Hard delete DRAFT ────────────────────
+// ── DELETE /:id — a draft that was never sent ────────────────────
 
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-
-  const existing = await prisma.abiDocument.findFirst({
-    where: { id, orgId: req.user!.orgId },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'ABI document not found' });
-    return;
-  }
-  if (existing.status !== 'DRAFT') {
-    res.status(400).json({ error: `Cannot delete document in status ${existing.status}` });
-    return;
-  }
-
-  await prisma.abiDocument.delete({ where: { id: existing.id } });
-  res.status(204).end();
+  const outcome = await deleteDraft('abi_document', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  if (outcome === 'not_found') res.status(404).json({ error: 'ABI document not found' });
+  else if (outcome === 'not_a_draft') res.status(400).json({ error: 'Only a draft can be deleted.' });
+  else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else res.status(204).end();
 });
 
 // ── POST /:id/send — Transmit to CC ────────────────────

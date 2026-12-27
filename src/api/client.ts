@@ -877,7 +877,7 @@ export const bulkApi = {
   },
 
   delete(filingIds: string[]) {
-    return apiFetch<{ deleted: number; requested: number }>('/api/v1/filings/bulk-delete', {
+    return apiFetch<{ deleted: number; wereSent?: number; requested: number }>('/api/v1/filings/bulk-delete', {
       method: 'POST',
       body: JSON.stringify({ filingIds }),
     });

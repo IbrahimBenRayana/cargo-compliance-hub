@@ -18,9 +18,12 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
+import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
+import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { AWB_PREFIX, AWB_SERIAL, normaliseHawb } from '../abi-engine/airAms/awb.js';
 import { allowedHouseActions, type HouseAction, type HouseState, type HouseStatus } from '../abi-engine/airAms/status.js';
 import { airAmsVisible, buildForAction, transmitAirHouse } from '../services/cbp/nativeAirAms.js';
@@ -242,19 +245,15 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // ─── DELETE /:id ── drafts only; anything CBP saw is cancelled with FRX ──
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const deleted = await prisma.airHouseWaybill.deleteMany({
-    where: { id: String(req.params.id), orgId: req.user!.orgId, status: 'DRAFT', lastTransmissionId: null },
-  });
-  if (deleted.count === 0) {
-    res.status(409).json({ error: 'Only an unsent draft can be deleted; cancel a filed bill instead.', code: 'AIR_AMS_ACTION_NOT_ALLOWED' });
-    return;
-  }
-  await audit(req, 'air_hawb.deleted', String(req.params.id));
-  res.json({ deleted: true });
+  const outcome = await deleteDraft('air_house_waybill', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  if (outcome === 'not_found') res.status(404).json({ error: 'Air waybill not found' });
+  else if (outcome === 'not_a_draft') res.status(409).json({ error: 'Only an unsent draft can be deleted; cancel a filed bill instead.', code: 'AIR_AMS_ACTION_NOT_ALLOWED' });
+  else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else res.json({ deleted: true });
 });
 
 // ─── POST /:id/send ── FRI | FRC | FRX | FSQ ───────────────
-router.post('/:id/send', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/send', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = sendSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid send request', issues: zodIssues(parsed.error) });

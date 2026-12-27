@@ -155,6 +155,18 @@ describe('ShipmentsHome', () => {
     await waitFor(() => expect(lastList()).toMatchObject({ page: 2 }));
   });
 
+  it('says which drafts were kept because they were sent before', async () => {
+    const info = vi.spyOn(toast, 'info');
+    const success = vi.spyOn(toast, 'success');
+    bulk.delete.mockResolvedValue({ deleted: 0, wereSent: 1, requested: 1 });
+    show();
+    fireEvent.click((await screen.findAllByRole('checkbox')).at(-1)!);
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete/ }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Delete/ }));
+    await waitFor(() => expect(info).toHaveBeenCalledWith('1 kept: sent to CBP before, so it stays in your records.'));
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it('offers drafts to send or delete once they are selected', async () => {
     api.list.mockResolvedValue(page([filing(), filing({ id: 'b', houseBol: 'HBL002', status: 'accepted' })]));
     show();
