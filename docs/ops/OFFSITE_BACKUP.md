@@ -127,6 +127,16 @@ Stop the app and do "Catch up after a restore" below. Sending stays stopped, als
 It is noticed within a few copies, before any of them is sent, but it can be missed if only one copy was
 made since the backup. So always catch up after a restore, whether or not there was an email.
 
+**If nobody restored this database**, it is probably a false alarm: the storage saved two copies in a row, and its
+answers were lost. Download the copies (step 1 of "Catch up after a restore"), then, with the app on:
+
+```bash
+ssh SERVER 'cd /opt/mycargolens && docker compose exec -T server node dist/scripts/settleRestore.js --false-alarm' < copies.jsonl
+```
+
+It lets sending go on only if this database knows everything in the copies. Otherwise it refuses, and the database
+was restored after all. Do not use `--apply` for a false alarm: it stops charging cards for what was sent before.
+
 To read a copy, on the computer with the private key: `gpg --decrypt 0000000001.gpg`. A copy means the
 message was about to be sent, not that it was.
 
