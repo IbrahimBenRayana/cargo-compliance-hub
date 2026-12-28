@@ -97,7 +97,7 @@ describe('adding a client', () => {
     type('Contact name', 'Bob', 1);
     press('Add client');
     await waitFor(() => expect(where).toBe('/clients/c9'));
-    expect(api.create.mock.calls[0][0]).toMatchObject({
+    expect(api.create.mock.calls[0][2]).toMatchObject({
       name: 'New Co', country: 'US', city: null, form5106OnFile: null,
       numbers: [{ number: '123456789', nameOnFile: null, isMain: true }], contacts: [{ name: 'Bob', role: null, email: null, phone: null }],
     });
@@ -113,6 +113,38 @@ describe('adding a client', () => {
     const boxes = screen.getAllByLabelText('Importer number');
     expect(boxes.map((b) => b.getAttribute('aria-invalid'))).toEqual(['false', 'true']);
     expect(boxes[1]).toHaveAccessibleDescription('First already has this number.');
+  });
+
+  it('a save whose answer got lost is tried again as the same client', async () => {
+    api.create.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ client: { ...CLIENT, id: 'c9' } });
+    show('/clients/new');
+    type(/^Name \(required\)/, 'New Co');
+    press('Add client');
+    await screen.findByRole('alert');
+    press('Add client');
+    await waitFor(() => expect(where).toBe('/clients/c9'));
+    const [first, second] = api.create.mock.calls;
+    expect(second[0]).toBe(first[0]);
+    expect(second[1].editor).toBe(first[1].editor);
+  });
+
+  it('what was typed is still there after following a link, until it is saved or dropped', async () => {
+    show('/clients/new');
+    type(/^Name \(required\)/, 'Half done');
+    fireEvent.click(screen.getByRole('link', { name: 'Clients' }));
+    fireEvent.click((await screen.findAllByRole('link', { name: 'New client' }))[0]);
+    expect(value(/^Name \(required\)/)).toBe('Half done');
+    press('Drop them');
+    expect(value(/^Name \(required\)/)).toBe('');
+    expect(screen.queryByText(/unsaved changes from before/)).toBeNull();
+    // Saved: nothing comes back.
+    type(/^Name \(required\)/, 'Done');
+    api.create.mockResolvedValue({ client: { ...CLIENT, id: 'c9' } });
+    press('Add client');
+    await waitFor(() => expect(where).toBe('/clients/c9'));
+    fireEvent.click(await screen.findByRole('link', { name: 'Clients' }));
+    fireEvent.click((await screen.findAllByRole('link', { name: 'New client' }))[0]);
+    expect(value(/^Name \(required\)/)).toBe('');
   });
 
   it('a field the server refuses is marked, and everything typed stays', async () => {
@@ -135,11 +167,11 @@ describe('changing a client', () => {
     await screen.findByRole('heading', { name: 'Acme Imports' });
     expect(screen.getAllByRole('button', { name: 'Save changes' })[1]).toBeDisabled();
     type('City', 'Boston');
-    fireEvent.click(screen.getByRole('button', { name: 'Remove importer number 12-3456789' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove importer number 1' }));
     press('Save changes');
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
     // The main number was removed, so the one left is the main one.
-    expect(api.update).toHaveBeenCalledWith('c1', 3, expect.objectContaining({ city: 'Boston', numbers: [{ number: '260101-12345', nameOnFile: null, isMain: true }], form5106Date: '2026-03-01' }));
+    expect(api.update).toHaveBeenCalledWith('c1', expect.objectContaining({ version: 3 }), expect.objectContaining({ city: 'Boston', numbers: [{ id: 'n2', number: '260101-12345', nameOnFile: null, isMain: true }], form5106Date: '2026-03-01' }));
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Save changes' })[1]).toBeDisabled());
     expect(value('City')).toBe('Boston');
   });
@@ -154,8 +186,15 @@ describe('changing a client', () => {
     expect(value('City')).toBe('Boston');
     press('Save changes');
     await screen.findByRole('alert');
-    expect(api.update.mock.calls[0][1]).toBe(3);
+    expect(api.update.mock.calls[0][1].version).toBe(3);
     expect(value('City')).toBe('Boston');
+    // Without a connection nothing is dropped.
+    api.get.mockRejectedValueOnce(new Error('offline'));
+    press('Drop my changes and show the latest');
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(value('City')).toBe('Boston');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
     api.get.mockResolvedValue({ client: { ...CLIENT, version: 4, city: 'Chicago' } });
     press('Drop my changes and show the latest');
     await waitFor(() => expect(value('City')).toBe('Chicago'));
@@ -173,7 +212,7 @@ describe('changing a client', () => {
     expect(value('City')).toBe('Boston');
     press('Save changes');
     await waitFor(() => expect(api.update).toHaveBeenCalled());
-    expect(api.update.mock.calls[0][1]).toBe(3);
+    expect(api.update.mock.calls[0][1].version).toBe(3);
   });
 
   it('a viewer reads it and changes nothing', async () => {

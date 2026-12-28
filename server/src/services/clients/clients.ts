@@ -8,12 +8,15 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { prisma } from '../../config/database.js';
-import { STALE } from '../editRecord.js';
+import { isStale, STALE } from '../editRecord.js';
 
 export interface Actor { id: string; orgId: string; role: string }
 export interface Answer { httpStatus: number; body: unknown }
 
 const text = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
+
+/** People who can have an EIN and a Social Security number, which have the same nine digits. */
+const A_PERSON = ['INDIVIDUAL', 'SOLE_PROPRIETOR'];
 
 export const clientSchema = z.object({
   name: z.string().trim().min(1, 'Enter the client\'s name.').max(255),
@@ -32,9 +35,11 @@ export const clientSchema = z.object({
   form5106OnFile: z.boolean().nullish().transform((v) => v ?? null),
   form5106Date: z.string().date('Enter a date.').nullish().transform((v) => (v ? new Date(v) : null)),
   numbers: z.array(z.object({
+    /** The row it was read from: correcting a number keeps the row. */
+    id: z.string().uuid().nullish(),
     number: z.string().max(20).transform((raw, ctx) => {
       const known = canonicalImporterNumber(raw);
-      if (known) return known;
+      if (known) return { ...known, noDashes: /^\s*\d{9}\s*$/.test(raw) };
       ctx.addIssue({ code: 'custom', message: 'This is not an importer number. Use 12-3456789, 12-3456789AB, 123-45-6789 or 123456-12345.' });
       return z.NEVER;
     }),
@@ -51,6 +56,11 @@ export const clientSchema = z.object({
     email: z.union([z.literal(''), z.string().trim().email('This is not an email address.').max(255)]).nullish().transform((v) => v || null),
     phone: text(40),
   })).max(50).default([]),
+}).superRefine(({ legalForm, numbers }, ctx) => {
+  if (!legalForm || !A_PERSON.includes(legalForm)) return;
+  numbers.forEach(({ number }, i) => {
+    if (number.noDashes) ctx.addIssue({ code: 'custom', path: ['numbers', i, 'number'], message: 'Type the dashes: 12-3456789 for an EIN, 123-45-6789 for a Social Security number.' });
+  });
 });
 export type ClientInput = z.output<typeof clientSchema>;
 
@@ -63,7 +73,7 @@ type Full = Prisma.ClientGetPayload<{ include: typeof WITH }>;
 const shownTo = (actor: Actor, number: string) => (actor.role === 'viewer' ? maskNumber(number) : number);
 
 function view(client: Full, actor: Actor) {
-  const { orgId: _org, createdById: _by, numbers, contacts, form5106Date, ...rest } = client;
+  const { orgId: _org, createdById: _by, numbers, contacts, form5106Date, lastEditor: _editor, ...rest } = client;
   return {
     ...rest,
     form5106Date: form5106Date?.toISOString().slice(0, 10) ?? null,
@@ -87,9 +97,14 @@ export const searchSchema = z.object({
 });
 
 /** What was typed, as the start of an EIN or a CBP-assigned number, or as a whole number of any kind. */
-function byNumber(search: string): Prisma.ClientImporterNumberWhereInput[] {
+function byNumber(search: string, actor: Actor): Prisma.ClientImporterNumberWhereInput[] {
   const typed = search.toUpperCase();
   if (!/^[\d][\dA-Z\s-]*$/.test(typed)) return [];
+  // Finding more than the digits a viewer sees would tell them the others.
+  if (actor.role === 'viewer') {
+    const last = typed.replace(/[\s-]/g, '').slice(-4);
+    return last.length === 4 ? [{ number: { endsWith: last } }] : [];
+  }
   // Written as a Social Security number, it is nothing else.
   if (canonicalImporterNumber(typed)?.type === '34') return [{ number: canonicalImporterNumber(typed)!.number }];
   const digits = typed.replace(/[\s-]/g, '');
@@ -105,7 +120,7 @@ function byNumber(search: string): Prisma.ClientImporterNumberWhereInput[] {
 
 export async function searchClients(actor: Actor, input: z.output<typeof searchSchema>): Promise<Answer> {
   const { search, status, page, pageSize } = input;
-  const numbers = byNumber(search);
+  const numbers = byNumber(search, actor);
   const found: Prisma.ClientWhereInput = {
     orgId: actor.orgId,
     ...(search && {
@@ -142,9 +157,16 @@ export async function searchClients(actor: Actor, input: z.output<typeof searchS
   };
 }
 
-/** Another client has one of these numbers: say which, so the broker opens that one instead. */
-async function takenBy(orgId: string, input: ClientInput, id?: string): Promise<Answer | null> {
-  const taken = await prisma.clientImporterNumber.findFirst({
+/**
+ * Another client has one of these numbers: say which, so the broker opens that
+ * one instead. Asked before anything is written, one save of numbers at a time
+ * in an organization: a number the database itself refuses would stand in full
+ * in its log. Whoever writes numbers asks here first.
+ */
+async function takenBy(tx: Prisma.TransactionClient, orgId: string, input: ClientInput, id?: string): Promise<Answer | null> {
+  if (input.numbers.length === 0) return null;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client-numbers:${orgId}`}, 0))`;
+  const taken = await tx.clientImporterNumber.findFirst({
     where: { orgId, number: { in: input.numbers.map((n) => n.number.number) }, ...(id && { clientId: { not: id } }) },
     include: { client: { select: { id: true, name: true, archivedAt: true } } },
   });
@@ -160,57 +182,58 @@ async function takenBy(orgId: string, input: ClientInput, id?: string): Promise<
   };
 }
 
-/** Writes, and answers with the other client when the database says a number is taken. */
-async function unlessTaken(orgId: string, input: ClientInput, id: string | undefined, write: () => Promise<Answer>): Promise<Answer> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await write();
-    } catch (err) {
-      if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')) throw err;
-      const taken = await takenBy(orgId, input, id);
-      if (taken) return taken;
-      // The other client let go of the number in between.
-      if (attempt >= 3) throw err;
-    }
-  }
-}
-
 /** Exactly one main number, when there are any. */
 function numberRows(input: ClientInput) {
   const main = Math.max(0, input.numbers.findIndex((n) => n.isMain));
   return input.numbers.map((n, i) => ({ number: n.number.number, numberType: n.number.type as string, nameOnFile: n.nameOnFile, isMain: i === main }));
 }
 
-function audit(tx: Prisma.TransactionClient, actor: Actor, id: string, action: string, name: string, changed?: string[]) {
-  return tx.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `client.${action}`, entityType: 'client', entityId: id, newValue: { name, ...(changed && { changed }) } } });
+function audit(tx: Prisma.TransactionClient, actor: Actor, id: string, action: string, name: string, more: object = {}) {
+  return tx.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `client.${action}`, entityType: 'client', entityId: id, newValue: { name, ...more } } });
 }
+/** Which numbers came and went, by their last four digits. */
+const cameAndWent = (before: string[], next: string[]) => {
+  const [added, removed] = [next.filter((n) => !before.includes(n)), before.filter((n) => !next.includes(n))].map((list) => list.map(maskNumber));
+  return { ...(added.length > 0 && { numbersAdded: added }), ...(removed.length > 0 && { numbersRemoved: removed }) };
+};
 
-export async function createClient(actor: Actor, input: ClientInput): Promise<Answer> {
+/** Which screen saves: when its answer got lost, it can save again (editRecord.ts). */
+export interface Saving { id?: string; version?: number; editor?: string }
+
+export async function createClient(actor: Actor, input: ClientInput, by: Saving = {}): Promise<Answer> {
   const { numbers: _numbers, contacts, ...fields } = input;
-  return unlessTaken(actor.orgId, input, undefined, () => prisma.$transaction(async (tx) => {
+  const answer = await prisma.$transaction(async (tx): Promise<Answer | null> => {
+    if (by.id) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client:${by.id}`}, 0))`;
+      if (await tx.client.findUnique({ where: { id: by.id }, select: { id: true } })) return null;
+    }
+    const taken = await takenBy(tx, actor.orgId, input);
+    if (taken) return taken;
     const client = await tx.client.create({
       data: {
-        ...fields, orgId: actor.orgId, createdById: actor.id,
-        numbers: { create: numberRows(input).map((n) => ({ ...n, orgId: actor.orgId })) },
+        ...fields, ...(by.id && { id: by.id }), lastEditor: by.editor ?? null, orgId: actor.orgId, createdById: actor.id,
+        numbers: { create: numberRows(input) },
         contacts: { create: contacts.map((c, position) => ({ ...c, position })) },
       },
       include: WITH,
     });
-    await audit(tx, actor, client.id, 'created', client.name);
+    await audit(tx, actor, client.id, 'created', client.name, cameAndWent([], client.numbers.map((n) => n.number)));
     return { httpStatus: 201, body: { client: view(client, actor) } };
-  }));
+  });
+  // This very client was added already and its answer got lost: what the screen says now is saved on it.
+  return answer ?? updateClient(actor, by.id!, { version: 1, editor: by.editor }, input);
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Saves the whole client as the screen has it, unless somebody saved it since. */
-export async function updateClient(actor: Actor, id: string, version: number, input: ClientInput): Promise<Answer> {
+export async function updateClient(actor: Actor, id: string, by: Saving, input: ClientInput): Promise<Answer> {
   const { numbers: _numbers, contacts, ...fields } = input;
-  return unlessTaken(actor.orgId, input, id, () => prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM clients WHERE id = ${id}::uuid AND org_id = ${actor.orgId}::uuid FOR UPDATE`;
     const before = await tx.client.findFirst({ where: { id, orgId: actor.orgId }, include: WITH });
     if (!before) return NOT_FOUND;
-    if (before.version !== version) return { httpStatus: 409, body: STALE };
+    if (isStale(by, before)) return { httpStatus: 409, body: STALE };
 
     const next = numberRows(input);
     const pick = (list: typeof next) => list.map(({ number, numberType, nameOnFile, isMain }) => ({ number, numberType, nameOnFile, isMain })).sort((a, b) => a.number.localeCompare(b.number));
@@ -222,11 +245,19 @@ export async function updateClient(actor: Actor, id: string, version: number, in
     ];
     if (changed.length === 0) return { httpStatus: 200, body: { client: view(before, actor) } };
 
+    const wanted = next.map((n) => n.number);
     if (numbersChanged) {
-      await tx.clientImporterNumber.deleteMany({ where: { clientId: id, number: { notIn: next.map((n) => n.number) } } });
-      // A number that stays keeps its row: bonds will point at it.
-      for (const n of next) {
-        const kept = before.numbers.find((b) => b.number === n.number);
+      const taken = await takenBy(tx, actor.orgId, input, id);
+      if (taken) return taken;
+      // A number that stays or is corrected keeps its row: bonds will point at it.
+      const free = before.numbers.filter((b) => !wanted.includes(b.number));
+      const rows = next.map((n, i) => {
+        const same = before.numbers.find((b) => b.number === n.number);
+        const corrected = free.findIndex((b) => b.id === input.numbers[i].id);
+        return { n, kept: same ?? (corrected >= 0 ? free.splice(corrected, 1)[0] : undefined) };
+      });
+      await tx.clientImporterNumber.deleteMany({ where: { id: { in: free.map((b) => b.id) } } });
+      for (const { n, kept } of rows) {
         if (kept) await tx.clientImporterNumber.update({ where: { id: kept.id }, data: n });
         else await tx.clientImporterNumber.create({ data: { ...n, orgId: actor.orgId, clientId: id } });
       }
@@ -235,10 +266,10 @@ export async function updateClient(actor: Actor, id: string, version: number, in
       await tx.clientContact.deleteMany({ where: { clientId: id } });
       await tx.clientContact.createMany({ data: contacts.map((c, position) => ({ ...c, clientId: id, position })) });
     }
-    const client = await tx.client.update({ where: { id }, data: { ...fields, version: { increment: 1 } }, include: WITH });
-    await audit(tx, actor, id, 'updated', client.name, changed);
+    const client = await tx.client.update({ where: { id }, data: { ...fields, version: { increment: 1 }, lastEditor: by.editor ?? null }, include: WITH });
+    await audit(tx, actor, id, 'updated', client.name, { changed, ...cameAndWent(before.numbers.map((n) => n.number), wanted) });
     return { httpStatus: 200, body: { client: view(client, actor) } };
-  }));
+  });
 }
 
 /** Archived clients stay, with everything on them; restoring brings them back. */
@@ -246,7 +277,7 @@ export async function setArchived(actor: Actor, id: string, archive: boolean): P
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.client.updateMany({
       where: { id, orgId: actor.orgId, archivedAt: archive ? null : { not: null } },
-      data: { archivedAt: archive ? new Date() : null, version: { increment: 1 } },
+      data: { archivedAt: archive ? new Date() : null, version: { increment: 1 }, lastEditor: null },
     });
     const client = await tx.client.findFirst({ where: { id, orgId: actor.orgId }, include: WITH });
     if (!client) return NOT_FOUND;

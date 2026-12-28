@@ -2534,11 +2534,12 @@ export const clientsApi = {
   get(id: string) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`);
   },
-  create(input: ClientInput) {
-    return apiFetch<{ client: Client }>('/api/v1/clients', { method: 'POST', body: JSON.stringify(input) });
+  /** The screen names the new client: when the answer gets lost, saving again does not add a second one. */
+  create(id: string, opened: Opened, client: ClientInput) {
+    return apiFetch<{ client: Client }>('/api/v1/clients', { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, client }) });
   },
-  update(id: string, version: number, client: ClientInput) {
-    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`, { method: 'PUT', body: JSON.stringify({ version, client }) });
+  update(id: string, opened: Opened, client: ClientInput) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, client }) });
   },
   archive(id: string) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/archive`, { method: 'POST' });

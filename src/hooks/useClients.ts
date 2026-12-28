@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clientsApi } from '@/api/client';
+import { shownAs } from '@/lib/openRecord';
 import type { Client, ClientInput, ClientSearch } from '@/types/client';
 
 export function useClientSearch(input: ClientSearch) {
@@ -22,7 +23,7 @@ function useClientChange<T>(change: (input: T) => Promise<{ client: Client }>) {
   });
 }
 
-export const useSaveClient = () => useClientChange(({ saved, input }: { saved?: Client; input: ClientInput }) =>
-  (saved ? clientsApi.update(saved.id, saved.version, input) : clientsApi.create(input)));
+export const useSaveClient = () => useClientChange(({ saved, newId, input }: { saved?: Client; newId: string; input: ClientInput }) =>
+  (saved ? clientsApi.update(saved.id, shownAs(saved), input) : clientsApi.create(newId, shownAs({ version: 1 }), input)));
 export const useArchiveClient = () => useClientChange(({ id, archive }: { id: string; archive: boolean }) =>
   (archive ? clientsApi.archive(id) : clientsApi.restore(id)));

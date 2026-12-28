@@ -29,7 +29,7 @@ export interface Client {
 
 /** What the form sends; the server cleans and checks it. */
 export type ClientInput = Omit<Client, 'id' | 'version' | 'archivedAt' | 'numbers' | 'contacts'> & {
-  numbers: Array<{ number: string; nameOnFile: string | null; isMain: boolean }>;
+  numbers: Array<{ id?: string; number: string; nameOnFile: string | null; isMain: boolean }>;
   contacts: ClientContact[];
 };
 

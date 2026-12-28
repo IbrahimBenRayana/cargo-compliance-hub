@@ -1,5 +1,6 @@
 /** One client on one page, for adding and for changing. */
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Archive, ArrowLeft, Plus, Trash2 } from '@/components/icons';
@@ -50,20 +51,32 @@ function errorsByRow(body: any, rows: { numbers: string[]; contacts: string[] })
   return found;
 }
 
-export function ClientForm({ client, canEdit, reload }: { client?: Client; canEdit: boolean; reload?: () => Promise<Client | undefined> }) {
+/** What was typed and not saved when the page was left. In memory only, for this user. */
+interface Kept { draft: ClientDraft; saved?: Client; newId: string }
+
+export function ClientForm({ client, canEdit, userId, reload }: { client?: Client; canEdit: boolean; userId?: string; reload?: () => Promise<Client | undefined> }) {
   const navigate = useNavigate();
-  const [saved, setSaved] = useState(client);
-  const [draft, setDraft] = useState(() => draftOf(client));
+  const queryClient = useQueryClient();
+  const keptAs = ['client-draft', userId, client?.id ?? 'new'];
+  const [kept, setKept] = useState(() => (canEdit ? queryClient.getQueryData<Kept>(keptAs) : undefined));
+  const [saved, setSaved] = useState(kept ? kept.saved : client);
+  const [draft, setDraft] = useState(() => kept?.draft ?? draftOf(client));
+  const [newId, setNewId] = useState(() => kept?.newId ?? crypto.randomUUID());
   const [errors, setErrors] = useState<Errors>({});
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const save = useSaveClient();
   const archive = useArchiveClient();
   const refusalBox = useRef<HTMLDivElement>(null);
-  const start = useRef(draft);
+  const start = useRef<ClientDraft>();
+  start.current ??= kept ? draftOf(kept.saved) : draft;
   const dirty = !sameDraft(draft, start.current);
+  const unsaved = useRef<Kept | null>(null);
+  unsaved.current = dirty && canEdit ? { draft, saved, newId } : null;
 
-  const show = (next: Client) => {
+  const show = (next?: Client) => {
     start.current = draftOf(next);
+    unsaved.current = null;
+    setKept(undefined);
     setSaved(next); setDraft(start.current); setErrors({}); setRefusal(null);
   };
   // A newer version from the server replaces what is on screen, but never what somebody is typing.
@@ -76,6 +89,14 @@ export function ClientForm({ client, canEdit, reload }: { client?: Client; canEd
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, canEdit]);
+  // Following a link inside the app loses nothing: it is all there on the way back.
+  useEffect(() => {
+    queryClient.setQueryDefaults(['client-draft'], { gcTime: Infinity });
+    return () => {
+      if (unsaved.current) queryClient.setQueryData(keptAs, unsaved.current);
+      else queryClient.removeQueries({ queryKey: keptAs });
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (refusal) refusalBox.current?.focus(); }, [refusal]);
 
   const set = (change: Partial<ClientDraft>) => setDraft((d) => ({ ...d, ...change }));
@@ -92,7 +113,7 @@ export function ClientForm({ client, canEdit, reload }: { client?: Client; canEd
     const { input, rows } = inputOf(draft);
     setErrors({}); setRefusal(null);
     try {
-      const next = await save.mutateAsync({ saved, input });
+      const next = await save.mutateAsync({ saved, newId, input });
       show(next);
       toast.success(saved ? 'Client saved.' : `${next.name} added.`);
       if (!saved) navigate(`/clients/${next.id}`, { replace: true });
@@ -102,6 +123,14 @@ export function ClientForm({ client, canEdit, reload }: { client?: Client; canEd
         message: err?.body?.code === 'INVALID' ? 'Not saved. Check the fields marked below.' : err?.body?.error || 'Not saved. Check your connection and try again.',
         code: err?.body?.code, client: err?.body?.client,
       });
+    }
+  };
+  const onReload = async () => {
+    try {
+      const next = await reload!();
+      if (next) show(next);
+    } catch {
+      toast.error('We could not load the latest version. Your changes are still here.');
     }
   };
   const onArchive = async (on: boolean) => {
@@ -140,8 +169,14 @@ export function ClientForm({ client, canEdit, reload }: { client?: Client; canEd
           {refusal.message}
           {refusal.client && <> <Link to={`/clients/${refusal.client.id}`} className="font-medium underline underline-offset-2">Open {refusal.client.name}</Link></>}
           {refusal.code === 'STALE_VERSION' && reload && (
-            <> <button type="button" className="font-medium underline underline-offset-2" onClick={async () => { const next = await reload(); if (next) show(next); }}>Drop my changes and show the latest</button></>
+            <> <button type="button" className="font-medium underline underline-offset-2" onClick={onReload}>Drop my changes and show the latest</button></>
           )}
+        </div>
+      )}
+
+      {kept && !refusal && (
+        <div role="status" className="rounded-lg bg-muted px-4 py-3 text-[13px]">
+          These are your unsaved changes from before. <button type="button" className="font-medium underline underline-offset-2" onClick={() => { show(client); setNewId(crypto.randomUUID()); }}>Drop them</button>
         </div>
       )}
 
@@ -176,7 +211,7 @@ export function ClientForm({ client, canEdit, reload }: { client?: Client; canEd
                       </label>
                     )}
                   </div>
-                  {canEdit && <div className="pt-6"><Remove what={`importer number ${n.number || i + 1}`} onClick={() => removeNumber(n.key)} /></div>}
+                  {canEdit && <div className="pt-6"><Remove what={`importer number ${i + 1}`} onClick={() => removeNumber(n.key)} /></div>}
                 </li>
               );
             })}

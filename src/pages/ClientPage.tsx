@@ -16,8 +16,8 @@ export default function ClientPage() {
   if (!user) return <PageLoading />;
   const canEdit = user.role !== 'viewer';
   if (!on || (!id && !canEdit)) return <NotFound />;
-  if (!id) return <ClientForm key="new" canEdit />;
-  if (client.data) return <ClientForm key={id} client={client.data} canEdit={canEdit} reload={async () => (await client.refetch()).data} />;
+  if (!id) return <ClientForm key="new" canEdit userId={user.id} />;
+  if (client.data) return <ClientForm key={id} client={client.data} canEdit={canEdit} userId={user.id} reload={async () => (await client.refetch({ throwOnError: true })).data} />;
   if ((client.error as { status?: number } | null)?.status === 404) return <NotFound />;
   if (!client.isError) return <PageLoading />;
   return (

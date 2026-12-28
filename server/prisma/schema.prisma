@@ -836,6 +836,8 @@ model Client {
   form5106OnFile  Boolean?  @map("form_5106_on_file")
   form5106Date    DateTime? @map("form_5106_date") @db.Date
   version         Int       @default(1)
+  /// The browser tab that saved last (services/editRecord.ts).
+  lastEditor      String?   @map("last_editor") @db.VarChar(36)
   createdById     String?   @map("created_by") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
@@ -845,6 +847,7 @@ model Client {
   numbers      ClientImporterNumber[]
   contacts     ClientContact[]
 
+  @@unique([id, orgId])
   @@index([orgId, name])
   @@map("clients")
 }
@@ -862,7 +865,7 @@ model ClientImporterNumber {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
 
   @@unique([orgId, number])
   @@index([clientId])

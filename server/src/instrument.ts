@@ -24,6 +24,12 @@ import * as Sentry from '@sentry/node';
  */
 export const withoutStorageCalls = Sentry.nativeNodeFetchIntegration({ ignoreOutgoingRequests: (url) => /[?&]sig=/.test(url) });
 
+/** What a person typed is in the request body: importer numbers, some of them Social Security numbers. `sendDefaultPii: false` does not leave it out. */
+export function withoutBody<E extends { request?: { data?: unknown } }>(event: E): E {
+  if (event.request) delete event.request.data;
+  return event;
+}
+
 const dsn = process.env.SENTRY_DSN || '';
 
 if (dsn) {
@@ -37,6 +43,8 @@ if (dsn) {
     // Send PII (cookies, headers) only if we ever explicitly opt in.
     // Default off — JWT secrets, refresh cookies, etc. would leak.
     sendDefaultPii: false,
+    beforeSend: withoutBody,
+    beforeSendTransaction: withoutBody,
     integrations: [withoutStorageCalls],
     // Common noisy errors we don't want to alert on.
     ignoreErrors: [

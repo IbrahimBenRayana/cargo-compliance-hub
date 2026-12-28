@@ -42,15 +42,17 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   send(res, await getClient(req.user!, String(req.params.id)));
 });
 
+const editor = z.string().uuid().optional();
+const createSchema = z.object({ id: z.string().uuid().optional(), editor, client: clientSchema });
 router.post('/', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
-  const input = parse(clientSchema, req, res);
-  if (input) send(res, await createClient(req.user!, input));
+  const input = parse(createSchema, req, res);
+  if (input) send(res, await createClient(req.user!, input.client, input));
 });
 
-const updateSchema = z.object({ version: z.number().int(), client: clientSchema });
+const updateSchema = z.object({ version: z.number().int(), editor, client: clientSchema });
 router.put('/:id', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
   const input = parse(updateSchema, req, res);
-  if (input) send(res, await updateClient(req.user!, String(req.params.id), input.version, input.client));
+  if (input) send(res, await updateClient(req.user!, String(req.params.id), input, input.client));
 });
 
 router.post('/:id/archive', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
