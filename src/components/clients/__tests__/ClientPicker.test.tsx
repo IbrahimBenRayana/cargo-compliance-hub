@@ -14,8 +14,8 @@ const clients: Record<string, ReturnType<typeof client>> = { a: client('a', 'Acm
 let active = 2;
 let broken = false;
 let hold: Promise<void> | null = null;
-const fetched = vi.fn(async (url: string) => {
-  if (url.endsWith('/search')) return answer({ data: Object.values(clients).map((c) => ({ id: c.id, name: c.name, number: c.numbers[0].number })), counts: { active, archived: 0 }, pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 } });
+const fetched = vi.fn(async (url: string, init?: RequestInit) => {
+  if (url.endsWith('/search')) return answer({ data: Object.values(clients).filter((c) => c.name.includes(JSON.parse(init!.body as string).search ?? '')).map((c) => ({ id: c.id, name: c.name, number: c.numbers[0].number })), counts: { active, archived: 0 }, pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 } });
   const [, id, what] = /clients\/(\w+)(\/bonds)?$/.exec(url)!;
   if (hold && id === 'a') await hold;
   if (broken) return answer({ error: 'x' }, 500);
@@ -43,6 +43,18 @@ describe('choosing a client', () => {
     await screen.findByText('Acme Imports');
     await pick('Other Co');
     await waitFor(() => expect(onChoose).toHaveBeenCalledWith({ client: clients.b, bonds: [] }, { client: clients.a, bonds: [] }, undefined));
+  });
+
+  it('takes the first one found with Enter', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Client' }));
+    await screen.findByRole('option', { name: /Acme/ });
+    const box = screen.getByPlaceholderText('Name or importer number');
+    fireEvent.change(box, { target: { value: 'Other' } });
+    await waitFor(() => expect(screen.queryByRole('option', { name: /Acme/ })).toBeNull());
+    expect(screen.getByRole('option', { name: /Other/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(onChoose.mock.calls[0]?.[0].client.id).toBe('b'));
   });
 
   it('writes nothing when it could not be loaded', async () => {

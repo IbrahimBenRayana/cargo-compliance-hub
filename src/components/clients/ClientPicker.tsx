@@ -37,6 +37,7 @@ function Picker({ clientId, number, onChoose }: Props) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
+  const [marked, setMarked] = useState('');
   useEffect(() => { const wait = setTimeout(() => setSearch(typed.trim()), 200); return () => clearTimeout(wait); }, [typed]);
   const found = useClientSearch({ search, status: 'active', page: 1 });
 
@@ -92,6 +93,8 @@ function Picker({ clientId, number, onChoose }: Props) {
   if (!clientId && !typed && !search && !found.isPlaceholderData && (found.isPending || found.data?.counts.active === 0)) return null;
 
   const rows = found.data?.data ?? [];
+  // The list comes from the server, so the marked one can be gone: then the first is, and Enter takes it.
+  const at = rows.some((c) => c.id === marked) ? marked : rows[0]?.id ?? '';
   const more = (found.data?.pagination.total ?? 0) - rows.length;
   const current = file && numberOn(file.client, number);
   const others = file ? file.client.numbers.filter((n) => n !== current) : [];
@@ -112,7 +115,7 @@ function Picker({ clientId, number, onChoose }: Props) {
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-[max(var(--radix-popover-trigger-width),24rem)] max-w-[calc(100vw-2rem)] p-0">
-            <Command shouldFilter={false}>
+            <Command shouldFilter={false} value={at} onValueChange={setMarked}>
               <CommandInput aria-label="Search clients" placeholder="Name or importer number" value={typed} onValueChange={setTyped} />
               <CommandList className="max-h-[280px]">
                 {rows.length > 0 && (
@@ -138,7 +141,7 @@ function Picker({ clientId, number, onChoose }: Props) {
         {clientId && <Button type="button" variant="ghost" size="sm" onClick={clear}>Remove</Button>}
       </div>
       <p id={`${id}-about`} className="text-xs text-muted-foreground">
-        {clientId ? 'Changing the client later never changes a filing that was sent.' : 'Fills in what the client\'s file knows. Nothing you typed is replaced. You can also go on without one.'}
+        {clientId ? 'This filing keeps its own copy: later changes to the client\'s file do not change it.' : 'Fills in what the client\'s file knows. Nothing you typed is replaced. You can also go on without one.'}
       </p>
       <div role="status" className="space-y-1 text-[13px]">
         {said && <p className={said.failed ? 'text-urgent' : 'text-muted-foreground'}>{said.text}</p>}

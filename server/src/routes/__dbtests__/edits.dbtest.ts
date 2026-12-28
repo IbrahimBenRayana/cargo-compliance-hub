@@ -270,13 +270,14 @@ describe('the version', () => {
   it('goes up with every field a person can change on an ISF', async () => {
     const b = await broker();
     const isf = await KINDS.isf.make(b);
+    const client = await prisma.client.create({ data: { orgId: b.orgId, name: 'Acme Imports' } });
     const fields = Object.keys((updateFilingSchema as unknown as { _def: { schema: { shape: object } } })._def.schema.shape);
     const columns = await prisma.$queryRaw<Array<{ name: string; type: string }>>`SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_name = 'filings' AND table_schema = current_schema()`;
     const missed: string[] = [];
     for (const field of fields) {
       const column = columns.find((c) => c.name === field.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`));
       expect(column, field).toBeDefined();
-      const value = column!.type === 'jsonb' ? `'{"a":1}'` : column!.type.startsWith('timestamp') ? `'2001-01-01'` : field === 'isfFilerMode' ? `'CLIENT'` : `'X'`;
+      const value = column!.type === 'jsonb' ? `'{"a":1}'` : column!.type.startsWith('timestamp') ? `'2001-01-01'` : field === 'isfFilerMode' ? `'CLIENT'` : field === 'clientId' ? `'${client.id}'` : `'X'`;
       const before = (await KINDS.isf.find(isf.id)).version;
       await prisma.$executeRawUnsafe(`UPDATE filings SET ${column!.name} = ${value} WHERE id = '${isf.id}'`);
       if ((await KINDS.isf.find(isf.id)).version !== before + 1) missed.push(field);
