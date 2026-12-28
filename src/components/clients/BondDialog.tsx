@@ -8,7 +8,7 @@ import { FileField, Shell } from './RecordDialog';
 import { useRecordForm } from './recordForm';
 
 const TYPES = [{ value: 'CONTINUOUS', label: 'Continuous' }, { value: 'SINGLE', label: 'Single transaction' }];
-const PURPOSES = (['1', '16', '1A', '2', '3', '4'] as const).map((value) => ({ value, label: `${ACTIVITIES[value]} (activity code ${value})` }));
+const PURPOSES = (['1', '16', '1A', '2', '3', '4'] as const).map((value) => ({ value, label: `${value}: ${ACTIVITIES[value]}` }));
 
 export function BondDialog({ client, bond, onClose }: { client: Client; bond?: Bond; onClose: () => void }) {
   const numbers = client.numbers.map((n) => ({ value: n.id, label: n.nameOnFile ? `${n.number}, ${n.nameOnFile}` : n.number }));
