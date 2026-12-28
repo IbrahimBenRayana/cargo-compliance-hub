@@ -19,6 +19,7 @@ import { emailField } from '../schemas/common.js';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { prisma } from '../config/database.js';
+import { env } from '../config/env.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { issuePasswordSetupToken } from '../services/passwordSetup.js';
@@ -30,10 +31,37 @@ import { PILOT_DEFAULTS, checkIsfBands, isfBandsOf, parsePeriod } from '../servi
 import { previewMonth, createMonthlyInvoice, usageCsv, stripeDashboardUrl } from '../services/invoicing.js';
 import logger from '../config/logger.js';
 import { notifyLead } from '../services/leads.js';
+import { SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
+import { createEntryBlockFor, serializeEntryBlock } from './settings.js';
 
 const router = Router();
 router.use(authMiddleware);
 router.use(requirePlatformAdmin);
+
+/** Longest we hold the admin's request for the mail server. */
+const SETUP_EMAIL_TIMEOUT_MS = 20_000;
+
+/**
+ * Send the owner's set-password link and say whether it went out. The email
+ * service only logs when no mail account is configured, so that counts as not
+ * sent; so does a mail server that doesn't answer in time.
+ */
+async function sendSetupEmail(params: Parameters<typeof sendAccountSetupEmail>[0], orgId: string): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const sent = await Promise.race([
+      sendAccountSetupEmail(params),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), SETUP_EMAIL_TIMEOUT_MS); }),
+    ]);
+    if (sent && env.EMAIL_USER && env.EMAIL_PASS) return true;
+    logger.error({ orgId }, '[Admin] Account setup email not sent');
+  } catch (err) {
+    logger.error({ err, orgId }, '[Admin] Failed to send account setup email');
+  } finally {
+    clearTimeout(timer);
+  }
+  return false;
+}
 
 // GET /api/v1/admin/plans — tiers available for provisioning (incl. enterprise).
 router.get('/plans', (_req: AuthRequest, res: Response): void => {
@@ -111,6 +139,7 @@ router.get('/organizations', async (_req: AuthRequest, res: Response): Promise<v
               gateway: o.cbpConfig.gateway,
               filerCode: o.cbpConfig.filerCode,
               isfFilerModeDefault: o.cbpConfig.isfFilerModeDefault,
+              airAmsOriginator: o.cbpConfig.airAmsOriginator,
               serviceCenterApprovedAt: o.cbpConfig.serviceCenterApprovedAt,
               serviceCenterApprovedBy: o.cbpConfig.serviceCenterApprovedBy,
               notes: o.cbpConfig.notes,
@@ -129,9 +158,15 @@ const cbpConfigSchema = z.object({
   filerCode: z
     .string().trim().toUpperCase()
     .regex(/^[A-Z0-9]{3}$/, 'Filer code must be 3 letters/digits')
-    .refine((v) => v !== 'S7P', 'S7P is Sigma\'s own filer code and cannot be assigned to a client')
+    // The database refuses it too (org_cbp_configs_filer_code_check).
+    .refine((v) => v !== SIGMA_FILER_CODE, 'S7P is Sigma\'s own filer code and cannot be assigned to a client')
     .nullable().optional(),
   isfFilerModeDefault: z.enum(['SIGMA', 'CLIENT']).optional(),
+  /** CBP-assigned ACE Air Manifest originator (Type-B address): 7 letters/digits; null clears it. */
+  airAmsOriginator: z
+    .string().trim().toUpperCase()
+    .regex(/^[A-Z0-9]{7}$/, 'Air AMS originator must be 7 letters/digits')
+    .nullable().optional(),
   /** ISO date the client's CBP client rep approved our queue; null clears it. */
   serviceCenterApprovedAt: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).nullable().optional(),
   serviceCenterApprovedBy: z.string().trim().max(200).nullable().optional(),
@@ -158,11 +193,19 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
       return;
     }
   }
+  if (d.airAmsOriginator) {
+    const taken = await prisma.orgCbpConfig.findFirst({ where: { airAmsOriginator: d.airAmsOriginator, orgId: { not: orgId } }, select: { orgId: true } });
+    if (taken) {
+      res.status(409).json({ error: `Air AMS originator ${d.airAmsOriginator} is already assigned to another organization.` });
+      return;
+    }
+  }
   const before = await prisma.orgCbpConfig.findUnique({ where: { orgId } });
   const data = {
     ...(d.gateway !== undefined && { gateway: d.gateway }),
     ...(d.filerCode !== undefined && { filerCode: d.filerCode }),
     ...(d.isfFilerModeDefault !== undefined && { isfFilerModeDefault: d.isfFilerModeDefault }),
+    ...(d.airAmsOriginator !== undefined && { airAmsOriginator: d.airAmsOriginator }),
     ...(d.serviceCenterApprovedAt !== undefined && {
       serviceCenterApprovedAt: d.serviceCenterApprovedAt ? new Date(d.serviceCenterApprovedAt) : null,
     }),
@@ -186,6 +229,21 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
     ...getRequestMeta(req),
   });
   res.json({ cbp: config });
+});
+
+// Entry number blocks for a client, under the same rules as Settings.
+// GET /api/v1/admin/organizations/:id/entry-blocks
+router.get('/organizations/:id/entry-blocks', async (req: AuthRequest, res: Response): Promise<void> => {
+  const blocks = await prisma.entryNumberBlock.findMany({
+    where: { orgId: String(req.params.id) },
+    orderBy: { createdAt: 'asc' },
+  });
+  res.json({ data: blocks.map(serializeEntryBlock) });
+});
+
+// POST /api/v1/admin/organizations/:id/entry-blocks
+router.post('/organizations/:id/entry-blocks', async (req: AuthRequest, res: Response): Promise<void> => {
+  await createEntryBlockFor(String(req.params.id), req.user!.id, req, res);
 });
 
 const provisionSchema = z.object({
@@ -249,16 +307,17 @@ router.post('/organizations', async (req: AuthRequest, res: Response): Promise<v
     return { org, owner };
   });
 
-  // Issue + email the set-password link (fire-and-forget email).
+  // Issue + email the set-password link. The account exists either way; the
+  // admin is told when the email did not go out.
   const { token, expiresInDays } = await issuePasswordSetupToken(owner.id);
-  sendAccountSetupEmail({
+  const setupEmailSent = await sendSetupEmail({
     to: owner.email,
     firstName: owner.firstName,
     organizationName: org.name,
     planName: tier.name,
     setupToken: token,
     expiresInDays,
-  }).catch((err) => logger.error({ err, orgId: org.id }, '[Admin] Failed to send account setup email'));
+  }, org.id);
 
   writeAuditLog({
     orgId: org.id,
@@ -275,6 +334,7 @@ router.post('/organizations', async (req: AuthRequest, res: Response): Promise<v
     organization: { id: org.id, name: org.name, iorNumber: org.iorNumber },
     owner: { id: owner.id, email: owner.email },
     plan: { id: tier.id, name: tier.name },
+    setupEmailSent,
   });
 });
 
@@ -324,10 +384,12 @@ router.patch('/organizations/:id/plan', async (req: AuthRequest, res: Response):
 // A new price applies to shipments CBP accepts from now on; already-billed
 // shipments keep theirs.
 //   billingMode "invoiced" (pilots, contracts): no per-filing card charge;
-//   accepted shipments accrue for a monthly Stripe invoice paid by ACH. When an
-//   org is switched to invoiced, any term left null gets the founder-approved
-//   pilot default: $250/month minimum including 50 ISFs, then $5 per ISF, and
-//   $4 per ISF from the 251st (isfBands). An empty band list means one rate.
+//   accepted shipments accrue for a monthly Stripe invoice paid by ACH. The
+//   monthly minimum and included ISFs must be given (0 is fine): a blank is
+//   refused, never filled in, because it would bill a client an amount nobody
+//   typed. The form prefills the founder-approved pilot terms. An ISF price or
+//   bands left out still get the pilot default ($5, $4 from the 251st). An
+//   empty band list means one rate.
 const centsField = z.number().int().min(0).nullable();
 const pricingSchema = z.object({
   isfCents: centsField,
@@ -376,10 +438,18 @@ router.put('/organizations/:id/pricing', async (req: AuthRequest, res: Response)
     }
   }
   if (mode === 'invoiced') {
-    // Pilot defaults for anything the admin didn't set (pricing plan v2 §5.1).
+    // undefined = leave as saved; null = cleared.
+    const saved = <T,>(sent: T | undefined, current: T) => (sent === undefined ? current : sent);
+    if (saved(parsed.data.monthlyMinimumCents, existing.monthlyMinimumCents) == null) {
+      res.status(400).json({ error: 'Enter the monthly minimum. Use 0 for no minimum.' });
+      return;
+    }
+    if (saved(parsed.data.includedIsfs, existing.includedIsfs) == null) {
+      res.status(400).json({ error: 'Enter how many ISFs are included each month. Use 0 for none.' });
+      return;
+    }
+    // Pilot defaults for the rates (pricing plan v2 §5.1).
     data.isfCents ??= PILOT_DEFAULTS.isfCents;
-    if ((parsed.data.monthlyMinimumCents ?? existing.monthlyMinimumCents) == null) data.monthlyMinimumCents = PILOT_DEFAULTS.monthlyMinimumCents;
-    if ((parsed.data.includedIsfs ?? existing.includedIsfs) == null) data.includedIsfs = PILOT_DEFAULTS.includedIsfs;
     if (isfBands === undefined && existing.isfBands == null) data.isfBands = PILOT_DEFAULTS.isfBands;
   }
   const updated = await prisma.subscription.update({
@@ -510,14 +580,18 @@ router.post('/organizations/:id/resend-setup', async (req: AuthRequest, res: Res
   }
 
   const { token, expiresInDays } = await issuePasswordSetupToken(owner.id);
-  await sendAccountSetupEmail({
+  const sent = await sendSetupEmail({
     to: owner.email,
     firstName: owner.firstName,
     organizationName: org.name,
     planName: org.subscription?.plan?.name ?? 'your',
     setupToken: token,
     expiresInDays,
-  });
+  }, org.id);
+  if (!sent) {
+    res.status(502).json({ error: `The setup email to ${owner.email} was not confirmed as sent. Any earlier link no longer works, so try again.` });
+    return;
+  }
 
   res.json({ success: true, sentTo: owner.email });
 });

@@ -44,7 +44,7 @@ const statusConfig: Record<ShipmentStatus, StatusConfig> = {
     className: 'bg-slate-400/8 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700/30',
   },
   amended: {
-    label: 'Amended',
+    label: 'Amendment sent',
     dot: 'bg-amber-400',
     className: 'bg-amber-400/10 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/50',
   },

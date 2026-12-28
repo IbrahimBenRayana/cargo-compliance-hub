@@ -1,0 +1,56 @@
+/** What an audit log entry records, in words. The keys are the server's action names. */
+const WORDS: Record<string, string> = {
+  'user.login': 'Signed in',
+  'user.login_mfa': 'Signed in with a code',
+  'user.login_mfa_pending': 'Password accepted, waiting for the sign-in code',
+  'user.mfa_enabled': 'Two-step sign-in turned on',
+  'user.mfa_disabled': 'Two-step sign-in turned off',
+  'user.mfa_recovery_codes_regenerated': 'New recovery codes created',
+  'user.password_changed': 'Password changed',
+  'user.password_reset_requested': 'Password reset requested',
+  'user.password_set': 'Password set',
+  'user.registered': 'Account created',
+  'user.email_verified': 'Email address confirmed',
+  'filing.created': 'Filing created',
+  'filing.created_from_template': 'Filing created from a template',
+  'filing.consolidation_created': 'Consolidation created',
+  'filing.duplicated': 'Filing copied',
+  'filing.submitted': 'Filing sent to CBP',
+  'filing.amended': 'Change to a filing sent to CBP',
+  'filing.cancelled': 'Filing cancelled',
+  'filing.accepted': 'Filing accepted by CBP',
+  'filing.rejected': 'Filing rejected by CBP',
+  'abi_document.sent': 'Entry sent',
+  'abi_document.import_lines': 'Entry lines imported',
+  'entry.send_anyway': 'Entry sent despite warnings',
+  'entry_number.draw': 'Entry number assigned',
+  'entry_block.create': 'Entry number range added',
+  'entry_block.update': 'Entry number range changed',
+  'document.uploaded': 'Document uploaded',
+  'document.deleted': 'Document deleted',
+  'extraction.started': 'Document reading started',
+  'extraction.decided': 'Values read from documents reviewed',
+  'extraction.deleted': 'Document reading deleted',
+  'inbond.created': 'In-bond created',
+  'inbond.deleted': 'In-bond deleted',
+  'invitation.created': 'Teammate invited',
+  'invitation.link_copied': 'Invitation link copied',
+  'invitation.accepted': 'Invitation accepted',
+  'member.removed': 'Teammate removed',
+  'member.role_changed': 'Teammate role changed',
+  'organization.updated': 'Organization details changed',
+  'org.isf_filer_default_set': 'Default ISF filer changed',
+  'org.ctpat_status_set': 'CTPAT status changed',
+  'template.created': 'Template created',
+  'template.deleted': 'Template deleted',
+  'api_key.create': 'API key created',
+  'api_key.revoke': 'API key revoked',
+  'billing.tier_selected': 'Plan chosen',
+};
+
+export function auditWords(action: string): string {
+  const words = WORDS[action];
+  if (words) return words;
+  const text = action.replace(/[._]+/g, ' ').trim();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

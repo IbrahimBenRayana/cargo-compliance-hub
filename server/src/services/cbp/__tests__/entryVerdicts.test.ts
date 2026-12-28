@@ -33,6 +33,12 @@ describe('applyEntryVerdict', () => {
     expect(b.billShipment).not.toHaveBeenCalled();
   });
 
+  it('an accepted summary clears what an unconfirmed send left behind', async () => {
+    prisma.abiDocument.findUnique.mockResolvedValue({ ...SENT, lastError: 'The connection timed out' });
+    await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: ax('ACCEPTED') as never });
+    expect(prisma.abiDocument.updateMany.mock.calls[0][0].data.lastError).toBeNull();
+  });
+
   it('the release then accepts the entry, notifies and bills once', async () => {
     prisma.abiDocument.findUnique.mockResolvedValue({ ...SENT, pendingAction: null, cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
     await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: sx('ACCEPTED') as never });
@@ -50,9 +56,26 @@ describe('applyEntryVerdict', () => {
     expect(b.billShipment).not.toHaveBeenCalled();
   });
 
+  it('names the error that rejected the entry, not the CTPAT warning CBP sent beside it', async () => {
+    prisma.abiDocument.findUnique.mockResolvedValue(SENT);
+    const conditions = [
+      { code: '894', narrative: 'PARTY NOT CTPAT VALIDATED', blocking: false },
+      { code: '204', narrative: 'Prelim Stmt Date is Sat, Sun, or Hol', blocking: true },
+    ];
+    await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: { ...ax('REJECTED'), conditions } as never });
+    expect(n.notify.mock.calls[0][0].message).toMatch(/Prelim Stmt Date/);
+    expect(n.notify.mock.calls[0][0].message).not.toMatch(/CTPAT/);
+  });
+
   describe('a rejected change to an entry CBP already holds', () => {
     const ON_FILE = { ...SENT, cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' };
     const refused = { ...ax('REJECTED'), conditions: [{ code: '204', narrative: 'Prelim Stmt Date is Sat, Sun, or Hol' }] };
+
+    it.each(['REPLACE', 'DELETE'])('records that it was the %s CBP rejected', async (action) => {
+      prisma.abiDocument.findUnique.mockResolvedValue({ ...ON_FILE, pendingAction: action });
+      await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: refused as never });
+      expect(JSON.parse(prisma.abiDocument.updateMany.mock.calls[0][0].data.lastError)).toMatchObject({ action, errors: [{ code: '204' }] });
+    });
 
     it('tells people a rejected replace was rejected, never accepted', async () => {
       prisma.abiDocument.findUnique.mockResolvedValue({ ...ON_FILE, pendingAction: 'REPLACE' });
@@ -61,9 +84,12 @@ describe('applyEntryVerdict', () => {
       expect(event.kind).toBe('entry_rejected');
       expect(event.title).toBe('Entry Replace Rejected by CBP');
       expect(event.message).toContain('Prelim Stmt Date is Sat, Sun, or Hol');
-      expect(event.message).toContain('stays on file');
+      // CBP may delete the accepted summary when it rejects the replacement (AX usage note c).
+      expect(event.message).toContain('CBP may have deleted the version it accepted before');
+      expect(event.message).not.toContain('stays on file');
+      expect(event.severity).toBe('critical');
       expect(event.audience).toEqual({ orgId: 'o1', roles: ['OPERATOR', 'ADMIN', 'OWNER'] });
-      expect(w.emitWebhook).toHaveBeenCalledWith('o1', 'entry.rejected', expect.objectContaining({ abiDocumentId: 'd1', action: 'REPLACE', onFile: true }));
+      expect(w.emitWebhook).toHaveBeenCalledWith('o1', 'entry.rejected', expect.objectContaining({ abiDocumentId: 'd1', action: 'REPLACE', onFile: null }));
       expect(w.emitWebhook).not.toHaveBeenCalledWith('o1', 'entry.accepted', expect.anything());
     });
 
@@ -115,6 +141,23 @@ describe('applyEntryVerdict', () => {
       prisma.abiDocument.findUnique.mockResolvedValue(IN_FLIGHT);
       await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: refused as never });
       expect(prisma.abiDocument.updateMany.mock.calls[0][0].data).toMatchObject({ releaseRequested: false, status: 'ACCEPTED' });
+    });
+
+    const flagAfter = async (row: object, verdict: 'ACCEPTED' | 'REJECTED') => {
+      prisma.abiDocument.findUnique.mockResolvedValue({ ...IN_FLIGHT, ...row });
+      await applyEntryVerdict({ docId: 'd1', transmissionId: 't1', summary: (verdict === 'REJECTED' ? refused : ax(verdict)) as never });
+      return prisma.abiDocument.updateMany.mock.calls[0][0].data.onFileUncertain;
+    };
+    it('marks the entry when CBP may have deleted it', async () => expect(await flagAfter({}, 'REJECTED')).toBe(true));
+    it('does not doubt it over a rejected delete', async () => expect(await flagAfter({ pendingAction: 'DELETE', onFileUncertain: false }, 'REJECTED')).toBe(false));
+    it('keeps the mark through a rejected delete', async () => {
+      expect(await flagAfter({ pendingAction: 'DELETE', onFileUncertain: true }, 'REJECTED')).toBe(true);
+      expect(JSON.stringify(n.notify.mock.calls[0][0])).toContain('may have deleted it already');
+    });
+    it('clears it once CBP accepts a summary or a delete', async () => {
+      expect(await flagAfter({ onFileUncertain: true }, 'ACCEPTED')).toBe(false);
+      prisma.abiDocument.updateMany.mockClear();
+      expect(await flagAfter({ pendingAction: 'DELETE', onFileUncertain: true }, 'ACCEPTED')).toBe(false);
     });
 
     it('an accepted replace becomes the version to fall back to', async () => {

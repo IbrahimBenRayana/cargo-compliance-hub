@@ -32,6 +32,8 @@ export interface BrowsedMessage {
   /** Transport message id (hex MQ MsgId); the key for ack and dedupe. */
   msgId: string;
   lines: string[];
+  /** Air channel only: the message exactly as received (Type-B header, CRLF). */
+  text?: string;
 }
 
 export interface AbiTransport {

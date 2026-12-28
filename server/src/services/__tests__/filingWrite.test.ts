@@ -130,4 +130,26 @@ describe('submitFilingToCBP', () => {
     expect(abiGateway.createDocument).not.toHaveBeenCalled();
     expect(out.httpStatus).toBe(200);
   });
+
+  describe('a late ISF', () => {
+    const LATE = { field: 'filingDeadline', code: 'DEADLINE_PASSED', message: 'This ISF is late.', severity: 'warning' };
+    beforeEach(() => validation.validateFiling.mockReturnValue({ valid: true, errors: [LATE, { field: 'x', code: 'OTHER', message: 'm', severity: 'info' }], score: 95 }));
+
+    it.each(['NATIVE', 'CC'])('is sent, with the lateness as a warning beside the usual answer (%s)', async (gateway) => {
+      cbpCfg.loadOrgCbpConfig.mockResolvedValue({ gateway, filerCode: null, isfFilerModeDefault: 'SIGMA', serviceCenterApprovedAt: null });
+      nativeIsf.transmitIsfNative.mockResolvedValue({ httpStatus: 202, body: { transmissionId: 't1', outcome: 'SENT' } });
+      const out = await submitFilingToCBP(ARGS);
+      expect(out.httpStatus).toBe(200);
+      expect(out.body).toMatchObject({ filing: expect.anything(), warnings: [LATE] });
+    });
+
+    it('covers a rejected ISF fixed after its cutoff', async () => {
+      prisma.filing.findFirst.mockResolvedValue({ ...DRAFT, status: 'rejected' });
+      expect((await submitFilingToCBP(ARGS)).httpStatus).toBe(200);
+    });
+  });
+
+  it('adds nothing to the answer for an ISF that is on time', async () => {
+    expect((await submitFilingToCBP(ARGS)).body).not.toHaveProperty('warnings');
+  });
 });

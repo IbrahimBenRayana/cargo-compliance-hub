@@ -1,0 +1,7 @@
+ALA  MCLPASSWD           QP                                                     
+B  2704ZZZQP                                               SCENARIO 115         
+10A62999003040   ZZZR1704570350002500099-5555555   N                            
+30A 0001ZZZRJM999999R004                                VZZ99999004             
+322704ZZZ                                                                       
+Y  2704ZZZQP                                                                    
+ZLA  MCL                                                                        

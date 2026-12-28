@@ -45,14 +45,15 @@ export function triggerForStatus(status: string): SnapshotTrigger {
   }
 }
 
-/** Status-status filings score the same way the action-queue endpoint does:
- *  accepted/amended → 100, everything else → 100 − (8·critical + 2·warning + 0.5·info)
- *  clipped to [10, 100]. Mirrors scoreFiling() in routes/compliance.ts. */
-function scoreFor(status: string, c: number, w: number, i: number): number {
+/** What a rejected filing can score at most: CBP refused it, whatever our own checks found. */
+export const REJECTED_MAX = 25;
+
+/** Accepted or amended is 100. Anything else is 100 less 8 per critical finding, 2 per
+ *  warning and 0.5 per note, from 10 to 100. A rejection caps it. */
+export function filingScore(status: string, c: number, w: number, i: number): number {
   if (status === 'accepted' || status === 'amended') return 100;
-  if (c === 0 && w === 0 && i === 0) return 100;
-  const penalty = c * 8 + w * 2 + i * 0.5;
-  return Math.max(10, Math.min(100, Math.round(100 - penalty)));
+  const data = Math.max(10, Math.min(100, Math.round(100 - (c * 8 + w * 2 + i * 0.5))));
+  return status === 'rejected' ? Math.min(REJECTED_MAX, data) : data;
 }
 
 /**
@@ -70,7 +71,7 @@ export async function recordScoreSnapshot(filingId: string, trigger: SnapshotTri
     if (!f) return;
 
     const v = validateFiling(f as any);
-    const score = scoreFor(f.status, v.criticalCount, v.warningCount, v.infoCount);
+    const score = filingScore(f.status, v.criticalCount, v.warningCount, v.infoCount);
 
     await prisma.filingScoreSnapshot.create({
       data: {

@@ -492,7 +492,7 @@ describe('buildInbond — FTZ withdrawal (QP10 flag Y)', () => {
           foreignShipper: { name: 'ZONE OPERATOR LLC', addressLine1: '1 ZONE WAY' },
           consignee: { name: 'ACME IMPORTS LLC', addressLine1: '100 MAIN ST' },
           containers: [
-            { containerNumber: 'NC', cargo: [{ descriptions: [{ pieceCount: 3, description: 'FTZ GOODS' }] }] },
+            { containerNumber: 'NC', cargo: [{ descriptions: [{ pieceCount: 3, description: 'FTZ GOODS' }], marksAndNumbers: ['ZONE LOT 1'] }] },
           ],
         },
       },
@@ -501,15 +501,26 @@ describe('buildInbond — FTZ withdrawal (QP10 flag Y)', () => {
 
   it('forces the long form and sets the QP10 indicator + QP20 FIRMS', () => {
     const lines = buildInbond(FTZ);
-    expect(lines.map((l) => l.slice(0, 2))).toEqual(['10', '20', '30', '40', '50', '55', '65', '71']);
+    expect(lines.map((l) => l.slice(0, 2))).toEqual(['10', '20', '30', '40', '50', '55', '65', '71', '72']);
     expect(lines[0][50]).toBe('Y'); // QP10 position 51 (INB-20)
     expect(lines[1].slice(55, 59)).toBe('F123'); // QP20 positions 56-59 (INB-24)
   });
 
-  it('enforces FIRMS consistency across QP10/QP20 (Note 2, INB-25)', () => {
-    expect(() =>
-      buildInbond({ ...FTZ, conveyance: { ...FTZ.conveyance!, ftzFirmsCode: 'F999' } }),
-    ).toThrow(/must match the QP10 carrier code/);
+  it('lets the QP10 and QP20 carriers be a SCAC: the FIRMS code is only allowed in lieu of it (INB-18, INB-23)', () => {
+    const lines = buildInbond({
+      ...FTZ,
+      carrierCode: 'ZZZD',
+      conveyance: { ...FTZ.conveyance!, importingCarrierCode: 'ZZZD' },
+    });
+    expect(lines[0].slice(17, 21)).toBe('ZZZD');
+    expect(lines[1].slice(2, 6)).toBe('ZZZD');
+    expect(lines[1].slice(55, 59)).toBe('F123');
+  });
+
+  it('requires QP72 marks and numbers in every cargo group of a withdrawal or QP-Long bill (INB-10, INB-48)', () => {
+    const details = FTZ.bills[0].details!;
+    const noMarks = { ...details, containers: [{ containerNumber: 'NC', cargo: [{ descriptions: [{ pieceCount: 3, description: 'FTZ GOODS' }], marksAndNumbers: [] }] }] };
+    expect(() => buildInbond({ ...FTZ, bills: [{ ...FTZ.bills[0], details: noMarks }] })).toThrow(/QP72/);
   });
 
   it("requires '99999' as the foreign port of lading — and only for FTZ (QP40 Note 1)", () => {
@@ -557,7 +568,7 @@ describe('buildInbond — chapter rules', () => {
       containers: [
         {
           containerNumber: 'MSKU1234567',
-          cargo: [{ descriptions: [{ pieceCount: 25, description: 'GOODS' }] }],
+          cargo: [{ descriptions: [{ pieceCount: 25, description: 'GOODS' }], marksAndNumbers: ['NO MARKS'] }],
         },
       ],
     };
@@ -584,6 +595,7 @@ describe('buildInbond — chapter rules', () => {
             {
               commodities: [{ htsNumber: '640299', valueDollars: 100, weight: 10, weightUnit: 'KG' as const }],
               descriptions: [{ description: 'GOODS' }],
+              marksAndNumbers: ['NO MARKS'],
             },
           ],
         },
@@ -623,6 +635,17 @@ describe('buildInbond — chapter rules', () => {
     expect(() =>
       buildInbond(withLong({ bills: [{ ...QP_LONG.bills[0], secondaryNotifyParties: ['A', 'B', 'C', 'D', 'E'] }] })),
     ).toThrow(/at most 4 secondary notify parties/);
+  });
+
+  it('requires a Mexican Pedimento (FEN) to be 15 digits, yyppbbbbddddddd (QP33 Note 2, INB-31)', () => {
+    const withRef = (value: string) =>
+      buildInbond(withLong({ bills: [{ ...QP_LONG.bills[0], references: [{ qualifier: 'FEN', value }] }] }));
+    expect(() => withRef('26-07-3456-1234567')).toThrow(/Pedimento/);
+    expect(() => withRef('2607345612345')).toThrow(/Pedimento/);
+    const lines = withRef('260734561234567');
+    const qp33 = lines.find((l) => l.startsWith('33'))!;
+    expect(qp33.slice(2, 5)).toBe('FEN');
+    expect(qp33.slice(5, 20)).toBe('260734561234567');
   });
 
   it('requires the telephone record to follow an address record (INB-37)', () => {

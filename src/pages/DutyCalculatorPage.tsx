@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { AbiDocument, DutyCalcAIResponse, DutyCalcItem, DutyCalcRequest, DutyCalcResponse } from '@/api/client';
 import { ComboboxField, DateField, SelectField } from '@/components/abi-wizard/shared';
+import { AutoPartsQuestion, linesToAsk } from '@/components/duty-calc/AutoPartsQuestion';
 import { ItemRow } from '@/components/duty-calc/ItemRow';
 import { Results, ResultsPlaceholder } from '@/components/duty-calc/Results';
 import { ProvenanceChip, SourcePicker } from '@/components/duty-calc/SourcePicker';
@@ -81,6 +82,9 @@ export default function DutyCalculatorPage() {
 
   const [items, setItems] = useState<ItemDraft[]>([emptyItem()]);
 
+  /** Lines the user has said are auto parts, so the question is not asked twice. */
+  const [autoPartLines, setAutoPartLines] = useState<ReadonlySet<number>>(new Set());
+
   // Pre-fill provenance. When set, a banner above the form shows the
   // source and small ✨ chips appear next to each pre-filled field.
   // Editing a field clears its specific chip — the field is now
@@ -101,6 +105,7 @@ export default function DutyCalculatorPage() {
     if (prefill.currency) setCurrency(prefill.currency);
     if (prefill.items && prefill.items.length > 0) {
       setItems(prefill.items.map(p => ({ ...p })));
+      setAutoPartLines(new Set());
     }
     setFilledFields(new Set(prefill.filledFields));
     setSource(provenance);
@@ -175,6 +180,9 @@ export default function DutyCalculatorPage() {
     setItems((prev) =>
       prev.map((it, i) => (i === index ? { ...it, ...patch } : it)),
     );
+    if ('hts' in patch || 'description' in patch) {
+      setAutoPartLines((prev) => new Set([...prev].filter((i) => i !== index)));
+    }
     // Drop the chip + clear any server error on every key the user just touched.
     for (const k of Object.keys(patch)) {
       markFieldEdited(`item.${index}.${k}`);
@@ -193,6 +201,7 @@ export default function DutyCalculatorPage() {
 
   const removeItem = (index: number) => {
     setItems((prev) => prev.filter((_, i) => i !== index));
+    setAutoPartLines(new Set());
     clearAllItemChips();
   };
 
@@ -312,10 +321,22 @@ export default function DutyCalculatorPage() {
     if (hasErrors) {
       return;
     }
+    await calculate(items);
+  };
+
+  const answerAutoParts = async (answers: Record<number, boolean>) => {
+    const next = items.map((it, i) => (answers[i] === false ? { ...it, isAutoPartExempt: true } : it));
+    setAutoPartLines((prev) => new Set([...prev, ...Object.keys(answers).map(Number).filter((i) => answers[i])]));
+    if (!Object.values(answers).includes(false)) return;
+    setItems(next);
+    await calculate(next);
+  };
+
+  const calculate = async (lines: ItemDraft[]) => {
     // Clear any stale server errors from a previous submit.
     setServerErrors({});
 
-    const payloadItems: DutyCalcItem[] = items.map((it) => {
+    const payloadItems: DutyCalcItem[] = lines.map((it) => {
       const base: DutyCalcItem = {
         description: it.description.trim(),
         totalValue: Number(it.totalValue),
@@ -437,6 +458,8 @@ export default function DutyCalculatorPage() {
     if (result) resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [result]);
 
+  const askAbout = result ? linesToAsk(result, autoPartLines) : [];
+
   // ─── Render ───────────────────────────────────────────────
   return (
     <div className={PAGE}>
@@ -534,7 +557,9 @@ export default function DutyCalculatorPage() {
         </form>
 
         <div ref={resultRef} aria-live="polite" className="flex min-w-0 scroll-mt-20 flex-col gap-5">
-          {result ? <Results result={result} /> : <ResultsPlaceholder mode={mode} />}
+          {result && askAbout.length > 0 ? (
+            <AutoPartsQuestion key={askAbout.join()} result={result} lines={askAbout} busy={isPending} onAnswer={answerAutoParts} />
+          ) : result ? <Results result={result} /> : <ResultsPlaceholder mode={mode} />}
         </div>
       </div>
     </div>

@@ -16,6 +16,7 @@ import {
 } from '../services/stripe.js';
 import { syncInvoiceStatus, previewMonth } from '../services/invoicing.js';
 import { getOrgEntitlements } from '../services/entitlements.js';
+import type { OrgPricing } from '../services/pricing.js';
 import { retryOrgCharges } from '../services/shipmentBilling.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog } from '../services/auditLog.js';
@@ -385,6 +386,12 @@ router.post('/card', requireRole('owner', 'admin'), requireVerifiedEmail, requir
   res.json({ card: pm.type === 'card' ? pm : null, bankAccount: pm.type === 'us_bank_account' ? pm : null, canFile: ent.canFile });
 });
 
+/**
+ * A free account: charged per filing, with all three prices set to $0. Unset
+ * entry prices don't count, because staff may still set one.
+ */
+const allPricesZero = (p: OrgPricing) => p.isfCents === 0 && p.entryLinkedCents === 0 && p.entryOnlyCents === 0;
+
 // GET /api/v1/billing/subscription → { plan, capabilities, card, canFile, usage }
 // Every role reads this: the capability gate depends on it. Card, price and
 // invoice detail is for owners and admins; operators and viewers get what the
@@ -423,6 +430,8 @@ router.get('/subscription', async (req: AuthRequest, res: Response): Promise<voi
     capabilities: ent.capabilities,
     // This org's prices by what was filed (cents; entry prices null = not offered).
     pricing: seesDetail && ent.hasActiveTier ? ent.pricing : null,
+    // Every role gets this one: it says "free", never a price.
+    noCharge: ent.hasActiveTier && ent.billingMode === 'card' && allPricesZero(ent.pricing),
     canFile: ent.canFile,
     status: ent.status,
     delinquent: ent.delinquent,

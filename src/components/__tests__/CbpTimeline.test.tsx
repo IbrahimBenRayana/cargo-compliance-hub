@@ -5,10 +5,18 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { CbpTimeline } from '../CbpTimeline';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { summarizeResponse } from '../../../server/src/services/cbp/responses';
+import { entryAnswerPoll } from '@/hooks/useAbiDocument';
+import { CbpTimeline, EntryCbpTimeline } from '../CbpTimeline';
 
-const { cbpActivity } = vi.hoisted(() => ({ cbpActivity: vi.fn() }));
-vi.mock('@/api/client', () => ({ filingsApi: { cbpActivity }, abiDocumentsApi: {} }));
+const WARNING = 'so-25-warning-06110.txt';
+const CANCELLED = 'so-26-23-cancelled-06110.txt';
+const EXPECTED = ['23 Nov 1, 2026', '26 Nov 1, 2026', '25 Oct 25, 2026, 00:05'];
+
+const { cbpActivity, entryActivity } = vi.hoisted(() => ({ cbpActivity: vi.fn(), entryActivity: vi.fn() }));
+vi.mock('@/api/client', () => ({ filingsApi: { cbpActivity }, abiDocumentsApi: { cbpActivity: entryActivity } }));
 
 const activity = (pendingAction: string | null, status: string) => ({
   filing: { id: 'f1', status, cbpState: 'NOT_ON_FILE', pendingAction, isfFilerCode: null, cbpTransactionId: null },
@@ -48,5 +56,101 @@ describe('CbpTimeline (ISF) when CBP never answers (BUG-022)', () => {
     expect((await findAllByText(/No answer from CBP/)).length).toBe(2); // badge + warning
     expect(await findByText(/approved for filer code QA1/i)).toBeInTheDocument();
     expect(queryByText(/Waiting for CBP/)).not.toBeInTheDocument();
+  });
+});
+
+describe('waiting for CBP on an entry', () => {
+  it.each([
+    ['sent, no answer yet', { status: 'SENT', pendingAction: 'ADD' }, 10_000],
+    ['sent again after a rejection', { status: 'REJECTED', pendingAction: 'ADD' }, 10_000],
+    ['summary accepted, release still out', { status: 'ACCEPTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: null }, 30_000],
+    ['both answered', { status: 'ACCEPTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: 'ACCEPTED' }, false],
+    ['no release asked for', { status: 'ACCEPTED', pendingAction: null, releaseRequested: false, cargoReleaseStatus: null }, false],
+    ['rejected', { status: 'REJECTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: null }, false],
+    ['draft', { status: 'DRAFT', pendingAction: null, releaseRequested: true }, false],
+    ['not loaded', undefined, false],
+  ])('%s', (_name, entry, every) => expect(entryAnswerPoll(entry)).toBe(every));
+});
+
+describe('EntryCbpTimeline', () => {
+  // Rehearsal, Dec 25: opened after a resend, the page kept the old answer and never looked again.
+  it('refreshes with its entry, so a resend shows at once', async () => {
+    const at = (status: string, pendingAction: string | null) => ({
+      entry: { id: 'd1', status, cbpState: 'NOT_ON_FILE', pendingAction, entryNumber: 'QA190000703', entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: true }, transmissions: [],
+    });
+    entryActivity.mockReset().mockResolvedValueOnce(at('REJECTED', null)).mockResolvedValue(at('SENT', 'ADD'));
+    const qc = new QueryClient();
+    render(<QueryClientProvider client={qc}><EntryCbpTimeline entryId="d1" /></QueryClientProvider>);
+    await waitFor(() => expect(entryActivity).toHaveBeenCalledTimes(1));
+    await qc.invalidateQueries({ queryKey: ['abi-documents', 'd1'] });
+    expect(entryActivity).toHaveBeenCalledTimes(2);
+  });
+
+  const show = (status: string, overdue: boolean) => {
+    entryActivity.mockReset().mockResolvedValue({
+      entry: { id: 'd1', status, cbpState: 'NOT_ON_FILE', pendingAction: null, entryNumber: 'QA190000703', entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: true },
+      transmissions: [{ id: 't1', environment: 'CERT', action: 'A', filerCode: 'QA1', status: 'SENT', sentAt: '2026-10-27T12:38:00Z', respondedAt: null, createdAt: '2026-10-27T12:38:00Z', lastError: null, inbound: [], overdue }],
+    });
+    return render(<QueryClientProvider client={new QueryClient()}><EntryCbpTimeline entryId="d1" /></QueryClientProvider>);
+  };
+
+  it('does not say a cancelled entry is waiting for CBP', async () => {
+    const view = show('CANCELLED', false);
+    expect(await view.findByText('Sent, not answered')).toBeInTheDocument();
+    expect(view.queryByText(/waiting for CBP/i)).not.toBeInTheDocument();
+  });
+
+  it('never mentions an ISF deadline on an entry', async () => {
+    const view = show('SENT', true);
+    expect(await view.findByText(/approved for filer code QA1/)).toBeInTheDocument();
+    expect(view.queryByText(/ISF deadline/)).not.toBeInTheDocument();
+  });
+
+  // The real SO notices CBP sent in certification, read by the server's own parser.
+  const so = (file: string) => summarizeResponse('SO', readFileSync(resolve(process.cwd(), 'server/src/services/cbp/__tests__/fixtures', file), 'utf8').split('\n'));
+  const activityOf = (entry: object, inbound: object[], status = 'SENT') => ({
+    entry: { id: 'd1', status: 'SENT', cbpState: 'ON_FILE', pendingAction: null, entryNumber: 'QA190000703', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: null, releaseRequested: true, ...entry },
+    transmissions: [{ id: 't1', environment: 'CERT', action: 'A', filerCode: 'QA1', status, sentAt: '2026-10-24T12:38:00Z', respondedAt: null, createdAt: '2026-10-24T12:38:00Z', lastError: null, inbound, overdue: false }],
+  });
+  const showActivity = (a: object) => {
+    entryActivity.mockReset().mockResolvedValue(a);
+    return render(<QueryClientProvider client={new QueryClient()}><EntryCbpTimeline entryId="d1" /></QueryClientProvider>);
+  };
+
+  it('dates each CBP notice by CBP\'s own date and lists the newest first', async () => {
+    const warning = { id: 'm1', application: 'SO', receivedAt: '2026-11-02T09:00:00Z', parsed: so(WARNING) };
+    const cancelled = { id: 'm2', application: 'SO', receivedAt: '2026-11-02T08:00:00Z', parsed: so(CANCELLED) };
+    const view = showActivity(activityOf({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' }, [warning, cancelled]));
+    await view.findByText('CBP activity');
+    const rows = (await view.findAllByRole('listitem')).filter((li) => li.querySelector('time') && !li.querySelector('li'));
+    expect(rows.map((li) => `${li.querySelector('[data-code]')!.textContent} ${li.querySelector('time')!.textContent}`)).toEqual(EXPECTED);
+    // The date shows once, not again inside CBP's text.
+    expect(view.container.textContent).not.toMatch(/From CBP,/);
+  });
+
+  it('keeps the errors of one answer in the order CBP listed them', async () => {
+    const c = (code: string) => ({ source: 'entry-summary', code, severity: 'F', narrative: code, blocking: true, audience: 'filer' });
+    const parsed = { application: 'AX', verdict: 'REJECTED', keys: {}, conditions: [c('407'), c('433')] };
+    const view = showActivity(activityOf({ status: 'REJECTED' }, [{ id: 'm1', application: 'AX', receivedAt: '2026-10-25T08:00:00Z', parsed }], 'REJECTED'));
+    await view.findByText('CBP activity');
+    expect([...view.container.querySelectorAll('[data-code]')].map((e) => e.textContent)).toEqual(['407', '433']);
+  });
+
+  it('says CBP cancelled an entry that CBP cancelled', async () => {
+    const view = showActivity(activityOf({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' }, [{ id: 'm2', application: 'SO', receivedAt: '2026-11-02T08:00:00Z', parsed: so(CANCELLED) }]));
+    expect(await view.findByText('Cancelled by CBP')).toBeInTheDocument();
+    expect(view.queryByText('Sent, not answered')).not.toBeInTheDocument();
+  });
+
+  it('keeps CBP\'s acceptance on the record when CBP cancels later', async () => {
+    const view = showActivity(activityOf({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' }, [{ id: 'm2', application: 'SO', receivedAt: '2026-11-02T08:00:00Z', parsed: so(CANCELLED) }], 'ACCEPTED'));
+    expect(await view.findByText('Accepted, then cancelled by CBP')).toBeInTheDocument();
+  });
+
+  it('explains a warning on an accepted entry in plain words', async () => {
+    const parsed = { application: 'AX', verdict: 'ACCEPTED', keys: {}, conditions: [{ source: 'entry-summary', code: '897', severity: 'I', narrative: 'BROKER NOT CTPAT', explanation: 'record 15 pos 3', blocking: false, audience: 'filer' }] };
+    const view = showActivity(activityOf({ status: 'ACCEPTED' }, [{ id: 'm1', application: 'AX', receivedAt: '2026-10-25T08:00:00Z', parsed }], 'ACCEPTED'));
+    expect(await view.findByText(/From May 6, 2027 it rejects the entry/)).toBeInTheDocument();
+    expect(view.queryByText(/record 15 pos 3/)).not.toBeInTheDocument();
   });
 });

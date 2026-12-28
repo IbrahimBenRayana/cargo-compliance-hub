@@ -27,6 +27,12 @@ export interface ScenarioRunContext {
   priorResponseText?: string;
   /** Every responseText for this scenario, oldest first (090 tracks state across them). */
   allResponseTexts?: string[];
+  /**
+   * The run clock, passed by the cert console when it builds for real.
+   * In-bond events report it as the event date and time; dry runs and
+   * goldens leave it out and stay byte stable.
+   */
+  now?: Date;
 }
 
 export interface Scenario {

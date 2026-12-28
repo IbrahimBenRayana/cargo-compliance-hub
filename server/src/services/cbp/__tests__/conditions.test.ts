@@ -11,7 +11,7 @@ describe('describeCondition', () => {
     expect(c.narrative).toMatch(/Prelim Stmt Date/i);
     expect(c.explanation).toMatch(/Saturday, Sunday/);
     expect(c.blocking).toBe(true);
-    expect(c.reference).toMatch(/Error Dictionary v54/);
+    expect(c.reference).toMatch(/Error Dictionary v58/);
   });
 
   it('accepts codes with or without leading zeros and letters', () => {

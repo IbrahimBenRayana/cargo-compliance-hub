@@ -874,6 +874,11 @@ export function renderNotificationEmail(n: RenderableNotification): RenderedEmai
       return renderFilingRejected(n);
     case 'deadline_warning':
       return renderDeadlineWarning(n);
+    case 'filing_cancelled':
+    case 'filing_amended': {
+      const what = n.type === 'filing_cancelled' ? 'ISF filing cancelled' : 'ISF amendment submitted';
+      return { ...renderGeneric({ ...n, message: n.message && escapeHtml(n.message) }), subject: `${what}: ${meta(n, 'bolNumber') ?? 'unknown'}` };
+    }
     default:
       return renderGeneric(n);
   }
@@ -967,4 +972,66 @@ function renderDeadlineWarning(n: RenderableNotification): RenderedEmail {
     ${buttonHtml('Open filing', dashboardUrl)}
   `;
   return { subject: `${urgencyLabel}: ISF deadline in ${hours}h — ${bol}`, html: wrapTemplate(body, `ISF deadline in ${hours} hours for ${bol}.`) };
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** One email for several notifications of the same combinable kind. */
+export function renderDigestEmail(items: RenderableNotification[]): RenderedEmail {
+  return items[0].type === 'filing_cancelled' ? renderCancellationDigest(items) : renderDeadlineDigest(items);
+}
+
+function renderCancellationDigest(items: RenderableNotification[]): RenderedEmail {
+  const list = items.map((n) => {
+    const master = meta(n, 'masterBol');
+    return `
+      <tr>
+        <td style="padding:10px 16px 10px 0; border-top:1px solid #e2e8f0; font-size:15px;"><a href="${env.FRONTEND_URL}${n.linkUrl ?? ''}" style="color:#14213D; font-weight:600; text-decoration:none;">${escapeHtml(meta(n, 'bolNumber') ?? 'unknown')}</a></td>
+        <td style="padding:10px 0; border-top:1px solid #e2e8f0; font-size:13px; color:#475569; text-align:right;">${master ? `Master bill ${escapeHtml(master)}` : ''}</td>
+      </tr>`;
+  }).join('');
+  const title = `${items.length} ISF filings cancelled`;
+  const body = `
+    <h2 style="margin:0 0 16px; font-size:20px; color:#14213D;">${title}</h2>
+    <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%; margin:0 0 8px; color:#475569;">${list}
+    </table>
+    ${buttonHtml('Open shipments', `${env.FRONTEND_URL}/shipments`)}
+  `;
+  return { subject: title, html: wrapTemplate(body, `${title}.`) };
+}
+
+/**
+ * One email for every deadline reminder a person gets in the same run, most
+ * urgent first. The urgency label follows the most urgent filing.
+ */
+export function renderDeadlineDigest(items: RenderableNotification[]): RenderedEmail {
+  const rows = items
+    .map((n) => ({
+      bol: meta(n, 'bolNumber') ?? 'unknown',
+      hours: metaNum(n, 'hoursRemaining') ?? 0,
+      url: n.linkUrl ? `${env.FRONTEND_URL}${n.linkUrl}` : env.FRONTEND_URL,
+    }))
+    .sort((a, b) => a.hours - b.hours);
+  const minHours = rows[0]?.hours ?? 0;
+  const urgencyLabel = minHours <= 24 ? 'Urgent' : minHours <= 48 ? 'Soon' : 'Reminder';
+  const list = rows.map((r) => `
+      <tr>
+        <td style="padding:10px 16px 10px 0; border-top:1px solid #e2e8f0; font-size:15px;"><a href="${r.url}" style="color:#14213D; font-weight:600; text-decoration:none;">${escapeHtml(r.bol)}</a></td>
+        <td style="padding:10px 0; border-top:1px solid #e2e8f0; font-size:15px; color:${r.hours <= 24 ? '#dc2626' : '#475569'}; text-align:right;">in ${r.hours}h</td>
+      </tr>`).join('');
+  const body = `
+    <h2 style="margin:0 0 16px; font-size:20px; color:#14213D;">${rows.length} ISF deadlines coming up</h2>
+    <p style="margin:0 0 16px; font-size:15px; line-height:1.6; color:#475569;">
+      Submit each of these ISF filings before its deadline to avoid CBP penalties ($5,000–$10,000).
+    </p>
+    <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%; margin:0 0 8px; color:#475569;">${list}
+    </table>
+    ${buttonHtml('Open shipments', `${env.FRONTEND_URL}/shipments`)}
+  `;
+  return {
+    subject: `${urgencyLabel}: ${rows.length} ISF deadlines coming up`,
+    html: wrapTemplate(body, `${rows.length} ISF deadlines are coming up. The first is in ${minHours} hours.`),
+  };
 }

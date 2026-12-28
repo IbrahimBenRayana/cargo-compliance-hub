@@ -22,6 +22,8 @@ describe('cbpEnvShape', () => {
       MQIPT_BRIDGE_URL: 'http://mq-bridge:8080',
       MQIPT_BRIDGE_TOKEN: '',
       CBP_SENDER_SITE: '',
+      CERT_DEMO_ORG_ID: '',
+      IOR_DECLARATION_FROM: '',
       CBP_SENDER_ID: '',
       CBP_SENDER_PASSWORD: '',
     });
@@ -35,6 +37,11 @@ describe('cbpEnvShape', () => {
 
   it('treats an empty value as unset', () => {
     expect(parse({ ABI_TRANSPORT: '', CBP_ENVIRONMENT: '' })).toMatchObject({ ABI_TRANSPORT: 'mock', CBP_ENVIRONMENT: 'NONE' });
+  });
+
+  it('needs an offset on the importer of record cutover override, so midnight means midnight Eastern', () => {
+    expect(parse({ IOR_DECLARATION_FROM: '2027-01-12T00:00:00-05:00' }).IOR_DECLARATION_FROM).toBe('2027-01-12T00:00:00-05:00');
+    for (const bad of ['2027-01-12', '2027-01-12T00:00:00', 'soon']) expect(() => parse({ IOR_DECLARATION_FROM: bad })).toThrow();
   });
 
   it('rejects an unknown transport or environment', () => {

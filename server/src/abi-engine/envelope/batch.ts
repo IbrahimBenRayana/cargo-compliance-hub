@@ -222,6 +222,9 @@ export function parseBatch(lines: string[]): ParsedBatch {
         transactionLines: [],
       };
       batch.blocks.push(currentBlock);
+      // CBP's response A record leaves the application id blank; the block
+      // header carries it (e.g. "B  1303S7PQT").
+      if (!batch.appId?.trim()) batch.appId = currentBlock.header.values.appId;
       currentReference = undefined;
     } else if (id1 === 'Y') {
       const rec = parseRecord(OUTPUT_Y, line);

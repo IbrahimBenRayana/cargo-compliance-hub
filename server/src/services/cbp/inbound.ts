@@ -47,6 +47,8 @@ export async function pullInbound(opts: {
   environment: InboundEnvironment;
   max?: number;
   timeoutMs?: number;
+  /** How to read application and tag; ABI envelope by default (air: airAmsVerdicts.airEnvelopeKeys). */
+  keysOf?: (lines: string[], text?: string) => { application?: string; userDataTag?: string };
 }): Promise<PullResult> {
   const messages = await opts.transport.browse({ max: opts.max ?? 25, timeoutMs: opts.timeoutMs ?? 0 });
   const safeToAck: string[] = [];
@@ -55,13 +57,13 @@ export async function pullInbound(opts: {
   let failure: unknown;
 
   for (const m of messages) {
-    const { application, userDataTag } = envelopeKeys(m.lines);
+    const { application, userDataTag } = opts.keysOf ? opts.keysOf(m.lines, m.text) : envelopeKeys(m.lines);
     try {
       await prisma.cbpInboundMessage.create({
         data: {
           environment: opts.environment,
           mqMessageId: m.msgId,
-          rawText: m.lines.join('\n'),
+          rawText: m.text ?? m.lines.join('\n'),
           application,
           userDataTag,
         },

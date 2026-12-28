@@ -122,9 +122,10 @@ function reducer(state: ChatState, action: Action): ChatState {
     case 'finishStream':
       return {
         ...state,
-        messages: state.messages.map((m) =>
-          m.id === action.id ? { ...m, streaming: false } : m,
-        ),
+        // A reply that never produced anything leaves no empty bubble behind.
+        messages: state.messages
+          .filter((m) => m.id !== action.id || m.content || m.deeplinks?.length)
+          .map((m) => (m.id === action.id ? { ...m, streaming: false } : m)),
       };
     case 'busy':
       return { ...state, busy: action.busy };
@@ -175,6 +176,16 @@ export function useChat(active: boolean) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startedRef = useRef(false);
+
+  // With AI down, ask again each minute so the assistant returns by itself.
+  const aiDown = state.config?.enabled === true && !state.config.aiEnabled;
+  useEffect(() => {
+    if (!active || !aiDown) return;
+    const timer = setInterval(() => {
+      chatApi.getConfig().then((config) => dispatch({ type: 'config', config })).catch(() => { /* asked again next minute */ });
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [active, aiDown]);
 
   // ── Lazy create / restore on first open ──
   useEffect(() => {

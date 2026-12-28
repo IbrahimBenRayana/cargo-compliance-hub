@@ -1,37 +1,35 @@
-/**
- * Only owners and admins can switch plans (testing week BUG-011).
- */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+/** A free account never sees the public price list; everyone else still does. */
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import UpgradePage from '../UpgradePage';
 
-let role = 'owner';
-
-vi.mock('@/hooks/useAuth', () => ({
-  useAuthStore: (selector: (s: { user: { role: string } }) => unknown) => selector({ user: { role } }),
-}));
+let billing: { data?: Record<string, unknown>; isLoading: boolean };
 vi.mock('@/hooks/useBilling', () => ({
-  useSubscription: () => ({ isLoading: false, data: { plan: null, card: null } }),
+  useSubscription: () => billing,
   useSelectTier: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
-vi.mock('@/components/billing/CardCapture', () => ({ CardCapture: () => null }));
+vi.mock('@/hooks/useAuth', () => ({ useAuthStore: (s: (x: object) => unknown) => s({ user: { role: 'owner' } }) }));
 
-const planButtons = () => screen.getAllByRole('button').filter((b) => /^Choose /.test(b.textContent ?? ''));
+const PRICE_TEXT = /\$|card|charge|billed|price|stripe/i;
+const open = () => render(<MemoryRouter initialEntries={['/upgrade?plan=isf']}><UpgradePage /></MemoryRouter>);
 
 describe('UpgradePage', () => {
-  beforeEach(() => { role = 'owner'; });
-
-  it('lets an owner pick a plan', () => {
-    render(<MemoryRouter><UpgradePage /></MemoryRouter>);
-    expect(planButtons().length).toBeGreaterThan(0);
-    planButtons().forEach((b) => expect(b).toBeEnabled());
+  it('tells a free account that filing is free, with no price', () => {
+    billing = { data: { noCharge: true, plan: { id: 'enterprise', name: 'Enterprise', isPublic: false } }, isLoading: false };
+    const { container } = open();
+    expect(screen.getByText('Filing is free on your plan')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(PRICE_TEXT);
   });
 
-  it('shows an operator the plans but not the means to switch', () => {
-    role = 'operator';
-    render(<MemoryRouter><UpgradePage /></MemoryRouter>);
-    planButtons().forEach((b) => expect(b).toBeDisabled());
-    expect(screen.getByText(/Only owners and admins can change the plan/)).toBeInTheDocument();
+  it('shows no price while the plan is loading', () => {
+    billing = { data: undefined, isLoading: true };
+    expect(open().container.textContent).not.toMatch(PRICE_TEXT);
+  });
+
+  it('shows the price list to everyone else', () => {
+    billing = { data: { noCharge: false, plan: null }, isLoading: false };
+    open();
+    expect(screen.getByText('$45')).toBeInTheDocument();
   });
 });

@@ -76,4 +76,12 @@ describe('summary and release outcomes', () => {
   it('derives status from the parts', () => {
     expect(deriveEntryStatus({ ...draft, cbpState: 'DELETED' })).toBe('CANCELLED');
   });
+
+  it('keeps an entry CBP cancelled as cancelled, and refuses changes to it', () => {
+    const cancelled = { ...draft, status: 'CANCELLED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'CANCELLED' };
+    expect(deriveEntryStatus(cancelled)).toBe('CANCELLED');
+    const replace = canStartEntryAction(cancelled, 'REPLACE');
+    expect(replace.ok).toBe(false);
+    expect(replace.ok === false && replace.reason).toMatch(/CBP cancelled this entry/);
+  });
 });

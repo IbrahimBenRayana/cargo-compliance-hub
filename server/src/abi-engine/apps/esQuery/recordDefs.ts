@@ -203,7 +203,7 @@ export const OUTPUT_JE: RecordDef = {
   ],
 };
 
-/** Entry Summary Status Information — output JF-Record (ESQ-36). */
+/** Entry Summary Status Information — output JF-Record (Query V29, ESQ-36..37). */
 export const OUTPUT_JF: RecordDef = {
   id: 'JF',
   name: 'EntrySummaryStatusJF',
@@ -216,7 +216,11 @@ export const OUTPUT_JF: RecordDef = {
     { name: 'electronicInvoiceIndicator', start: 24, end: 24, class: 'A', designation: 'C' }, // 'E' | space
     { name: 'districtPortOfEntry', start: 25, end: 28, class: 'AN', designation: 'M' },
     { name: 'entrySummaryFilingDate', start: 29, end: 34, class: 'D', designation: 'C' },
-    { name: 'filler', start: 35, end: 80, class: 'S', designation: 'M' },
+    // The 15-Record CBP holds (V28). Printed M, but blank on summaries filed before it existed.
+    { name: 'usImporterOfRecordIndicator', start: 35, end: 35, class: 'A', designation: 'C' }, // Y | N
+    { name: 'brokerActingAsIorIndicator', start: 36, end: 36, class: 'A', designation: 'C' }, // Y | N
+    { name: 'principalOnPowerOfAttorney', start: 37, end: 48, class: 'X', designation: 'C' }, // Note 1 formats
+    { name: 'filler', start: 49, end: 80, class: 'S', designation: 'M' },
   ],
 };
 

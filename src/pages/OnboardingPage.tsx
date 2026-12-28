@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -11,11 +11,12 @@ import { settingsApi, organizationApi } from '@/api/client';
 import { useAuthStore } from '@/hooks/useAuth';
 import { toast } from 'sonner';
 import { LogoMark } from '@/components/LogoMark';
+import { useNoCharge } from '@/components/billing/noCharge';
 import { OnboardingPaymentStep } from '@/components/billing/OnboardingPaymentStep';
 import { cn } from '@/lib/utils';
 import {
-  Building2, FileText, PartyPopper, ArrowRight, ArrowLeft, CreditCard,
-  CheckCircle2, Loader2, Ship, Globe, ChevronRight,
+  Building2, FileText, ArrowRight, CreditCard,
+  CheckCircle2, Loader2, Globe, ChevronRight,
 } from '@/components/icons';
 
 // ─── Step definitions ─────────────────────────────────────
@@ -23,8 +24,8 @@ const STEPS = [
   { id: 'company', label: 'Company Profile', icon: Building2 },
   { id: 'payment', label: 'Payment', icon: CreditCard },
   { id: 'next', label: 'Get Started', icon: FileText },
-  { id: 'done', label: 'All Set!', icon: PartyPopper },
 ] as const;
+type StepId = (typeof STEPS)[number]['id'];
 
 export default function OnboardingPage() {
   const navigate = useNavigate();
@@ -32,7 +33,20 @@ export default function OnboardingPage() {
   const setUser = useAuthStore((s) => s.setUser);
   const user = useAuthStore((s) => s.user);
 
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState<StepId>('company');
+  // A free plan has nothing to pay, so it gets no payment step.
+  const { noCharge, isLoading: planLoading } = useNoCharge();
+  const steps = STEPS.filter((s) => s.id !== 'payment' || (!planLoading && !noCharge));
+  const stepIndex = steps.findIndex((s) => s.id === step);
+
+  // Only owners and admins can save this page or finish it. Anyone else who
+  // lands here before it is done goes straight to the app.
+  const canSetUp = user?.role === 'owner' || user?.role === 'admin';
+  useEffect(() => {
+    if (!user || canSetUp) return;
+    if (user.organization.onboardingCompleted) navigate('/', { replace: true });
+    else setUser({ ...user, organization: { ...user.organization, onboardingCompleted: true } });
+  }, [user, canSetUp, setUser, navigate]);
 
   // ─── Step 1: Company Profile ────────────────────────────
   const [companyName, setCompanyName] = useState(user?.organization?.name || '');
@@ -61,44 +75,41 @@ export default function OnboardingPage() {
   });
 
   // ─── Navigation ─────────────────────────────────────────
-  const handleNext = async () => {
-    if (step === 0) {
-      // Save company profile
-      try {
-        await updateOrg.mutateAsync({
-          name: companyName.trim() || undefined,
-          iorNumber: iorNumber.trim() || undefined,
-          einNumber: einNumber.trim() || undefined,
-        });
-        toast.success('Company profile saved');
-      } catch {
-        toast.error('Failed to save company profile');
-        return;
-      }
+  const saveCompany = async () => {
+    try {
+      await updateOrg.mutateAsync({
+        name: companyName.trim() || undefined,
+        iorNumber: iorNumber.trim() || undefined,
+        einNumber: einNumber.trim() || undefined,
+        phone: phone.trim() || undefined,
+        website: website.trim() || undefined,
+      });
+      toast.success('Company profile saved');
+    } catch {
+      toast.error('Failed to save company profile');
+      return;
     }
-
-    if (step === 2) {
-      // Mark onboarding complete (Get Started step)
-      try {
-        await completeOnboarding.mutateAsync();
-      } catch {
-        toast.error('Failed to complete onboarding');
-        return;
-      }
-    }
-
-    setStep((s) => Math.min(s + 1, STEPS.length - 1));
+    setStep(noCharge ? 'next' : 'payment');
   };
 
-  const handleBack = () => setStep((s) => Math.max(s - 1, 0));
+  // Leave only once the server has it: leaving earlier would bounce the user
+  // back here from the next page.
+  const finish = async (destination: string) => {
+    try {
+      await completeOnboarding.mutateAsync();
+    } catch {
+      toast.error('Failed to complete onboarding');
+      return;
+    }
+    navigate(destination, { replace: true });
+  };
 
-  const handleGoToDashboard = () => navigate('/', { replace: true });
-  const handleGoToNewFiling = () => navigate('/shipments/new', { replace: true });
-
+  // The number is sent to CBP with an entry, which needs all 10 digits.
+  const phoneTooShort = phone.trim() !== '' && phone.replace(/\D/g, '').length < 10;
   const isNextDisabled =
-    (step === 0 && !companyName.trim()) ||
-    updateOrg.isPending ||
-    completeOnboarding.isPending;
+    !companyName.trim() || phoneTooShort || planLoading || updateOrg.isPending || completeOnboarding.isPending;
+
+  if (user && !canSetUp) return null;
 
   // ─── Render ─────────────────────────────────────────────
   return (
@@ -117,10 +128,10 @@ export default function OnboardingPage() {
       <div className="max-w-3xl mx-auto px-6 py-10">
         {/* Step indicator */}
         <div className="flex items-center justify-center gap-1 mb-10">
-          {STEPS.map((s, i) => {
+          {steps.map((s, i) => {
             const Icon = s.icon;
-            const isActive = i === step;
-            const isCompleted = i < step;
+            const isActive = i === stepIndex;
+            const isCompleted = i < stepIndex;
             return (
               <div key={s.id} className="flex items-center">
                 <div className={cn(
@@ -136,7 +147,7 @@ export default function OnboardingPage() {
                   )}
                   <span className="hidden sm:inline">{s.label}</span>
                 </div>
-                {i < STEPS.length - 1 && (
+                {i < steps.length - 1 && (
                   <ChevronRight className={cn(
                     'h-4 w-4 mx-1',
                     isCompleted ? 'text-emerald-400 dark:text-emerald-500' : 'text-slate-300 dark:text-slate-700',
@@ -148,7 +159,7 @@ export default function OnboardingPage() {
         </div>
 
         {/* ─── Step 0: Company Profile ────────────────────── */}
-        {step === 0 && (
+        {step === 'company' && (
           <Card className="animate-fade-in-up border border-slate-200 dark:border-slate-800 shadow-sm dark:bg-slate-900/40">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3 mb-1">
@@ -205,8 +216,15 @@ export default function OnboardingPage() {
                     id="phone"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
+                    type="tel"
+                    maxLength={30}
                     placeholder="+1 (555) 123-4567"
+                    aria-invalid={phoneTooShort ? true : undefined}
+                    aria-describedby="phone-hint"
                   />
+                  <p id="phone-hint" className={cn('text-xs', phoneTooShort ? 'text-urgent' : 'text-muted-foreground')}>
+                    {phoneTooShort ? 'Enter a 10-digit phone number, with the area code.' : 'CBP asks for it when you file an entry'}
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="website">Website</Label>
@@ -214,6 +232,7 @@ export default function OnboardingPage() {
                     id="website"
                     value={website}
                     onChange={(e) => setWebsite(e.target.value)}
+                    maxLength={255}
                     placeholder="https://example.com"
                   />
                 </div>
@@ -223,7 +242,7 @@ export default function OnboardingPage() {
         )}
 
         {/* ─── Step 1: Payment (optional) ─────────────────── */}
-        {step === 1 && (
+        {step === 'payment' && (
           <Card className="animate-fade-in-up border border-slate-200 dark:border-slate-800 shadow-sm dark:bg-slate-900/40">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3 mb-1">
@@ -232,18 +251,18 @@ export default function OnboardingPage() {
                 </div>
                 <div>
                   <CardTitle className="text-xl">Add a payment method</CardTitle>
-                  <CardDescription>Add a card so you're ready to file — or skip and add it later.</CardDescription>
+                  <CardDescription>Add a card so you're ready to file, or skip and add it later.</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent>
-              <OnboardingPaymentStep onDone={() => setStep(2)} />
+              <OnboardingPaymentStep onDone={() => setStep('next')} />
             </CardContent>
           </Card>
         )}
 
         {/* ─── Step 2: Get Started ────────────────────────── */}
-        {step === 2 && (
+        {step === 'next' && (
           <Card className="animate-fade-in-up border border-slate-200 dark:border-slate-800 shadow-sm dark:bg-slate-900/40">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3 mb-1">
@@ -259,11 +278,8 @@ export default function OnboardingPage() {
             <CardContent className="space-y-5">
               <div className="grid gap-4">
                 <button
-                  onClick={() => {
-                    handleNext();
-                    // Will navigate to new filing after onboarding completes
-                    setTimeout(() => navigate('/shipments/new', { replace: true }), 300);
-                  }}
+                  onClick={() => finish('/shipments/new')}
+                  disabled={completeOnboarding.isPending}
                   className="flex items-start gap-4 p-5 rounded-xl border border-amber-200/60 dark:border-amber-500/20 bg-amber-50/60 dark:bg-amber-500/[0.05] hover:bg-amber-50 dark:hover:bg-amber-500/[0.08] hover:border-amber-300 dark:hover:border-amber-500/30 transition-colors duration-200 cursor-pointer text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-amber-300 to-amber-500 ring-1 ring-amber-300/60 dark:ring-amber-400/40 shadow-[0_8px_20px_-10px_rgba(245,158,11,0.5)] flex items-center justify-center flex-shrink-0">
@@ -280,10 +296,8 @@ export default function OnboardingPage() {
                 </button>
 
                 <button
-                  onClick={async () => {
-                    await handleNext();
-                    setTimeout(() => navigate('/', { replace: true }), 300);
-                  }}
+                  onClick={() => finish('/')}
+                  disabled={completeOnboarding.isPending}
                   className="flex items-start gap-4 p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors duration-200 cursor-pointer text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <div className="h-12 w-12 rounded-xl bg-slate-100 dark:bg-slate-800 ring-1 ring-slate-200 dark:ring-slate-700 flex items-center justify-center flex-shrink-0">
@@ -303,67 +317,25 @@ export default function OnboardingPage() {
           </Card>
         )}
 
-        {/* ─── Step 3: Done ───────────────────────────────── */}
-        {step === 3 && (
-          <Card className="animate-fade-in-up border border-slate-200 dark:border-slate-800 shadow-sm dark:bg-slate-900/40 text-center">
-            <CardContent className="py-14">
-              <div className="inline-flex items-center justify-center h-20 w-20 rounded-full bg-gradient-to-br from-amber-300 to-amber-500 ring-1 ring-amber-300/60 dark:ring-amber-400/40 shadow-[0_12px_36px_-12px_rgba(245,158,11,0.55)] mb-6">
-                <PartyPopper className="h-10 w-10 text-amber-950" />
-              </div>
-              <h2 className="text-2xl font-semibold mb-2 text-slate-900 dark:text-slate-50">You're all set</h2>
-              <p className="text-muted-foreground max-w-md mx-auto mb-8">
-                Your organization is configured and ready to go. Start filing ISFs,
-                invite team members, and manage your compliance from one place.
-              </p>
-
-              <div className="flex items-center justify-center gap-3">
-                <Button size="lg" onClick={handleGoToNewFiling}>
-                  <FileText className="h-4 w-4 mr-2" />
-                  Create First Filing
-                </Button>
-                <Button size="lg" variant="outline" onClick={handleGoToDashboard}>
-                  Go to Dashboard
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
         {/* ─── Navigation buttons ─────────────────────────── */}
-        {step < 1 && (
-          <div className="flex items-center justify-between mt-8">
-            <Button
-              variant="ghost"
-              onClick={handleBack}
-              disabled={step === 0}
-              className={cn(step === 0 && 'invisible')}
-            >
-              <ArrowLeft className="h-4 w-4 mr-2" />
-              Back
-            </Button>
-
-            <Button onClick={handleNext} disabled={isNextDisabled}>
+        {step === 'company' && (
+          <div className="flex items-center justify-end mt-8">
+            <Button onClick={saveCompany} disabled={isNextDisabled}>
               {updateOrg.isPending || completeOnboarding.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
               ) : null}
-              {step === 0 ? 'Save & Continue' : 'Continue'}
+              Save & Continue
               <ArrowRight className="h-4 w-4 ml-2" />
             </Button>
           </div>
         )}
 
         {/* Skip link */}
-        {step < 1 && (
+        {step === 'company' && (
           <div className="text-center mt-4">
             <button
-              onClick={async () => {
-                try {
-                  await completeOnboarding.mutateAsync();
-                  navigate('/', { replace: true });
-                } catch {
-                  toast.error('Failed to skip onboarding');
-                }
-              }}
+              onClick={() => finish('/')}
+              disabled={completeOnboarding.isPending}
               className="text-xs text-muted-foreground hover:text-foreground transition-colors underline underline-offset-4"
             >
               Skip setup and go to dashboard

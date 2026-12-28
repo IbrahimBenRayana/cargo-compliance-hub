@@ -12,6 +12,8 @@ export const CAPABILITIES = {
   HTS_CLASSIFICATION: 'HTS_CLASSIFICATION',
   // Native in-bond (7512) movements — plans set up by our team.
   IN_BOND: 'IN_BOND',
+  // Native ACE Air Manifest house air waybills — plans set up by our team.
+  AIR_MANIFEST: 'AIR_MANIFEST',
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -45,6 +47,7 @@ const ALL_CAPABILITIES: Capability[] = [
   CAPABILITIES.CONTAINER_TRACKING,
   CAPABILITIES.HTS_CLASSIFICATION,
   CAPABILITIES.IN_BOND,
+  CAPABILITIES.AIR_MANIFEST,
 ];
 
 // Pricing v2: ISF is the only self-serve price ($45 per accepted ISF). Entries
@@ -113,6 +116,7 @@ export const CAPABILITY_LABEL: Record<Capability, string> = {
   CONTAINER_TRACKING: 'Container Tracking',
   HTS_CLASSIFICATION: 'HTS Classification',
   IN_BOND: 'In-Bond Movements',
+  AIR_MANIFEST: 'Air Manifest',
 };
 
 /** The self-serve plan that includes a capability, if any. Undefined means the

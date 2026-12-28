@@ -14,17 +14,27 @@
  */
 import type { AbiTransport, BrowsedMessage, SendReceipt, TransportHealth } from './contract.js';
 
+/** Error prefix for a bridge refusal made before any MQ call (provably not sent). */
+export const BRIDGE_REFUSED = 'mq-bridge refused before sending';
+
 export interface MqiptConfig {
   /** Base URL of the mq-bridge sidecar (internal network only). */
   bridgeUrl: string;
   /** Shared secret sent as X-Bridge-Token when set. */
   token?: string;
+  /**
+   * Business queue pair on the bridge: abi (default) or air, the ACE Air
+   * Manifest pair (docs/specs/air-ams-native.md). Air messages go as raw
+   * text: the lines given to send() are joined with CRLF, byte for byte.
+   */
+  channel?: 'abi' | 'air';
 }
 
 export class MqiptTransport implements AbiTransport {
   readonly kind = 'mqipt' as const;
   private readonly bridgeUrl: string;
   private readonly token?: string;
+  readonly channel: 'abi' | 'air';
 
   constructor(config: MqiptConfig) {
     if (!config.bridgeUrl) {
@@ -35,6 +45,12 @@ export class MqiptTransport implements AbiTransport {
     }
     this.bridgeUrl = config.bridgeUrl.replace(/\/+$/, '');
     this.token = config.token;
+    this.channel = config.channel ?? 'abi';
+  }
+
+  /** Channel field for request bodies; omitted for abi so older bridges are unaffected. */
+  private get channelBody(): { channel?: 'air' } {
+    return this.channel === 'air' ? { channel: 'air' } : {};
   }
 
   private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
@@ -60,6 +76,10 @@ export class MqiptTransport implements AbiTransport {
     }
     const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
+      // The bridge refused the channel before touching MQ: nothing was sent.
+      if (payload.code === 'CHANNEL_NOT_CONFIGURED' || payload.code === 'UNKNOWN_CHANNEL') {
+        throw new Error(`${BRIDGE_REFUSED}: ${typeof payload.error === 'string' ? payload.error : payload.code}`);
+      }
       throw new Error(
         typeof payload.error === 'string' ? payload.error : `mq-bridge ${path} failed with HTTP ${res.status}`
       );
@@ -68,10 +88,10 @@ export class MqiptTransport implements AbiTransport {
   }
 
   async send(lines: string[], opts?: { correlationId?: string }): Promise<SendReceipt> {
-    const result = await this.call<{ messageId: string }>('POST', '/send', {
-      lines,
-      correlationId: opts?.correlationId,
-    });
+    const body = this.channel === 'air'
+      ? { channel: 'air', text: lines.join('\r\n'), correlationId: opts?.correlationId }
+      : { lines, correlationId: opts?.correlationId };
+    const result = await this.call<{ messageId: string }>('POST', '/send', body);
     return { messageId: result.messageId };
   }
 
@@ -85,6 +105,7 @@ export class MqiptTransport implements AbiTransport {
 
   async browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowsedMessage[]> {
     const result = await this.call<{ messages: BrowsedMessage[] }>('POST', '/browse', {
+      ...this.channelBody,
       timeoutMs: opts?.timeoutMs,
       max: opts?.max,
     }, (opts?.timeoutMs ?? 0) + 30_000);
@@ -92,12 +113,12 @@ export class MqiptTransport implements AbiTransport {
   }
 
   async ack(msgIds: string[]): Promise<{ acked: string[]; missing: string[] }> {
-    return this.call<{ acked: string[]; missing: string[] }>('POST', '/ack', { msgIds });
+    return this.call<{ acked: string[]; missing: string[] }>('POST', '/ack', { ...this.channelBody, msgIds });
   }
 
   async healthcheck(): Promise<TransportHealth> {
     try {
-      return await this.call<TransportHealth>('GET', '/health');
+      return await this.call<TransportHealth>('GET', this.channel === 'air' ? '/health?channel=air' : '/health');
     } catch (err) {
       return { ok: false, detail: (err as Error).message };
     }

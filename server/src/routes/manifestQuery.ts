@@ -50,7 +50,7 @@ router.use(authMiddleware);
 
 const createSchema = z.object({
   bolNumber: z.string().min(1).max(100).transform(s => s.trim().toUpperCase()),
-  bolType: z.enum(['BOLNUMBER', 'AWBNUMBER']).default('BOLNUMBER'),
+  bolType: z.enum(['BOLNUMBER', 'AWBNUMBER', 'INBONDNUMBER']).default('BOLNUMBER'),
   houseBOLNumber: z.string().nullable().optional().default(null),
   limitOutputOption: z.enum(['1', '2', '3']).default('2'),
   requestRelatedBOL: z.boolean().default(false),
@@ -78,6 +78,10 @@ router.post('/', ccApiLimiter, async (req: AuthRequest, res: Response): Promise<
   } catch (err) {
     logger.error({ err }, 'Failed to create native manifest query');
     res.status(502).json({ error: 'The manifest query could not be sent. Please try again.' });
+    return;
+  }
+  if (bolType === 'INBONDNUMBER') {
+    res.status(400).json({ error: 'In-bond lookups need our own CBP connection, which is not switched on for you yet.' });
     return;
   }
 
@@ -158,7 +162,7 @@ router.post('/', ccApiLimiter, async (req: AuthRequest, res: Response): Promise<
 async function createNativeQuery(
   req: AuthRequest,
   res: Response,
-  input: { bolNumber: string; bolType: 'BOLNUMBER' | 'AWBNUMBER'; houseBOLNumber: string | null; filingId?: string },
+  input: { bolNumber: string; bolType: 'BOLNUMBER' | 'AWBNUMBER' | 'INBONDNUMBER'; houseBOLNumber: string | null; filingId?: string },
 ): Promise<void> {
   if (!cbpConnected()) {
     res.status(503).json({ error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' });

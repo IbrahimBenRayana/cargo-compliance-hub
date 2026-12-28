@@ -5,17 +5,15 @@
  */
 import { Calculator } from '@/components/icons';
 import { BAND, TINT, type Tone } from '@/components/dashboard/tones';
-import type { DutyCalcAIResponse, DutyCalcItemResult, DutyCalcResponse } from '@/api/client';
+import type { DutyCalcAIResponse, DutyCalcItemResult, DutyCalcResponse, DutyCalcSubheading } from '@/api/client';
 import { cn } from '@/lib/utils';
 
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
 
-/** The tariff family a Chapter 99 line belongs to, from the answer's section key. */
-function family(section: string): { label: string; tone: Tone } {
-  if (section.startsWith('section301')) return { label: 'Section 301', tone: 'soon' };
-  if (section.startsWith('reciprocal')) return { label: 'Reciprocal', tone: 'entry' };
-  if (section.startsWith('fentanyl')) return { label: 'IEEPA', tone: 'urgent' };
-  return { label: 'Section 232', tone: 'calm' };
+/** The law a Chapter 99 line comes from, read from its program ("Section 232 - ..."). Null when the answer does not say. */
+function family(s: DutyCalcSubheading): { label: string; tone: Tone } | null {
+  const section = /^Section (\d+)/.exec(s.program ?? '')?.[1] ?? /^section(\d{3})/.exec(s.section ?? '')?.[1];
+  return section ? { label: `Section ${section}`, tone: section === '301' ? 'soon' : 'calm' } : null;
 }
 
 const feeOf = (r: DutyCalcItemResult) => (typeof r.userFee === 'number' ? r.userFee : r.userFee?.total) || 0;
@@ -74,7 +72,7 @@ function Lines({ items, currency }: { items: DutyCalcItemResult[]; currency: str
           {(r.subheadings ?? []).length > 0 && (
             <ul className="mt-3 space-y-1.5 rounded-lg bg-muted/50 px-3 py-2.5">
               {r.subheadings.map((s, j) => {
-                const section = s.section ? family(s.section) : null;
+                const section = family(s);
                 const excepted = s.kind === 'EXCEPTION';
                 return (
                   <li key={j} className="flex items-baseline justify-between gap-3 text-[12.5px]">
@@ -185,7 +183,7 @@ export function ResultsPlaceholder({ mode }: { mode: 'standard' | 'ai' }) {
   const rows = [
     'Total duties and fees, and the rate they come to',
     'Each line with its base duty and user fee',
-    'Every added tariff that applies: Section 301, Section 232, IEEPA, reciprocal',
+    'Every added tariff that applies: Section 301, Section 232',
     ...(mode === 'ai' ? ['The HTS code chosen for each line, and why'] : []),
   ];
   return (

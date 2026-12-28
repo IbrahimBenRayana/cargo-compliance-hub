@@ -7,6 +7,8 @@
  * Covers CREATE (createAbiDocumentForOrg) and SEND (sendAbiDocumentToCBP).
  * The send path's polling subsystem lives in ./abiPolling.ts.
  */
+import { stampIorAttestation } from './abi/iorAttestation.js';
+import { dataIncomplete } from './cbp/entryIncomplete.js';
 import { transmitEntryNative } from './cbp/nativeEntry.js';
 import { checkEntryFiler, loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { Prisma } from '@prisma/client';
@@ -24,7 +26,7 @@ import {
   canonicaliseEntryNumber,
 } from './abiDocumentMapper.js';
 import { sanitizeErrorMessage } from './errorTranslator.js';
-import { createABIDocumentSchema, abiDocumentBodySchema } from '../schemas/abiDocument.js';
+import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from '../schemas/abiDocument.js';
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
 import { getOrgEntitlements } from './entitlements.js';
@@ -45,9 +47,19 @@ export async function createAbiDocumentForOrg(params: {
   data: CreateAbiInput;
   orgId: string;
   userId: string;
+  /** The signed-in user, when a person may confirm a U.S. IOR. Absent for the public API. */
+  attestedBy?: { id: string; email: string };
 }): Promise<AbiWriteOutcome> {
   const { data, orgId, userId } = params;
   const { payload: providedPayload, manifestQueryId, filingId } = data;
+
+  // "File entry" opened again: go on with the draft it made. Only from the app, and only
+  // when nothing was typed yet; an API client may file several entries for one ISF.
+  const source = filingId ? { filingId } : manifestQueryId ? { manifestQueryId } : null;
+  if (source && params.attestedBy && Object.keys(providedPayload ?? {}).every((k) => k === 'entryType')) {
+    const open = await prisma.abiDocument.findFirst({ where: { orgId, status: 'DRAFT', ...source }, orderBy: { createdAt: 'desc' } });
+    if (open) return { httpStatus: 200, body: { data: open } };
+  }
 
   let initialPayload: any = providedPayload ?? {};
 
@@ -79,6 +91,10 @@ export async function createAbiDocumentForOrg(params: {
       }
     }
   }
+
+  // An API key is not a person: its attestation box is dropped, not stamped.
+  if (params.attestedBy) initialPayload = stampIorAttestation(null, initialPayload, params.attestedBy);
+  else if (initialPayload.ior) initialPayload = { ...initialPayload, ior: { ...initialPayload.ior, usIorAttested: undefined } };
 
   const denorm = extractDenormFromPayload(initialPayload);
 
@@ -113,13 +129,25 @@ export function isNativeResendable(doc: EntryEditState): boolean {
 /**
  * Whether the entry's data may be edited: any draft; a native entry CBP
  * rejected (to resend it); or a native entry CBP holds, to send a
- * replacement. Never while CBP's answer is pending.
+ * replacement. Never while CBP's answer is pending or once it is cancelled.
  */
 export function isEntryEditable(doc: EntryEditState): boolean {
-  if (doc.pendingAction) return false;
+  // CBP can cancel an entry while its summary still reads as on file.
+  if (doc.pendingAction || doc.status === 'CANCELLED') return false;
   if (doc.status === 'DRAFT') return true;
   if (doc.lastTransmissionId === null) return false;
   return isNativeResendable(doc) || doc.cbpState === 'ON_FILE';
+}
+
+/** Why an entry cannot be edited, for the person who tried. */
+export function notEditableReason(doc: EntryEditState): string {
+  if (doc.pendingAction) return 'This entry is waiting for CBP; edit it once CBP has answered.';
+  if (doc.status === 'CANCELLED') {
+    return doc.cbpState === 'DELETED'
+      ? 'This entry was deleted at CBP, so it cannot be changed.'
+      : 'CBP cancelled this entry, so it cannot be changed. File a new entry if the goods still need one.';
+  }
+  return `Cannot edit document in status ${doc.status}`;
 }
 
 /**
@@ -131,7 +159,7 @@ export async function reopenRejectedReplace(opts: { docId: string; orgId: string
   if (!doc) return { httpStatus: 404, body: { error: 'ABI document not found' } };
 
   const nothingToReopen = { httpStatus: 409, body: { error: 'There are no rejected changes to reopen on this entry.', code: 'NO_REJECTED_CHANGES' } };
-  if (!doc.rejectedPayload || doc.pendingAction || doc.cbpState !== 'ON_FILE') return nothingToReopen;
+  if (!doc.rejectedPayload || doc.status === 'CANCELLED' || doc.pendingAction || doc.cbpState !== 'ON_FILE') return nothingToReopen;
 
   const reopened = await prisma.abiDocument.updateMany({
     where: { id: doc.id, orgId: opts.orgId, pendingAction: null, cbpState: 'ON_FILE' },
@@ -149,6 +177,10 @@ export async function sendAbiDocumentToCBP(params: {
   orgId: string;
   userId: string;
   requestMeta?: AuditMeta;
+  /** Send despite CTPAT warnings (native only; spec §4 R4/R5). */
+  acknowledgeWarnings?: boolean;
+  /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). */
+  requireUsAttestation?: boolean;
 }): Promise<AbiWriteOutcome> {
   const { docId, orgId, userId, requestMeta = {} } = params;
 
@@ -193,7 +225,7 @@ export async function sendAbiDocumentToCBP(params: {
   // Full payload validation (deep) before we touch CC.
   const bodyResult = abiDocumentBodySchema.safeParse(doc.payload);
   if (!bodyResult.success) {
-    return { httpStatus: 400, body: { error: 'ABI document is incomplete or invalid', details: bodyResult.error.flatten() } };
+    return dataIncomplete(entryDataIssues(doc.payload));
   }
 
   // Billing gate — a card must be on file before we transmit, since the entry
@@ -231,7 +263,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (((await loadOrgCbpConfig(orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
     // Keep the list columns (entry number, MBOL, ports) in step with the payload.
     await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD' });
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
@@ -243,7 +275,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (hasNativeOnlyData(bodyResult.data)) {
     return {
       httpStatus: 422,
-      body: { error: 'The legacy filing route cannot carry Chapter 99, trade program or AD/CVD claims. Transmit this entry through the native engine.', code: 'NATIVE_ONLY_DATA' },
+      body: { error: 'The legacy filing route cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, freight charges, a foreign currency or a two-letter unit code. Transmit this entry through the native engine.', code: 'NATIVE_ONLY_DATA' },
     };
   }
 

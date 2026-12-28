@@ -29,6 +29,16 @@ export interface AbiLocation {
 export interface AbiIOR {
   number: string;
   name: string;
+  /** 19 CFR 141.22: IOR (or principal, when the broker acts as IOR) meets 19 CFR 110.2. */
+  usImporterOfRecord?: boolean;
+  /** The broker files as IOR on behalf of a principal on the power of attorney. */
+  brokerActingAsIor?: boolean;
+  /** Principal's SSN/IRS/CBP-assigned number; needed when a non-CTPAT broker acts as IOR. */
+  principalOnPoa?: string;
+  /** The importer's (or, with the broker as IOR, the principal's) CTPAT validation, as the user stated it. Never sent to CBP. */
+  ctpatStatus?: 'VALIDATED' | 'CERTIFIED' | 'NONE' | 'UNKNOWN';
+  /** Wizard attestation next to a U.S. declaration; stamped server-side. */
+  usIorAttested?: boolean;
 }
 
 export interface AbiBond {
@@ -62,10 +72,16 @@ export interface AbiBill {
   mBOL: string;
   hBOL: string;           // required by CC; for master-only set hBOL = mBOL
   groupBOL: 'Y' | 'N';
+  /** SCAC of the company that issued the master bill, when it is not the carrier. Native engine only. */
+  issuerCode?: string;
+  /** SCAC of the company that issued the house bill. Native engine only. */
+  houseIssuerCode?: string;
 }
 
 export interface AbiCarrier {
   code: string;           // SCAC
+  /** Conveyance name, vessel entries. Native engine only. */
+  vesselName?: string;
 }
 
 export interface AbiPorts {
@@ -91,7 +107,8 @@ export interface AbiParty {
 
 export interface AbiItemValues {
   currency: string;
-  exchangeRate: number;
+  /** Not used for CBP; see services/cbp/currency.ts. */
+  exchangeRate?: number;
   totalValueOfGoods: number;
 }
 
@@ -113,8 +130,13 @@ export interface AbiItem {
   description: string;
   origin: { country: string };
   values: AbiItemValues;
+  /** In the tariff's first reporting unit; a unit code may follow ("500 KG"). */
   quantity1: string;
+  /** For a tariff with two reporting units; native engine only. */
+  quantity2?: string;
   weight: AbiItemWeight;
+  /** Freight, insurance and other costs without duty, whole U.S. dollars; native engine only. */
+  chargesUsd?: number;
   aluminumPercentage?: number;
   steelPercentage?: number;
   copperPercentage?: number;
@@ -149,7 +171,8 @@ export interface AbiInvoice {
   relatedParties: 'Y' | 'N';
   countryOfExport: string;
   currency: string;
-  exchangeRate: number;
+  /** Not used for CBP; see services/cbp/currency.ts. */
+  exchangeRate?: number;
   items: AbiItem[];
 }
 

@@ -41,6 +41,21 @@ export const cbpEnvShape = {
   CBP_SENDER_SITE: z.string().trim().default(''),
   CBP_SENDER_ID: z.string().trim().default(''),
   CBP_SENDER_PASSWORD: z.string().default(''),
+  /**
+   * Staging only: the one demo organization (UUID) that files under S7P on
+   * CBP's certification system. Ignored on any other system.
+   */
+  CERT_DEMO_ORG_ID: z.string().trim().default(''),
+  /**
+   * ISO date-time from which every Add/Replace entry summary must carry the
+   * 15-Record U.S. IOR declaration. Blank = CBP's own deployment date for
+   * the environment (services/cbp/iorDeclaration.ts).
+   */
+  IOR_DECLARATION_FROM: z
+    .string()
+    .trim()
+    .default('')
+    .refine((v) => v === '' || (/T.*(Z|[+-]\d{2}:\d{2})$/.test(v) && !Number.isNaN(Date.parse(v))), 'must be an ISO date-time with an offset, such as 2027-01-05T00:00:00-05:00'),
 };
 
 const QUEUE_MANAGERS: Record<Exclude<CbpEnvironment, 'NONE'>, string> = {
@@ -60,6 +75,19 @@ export function expectedQueueManager(environment: CbpEnvironment): string | null
  */
 export function certTrafficAllowed(cfg: { transport: AbiTransportKind; environment: CbpEnvironment }): boolean {
   return cfg.transport === 'mock' || cfg.environment === 'CERT';
+}
+
+/**
+ * May the demo organization (CERT_DEMO_ORG_ID) file under S7P, Sigma's own code?
+ *
+ * Only for testing, on a server really connected to CBP's certification
+ * system: CERT knows S7P but not a client's code, so test entries for a client
+ * can go out under it there. In PROD, S7P on a client's entry would make Sigma
+ * the filer of record for a broker's customs business, so production, an
+ * undeclared environment and the mock all refuse it.
+ */
+export function sigmaCodeAllowedForClients(cfg: { transport: AbiTransportKind; environment: CbpEnvironment }): boolean {
+  return cfg.transport === 'mqipt' && cfg.environment === 'CERT';
 }
 
 /** Boot-time configuration problems; empty when the configuration is safe. */

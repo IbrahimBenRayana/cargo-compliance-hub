@@ -9,6 +9,20 @@
  * (with the error recorded) so a transient failure retries next run.
  */
 import { prisma } from '../../config/database.js';
+import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
+
+/**
+ * Which stored rows a run reads. ABI and ACE Air Manifest rows share the
+ * table but never each other's handlers: air rows are those whose
+ * application is a CAMIR-Air message identifier (FSN, FER, ...).
+ */
+export type DispatchScope = 'abi' | 'air';
+const AIR_APPLICATIONS = [...STANDARD_MESSAGE_IDENTIFIERS];
+function scopeWhere(scope: DispatchScope | undefined) {
+  if (scope === 'air') return { application: { in: AIR_APPLICATIONS } };
+  if (scope === 'abi') return { OR: [{ application: null }, { application: { notIn: AIR_APPLICATIONS } }] };
+  return {};
+}
 
 export interface InboundRow {
   id: string;
@@ -38,9 +52,10 @@ export async function dispatchPending(opts: {
   environment: string;
   handlers: InboundHandler[];
   limit?: number;
+  scope?: DispatchScope;
 }): Promise<DispatchResult> {
   const rows = await prisma.cbpInboundMessage.findMany({
-    where: { environment: opts.environment, dispatchedAt: null },
+    where: { environment: opts.environment, dispatchedAt: null, ...scopeWhere(opts.scope) },
     orderBy: { receivedAt: 'asc' },
     take: opts.limit ?? 100,
     select: { id: true, environment: true, application: true, userDataTag: true, rawText: true },

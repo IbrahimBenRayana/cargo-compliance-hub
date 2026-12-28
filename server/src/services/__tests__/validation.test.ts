@@ -194,6 +194,13 @@ describe('ISF-5 booking party street (testing week: validator said 100/100, subm
     } as any);
     expect(r.errors.find((e: { field: string }) => e.field === 'isf5Data.bookingPartyAddress1')?.severity).toBe('critical');
   });
+
+  it.each(['City', 'Country'])('flags a missing booking-party %s as critical, as the CBP message needs it', async (part) => {
+    const isf5Data: Record<string, string> = { bookingPartyName: 'BKP', bookingPartyAddress1: '1 Rd', bookingPartyCity: 'Rotterdam', bookingPartyCountry: 'NL', ISFFilerName: 'X', ISFFilerNumber: '57-123456789' };
+    delete isf5Data[`bookingParty${part}`];
+    const r = validateFiling({ filingType: 'ISF-5', isf5Data, commodities: [] } as any);
+    expect(r.errors.find((e: { field: string }) => e.field === `isf5Data.bookingParty${part}`)?.severity).toBe('critical');
+  });
 });
 
 // ─── Departure-date wording (Nov 25 2026: "Check filing" said "required" for a warning) ──
@@ -215,5 +222,23 @@ describe('departure date warnings', () => {
     expect(dep?.severity).toBe('warning');
     expect(dep?.message).toMatch(/24 hours before/i);
     expect(dep?.message).not.toMatch(/filed before departure/i);
+  });
+});
+
+// ─── Late ISF ────────────────────────────────────────────────────────
+
+describe('a passed ISF cutoff', () => {
+  const PAST = new Date(Date.now() - 3_600_000).toISOString();
+  const late = (over: Record<string, unknown> = {}) => validateFiling(validIsf10({ filingDeadline: PAST, estimatedLading: new Date(Date.now() + 23 * 3_600_000).toISOString(), ...over }));
+
+  it('warns that the ISF is late and never blocks the send', () => {
+    const err = late().errors.find((e) => e.code === 'DEADLINE_PASSED');
+    expect(err).toMatchObject({ severity: 'warning', field: 'filingDeadline' });
+    expect(err?.message).toBe('This ISF is late. CBP may assess liquidated damages. Send it as soon as you can.');
+    expect(late().criticalCount).toBe(validateFiling(validIsf10()).criticalCount);
+  });
+
+  it('says "may be late" when the cutoff is only estimated from the sailing date', () => {
+    expect(late({ estimatedLading: null }).errors.find((e) => e.code === 'DEADLINE_PASSED')?.message).toMatch(/^This ISF may be late\./);
   });
 });

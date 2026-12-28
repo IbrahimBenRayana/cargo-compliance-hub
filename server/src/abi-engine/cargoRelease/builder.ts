@@ -56,7 +56,8 @@ import {
 export type SeEntryType = '01' | '02' | '03' | '06' | '07' | '11' | '12' | '21' | '22' | '23' | '52' | '86';
 export type SeBillType = 'R' | 'M' | 'H' | 'T' | 'I';
 export type SeReferenceQualifier =
-  | 'CR' | 'EN' | 'IB' | 'FTZ' | 'DIS' | 'V1' | 'AMT' | 'EXP' | 'KII' | 'RRN' | 'PER' | 'CES' | 'EDA';
+  | 'CR' | 'EN' | 'IB' | 'FTZ' | 'DIS' | 'V1' | 'AMT' | 'EXP' | 'KII' | 'RRN' | 'PER' | 'CES' | 'EDA'
+  | 'UIR' | 'PPA' | 'PPT' | 'BIC';
 export type SeCancellationReasonCode =
   | '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08' | '09' | '10' | '11' | '12';
 export type SeEntityCode = 'MF' | 'SE' | 'BY' | 'ST' | 'LG' | 'CS' | 'CN' | 'BKP' | 'SH' | 'EX' | 'DR' | 'PK';
@@ -350,6 +351,10 @@ const SE20_FORMATS: Record<string, RegExp> = {
   PER: /^Y$/,
   CES: /^[A-Z0-9]{1,11}$/,
   EDA: /^(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])[0-9]{2}$/, // MMDDYY
+  UIR: /^[YN]$/,
+  PPA: /^(?:[0-9]{2}-[0-9]{7}(?:[A-Z0-9]{2})?|[0-9]{6}-[0-9]{5}|[0-9]{3}-[0-9]{2}-[0-9]{4})$/,
+  PPT: /^(?:EI|ANI|34)$/,
+  BIC: /^[YN]$/,
 };
 
 /** MOTs that force the Non-AMS indicator to 'Y' (SE15 Note 5, CR p.50). */

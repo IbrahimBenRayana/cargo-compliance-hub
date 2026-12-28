@@ -226,7 +226,7 @@ export function RejectionDetailsCard({
   const subhead =
     variant === 'current'
       ? 'CBP returned the following issues. Fix them and resubmit.'
-      : 'This filing was previously rejected. Kept for reference — no action needed.';
+      : 'This filing was previously rejected. Kept for reference. No action needed.';
 
   return (
     <Card
@@ -244,10 +244,11 @@ export function RejectionDetailsCard({
             </div>
             <div>
               <CardTitle className="text-sm font-semibold text-rose-700 dark:text-rose-300">{heading}</CardTitle>
-              <p className="text-[11.5px] text-rose-700/70 dark:text-rose-300/70 mt-0.5">{subhead}</p>
+              <p className="text-[11.5px] text-rose-700 dark:text-rose-300 mt-0.5">{subhead}</p>
             </div>
           </div>
-          {actions && <div className="flex gap-2">{actions}</div>}
+          {/* Wraps on a phone, where the buttons do not fit in one row. */}
+          {actions && <div className="flex min-w-0 flex-wrap gap-2">{actions}</div>}
         </div>
       </CardHeader>
       <CardContent className="space-y-2">

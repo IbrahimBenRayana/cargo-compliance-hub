@@ -1,4 +1,6 @@
 import type { AbiDocument, Prisma } from '@prisma/client';
+import { canonicalImporterNumber } from '../abi-engine/records/importerNumber.js';
+import { partyField } from './customscity/helpers.js';
 import {
   abiDocumentBodySchema,
   type ABIDocumentBody,
@@ -40,11 +42,16 @@ export function canonicaliseEntryNumber(s: string): string {
 }
 
 /** True when any line carries data only the native engine can file:
- *  Chapter 99 numbers, a trade program claim, or AD/CVD cases. */
+ *  Chapter 99 numbers, a trade program claim, AD/CVD cases, a second quantity,
+ *  a foreign currency, or a unit code shorter than the gateway's 3 letters. */
 export function hasNativeOnlyData(body: ABIDocumentBody): boolean {
+  // A foreign currency needs CBP's certified rate, which only the native path applies.
+  const foreign = (currency: string) => currency.toUpperCase() !== 'USD';
   return body.manifest.some((m) =>
+    m.quantityUOM.length < 3 ||
     m.invoices.some((inv) =>
-      inv.items.some((it) => (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0)
+      foreign(inv.currency) ||
+      inv.items.some((it) => foreign(it.values.currency) || (it.additionalHtsNumbers?.length ?? 0) > 0 || !!it.spiClaimCode || (it.adCvdCases?.length ?? 0) > 0 || !!it.quantity2 || it.chargesUsd !== undefined)
     )
   );
 }
@@ -54,16 +61,22 @@ export function mapABIDocumentToCC(
 ): CCABICreateDocumentPayload {
   const parsed: ABIDocumentBody = abiDocumentBodySchema.parse(doc.payload);
   if (hasNativeOnlyData(parsed)) {
-    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims.');
+    throw new Error('The CustomsCity fallback cannot carry Chapter 99, trade program or AD/CVD claims, a second quantity, freight charges, a foreign currency or a two-letter unit code.');
   }
   // CC's item schema has none of these fields: never forward them (audit MHT-06).
   const body: ABIDocumentBody = {
     ...parsed,
-    manifest: parsed.manifest.map((m) => ({
+    manifest: parsed.manifest.map(({ bill: { issuerCode: _issuer, houseIssuerCode: _houseIssuer, ...bill }, carrier: { vesselName: _vessel, ...carrier }, ...m }) => ({
       ...m,
+      bill,
+      carrier,
       invoices: m.invoices.map((inv) => ({
         ...inv,
-        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, ...item }) => item),
+        exchangeRate: inv.exchangeRate ?? 1,
+        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, chargesUsd: _charges, ...item }) => ({
+          ...item,
+          values: { ...item.values, exchangeRate: item.values.exchangeRate ?? 1 },
+        })),
       })),
     })),
   };
@@ -133,14 +146,57 @@ export function buildSendPayload(
  * Dates from CC come through as YYYYMMDD strings already; we pass them
  * through unchanged (ABI uses YYYYMMDD strings, unlike ISF which uses ints).
  */
+type DraftParty = { type: 'manufacturer' | 'seller' | 'buyer' } & Record<string, string>;
+
+/** An ISF party as an invoice-line party; only what the ISF holds. The
+ *  address is the street line alone: the manufacturer ID is derived from it. */
+function lineParty(type: DraftParty['type'], party: unknown): DraftParty | null {
+  const name = partyField(party, 'name');
+  if (!name) return null;
+  const fields = {
+    name,
+    address: partyField(party, 'address1'),
+    city: partyField(party, 'city'),
+    state: partyField(party, 'state'),
+    postalCode: partyField(party, 'zip'),
+    country: partyField(party, 'country').toUpperCase(),
+  };
+  return { type, ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v)) };
+}
+
+/** One invoice holding a line per ISF commodity, or none. */
+function invoicesFromFiling(filing: any): unknown[] | undefined {
+  const commodities: any[] = Array.isArray(filing.commodities) ? filing.commodities : [];
+  if (commodities.length === 0) return undefined;
+  const manufacturers: unknown[] = Array.isArray(filing.manufacturer) ? filing.manufacturer : [filing.manufacturer];
+  const items = commodities.map((c) => {
+    // With several manufacturers, only the ISF's own link says who made this line.
+    const maker = manufacturers.length === 1 ? manufacturers[0] : manufacturers[c?.manufacturerIndex];
+    return {
+      htsNumber: String(c?.htsCode ?? '').replace(/\D/g, ''),
+      description: c?.description ?? '',
+      origin: { country: String(c?.countryOfOrigin ?? '').toUpperCase() },
+      values: { currency: 'USD' },
+      parties: [lineParty('manufacturer', maker), lineParty('seller', filing.seller), lineParty('buyer', filing.buyer)].filter((p) => p !== null),
+    };
+  });
+  return [{ currency: 'USD', items }];
+}
+
+/** With CBP's hyphens when it is a number CBP knows, else as typed. */
+const partyNumber = (raw: string | null | undefined) => canonicalImporterNumber(raw ?? '')?.number ?? raw ?? '';
+
 /**
  * Pre-fill an ABI draft from an existing ISF Filing record. Pulls IOR,
- * consignee, master/house BOL, carrier (SCAC), bond type, and estimated
- * arrival date. Bond type is translated from the ISF enum
+ * consignee, master/house BOL and its issuer, carrier (SCAC), vessel, bond type,
+ * estimated arrival date, U.S. port of unlading, vessel transport mode when the
+ * ISF lists containers, and one invoice line per ISF commodity (HTS,
+ * country, description, manufacturer, seller, buyer). Bond type is translated from the ISF enum
  * ("continuous" | "single") to the ABI enum ("8" | "9"). Fields the user
  * still has to fill: bond.taxId, payment, firms, location.portOfEntry,
- * destinationStateUS, dates.entryDate / importDate, manifest.ports,
- * quantity / quantityUOM, the entire invoices tree, and the filer-assigned
+ * destinationStateUS, dates.entryDate / importDate, the foreign port of lading,
+ * quantity / quantityUOM, the invoice's own details, each line's value,
+ * quantities and weight (the ISF's are estimates), and the filer-assigned
  * entryNumber.
  */
 export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
@@ -148,19 +204,19 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
 
   if (filing.importerName || filing.importerNumber) {
     prefill.ior = {
-      number: filing.importerNumber ?? '',
+      number: partyNumber(filing.importerNumber),
       name: filing.importerName ?? '',
     };
   }
 
-  // ISF stores consigneeAddress as JSONB: { street, city, state, zip, country }
-  // Some legacy rows may use { address, postalCode } — handle both shapes.
+  // ISF stores consigneeAddress as { address1, address2, city, state, zip, country };
+  // older rows use street or address (partyField reads them all).
   const ca = filing.consigneeAddress as any;
   if (filing.consigneeName || ca) {
     prefill.entryConsignee = {
       name: filing.consigneeName ?? '',
-      taxId: filing.consigneeNumber ?? '',
-      address: ca?.street ?? ca?.address ?? '',
+      taxId: partyNumber(filing.consigneeNumber),
+      address: [partyField(ca, 'address1'), partyField(ca, 'address2')].filter(Boolean).join(', '),
       city: ca?.city ?? '',
       state: ca?.state ?? '',
       postalCode: ca?.zip ?? ca?.postalCode ?? '',
@@ -179,20 +235,34 @@ export function prefillFromFiling(filing: any): Partial<ABIDocumentBody> {
       mBOL,
       hBOL,
       groupBOL: 'N',
+      ...(filing.houseBol && /^[A-Z]{4}$/.test(filing.houseBillScac ?? '') && { houseIssuerCode: filing.houseBillScac }),
     };
   }
-  if (filing.scacCode) {
-    manifestEntry.carrier = { code: filing.scacCode };
+  if (filing.scacCode || filing.vesselName) {
+    manifestEntry.carrier = {
+      ...(filing.scacCode && { code: filing.scacCode }),
+      ...(filing.vesselName && { vesselName: filing.vesselName }),
+    };
   }
+  // Despite its name, the ISF's U.S. port of arrival (4-digit CBP code).
+  if (/^\d{4}$/.test(filing.foreignPortOfUnlading ?? '')) {
+    manifestEntry.ports = { portOfUnlading: filing.foreignPortOfUnlading };
+  }
+  // An ISF is always vessel cargo; only a listed container says it is containerized (11).
+  if (Array.isArray(filing.containers) && filing.containers.some((c: any) => c?.number)) {
+    prefill.modeOfTransport = '11';
+  }
+  const invoices = invoicesFromFiling(filing);
+  if (invoices) manifestEntry.invoices = invoices;
   if (Object.keys(manifestEntry).length > 0) {
     prefill.manifest = [manifestEntry];
   }
 
   // ISF bondType uses words; ABI uses CBP codes.
   if (filing.bondType === 'continuous') {
-    prefill.bond = { type: '8', taxId: filing.importerNumber ?? '' } as any;
+    prefill.bond = { type: '8', taxId: partyNumber(filing.importerNumber) } as any;
   } else if (filing.bondType === 'single') {
-    prefill.bond = { type: '9', taxId: filing.importerNumber ?? '' } as any;
+    prefill.bond = { type: '9', taxId: partyNumber(filing.importerNumber) } as any;
   }
 
   if (filing.estimatedArrival) {
@@ -307,6 +377,7 @@ export function extractDenormFromPayload(payload: any): {
   hbolNumber: string | null;
   iorNumber: string | null;
   iorName: string | null;
+  iorUsStatus: 'US' | 'FOREIGN' | null;
   consigneeName: string | null;
   portOfEntry: string | null;
   destinationStateUS: string | null;
@@ -317,24 +388,30 @@ export function extractDenormFromPayload(payload: any): {
   const p = payload ?? {};
   const firstManifest = Array.isArray(p.manifest) ? p.manifest[0] : undefined;
 
+  // Drafts are saved half-typed: a column takes a value only once it is whole.
+  const whole = (v: unknown, shape: RegExp): string | null => (typeof v === 'string' && shape.test(v) ? v : null);
+  const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v ? v.slice(0, max) : null);
+  const date = (v: unknown) => whole(v, /^\d{8}$/);
+
   // Filer-assigned entry number. Stored hyphen-stripped so the DELETE
-  // endpoint's auto-normalisation matches our denorm column.
-  const rawEntryNumber: string | undefined = p.entryNumber;
-  const entryNumber = rawEntryNumber ? rawEntryNumber.replace(/-/g, '') : null;
+  // endpoint's auto-normalisation matches our denorm column. The column is
+  // unique, so a partial number must never claim it.
+  const entryNumber = whole(typeof p.entryNumber === 'string' ? p.entryNumber.replace(/-/g, '').toUpperCase() : null, /^[A-Z0-9]{11}$/);
 
   return {
-    entryType: p.entryType ?? '01',
-    modeOfTransport: p.modeOfTransport ?? '', // unset on drafts; required before transmit
+    entryType: whole(p.entryType, /^\d{2}$/) ?? '01',
+    modeOfTransport: whole(p.modeOfTransport, /^\d{2}$/) ?? '', // unset on drafts; required before transmit
     entryNumber,
-    mbolNumber: firstManifest?.bill?.mBOL ?? null,
-    hbolNumber: firstManifest?.bill?.hBOL || null,
-    iorNumber: p.ior?.number ?? null,
-    iorName: p.ior?.name ?? null,
-    consigneeName: p.entryConsignee?.name ?? null,
-    portOfEntry: p.location?.portOfEntry ?? null,
-    destinationStateUS: p.location?.destinationStateUS ?? null,
-    entryDate: p.dates?.entryDate ?? null,
-    importDate: p.dates?.importDate ?? null,
-    arrivalDate: p.dates?.arrivalDate ?? null,
+    mbolNumber: text(firstManifest?.bill?.mBOL, 100),
+    hbolNumber: text(firstManifest?.bill?.hBOL, 100),
+    iorNumber: text(p.ior?.number, 100),
+    iorName: text(p.ior?.name, 255),
+    iorUsStatus: p.ior?.usImporterOfRecord === true ? 'US' : p.ior?.usImporterOfRecord === false ? 'FOREIGN' : null,
+    consigneeName: text(p.entryConsignee?.name, 255),
+    portOfEntry: whole(p.location?.portOfEntry, /^\d{4}$/),
+    destinationStateUS: whole(p.location?.destinationStateUS, /^[A-Z]{2}$/),
+    entryDate: date(p.dates?.entryDate),
+    importDate: date(p.dates?.importDate),
+    arrivalDate: date(p.dates?.arrivalDate),
   };
 }

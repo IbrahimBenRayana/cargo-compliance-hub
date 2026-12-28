@@ -15,10 +15,11 @@ describe('relatedItems', () => {
     expect(keys(items({ canFileEntry: false }))).toEqual(['manifest']);
   });
 
-  it('offers an entry once the ISF is accepted, to clients who file entries', () => {
+  it('offers an entry once the ISF is sent, to clients who file entries', () => {
     const entryItem = items().find((i) => i.key === 'entry')!;
     expect(entryItem).toMatchObject({ text: 'Not filed yet', action: { label: 'File entry', to: '/abi-documents/new?fromShipment=f1' } });
-    expect(keys(items({ filing: filing({ status: 'draft' }) }))).toEqual(['manifest']);
+    for (const status of ['submitted', 'pending_cbp', 'amended'] as const) expect(keys(items({ filing: filing({ status }) }))).toEqual(['manifest', 'entry']);
+    for (const status of ['draft', 'rejected'] as const) expect(keys(items({ filing: filing({ status }) }))).toEqual(['manifest']);
     expect(keys(items({ filing: filing({ filingType: 'ISF-5' }) }))).toEqual(['manifest']);
   });
 
@@ -28,6 +29,8 @@ describe('relatedItems', () => {
     expect(text('SENT')).toMatchObject({ text: 'Sent, waiting for CBP', tone: 'info' });
     expect(text('ACCEPTED')).toMatchObject({ text: 'Accepted by CBP', tone: 'done' });
     expect(text('REJECTED')).toMatchObject({ text: 'Rejected by CBP', tone: 'urgent' });
+    const uncertain = { ...entry('ACCEPTED'), cbpState: 'ON_FILE' as const, onFileUncertain: true };
+    expect(items({ linkedAbi: uncertain }).find((i) => i.key === 'entry')).toMatchObject({ text: 'Replacement rejected by CBP', tone: 'urgent' });
     expect(JSON.stringify(text('ACCEPTED'))).not.toMatch(/clear|releas/i);
   });
 

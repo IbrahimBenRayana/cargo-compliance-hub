@@ -3,6 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useFilings, useSubmitFiling, useTemplates, useApplyTemplate, useBulkSubmit, useBulkDelete, useExportCsv, useExportSummaryPdf } from '@/hooks/useFilings';
 import { StatusBadge } from '@/components/StatusBadge';
 import { PlanLimitModal } from '@/components/PlanLimitModal';
+import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
+import { refOf, tooManyToSend } from '@/components/shipments/status';
+import { fieldLines, missingFields, unsentLines } from '@/lib/sendErrors';
 import { CAPABILITIES, type Capability } from '@/lib/planMeta';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +31,7 @@ import {
 } from '@/components/icons';
 import { ShipmentStatus, Filing, getPartyName, getFirstCommodity } from '@/types/shipment';
 import { format, formatDistanceToNow } from 'date-fns';
+import { calendarDay, formatDay } from '@/lib/calendarDay';
 import { toast } from 'sonner';
 
 type SortField = 'bol' | 'importer' | 'status' | 'departure' | 'deadline' | 'origin' | 'created';
@@ -82,7 +86,7 @@ function ConsolidationPopover({ currentId, siblings }: { currentId: string; sibl
                   }`}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <span className="truncate tabular-nums">{s.houseBol || s.id.slice(0, 8)}</span>
+                  <span className="truncate tabular-nums">{refOf(s)}</span>
                   <StatusBadge status={s.status as ShipmentStatus} />
                 </Link>
               </li>
@@ -127,6 +131,16 @@ export default function ShipmentsList() {
     }
   };
 
+  // Nothing goes to CBP before the confirmation is answered.
+  const [toConfirm, setToConfirm] = useState<Filing[]>([]);
+  const [asking, setAsking] = useState(false);
+  const askToSend = (toSend: Filing[]) => { setToConfirm(toSend); setAsking(true); };
+  const sendConfirmed = async () => {
+    if (toConfirm.length === 1) await handleSubmitFiling(toConfirm[0].id);
+    else await handleBulkSubmit(toConfirm.map((f) => f.id));
+    setAsking(false);
+  };
+
   const handleSubmitFiling = async (id: string) => {
     setSubmittingId(id);
     try {
@@ -138,9 +152,8 @@ export default function ShipmentsList() {
         setUpgradePrompt({});
       } else if (body?.code === 'feature_not_in_plan') {
         setUpgradePrompt({ capability: (body?.capability as Capability) ?? CAPABILITIES.ISF_FILING });
-      } else if (body?.validationErrors) {
-        const msgs = body.validationErrors.map((e: any) => `${e.field}: ${e.message}`).join('\n');
-        toast.error(`Submission failed:\n${msgs}`, { duration: 8000 });
+      } else if (missingFields(body)) {
+        toast.error(`Submission failed:\n${fieldLines(missingFields(body)!)}`, { duration: 8000, className: 'whitespace-pre-line' });
       } else {
         toast.error(body?.error || 'Submission failed');
       }
@@ -165,21 +178,16 @@ export default function ShipmentsList() {
     }
   };
 
-  const handleBulkSubmit = async () => {
-    if (selectedDraftIds.length === 0) {
-      toast.error('No draft filings selected');
-      return;
-    }
+  const handleBulkSubmit = async (ids: string[]) => {
     try {
-      const result = await bulkSubmit.mutateAsync(selectedDraftIds);
+      const result = await bulkSubmit.mutateAsync(ids);
       setSelectedIds(new Set());
       if (result.submitted > 0) {
-        toast.success(`${result.submitted} filing(s) submitted successfully${result.failed > 0 ? `, ${result.failed} failed` : ''}`);
-      } else {
-        toast.error(`All ${result.failed} submission(s) failed`);
+        toast.success(`${result.submitted} filing(s) submitted successfully`);
       }
+      if (result.failed > 0) toast.error(`${result.failed} not sent:\n${unsentLines(result.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
     } catch (err: any) {
-      toast.error('Bulk submission failed');
+      toast.error(err?.body?.error || 'The drafts were not sent.');
     }
   };
 
@@ -242,7 +250,7 @@ export default function ShipmentsList() {
       const matchStatus = selectedStatuses.length === 0 || selectedStatuses.includes(f.status as ShipmentStatus);
       const commodity = getFirstCommodity(f);
       const matchCountry = selectedCountries.length === 0 || selectedCountries.includes(commodity.countryOfOrigin);
-      const dep = f.estimatedDeparture ? new Date(f.estimatedDeparture) : null;
+      const dep = f.estimatedDeparture ? calendarDay(f.estimatedDeparture) : null;
       const matchDateFrom = !dateFrom || (dep && dep >= dateFrom);
       const matchDateTo = !dateTo || (dep && dep <= dateTo);
       return matchStatus && matchCountry && matchDateFrom && matchDateTo;
@@ -290,6 +298,7 @@ export default function ShipmentsList() {
     Array.from(selectedIds).filter(id => filtered.find(f => f.id === id && f.status === 'draft')),
     [selectedIds, filtered]
   );
+  const tooMany = tooManyToSend(selectedDraftIds.length);
 
   const countByStatus = (s: ShipmentStatus) => filings.filter(x => x.status === s).length;
 
@@ -308,6 +317,14 @@ export default function ShipmentsList() {
         open={upgradePrompt !== null}
         onClose={() => setUpgradePrompt(null)}
         capability={upgradePrompt?.capability}
+      />
+      <TransmitConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        filings={toConfirm}
+        actionLabel={toConfirm.length === 1 ? 'Send this ISF to CBP' : `Send ${toConfirm.length} ISFs to CBP`}
+        onConfirm={sendConfirmed}
+        pending={submittingId !== null || bulkSubmit.isPending}
       />
       {/* Header */}
       <header className="space-y-4 animate-fade-in-up motion-reduce:animate-none" style={{ animationDelay: '0ms' }}>
@@ -536,8 +553,9 @@ export default function ShipmentsList() {
             <Badge variant="secondary" className="text-xs">{selectedIds.size} selected</Badge>
             {selectedDraftIds.length > 0 && (
               <>
+                {tooMany && <span id="send-limit" role="status" className="text-xs text-muted-foreground">{tooMany}</span>}
                 <Button variant="outline" size="sm" className="h-7 text-xs gap-1 border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/30"
-                  onClick={handleBulkSubmit} disabled={bulkSubmit.isPending}>
+                  onClick={() => askToSend(filings.filter((f) => selectedDraftIds.includes(f.id)))} disabled={bulkSubmit.isPending || tooMany !== null} aria-describedby={tooMany ? 'send-limit' : undefined}>
                   {bulkSubmit.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
                   Submit {selectedDraftIds.length}
                 </Button>
@@ -655,7 +673,7 @@ export default function ShipmentsList() {
                     <Checkbox
                       checked={selectedIds.has(f.id)}
                       onCheckedChange={() => toggleSelect(f.id)}
-                      aria-label={`Select ${f.masterBol || f.houseBol || f.id.slice(0, 8)}`}
+                      aria-label={`Select ${f.masterBol || refOf(f)}`}
                     />
                   </TableCell>
                   <TableCell>
@@ -665,7 +683,7 @@ export default function ShipmentsList() {
                       </div>
                       <div>
                         <div className="flex items-center gap-1.5">
-                          <p className="font-semibold text-sm">{f.masterBol || f.houseBol || '—'}</p>
+                          <p className="font-semibold text-sm">{f.masterBol || refOf(f)}</p>
                           {f.consolidationId && consolidationGroups.has(f.consolidationId) && (
                             <ConsolidationPopover
                               currentId={f.id}
@@ -674,7 +692,7 @@ export default function ShipmentsList() {
                           )}
                         </div>
                         <p className="text-[11px] text-muted-foreground">
-                          {f.houseBol ? <>HBL: <span className="tabular-nums">{f.houseBol}</span></> : f.id.slice(0, 8)}
+                          {f.houseBol ? <>HBL: <span className="tabular-nums">{f.houseBol}</span></> : null}
                         </p>
                       </div>
                     </div>
@@ -698,7 +716,7 @@ export default function ShipmentsList() {
                     <StatusBadge status={f.status as ShipmentStatus} />
                   </TableCell>
                   <TableCell>
-                    <span className="text-sm tabular-nums">{f.estimatedDeparture ? new Date(f.estimatedDeparture).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</span>
+                    <span className="text-sm tabular-nums">{f.estimatedDeparture ? formatDay(f.estimatedDeparture) : '—'}</span>
                   </TableCell>
                   <TableCell>
                     <span className={`text-sm tabular-nums font-medium ${f.filingDeadline ? getDeadlineUrgency(f.filingDeadline) : 'text-muted-foreground'}`}>
@@ -718,9 +736,10 @@ export default function ShipmentsList() {
                           <Button
                             variant="ghost" size="icon"
                             className="h-8 w-8 hover:bg-green-500/10 hover:text-green-600 transition-colors"
-                            onClick={() => handleSubmitFiling(f.id)}
+                            onClick={() => askToSend([f])}
                             disabled={submittingId === f.id}
                             title="Submit to CBP"
+                            aria-label={`Send ${refOf(f)} to CBP`}
                           >
                             {submittingId === f.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                           </Button>

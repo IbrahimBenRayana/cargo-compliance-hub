@@ -10,6 +10,8 @@ import {
   SelectField,
   TextField,
 } from './shared';
+import IorDeclarationFields from './IorDeclarationFields';
+import { iorNumberChange, TAXID_HINT } from './validators';
 
 interface Props {
   value: ABIDocumentDraft;
@@ -49,10 +51,10 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
             label="IOR Number"
             required
             value={ior.number || ''}
-            onChange={(v) => setIor({ number: v })}
-            placeholder="XX-XXXXXXXXX"
-            maxLength={15}
-            hint="EIN, SSN, or CBP-assigned importer number."
+            onChange={(v) => setIor(iorNumberChange(ior, v.toUpperCase()))}
+            placeholder="12-3456789"
+            maxLength={12}
+            hint={TAXID_HINT}
             error={errors['ior.number']}
           />
           <TextField
@@ -67,6 +69,8 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
           />
         </div>
       </div>
+
+      <IorDeclarationFields ior={ior} setIor={setIor} errors={errors} />
 
       <div>
         <SectionHeader

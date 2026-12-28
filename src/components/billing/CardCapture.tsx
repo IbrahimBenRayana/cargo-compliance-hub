@@ -19,9 +19,12 @@ import { Loader2, Lock } from '@/components/icons';
  */
 
 // Memoize the Stripe.js promise per publishable key (loadStripe must run once).
+// The developer assistant is off: in test mode it opens a "Developers" panel
+// over the card form (BUG-009). Off everywhere, so live keys cannot show it either.
+const STRIPE_OPTIONS = { developerTools: { assistant: { enabled: false } } };
 const stripeCache = new Map<string, Promise<Stripe | null>>();
 function getStripePromise(pk: string): Promise<Stripe | null> {
-  if (!stripeCache.has(pk)) stripeCache.set(pk, loadStripe(pk));
+  if (!stripeCache.has(pk)) stripeCache.set(pk, loadStripe(pk, STRIPE_OPTIONS));
   return stripeCache.get(pk)!;
 }
 

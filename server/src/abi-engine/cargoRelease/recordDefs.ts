@@ -835,6 +835,28 @@ export const SE20_REFERENCE_QUALIFIERS: Record<string, { description: string; fo
     format: '6N (MMDDYY)',
     rule: 'Required for Type 86 entries.',
   },
+  // Foreign IOR enhancement (V41.1/V41.2, SE-63..66). Not used on an entry
+  // summary certified for cargo release: its 15-Record carries the declaration.
+  UIR: {
+    description: 'US Importer of Record Indicator',
+    format: "'Y' | 'N'",
+    rule: 'Required for all entries.',
+  },
+  PPA: {
+    description: 'Principal on Power of Attorney',
+    format: '12X (NN-NNNNNNNXX | YYDDPP-NNNNN | NNN-NN-NNNN)',
+    rule: "Used when a non-CTPAT broker files on behalf of an IOR (BIC = 'Y').",
+  },
+  PPT: {
+    description: 'Principal on Power of Attorney Type',
+    format: 'EI | ANI | 34',
+    rule: 'Accompanies PPA.',
+  },
+  BIC: {
+    description: 'Broker Acting as IOR Certification',
+    format: "'Y' | 'N'",
+    rule: 'Currently optional.',
+  },
 };
 
 /** SE30/SE50 Entity Codes — Note 1 (CR p.59/68, SE-57/66). BKP is header-level only. */

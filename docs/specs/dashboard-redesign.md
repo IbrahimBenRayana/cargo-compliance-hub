@@ -600,9 +600,9 @@ The first matching row wins, so a shipment appears once. Rows below are in match
 | `isf_change_rejected` | Now | ISF `accepted`, nothing in flight, `rejectedAt` later than `amendedAt` and `acceptedAt`. Title: "CBP rejected your change. The earlier version is still on file." | `Review change` |
 | `entry_change_rejected` | Now | Entry `ACCEPTED`, nothing in flight, `lastError` set | `Review change` |
 | `entry_release_rejected` | Now | `cargoReleaseStatus` is `REJECTED`, summary on file | `Replace entry` |
-| `isf_rejected` | Now | `rejected`, CBP holds nothing, within 7 days of cutoff or no cutoff. The pill shows time left or time over | `Fix ISF` |
+| `isf_rejected` | Now | `rejected`, CBP holds nothing, whatever its cutoff. The pill shows time left or time over | `Fix ISF` |
 | `entry_rejected` | Now | Entry `REJECTED`, CBP holds nothing | `Fix entry` |
-| `isf_overdue` | Now | Draft past its cutoff, within 7 days | `Finish ISF` |
+| `isf_overdue` | Now | Draft past its cutoff, however old | `Finish ISF` |
 | `isf_due` | Now | Draft with cutoff within 24h | `Finish ISF` |
 | `cbp_outcome_unknown` | Now | Latest transmission `UNKNOWN`, action in flight | `Open` |
 | `cbp_no_response` | Now | Latest transmission `SENT`, action in flight, past `NO_ANSWER_MINUTES` | `Open` |
@@ -616,7 +616,6 @@ The first matching row wins, so a shipment appears once. Rows below are in match
 | `isf_draft` | Later | Draft, cutoff beyond 72h | `Finish ISF` |
 | `entry_draft` | Later | Entry draft | `Finish entry` |
 | `entry_needed` | Later | Arrival further out, or unknown, inside the window in 5.3 | `Start entry` |
-| `isf_overdue`, `isf_rejected` | Later | More than 7 days past cutoff | `Open` |
 
 Details that matter:
 
@@ -1005,7 +1004,7 @@ Each has a recommendation, so a one-word answer is enough.
 | 5 | Fix the live gaps now, separately: the false "Entry Accepted" message, rejected amendments with no trace, rejected ISFs missing from alerts, overdue items dropping off, and deadlines with no ETD (findings 14 to 16, 19 to 21)? | **Yes, as a small separate PR, first.** These are real today, and the first prod filing could hit them |
 | 6 | ISF-5 uses the same cutoff as ISF-10 today, while FROB data is due before lading, not 24 hours before. Keep the conservative rule? | **Keep it for now, labelled as a conservative cutoff.** Confirm the exact rule with your customs contact before changing it |
 | 7 | When does `Ready for entry` become urgent, and when does it stop? Proposed: Soon at 5 days before arrival, Now once arrived, gone 15 days after arrival | **Start there.** An entry filed in another system never shows here, so the row has to expire. You know brokers' rhythm better than I do, so overrule this freely |
-| 8 | Keep overdue ISFs in Now for 7 days, then move them to Later? | **Yes.** After that the vessel has likely sailed and the item is a record to resolve, not a race |
+| 8 | Keep overdue ISFs in Now for 7 days, then move them to Later? | **Yes.** After that the vessel has likely sailed and the item is a record to resolve, not a race. **Reversed Dec 24 2026:** the count then read "Overdue 0" beside an ISF 55 days over. Overdue and rejected work now stays in Now and ranks first |
 | 9 | Run Phase 0 now, ahead of the decision on the rest? | **Yes.** The live page has untrue labels, it costs half a day, and it stands alone |
 | 10 | Build here in this session? | **Your call after review.** Phase 1 is a fine next step, with Phase 2 as the go or no-go |
 

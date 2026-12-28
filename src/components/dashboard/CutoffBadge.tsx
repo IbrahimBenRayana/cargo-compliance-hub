@@ -8,7 +8,7 @@ const URGENCY_TONE: Record<Urgency, Tone> = { overdue: 'urgent', urgent: 'urgent
 /** Time left to an ISF cutoff, coloured by how close it is. "Est." when it comes from the sailing date. */
 export function CutoffBadge({ at, basis, now }: { at: string; basis: 'LADING' | 'ETD_ESTIMATE'; now: number }) {
   const level = urgencyOf(new Date(at).getTime() - now);
-  const date = new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+  const date = new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   return (
     <time
       dateTime={at}

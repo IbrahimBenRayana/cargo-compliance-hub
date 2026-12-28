@@ -79,7 +79,7 @@ function RiskKpiStrip() {
       <KpiTile label="Scanned" value={data.scanned} sub="Last 90 days" tone="calm" Icon={Globe2} />
       <KpiTile label="High risk" value={data.counts.high} sub="Evidence required" tone="urgent" Icon={ShieldAlert} />
       <KpiTile label="Elevated" value={data.counts.elevated} sub="Triage advised" tone="soon" Icon={AlertTriangle} />
-      <KpiTile label="No flag" value={Math.max(0, clean)} sub="No UFLPA signal" tone="done" Icon={ShieldCheck} />
+      <KpiTile label="No flag" value={Math.max(0, clean)} sub={data.chinaOrigin ? `${data.chinaOrigin.toLocaleString()} with China origin` : 'No UFLPA signal'} tone="done" Icon={ShieldCheck} />
     </div>
   );
 }
@@ -170,7 +170,7 @@ function RiskInbox() {
 
       {/* List */}
       {data.flagged.length === 0 ? (
-        <EmptyAllClear scanned={data.scanned} />
+        <EmptyAllClear scanned={data.scanned} chinaOrigin={data.chinaOrigin} />
       ) : filtered.length === 0 ? (
         <p className="border-t border-border/70 px-5 py-8 text-center text-[13px] text-muted-foreground">
           No filings match the current filters.
@@ -274,8 +274,10 @@ function RiskRow({ flagged }: { flagged: UflpaScanResponse['flagged'][number] })
   );
 }
 
-function EmptyAllClear({ scanned }: { scanned: number }) {
-  const tone: Tone = scanned === 0 ? 'calm' : 'done';
+const chinaNote = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'filing has' : 'filings have'} China origin: check the UFLPA entity list.`;
+
+function EmptyAllClear({ scanned, chinaOrigin }: { scanned: number; chinaOrigin: number }) {
+  const tone: Tone = scanned === 0 || chinaOrigin > 0 ? 'calm' : 'done';
   return (
     <div className={cn('flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border/70 px-5 py-4', BAND[tone])}>
       <span aria-hidden className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-white dark:text-background', FILL[tone])}>
@@ -283,13 +285,14 @@ function EmptyAllClear({ scanned }: { scanned: number }) {
       </span>
       <div className="min-w-0 flex-1 basis-64">
         <p className="text-[16px] font-semibold leading-6">
-          {scanned === 0 ? 'No filings scanned yet' : 'No UFLPA risk found'}
+          {scanned === 0 ? 'No filings scanned yet' : 'No filing flagged'}
         </p>
         <p className="mt-0.5 text-[13px] text-foreground/75">
           {scanned === 0
             ? 'Filings from the last 90 days are scanned and any that are flagged appear here.'
             : <><span className="tabular-nums">{scanned.toLocaleString()}</span> {scanned === 1 ? 'filing' : 'filings'} scanned in the last 90 days.</>}
         </p>
+        {chinaOrigin > 0 && <p className="mt-0.5 text-[13px] text-foreground/75">{chinaNote(chinaOrigin)}</p>}
       </div>
     </div>
   );

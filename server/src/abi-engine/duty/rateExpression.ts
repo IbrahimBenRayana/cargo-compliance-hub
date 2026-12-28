@@ -144,6 +144,9 @@ export interface DutyBasis {
   valueDollars: number;
   /** Quantity 1 in hundredths (two implied decimals), when reported. */
   quantity1Hundredths?: number;
+  uomCode1?: string;
+  quantity2Hundredths?: number;
+  uomCode2?: string;
   /**
    * Combined value of the line's ch.1–97 tariffs, for ch.99 overlay
    * surcharges ("duty of the applicable subheading + X%"). Supplied by the
@@ -152,10 +155,46 @@ export interface DutyBasis {
   applicableSubheadingValueDollars?: number;
 }
 
+/** Rate units as USITC writes them after the slash, as CBP reporting units. */
+const RATE_UNITS: Record<string, string> = {
+  kg: 'KG', g: 'G', t: 'T', liter: 'L', 'pf.liter': 'PFL',
+  bbl: 'BBL', 'pr.': 'PRS', gross: 'GR', jewel: 'JWL', 'doz.': 'DOZ',
+  m2: 'M2', m3: 'M3', '1000': 'K', thousand: 'K',
+  each: 'NO', article: 'NO', head: 'NO',
+};
+/** Exact multiples only: the size of one unit in its family's base unit. */
+const UNIT_FAMILY: Record<string, { family: string; size: number }> = {
+  G: { family: 'mass', size: 1 }, KG: { family: 'mass', size: 1000 }, T: { family: 'mass', size: 1_000_000 },
+  NO: { family: 'count', size: 1 }, K: { family: 'count', size: 1000 },
+};
+
+/**
+ * The quantity a specific rate multiplies: the reported quantity in the
+ * rate's own unit, whichever position it is in. Units nobody stated, or a
+ * rate unit we do not know on a one-unit tariff, use quantity 1 as reported.
+ */
+function quantityForRate(rateUnit: string, basis: DutyBasis, expression: string): number {
+  const reported = [
+    { hundredths: basis.quantity1Hundredths, code: basis.uomCode1 },
+    { hundredths: basis.quantity2Hundredths, code: basis.uomCode2 },
+  ].filter((q): q is { hundredths: number; code: string | undefined } => q.hundredths !== undefined);
+  if (reported.length === 0) fail(expression || rateUnit, 'specific rate requires quantity 1');
+
+  const wanted = RATE_UNITS[rateUnit];
+  if (reported.length === 1 && (!wanted || !reported[0].code)) return reported[0].hundredths / 100;
+  const exact = wanted && reported.find((q) => q.code === wanted);
+  if (exact) return exact.hundredths / 100;
+  const target = wanted ? UNIT_FAMILY[wanted] : undefined;
+  for (const q of reported) {
+    const from = q.code ? UNIT_FAMILY[q.code] : undefined;
+    if (target && from?.family === target.family) return ((q.hundredths / 100) * from.size) / target.size;
+  }
+  fail(expression || rateUnit, `the duty rate is per ${rateUnit} ('${expression}') and no quantity is reported in that unit`);
+}
+
 /**
  * Compute the estimated duty in cents for one tariff line.
- * Specific components require quantity 1; its UOM must be the unit the
- * rate prescribes (the caller/refdata layer guarantees the pairing).
+ * Specific components need a quantity in the unit the rate prescribes.
  */
 export function computeDutyCents(components: RateComponent[], basis: DutyBasis, expression = ''): number {
   let totalMicroDollars = 0;
@@ -169,10 +208,7 @@ export function computeDutyCents(components: RateComponent[], basis: DutyBasis, 
       }
       totalMicroDollars += basis.applicableSubheadingValueDollars * component.perMillion;
     } else {
-      if (basis.quantity1Hundredths === undefined) {
-        fail(expression || component.unit, 'specific rate requires quantity 1');
-      }
-      totalMicroDollars += (basis.quantity1Hundredths / 100) * component.microDollarsPerUnit;
+      totalMicroDollars += quantityForRate(component.unit, basis, expression) * component.microDollarsPerUnit;
     }
   }
   // Micro-dollars → cents, standard rounding (ESF-186).

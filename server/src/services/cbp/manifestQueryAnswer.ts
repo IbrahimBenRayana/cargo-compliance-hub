@@ -18,7 +18,8 @@ import {
   type ManifestQueryResponse,
 } from '../../abi-engine/apps/manifestQuery/responseParser.js';
 
-export type ManifestBillType = 'BOLNUMBER' | 'AWBNUMBER';
+/** What was asked about: an ocean bill, an air waybill or an in-bond number. */
+export type ManifestBillType = 'BOLNUMBER' | 'AWBNUMBER' | 'INBONDNUMBER';
 
 /** The bill as typed cannot be asked of CBP; the message is for the person. */
 export class ManifestQueryInputError extends Error {}
@@ -35,6 +36,11 @@ export function manifestQueryRequestFor(input: {
   houseBOLNumber?: string | null;
 }): ManifestQueryRequest {
   const bill = input.bolNumber.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (input.bolType === 'INBONDNUMBER') {
+    // Conventional ocean in-bond number (ACMQ-14 Note 2).
+    if (!/^[0-9]{9}$/.test(bill)) throw new ManifestQueryInputError('An in-bond number is 9 digits.');
+    return { type: 'inbond', inbondNumber: bill };
+  }
   if (input.bolType === 'AWBNUMBER') {
     if (bill.length !== 11) {
       throw new ManifestQueryInputError('An air waybill number is 11 characters: the 3-character carrier prefix and 8 digits.');

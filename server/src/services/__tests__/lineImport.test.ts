@@ -38,6 +38,12 @@ describe('parseLineImportCsv', () => {
     ]);
   });
 
+  it.each(['', 'n/a'])('refuses a line whose value is "%s" instead of reading it as $0', (typed) => {
+    const result = parseLineImportCsv(`${HEADER}\n${GOOD_ROW.replace(',10000,', `,${typed},`)}`);
+    expect(result.items).toEqual([]);
+    expect(result.errors).toEqual([{ row: 2, field: 'total_value', message: 'Type the value of the goods (0 only if it is zero)' }]);
+  });
+
   it('round-trips its own template', () => {
     const result = parseLineImportCsv(LINE_IMPORT_TEMPLATE);
     expect(result.errors).toEqual([]);
@@ -113,5 +119,16 @@ describe('parseLineImportCsv', () => {
     expect(result.errors).toEqual([]);
     expect(result.items).toHaveLength(1);
     expect(result.totalRows).toBe(1);
+  });
+});
+
+describe('second quantity column', () => {
+  it('is carried when filled, and older sheets without it still import', () => {
+    const [header, row] = LINE_IMPORT_TEMPLATE.split('\n');
+    expect(parseLineImportCsv(LINE_IMPORT_TEMPLATE).items[0].quantity2).toBe('1150 KG');
+    expect(parseLineImportCsv(LINE_IMPORT_TEMPLATE).items[0].chargesUsd).toBe(400);
+    const old = [header.replace(/,quantity2,charges_usd,manufacturer_postal_code$/, ''), row.replace(/,1150 KG,400,200120$/, '')].join('\n');
+    expect(parseLineImportCsv(old)).toMatchObject({ errors: [], items: [{ quantity1: '500 NO' }] });
+    expect(parseLineImportCsv(old).items[0]).not.toHaveProperty('quantity2');
   });
 });

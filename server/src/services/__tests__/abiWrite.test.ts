@@ -28,6 +28,7 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
   },
   schema: {
     abiDocumentBodySchema: { safeParse: vi.fn() },
+    entryDataIssues: vi.fn(() => [{ path: ['firms'], message: 'FIRMS code: Required' }]),
     createABIDocumentSchema: { safeParse: vi.fn() },
   },
   billing: { billShipment: vi.fn() },
@@ -48,7 +49,7 @@ vi.mock('../notifications.js', () => ({ notify: vi.fn(() => Promise.resolve()) }
 vi.mock('../abiPolling.js', () => ({ pollABIDocumentStatus: vi.fn(() => Promise.resolve()) }));
 
 import { Prisma } from '@prisma/client';
-import { sendAbiDocumentToCBP, isEntryEditable, reopenRejectedReplace } from '../abiWrite.js';
+import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../abiWrite.js';
 
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1' };
 // ABC-1234567 with its CATAIR check digit; the org's approved CBP setup uses ABC.
@@ -56,6 +57,24 @@ const VALID_ENTRY = 'ABC-1234567-6';
 const DRAFT = { id: 'd1', orgId: 'o1', status: 'DRAFT', payload: { entryNumber: VALID_ENTRY }, filingId: null, entryType: '01', entryNumber: 'ENT1', mbolNumber: 'MBOL1' };
 // These tests cover the CustomsCity fallback gateway; the native branch has its own test.
 const APPROVED_CBP = { filerCode: 'ABC', isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: new Date('2026-10-01'), gateway: 'CC' };
+
+describe('File entry opened again for the same ISF', () => {
+  const create = (data: object, app = true) => createAbiDocumentForOrg({
+    data: { payload: {}, ...data } as never, orgId: 'o1', userId: 'u1', ...(app && { attestedBy: { id: 'u1', email: 'a@b.c' } }),
+  }).catch(() => null);
+  it('goes on with the open draft', async () => {
+    expect(await create({ filingId: 'f1', payload: { entryType: '01' } })).toEqual({ httpStatus: 200, body: { data: DRAFT } });
+    expect(prisma.abiDocument.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { orgId: 'o1', status: 'DRAFT', filingId: 'f1' } }));
+  });
+  it.each([
+    ['the public API', { filingId: 'f1' }, false],
+    ['a payload with data', { filingId: 'f1', payload: { entryType: '01', firms: 'A123' } }, true],
+    ['an entry with no source', {}, true],
+  ])('never for %s', async (_l, data, app) => {
+    await create(data, app);
+    expect(prisma.abiDocument.findFirst).not.toHaveBeenCalled();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -110,10 +129,10 @@ describe('sendAbiDocumentToCBP', () => {
     expect(abiGateway.createABIDocument).not.toHaveBeenCalled();
   });
 
-  it('400 when payload fails deep validation', async () => {
-    schema.abiDocumentBodySchema.safeParse.mockReturnValue({ success: false, error: { flatten: () => ({}) } });
+  it('422 with the reasons when payload fails deep validation', async () => {
+    schema.abiDocumentBodySchema.safeParse.mockReturnValue({ success: false });
     const out = await sendAbiDocumentToCBP(ARGS);
-    expect(out.httpStatus).toBe(400);
+    expect(out).toMatchObject({ httpStatus: 422, body: { error: 'FIRMS code: Required', issues: [{ field: 'firms' }] } });
   });
 
   it('400 when MBOL is missing', async () => {
@@ -196,8 +215,22 @@ describe('isEntryEditable', () => {
     ['an entry waiting for CBP', { ...base, status: 'SENT', lastTransmissionId: 't', pendingAction: 'ADD' }, false],
     ['a CustomsCity-era accepted entry', { ...base, status: 'ACCEPTED' }, false],
     ['an entry deleted at CBP', { ...base, status: 'CANCELLED', lastTransmissionId: 't', cbpState: 'DELETED' }, false],
+    ['an entry CBP cancelled while holding its summary', { ...base, status: 'CANCELLED', lastTransmissionId: 't', cbpState: 'ON_FILE' }, false],
   ])('%s: %s', (_label, doc, expected) => {
     expect(isEntryEditable(doc)).toBe(expected);
+  });
+});
+
+describe('notEditableReason', () => {
+  const base = { status: 'CANCELLED', lastTransmissionId: 't', pendingAction: null, cbpState: 'ON_FILE' };
+  it('says CBP cancelled the entry and what to do instead', () => {
+    expect(notEditableReason(base)).toBe('CBP cancelled this entry, so it cannot be changed. File a new entry if the goods still need one.');
+  });
+  it('does not blame CBP for an entry deleted at the filer\'s request', () => {
+    expect(notEditableReason({ ...base, cbpState: 'DELETED' })).toBe('This entry was deleted at CBP, so it cannot be changed.');
+  });
+  it('says to wait while CBP\'s answer is pending', () => {
+    expect(notEditableReason({ ...base, status: 'SENT', pendingAction: 'REPLACE' })).toBe('This entry is waiting for CBP; edit it once CBP has answered.');
   });
 });
 
@@ -224,6 +257,7 @@ describe('reopenRejectedReplace', () => {
   it.each([
     ['no rejected edits are kept', { ...DOC, rejectedPayload: null }],
     ['CBP has not answered yet', { ...DOC, pendingAction: 'REPLACE' }],
+    ['CBP cancelled the entry', { ...DOC, status: 'CANCELLED' }],
     ['CBP no longer holds the entry', { ...DOC, cbpState: 'DELETED' }],
   ])('refuses when %s', async (_label, doc) => {
     prisma.abiDocument.findFirst.mockResolvedValue(doc);

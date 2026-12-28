@@ -18,7 +18,7 @@ import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { cbpTransport, cbpTrafficConfig } from '../services/cbp/transport.js';
 import { certTrafficGate, transportErrorStatus } from '../services/cbp/certTrafficGate.js';
 import { certTrafficAllowed } from '../services/cbp/environment.js';
-import { RESPONSE_PARSERS, attachBatch } from '../services/cbp/certAttach.js';
+import { responseParserFor, attachBatch } from '../services/cbp/certAttach.js';
 import { cbpSenderFromEnv } from '../services/cbp/sender.js';
 import { processInbound, awaitInbound } from '../services/cbp/inboundJob.js';
 import { buildAddManufacturers } from '../abi-engine/apps/addManufacturer/builder.js';
@@ -56,6 +56,35 @@ async function loadParams(): Promise<CertParams> {
     suretyCompanyCode: row.suretyCompanyCode,
     currentYear: row.currentYear,
     applicabilityDate: row.applicabilityDate,
+    inbondCarrierCode: row.inbondCarrierCode,
+    inbondBondedCarrierId: row.inbondBondedCarrierId,
+    inbondNumberBase: row.inbondNumberBase,
+    inbondNumberNext: row.inbondNumberNext,
+    inbondFirmsCode: row.inbondFirmsCode,
+    inbondBills: row.inbondBills,
+    inbondArrivalPort: row.inbondArrivalPort,
+    inbondFirmsPort: row.inbondFirmsPort,
+    inbondTransferCarrierCode: row.inbondTransferCarrierCode,
+    inbondTransferBondedCarrierId: row.inbondTransferBondedCarrierId,
+    inbondTruckCarrierCode: row.inbondTruckCarrierCode,
+    inbondTruckBondedCarrierId: row.inbondTruckBondedCarrierId,
+    inbondTruckNumberBase: row.inbondTruckNumberBase,
+    inbondFtzFirmsCode: row.inbondFtzFirmsCode,
+    inbondFtzPort: row.inbondFtzPort,
+    inbondFtzCarrierCode: row.inbondFtzCarrierCode,
+    inbondFtzBondedCarrierId: row.inbondFtzBondedCarrierId,
+    inbondFtzNumberBase: row.inbondFtzNumberBase,
+    inbondWarehouseFirmsCode: row.inbondWarehouseFirmsCode,
+    inbondWarehousePort: row.inbondWarehousePort,
+    inbondRailBills: row.inbondRailBills,
+    inbondRailCarrierCode: row.inbondRailCarrierCode,
+    inbondRailBondedCarrierId: row.inbondRailBondedCarrierId,
+    inbondRailArrivalPort: row.inbondRailArrivalPort,
+    inbondRailNumberBase: row.inbondRailNumberBase,
+    inbondRailSnpCodes: row.inbondRailSnpCodes,
+    inbondRailContainerNumber: row.inbondRailContainerNumber,
+    inbondRailTransferCarrierCode: row.inbondRailTransferCarrierCode,
+    inbondRailTransferBondedCarrierId: row.inbondRailTransferBondedCarrierId,
   };
 }
 
@@ -79,6 +108,39 @@ const paramsSchema = z.object({
   senderSiteCode: z.string().min(1).max(4),
   senderIdCode: z.string().min(1).max(4),
   senderPassword: z.string().min(1).max(6),
+  // In-bond scenarios (091-118): CBP names these. Optional so a save from an
+  // older page leaves them as they are.
+  inbondCarrierCode: z.string().regex(/^[A-Z0-9]{2,4}$/i).optional(),
+  inbondBondedCarrierId: z.string().max(12).optional(),
+  inbondNumberBase: z.string().regex(/^\d{8}$/).optional(),
+  inbondNumberNext: z.number().int().min(0).max(9_999_999).optional(),
+  inbondFirmsCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
+  // Up to seven bills (issuer SCAC + bill number), comma separated.
+  inbondBills: z.string().max(200).regex(/^[A-Z0-9,\s]*$/i).optional(),
+  inbondArrivalPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondFirmsPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondTransferCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondTransferBondedCarrierId: z.string().max(12).optional(),
+  inbondTruckCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondTruckBondedCarrierId: z.string().max(12).optional(),
+  inbondTruckNumberBase: z.string().regex(/^(\d{8})?$/).optional(),
+  inbondFtzFirmsCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
+  inbondFtzPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondFtzCarrierCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
+  inbondFtzBondedCarrierId: z.string().max(12).optional(),
+  inbondFtzNumberBase: z.string().regex(/^(\d{8})?$/).optional(),
+  inbondWarehouseFirmsCode: z.string().regex(/^([A-Z0-9]{4})?$/i).optional(),
+  inbondWarehousePort: z.string().regex(/^(\d{4})?$/).optional(),
+  // Rail list: up to seven "SCACBILL/PRIOR" entries, comma separated.
+  inbondRailBills: z.string().max(400).regex(/^[A-Z0-9,/\s]*$/i).optional(),
+  inbondRailCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondRailBondedCarrierId: z.string().max(12).optional(),
+  inbondRailArrivalPort: z.string().regex(/^(\d{4})?$/).optional(),
+  inbondRailNumberBase: z.string().regex(/^(\d{8})?$/).optional(),
+  inbondRailSnpCodes: z.string().max(40).regex(/^[A-Z0-9,\s]*$/i).optional(),
+  inbondRailContainerNumber: z.string().max(14).regex(/^[A-Z0-9]*$/i).optional(),
+  inbondRailTransferCarrierCode: z.string().regex(/^([A-Z0-9]{2,4})?$/i).optional(),
+  inbondRailTransferBondedCarrierId: z.string().max(12).optional(),
 });
 
 // ─── PUT /params ──────────────────────────────────────────
@@ -146,7 +208,7 @@ router.post('/scenarios/:id/generate', async (req: AuthRequest, res: Response): 
   });
   const allResponseTexts = priors.map((p) => p.responseText as string);
   try {
-    const result = await scenario.run(params, { priorResponseText: allResponseTexts[allResponseTexts.length - 1], allResponseTexts });
+    const result = await scenario.run(params, { priorResponseText: allResponseTexts[allResponseTexts.length - 1], allResponseTexts, now: new Date() });
     const isWire = Array.isArray(result) && typeof result[0] === 'string';
     const transmission = await prisma.certTransmission.create({
       data: isWire
@@ -208,10 +270,11 @@ router.patch('/transmissions/:id', async (req: AuthRequest, res: Response): Prom
   let parseError: string | undefined;
   if (parsed.data.responseText !== undefined) {
     const scenario = SCENARIO_INDEX.get(existing.scenarioId);
-    const parser = scenario ? RESPONSE_PARSERS[scenario.application] : undefined;
+    const lines = parsed.data.responseText.split(/\r?\n/).filter((l) => l.length > 0);
+    const parser = responseParserFor(scenario?.application, lines);
     if (parser) {
       try {
-        responseParsed = parser(parsed.data.responseText.split(/\r?\n/).filter((l) => l.length > 0));
+        responseParsed = parser(lines);
       } catch (err) {
         parseError = err instanceof Error ? err.message : String(err);
       }

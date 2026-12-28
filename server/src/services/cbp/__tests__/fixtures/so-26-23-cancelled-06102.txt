@@ -1,0 +1,9 @@
+A1303S7P      103126     SO                                                     
+B  1303S7PSO                                                                    
+SO10    S7P  00006102 0156-123456789                                            
+SO20CR 061                                                                      
+SO40RMAEU123456789012                                      00000100     00000000
+SO60103126000126NO BILL MATCH AFTER 30 DAYS                                     
+SO60103126000123ENTRY CANCELLED                                                 
+Y  1303S7PSO00005                                                               
+Z1303S7P      103126                                                            

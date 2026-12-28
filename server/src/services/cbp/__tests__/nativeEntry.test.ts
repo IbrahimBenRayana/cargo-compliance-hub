@@ -1,32 +1,35 @@
 /** Native entry transmission (native go-live 4.1). */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma, filer, engine, transmit, cfg } = vi.hoisted(() => ({
+const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   prisma: {
     abiDocument: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     cbpInboundMessage: { findMany: vi.fn(async () => []) },
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
-    htsRateLine: {},
+    htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
+    cbpTransmission: { findUnique: vi.fn() },
   },
   filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn() },
   engine: {
-    migrateV1ToV2: vi.fn((x) => x), enrichWithDuty: vi.fn(async (x) => x),
+    migrateV1ToV2: vi.fn((x: unknown, _options?: any) => x), enrichWithDuty: vi.fn(async (x) => x),
     toAeEntrySummaryInput: vi.fn(() => ({ districtPortOfEntry: '2704' })),
     validateEntrySummary: vi.fn((_input: unknown): unknown[] => []), buildEntrySummary: vi.fn((_input: any) => ['AE10']),
   },
   transmit: { transmitNative: vi.fn() },
+  gate: { iorDeclarationRequired: vi.fn((_env?: unknown, _at?: Date) => true) },
   cfg: { transport: 'mqipt', environment: 'CERT' },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
-vi.mock('../filerIdentity.js', () => filer);
-vi.mock('../../../abi-engine/payload/migrateV1.js', () => ({ migrateV1ToV2: engine.migrateV1ToV2 }));
+vi.mock('../filerIdentity.js', () => ({ ...filer, SIGMA_FILER_CODE: 'S7P' }));
+vi.mock('../../../abi-engine/payload/migrateV1.js', async (orig) => ({ ...(await orig<object>()), migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
 vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: engine.enrichWithDuty }));
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: engine.toAeEntrySummaryInput }));
 vi.mock('../../../abi-engine/validate/entrySummary.js', () => ({ validateEntrySummary: engine.validateEntrySummary }));
 vi.mock('../../../abi-engine/ae/builder.js', () => ({ buildEntrySummary: engine.buildEntrySummary }));
 vi.mock('../nativeTransmit.js', () => transmit);
+vi.mock('../iorDeclaration.js', () => gate);
 vi.mock('../transport.js', () => ({ cbpTransport: {}, cbpTrafficConfig: cfg }));
 vi.mock('../sender.js', () => ({ requireCbpSender: () => ({ siteCode: '1303', idCode: 'S7P', password: 'X' }) }));
 vi.mock('../../auditLog.js', () => ({ writeAuditLog: vi.fn() }));
@@ -36,9 +39,16 @@ vi.mock('../currency.js', async (orig) => ({
 }));
 
 import { transmitEntryNative } from '../nativeEntry.js';
+import { convertInvoiceValuesToUsd } from '../currency.js';
+import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
 const SELLER = { type: 'seller', name: 'Albion Ltd', address: '12 Quay Rd', city: 'Felixstowe', country: 'GB' };
-const PAYLOAD = { entryNumber: 'ABC-1234567-6', ior: { number: '57-123456789' }, manifest: [{ invoices: [{ items: [{ parties: [SELLER] }] }] }] };
+const MAKER = { type: 'manufacturer', name: 'Example Works', address: '1 Factory Rd', city: 'Leeds', country: 'GB', postalCode: 'LS1 1AA' };
+const FULL = entryBody();
+const PAYLOAD = {
+  ...FULL, entryNumber: 'ABC-1234567-6', ior: { ...FULL.ior, number: '57-123456789' },
+  manifest: [{ ...FULL.manifest[0], invoices: [{ ...FULL.manifest[0].invoices[0], items: [{ ...FULL.manifest[0].invoices[0].items[0], parties: [SELLER, MAKER] }] }] }],
+};
 const DOC = { id: 'd1', orgId: 'o1', status: 'DRAFT', entryType: '01', cbpState: 'NOT_ON_FILE', pendingAction: null, entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: false, payload: PAYLOAD };
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1', action: 'ADD' as const };
 
@@ -65,10 +75,190 @@ describe('transmitEntryNative', () => {
     expect(out.httpStatus).toBe(202);
   });
 
+  it.each([['ABC', '2704'], ['S7P', '1303']])('sends an entry at port 2704 under %s in a block for port %s', async (filerCode, port) => {
+    filer.checkEntryFiler.mockReturnValue({ ok: true, filerCode });
+    engine.buildEntrySummary.mockReturnValueOnce(['10A'.padEnd(80)]);
+    await transmitEntryNative(ARGS);
+    const wire = transmit.transmitNative.mock.calls[0][0].buildWire('MCLTEST');
+    expect(wire.find((l: string) => l.startsWith('B  '))).toMatch(new RegExp(`^B  ${port}${filerCode}AE`));
+  });
+
+  it('names the manufacturer on every line, because CBP refuses the release when only the MID is there', async () => {
+    const item = PAYLOAD.manifest[0].invoices[0].items[0];
+    const payload = { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [item, { ...item, parties: [SELLER, { ...MAKER, name: 'Second Works' }] }] }] }] };
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload });
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', lines: [{}, {}] } as never);
+    await transmitEntryNative(ARGS);
+    const { lines } = engine.buildEntrySummary.mock.calls[0][0];
+    expect(lines.map((l: { cargoEntities: { code: string; name: string }[] }) => l.cargoEntities.map((e) => [e.code, e.name]))).toEqual([[['MF', 'EXAMPLE WORKS']], [['MF', 'SECOND WORKS']]]);
+    expect(lines[0].cargoEntities[0]).toMatchObject({ addressComponents: [{ qualifier: '15', information: '1 FACTORY RD' }], geography: { city: 'LEEDS', postalCode: 'LS11AA', countryCode: 'GB' } });
+  });
+
+  it('says which line has no complete manufacturer before any claim', async () => {
+    const item = PAYLOAD.manifest[0].invoices[0].items[0];
+    const payload = { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [item, { ...item, parties: [SELLER, { ...MAKER, address: '' }] }] }] }] };
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload });
+    const out = await transmitEntryNative(ARGS);
+    expect(out.httpStatus).toBe(422);
+    expect(out.body.error).toMatch(/^Line 2 needs a manufacturer/);
+    expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('needs the postal code of a maker in China, sends plain letters, and never cuts a province name to a code', async () => {
+    const item = PAYLOAD.manifest[0].invoices[0].items[0];
+    const withMaker = (over: object) => ({ ...DOC, payload: { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [{ ...item, parties: [SELLER, { ...MAKER, ...over }] }] }] }] } });
+    prisma.abiDocument.findFirst.mockResolvedValue(withMaker({ country: 'CN', postalCode: '' }));
+    expect((await transmitEntryNative(ARGS)).body.error).toMatch(/^Line 1 needs the manufacturer's 6-digit Chinese postal code/);
+    prisma.abiDocument.findFirst.mockResolvedValue(withMaker({ name: 'Générale d\u2019Usine', state: 'Guangdong', country: 'CN', postalCode: '518 000' }));
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', lines: [{}] } as never);
+    await transmitEntryNative(ARGS);
+    const maker = engine.buildEntrySummary.mock.calls[0][0].lines[0].cargoEntities[0];
+    expect(maker).toMatchObject({ name: "GENERALE D'USINE", geography: { postalCode: '518000', countryCode: 'CN' } });
+    expect(maker.geography.countrySubEntityCode).toBeUndefined();
+  });
+
+  it('types the buyer identifier from the IOR number format instead of assuming an EIN', async () => {
+    await transmitEntryNative(ARGS);
+    expect(engine.buildEntrySummary.mock.calls[0][0].cargoEntities[1].identifier).toEqual({ qualifier: 'EI', value: '57-123456789' });
+
+    vi.clearAllMocks();
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, number: '261303-12345' } } });
+    prisma.abiDocument.updateMany.mockResolvedValue({ count: 1 });
+    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT' });
+    await transmitEntryNative(ARGS);
+    expect(engine.buildEntrySummary.mock.calls[0][0].cargoEntities[1].identifier).toEqual({ qualifier: 'ANI', value: '261303-12345' });
+  });
+
   it('certifies a type 03 (AD/CVD) entry for cargo release too (CATAIR note ee)', async () => {
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, entryType: '03' });
     await transmitEntryNative(ARGS);
     expect(engine.buildEntrySummary.mock.calls[0][0].cargoReleaseCertification).toBe(true);
+  });
+
+  it('requires and sends the U.S. IOR declaration once CBP has the 15-Record', async () => {
+    const declaration = { usImporterOfRecord: true, brokerActingAsIor: false };
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', iorDeclaration: declaration } as never);
+    await transmitEntryNative(ARGS);
+    expect(engine.validateEntrySummary).toHaveBeenCalledWith(expect.anything(), { requireIorDeclaration: true });
+    expect(engine.buildEntrySummary.mock.calls[0][0].iorDeclaration).toEqual(declaration);
+  });
+
+  it('holds the declaration back before the cutover so PROD never sees an unknown record', async () => {
+    gate.iorDeclarationRequired.mockReturnValueOnce(false);
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({
+      districtPortOfEntry: '2704',
+      iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: false },
+    } as never);
+    await transmitEntryNative(ARGS);
+    expect(engine.validateEntrySummary).toHaveBeenCalledWith(expect.anything(), { requireIorDeclaration: false });
+    expect(engine.buildEntrySummary.mock.calls[0][0].iorDeclaration).toBeUndefined();
+  });
+
+  it('words a missing declaration against the entry fields', async () => {
+    engine.validateEntrySummary.mockReturnValueOnce([{ severity: 'F', field: 'iorDeclaration', message: 'raw' }]);
+    const out = await transmitEntryNative(ARGS);
+    expect(out.httpStatus).toBe(422);
+    expect((out.body.issues as { field: string; message: string }[])[0]).toMatchObject({
+      field: 'ior.usImporterOfRecord',
+      message: expect.stringMatching(/U\.S\. importer of record or a foreign importer of record/),
+    });
+  });
+
+  it('asks for "send anyway" when CBP will likely reject a foreign IOR for CTPAT (894)', async () => {
+    const foreign = { districtPortOfEntry: '2704', iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false } };
+    engine.toAeEntrySummaryInput.mockReturnValueOnce(foreign as never);
+    const held = await transmitEntryNative(ARGS);
+    expect(held.httpStatus).toBe(409);
+    expect(held.body).toMatchObject({ code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: [{ code: 'CTPAT_FOREIGN_IOR' }] });
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
+
+    engine.toAeEntrySummaryInput.mockReturnValueOnce(foreign as never);
+    const sent = await transmitEntryNative({ ...ARGS, acknowledgeWarnings: true });
+    expect(sent.httpStatus).toBe(202);
+  });
+
+  it('sends a foreign IOR without asking when the filer is CTPAT validated', async () => {
+    prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({
+      districtPortOfEntry: '2704',
+      iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false },
+    } as never);
+    expect((await transmitEntryNative(ARGS)).httpStatus).toBe(202);
+  });
+
+  it('holds a broker acting as IOR without the principal until it is acknowledged (892 only warns before May 6, 2027)', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-05T15:00:00Z'), toFake: ['Date'] });
+    try {
+      engine.toAeEntrySummaryInput.mockReturnValueOnce({
+        districtPortOfEntry: '2704',
+        iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: true },
+      } as never);
+      const out = await transmitEntryNative(ARGS);
+      expect(out.httpStatus).toBe(409);
+      expect(out.body).toMatchObject({ code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: [{ code: 'PRINCIPAL_MISSING' }] });
+      expect(out.body.error).not.toMatch(/reject/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('blocks the same entry from May 6, 2027', async () => {
+    vi.useFakeTimers({ now: new Date('2027-05-06T12:00:00Z'), toFake: ['Date'] });
+    try {
+      engine.toAeEntrySummaryInput.mockReturnValueOnce({
+        districtPortOfEntry: '2704',
+        iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: true },
+      } as never);
+      const out = await transmitEntryNative(ARGS);
+      expect(out.httpStatus).toBe(422);
+      expect(out.body.issues).toMatchObject([{ field: 'ior.principalOnPoa' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks first when a replacement changes the declaration CBP holds (896)', async () => {
+    const onFile = {
+      ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
+      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, usImporterOfRecord: true } } },
+    };
+    prisma.abiDocument.findFirst.mockResolvedValue(onFile);
+    prisma.cbpTransmission.findUnique.mockResolvedValue({ createdAt: new Date('2027-01-06T12:00:00Z') });
+    prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
+    const changed = { districtPortOfEntry: '2704', iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false } };
+    engine.toAeEntrySummaryInput.mockReturnValueOnce(changed as never);
+    const held = await transmitEntryNative({ ...ARGS, action: 'REPLACE' });
+    expect(held.httpStatus).toBe(409);
+    expect(held.body).toMatchObject({ warnings: [{ code: 'IOR_DECLARATION_CHANGED' }] });
+
+    engine.toAeEntrySummaryInput.mockReturnValueOnce({ ...changed, iorDeclaration: { usImporterOfRecord: true, brokerActingAsIor: false } } as never);
+    expect((await transmitEntryNative({ ...ARGS, action: 'REPLACE' })).httpStatus).toBe(202);
+  });
+
+  it('does not ask when CBP never received the first answer (sent before the cutover)', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({
+      ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED',
+      acceptedVersion: { transmissionId: 't0', payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, usImporterOfRecord: true } } },
+    });
+    prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574', ctpatStatus: 'VALIDATED' });
+    const before = new Date('2026-12-28T12:00:00Z');
+    prisma.cbpTransmission.findUnique.mockResolvedValue({ createdAt: before });
+    gate.iorDeclarationRequired.mockImplementation((_env, at) => at !== before);
+    try {
+      engine.toAeEntrySummaryInput.mockReturnValueOnce({ districtPortOfEntry: '2704', iorDeclaration: { usImporterOfRecord: false, brokerActingAsIor: false } } as never);
+      expect((await transmitEntryNative({ ...ARGS, action: 'REPLACE' })).httpStatus).toBe(202);
+    } finally {
+      gate.iorDeclarationRequired.mockImplementation(() => true);
+    }
+  });
+
+  it('refuses an unconfirmed U.S. answer sent from the app, and takes it from the API', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, usImporterOfRecord: true, usIorAttested: true } } });
+    const out = await transmitEntryNative({ ...ARGS, requireUsAttestation: true });
+    expect(out.httpStatus).toBe(422);
+    expect(out.body.issues).toMatchObject([{ field: 'ior.usIorAttested' }]);
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
+    expect((await transmitEntryNative(ARGS)).httpStatus).toBe(202);
   });
 
   it('refuses an informal entry over $2,500 before any claim', async () => {
@@ -104,12 +294,61 @@ describe('transmitEntryNative', () => {
   // ENT-04 (testing week): the entry rules in abiDocumentBodySchema were only
   // enforced on the frozen legacy path; the native send skipped them.
   it('refuses a vessel entry without the foreign port of lading before any claim', async () => {
-    const vessel = { ...PAYLOAD, modeOfTransport: '11', manifest: [{ ports: { portOfUnlading: '2704' }, invoices: [{ countryOfExport: 'CN', items: [{ parties: [SELLER] }] }] }] };
+    const vessel = { ...PAYLOAD, manifest: [{ ...PAYLOAD.manifest[0], ports: { portOfUnlading: '2704' } }] };
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: vessel });
     const out = await transmitEntryNative(ARGS);
     expect(out).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
     expect(JSON.stringify(out.body)).toMatch(/foreign port of lading/);
     expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  // Drafts save half-typed, so the build must check every field itself, for a
+  // replacement too (that route never ran the full schema).
+  it.each(['ADD', 'REPLACE'] as const)('refuses an unfinished entry on %s, naming the fields', async (action) => {
+    const item = { ...PAYLOAD.manifest[0].invoices[0].items[0], htsNumber: '8507', description: '' };
+    const payload = { ...PAYLOAD, firms: '', manifest: [{ ...PAYLOAD.manifest[0], invoices: [{ ...PAYLOAD.manifest[0].invoices[0], items: [item] }] }] };
+    const onFile = action === 'REPLACE' ? { status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' } : {};
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, ...onFile, payload });
+    const out = await transmitEntryNative({ ...ARGS, action });
+    expect(out).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
+    expect((out.body.issues as { message: string }[]).map((i) => i.message)).toEqual([
+      'FIRMS code: missing', 'Invoice 1, line 1, HTS number: HTS must be 10 digits', 'Invoice 1, line 1, description: missing',
+    ]);
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
+  });
+
+  it("holds every line to the tariff's own reporting units", async () => {
+    prisma.htsRateLine.findMany.mockResolvedValueOnce([{ htsNumber: '8507600030', units: ['No.', 'kg'] }]);
+    await transmitEntryNative(ARGS);
+    const options = engine.migrateV1ToV2.mock.calls[0][1];
+    expect(options.strict).toBe(true);
+    expect(options.units.get('8507600030').map((u: { code: string }) => u.code)).toEqual(['NO', 'KG']);
+  });
+
+  it('deletes an entry without pricing it, checking its units or needing a currency rate', async () => {
+    vi.mocked(convertInvoiceValuesToUsd).mockClear();
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
+    expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
+    expect(engine.enrichWithDuty).not.toHaveBeenCalled();
+    expect(engine.migrateV1ToV2).not.toHaveBeenCalled();
+    expect(convertInvoiceValuesToUsd).not.toHaveBeenCalled();
+  });
+
+  it('deletes what CBP accepted, whatever was typed into the entry since', async () => {
+    const typed = { ...PAYLOAD, entryNumber: 'ABC-99', location: {}, entryType: '', manifest: [{ quantity: '' }], payment: {} };
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', payload: typed, acceptedVersion: { payload: PAYLOAD } });
+    expect((await transmitEntryNative({ ...ARGS, action: 'DELETE' })).httpStatus).toBe(202);
+    expect(engine.buildEntrySummary.mock.calls[0][0]).toEqual({
+      action: 'D', filerCode: 'ABC', entryNumber: '12345676', districtPortOfEntry: PAYLOAD.location.portOfEntry, entryTypeCode: '01',
+    });
+    expect(filer.checkEntryFiler).toHaveBeenCalledWith(undefined, 'ABC-1234567-6');
+    expect(transmit.transmitNative).toHaveBeenCalledWith(expect.objectContaining({ action: 'D', entryNumber: 'ABC12345676' }));
+  });
+
+  it('says what is missing when an entry with no accepted version on record cannot be identified', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', payload: { ...PAYLOAD, entryNumber: 'ABC-99' } });
+    expect(await transmitEntryNative({ ...ARGS, action: 'DELETE' })).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
   });
 
   it('refuses a single transaction bond without its amount', async () => {

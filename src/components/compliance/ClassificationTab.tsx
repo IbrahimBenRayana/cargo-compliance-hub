@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Loader2, Sparkles } from '@/components/icons';
 import {
   complianceApi,
-  type AddCvdLookupResponse,
   type FtaPreferenceResponse,
 } from '@/api/client';
 import { Input } from '@/components/ui/input';
@@ -16,26 +15,25 @@ import { HtsSuggestions } from '@/components/hts/HtsSuggestions';
 import { formatHtsCode } from '@/lib/htsFormat';
 
 /**
- * Classification & Rules tab: three importer-facing tools, one panel each.
+ * Classification & Rules tab: two importer-facing tools, one panel each.
  *
  *   1. HTS Classifier        — describe goods, get AI-suggested HTS + alts
- *   2. ADD/CVD Lookup        — check active Commerce orders by HTS / country
- *   3. FTA Preference        — given origin country, list FTA programs
+ *   2. FTA Preference        — given origin country, list FTA programs
  *
  * Each section is a self-contained card with its own input + result panel
- * so a user can use one without scrolling past the others.
+ * so a user can use one without scrolling past the others. There is no AD/CVD
+ * lookup: our order table is a short hand-typed list, not fit to act on.
  */
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
 const PILL = 'rounded-full px-2 py-px text-[11.5px] font-medium';
 
-export function ClassificationTab() {
+export function ClassificationTab({ aiAvailable = true }: { aiAvailable?: boolean }) {
   // The HTS Classifier is on every plan for now (native classifier, 2026-10-21).
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="lg:col-span-2">
-        <HtsClassifierCard />
+        <HtsClassifierCard aiAvailable={aiAvailable} />
       </div>
-      <AddCvdLookupCard />
       <FtaPreferenceCard />
     </div>
   );
@@ -43,10 +41,13 @@ export function ClassificationTab() {
 
 // ─── HTS Classifier ─────────────────────────────────────────────────
 
-function HtsClassifierCard() {
+function HtsClassifierCard({ aiAvailable }: { aiAvailable: boolean }) {
+  const queryClient = useQueryClient();
   const [description, setDescription] = useState('');
   const classify = useMutation({
     mutationFn: (d: string) => complianceApi.classifyHts(d),
+    // Word matches mean AI did not answer: let the page say so too.
+    onSuccess: (r) => { if (r.status === 'keyword_only') void queryClient.invalidateQueries({ queryKey: ['compliance', 'ai-status'] }); },
   });
 
   function submit(e?: React.FormEvent) {
@@ -79,6 +80,11 @@ function HtsClassifierCard() {
       </div>
 
       <div className="border-t border-border/70 p-5">
+        {!aiAvailable && (
+          <p className="mb-3 rounded-lg bg-soon-tint px-3.5 py-2.5 text-[12.5px] text-soon">
+            AI is unavailable right now. Until it is back you get keyword matches, not a classification.
+          </p>
+        )}
         <form onSubmit={submit} className="space-y-2">
           <Textarea
             value={description}
@@ -91,7 +97,7 @@ function HtsClassifierCard() {
           />
           <div className="flex items-center justify-between gap-3">
             <span className="text-[12px] tabular-nums text-muted-foreground">
-              {description.length}/500, suggestions are AI-generated
+              {description.length}/500{aiAvailable && ', suggestions are AI-generated'}
             </span>
             <Button
               type="submit"
@@ -115,82 +121,6 @@ function HtsClassifierCard() {
             {(classify.error as any)?.body?.error ?? 'HTS suggestions are temporarily unavailable. Please try again in a moment.'}
           </p>
         )}
-      </div>
-    </section>
-  );
-}
-
-// ─── ADD/CVD Lookup ─────────────────────────────────────────────────
-
-function AddCvdLookupCard() {
-  const [q, setQ] = useState('');
-  const debounced = useDebounce(q.trim(), 300);
-  const [data, setData] = useState<AddCvdLookupResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-    if (debounced.length < 2) { setData(null); return; }
-    let cancelled = false;
-    setLoading(true);
-    complianceApi.addCvdLookup(debounced).then((r) => {
-      if (!cancelled) { setData(r); setLoading(false); }
-    }).catch(() => { if (!cancelled) { setData(null); setFailed(true); setLoading(false); } });
-    return () => { cancelled = true; };
-  }, [debounced]);
-
-  return (
-    <section aria-labelledby="addcvd-title" className={PANEL}>
-      <div className="px-5 py-3.5">
-        <h2 id="addcvd-title" className="text-[14px] font-semibold">ADD/CVD lookup</h2>
-        <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-          Search active Commerce anti-dumping and countervailing orders by HTS, country, or product.
-        </p>
-      </div>
-
-      <div className="border-t border-border/70 p-5">
-        <Input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="HTS, country (e.g. CN), or product"
-          aria-label="Search ADD/CVD orders"
-          className="text-[13px]"
-        />
-
-        <div className="mt-3 min-h-[160px]" aria-live="polite">
-          {debounced.length < 2 ? (
-            <EmptyHint message="Type to search Commerce ADD/CVD orders" />
-          ) : loading ? (
-            <Spinner />
-          ) : failed ? (
-            <LookupFailed />
-          ) : !data?.matched ? (
-            <div className="rounded-lg bg-muted/50 px-3.5 py-3">
-              <p className="text-[13px] font-medium">No matching orders in our table.</p>
-              <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                Our table covers about 20 common orders; Commerce maintains about 600. Verify on the ACE export for full coverage.
-              </p>
-            </div>
-          ) : (
-            <ul className="max-h-[280px] divide-y divide-border/60 overflow-y-auto">
-              {data!.orders.map((o, i) => (
-                <li key={i} className="py-2.5 first:pt-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={cn(PILL, TINT.urgent)}>{o.type}</span>
-                    <span className="font-mono text-[12.5px] font-medium">{o.case}</span>
-                    <span className="font-mono text-[12px] text-muted-foreground">{o.country}</span>
-                  </div>
-                  <p className="mt-1 text-[13px] font-medium">{o.product}</p>
-                  <p className="mt-0.5 text-[12px] text-muted-foreground">
-                    HTS <span className="font-mono">{o.htsPrefixes.join(', ')}</span>
-                  </p>
-                  {o.note && <p className="mt-1 text-[12px] text-muted-foreground">{o.note}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </div>
     </section>
   );

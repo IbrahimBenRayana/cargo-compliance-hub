@@ -5,6 +5,7 @@ import {
   ABIDocumentDraft,
   AbiDocumentEnvelope,
   AbiDocumentListParams,
+  HtsUnitsByNumber,
 } from '../api/client';
 
 export function useAbiDocumentsList(params?: AbiDocumentListParams, options?: { enabled?: boolean }) {
@@ -32,16 +33,20 @@ export function useAbiDocumentFacets(params: Parameters<typeof abiDocumentsApi.f
   });
 }
 
+/** How often to look for CBP's answer: until the summary's verdict, then slower while the release has none. */
+export function entryAnswerPoll(entry?: { status: string; pendingAction?: string | null; releaseRequested?: boolean; cargoReleaseStatus?: string | null }): number | false {
+  if (entry?.pendingAction) return 10_000;
+  return entry?.status === 'ACCEPTED' && entry.releaseRequested && !entry.cargoReleaseStatus ? 30_000 : false;
+}
+
 export function useAbiDocument(id: string | undefined) {
   return useQuery({
     queryKey: ['abi-documents', id],
     queryFn: () => abiDocumentsApi.get(id!),
     enabled: !!id,
     refetchInterval: (query) => {
-      const status = query.state.data?.data?.status;
-      // Poll only while the document is mid-transmission. Terminal states
-      // (SENT, ACCEPTED, REJECTED, CANCELLED) and DRAFT stop polling.
-      return status === 'SENDING' ? 3000 : false;
+      const doc = query.state.data?.data;
+      return doc?.status === 'SENDING' ? 3000 : entryAnswerPoll(doc);
     },
   });
 }
@@ -53,6 +58,7 @@ export function useCreateAbiDocument() {
       abiDocumentsApi.create(body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }
@@ -103,9 +109,10 @@ export function useUpdateAbiDocument() {
 export function useSendAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => abiDocumentsApi.send(id),
-    onSuccess: (_data, id) => {
-      queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
+    mutationFn: (args: string | { id: string; acknowledgeWarnings?: boolean }) =>
+      typeof args === 'string' ? abiDocumentsApi.send(args) : abiDocumentsApi.send(args.id, args.acknowledgeWarnings),
+    onSuccess: (_data, args) => {
+      queryClient.invalidateQueries({ queryKey: ['abi-documents', typeof args === 'string' ? args : args.id] });
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
     },
   });
@@ -115,8 +122,10 @@ export function useDeleteAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => abiDocumentsApi.remove(id),
-    onSuccess: () => {
+    // Also after a failure: the entry may already be gone, deleted in another tab.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }
@@ -140,6 +149,24 @@ export function useDutyEstimate(id: string | undefined, enabled = true) {
     select: (res) => res.data,
   });
 }
+
+/** The reporting units of every HTS number on a draft; numbers not looked up yet are absent. */
+export function useHtsUnits(draft: ABIDocumentDraft, enabled = true): HtsUnitsByNumber {
+  const numbers = [...new Set(
+    (draft.manifest ?? []).flatMap((m) => (m?.invoices ?? []).flatMap((inv) => (inv?.items ?? []).map((it) => it?.htsNumber ?? ''))),
+  )].filter((n) => /^\d{10}$/.test(n)).sort();
+  const query = useQuery({
+    queryKey: ['hts-units', numbers],
+    queryFn: () => abiDocumentsApi.htsUnits(numbers),
+    enabled: enabled && numbers.length > 0,
+    placeholderData: keepPreviousData,
+    // The tariff table changes with a USITC edition, not during a session.
+    staleTime: Infinity,
+    select: (res) => res.data,
+  });
+  return query.data ?? NO_UNITS;
+}
+const NO_UNITS: HtsUnitsByNumber = {};
 
 export function usePollAbiDocument() {
   const queryClient = useQueryClient();

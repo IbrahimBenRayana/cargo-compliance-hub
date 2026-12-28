@@ -169,6 +169,11 @@ describe('buildBatch — client-side rejection of invalid input', () => {
 });
 
 describe('parseBatch — spec response examples', () => {
+  it('takes the application id from the B record when the A record has none, as CBP sends it', () => {
+    const parsed = parseBatch(['A2704ZZZBCFX2J121526', 'B  2704ZZZQT', 'Y  2704ZZZQT00003', 'Z2704ZZZ      121526'].map((l) => l.padEnd(80, ' ')));
+    expect(parsed.appId?.trim()).toBe('QT');
+  });
+
   it('a) batch-level rejection: ACE-generated records, conditions, final disposition', () => {
     const response = [
       mk({ 1: 'A', 2: '1234', 6: 'N01', 15: '040108', 60: 'BATCH-AAAAAA-TEXT-001' }),

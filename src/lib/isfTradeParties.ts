@@ -32,7 +32,7 @@ const PARTY_LABEL: Record<PerHblKey, string> = {
   buyer: 'Buyer', seller: 'Seller', shipToParty: 'Ship-To Party', manufacturer: 'Manufacturer',
 };
 
-function partyFieldErrors(key: string, p: TradeParty, e: Record<string, string>) {
+export function partyFieldErrors(key: string, p: TradeParty, e: Record<string, string>) {
   if (!p.name.trim()) e[`${key}.name`] = 'Name is required';
   if (!p.address1.trim()) e[`${key}.address1`] = 'Street address is required';
   if (!p.city.trim()) e[`${key}.city`] = 'City is required';

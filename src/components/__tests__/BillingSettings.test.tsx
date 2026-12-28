@@ -110,4 +110,27 @@ describe('BillingSettings', () => {
     expect(screen.getByText('Monthly minimum: includes 50 accepted ISFs (12 used)')).toBeInTheDocument();
     expect(screen.queryByText(/Payment method/)).not.toBeInTheDocument();
   });
+
+  describe('a free account', () => {
+    const free = {
+      noCharge: true, plan: { name: 'Enterprise', perFilingCents: 0, isPublic: false }, card: null, cardOnFile: false,
+      pricing: { isfCents: 0, entryLinkedCents: 0, entryOnlyCents: 0 },
+    };
+
+    it.each(['owner', 'operator'])('shows the %s the plan and that filing is free, with no card, charge or price', (r) => {
+      role = r;
+      extra = free;
+      const { container } = renderIt();
+      expect(screen.getByText('Enterprise')).toBeInTheDocument();
+      expect(screen.getByText('Filing is free on your plan.')).toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/card|charge|payment|price|\$|stripe/i);
+    });
+
+    it('still shows an unpaid charge from before, so it can be settled', () => {
+      extra = { ...free, delinquent: true };
+      renderIt();
+      expect(screen.getByText('A recent charge failed')).toBeInTheDocument();
+      expect(screen.getByText('Add card')).toBeInTheDocument();
+    });
+  });
 });

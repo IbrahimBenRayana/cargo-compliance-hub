@@ -4,6 +4,7 @@
  * each is named as CBP answered it. Nothing here says cleared or released.
  */
 import type { AbiDocument } from '@/api/client';
+import { cbpSystemFailed, replacementRejected } from './cbpErrors';
 import { stamp, type Summary } from '@/components/shipment-detail/summary';
 
 const PART: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rejected' };
@@ -14,6 +15,10 @@ export function summarizeEntry(doc: AbiDocument): Summary {
   const pending = doc.pendingAction === 'REPLACE' ? "A replacement sent since is waiting for CBP's answer."
     : doc.pendingAction === 'DELETE' ? "A deletion sent since is waiting for CBP's answer."
     : null;
+  // CBP can delete the accepted summary when it rejects its replacement (server: cbp/entryVerdicts.ts).
+  if (replacementRejected(doc)) {
+    return { tone: 'urgent', title: 'CBP rejected your replacement.', detail: 'CBP may have deleted the version it accepted before. The reasons are below. Fix the entry and send it again now, or check it in ACE.' };
+  }
   switch (doc.status) {
     case 'DRAFT':
       return { tone: 'calm', title: 'Draft, not sent to CBP yet.', detail: null };
@@ -30,8 +35,22 @@ export function summarizeEntry(doc: AbiDocument): Summary {
       return { tone: 'done', title: 'CBP accepted this entry.', detail: join(on(doc.respondedAt, 'Accepted'), answered, pending) };
     }
     case 'REJECTED':
+      if (doc.cbpState === 'ON_FILE' && doc.cargoReleaseStatus === 'REJECTED') {
+        return { tone: 'urgent', title: 'CBP rejected the cargo release request.', detail: 'CBP accepted the entry summary. The reasons are below. Correct the entry and send a replacement.' };
+      }
+      if (cbpSystemFailed(doc)) {
+        return { tone: 'urgent', title: "CBP's system failed. This entry was not processed.", detail: 'CBP named no error in the entry. Wait a few minutes, then send it again.' };
+      }
       return { tone: 'urgent', title: 'CBP rejected this entry.', detail: "CBP's reasons are below. Correct the entry and send it again." };
     case 'CANCELLED':
+      if (doc.cargoReleaseStatus === 'CANCELLED') {
+        // Written by server/src/services/cbp/entryStatusNotices.ts: "Cancelled by CBP: <notice> (<reason>)".
+        const reason = /^Cancelled by CBP: [^(]*\((.+)\)$/.exec(doc.lastError ?? '')?.[1];
+        return {
+          tone: 'urgent', title: 'CBP cancelled this entry.',
+          detail: join(reason ? `CBP's reason: ${reason}.` : null, 'It cannot be changed. File a new entry if the goods still need one.'),
+        };
+      }
       return { tone: 'calm', title: 'This entry was cancelled.', detail: null };
     default:
       return { tone: 'calm', title: String(doc.status), detail: null };

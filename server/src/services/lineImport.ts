@@ -29,9 +29,13 @@ export interface LineImportItem {
   htsNumber: string;
   description: string;
   origin: { country: string };
-  values: { currency: string; exchangeRate: number; totalValueOfGoods: number };
+  values: { currency: string; exchangeRate?: number; totalValueOfGoods: number };
   quantity1: string;
+  /** For a tariff with two reporting units (optional column). */
+  quantity2?: string;
   weight: { gross: string; uom: string };
+  /** Whole U.S. dollars (optional column). */
+  chargesUsd?: number;
   /** Chapter 99 numbers, 8 digits each (optional column). */
   additionalHtsNumbers?: string[];
   /** Trade program claim, AE Table 8 (optional column). */
@@ -41,6 +45,7 @@ export interface LineImportItem {
     name?: string;
     address?: string;
     city?: string;
+    postalCode?: string;
     country?: string;
     taxId?: string;
   }>;
@@ -78,13 +83,16 @@ const ALL_COLUMNS = [
   'buyer_tax_id',
   'chapter99_numbers',
   'spi_claim',
+  'quantity2',
+  'charges_usd',
+  'manufacturer_postal_code',
 ] as const;
 
 /** Downloadable template: header + one example row. */
 export const LINE_IMPORT_TEMPLATE = [
   ALL_COLUMNS.join(','),
   // The CN battery stack CERT accepted: 301 review, NT52 CN, 232 auto parts.
-  'BAT-01,8507.60.0030,LITHIUM ION BATTERY PACKS,CN,10000,500 NO,2646,LB,USD,1,SHENZHEN BATTERY CO,,SHENZHEN,CN,26-164751100,9903.91.06 9903.05.31 9903.94.06,',
+  'BAT-01,8507.60.0030,LITHIUM ION BATTERY PACKS,CN,10000,500 NO,2646,LB,USD,1,SHENZHEN BATTERY CO,1123 PUDONG AVE,SHENZHEN,CN,26-164751100,9903.91.06 9903.05.31 9903.94.06,,1150 KG,400,200120',
 ].join('\n');
 
 // ─── CSV parsing (RFC-4180 quotes, CRLF-tolerant) ───────────────────
@@ -126,14 +134,16 @@ const importedItemSchema = z.object({
   origin: z.object({ country: z.string().regex(/^[A-Z]{2}$/, 'Origin must be a 2-letter country code') }),
   values: z.object({
     currency: z.string().length(3, 'Currency must be a 3-letter code'),
-    exchangeRate: z.number().positive('Exchange rate must be > 0').max(8, 'Exchange rate cannot exceed 8'),
-    totalValueOfGoods: z.number().nonnegative('Value must be ≥ 0'),
+    exchangeRate: z.number().positive('Exchange rate must be > 0').max(8, 'Exchange rate cannot exceed 8').optional(),
+    totalValueOfGoods: z.number({ message: 'Type the value of the goods (0 only if it is zero)' }).nonnegative('Value must be ≥ 0'),
   }),
-  quantity1: z.string().min(1, 'Quantity is required'),
+  quantity1: z.string().min(1, 'Quantity is required').max(30, 'Quantity is too long'),
+  quantity2: z.string().max(30, 'Second quantity is too long').optional(),
   weight: z.object({
     gross: z.string().min(1, 'Gross weight is required'),
     uom: z.enum(['K', 'L'], { message: 'Weight unit must be KG or LB' }),
   }),
+  chargesUsd: z.number({ message: 'Charges must be a number' }).int('Charges are whole dollars').nonnegative('Charges must be ≥ 0').optional(),
   parties: z.array(z.object({}).passthrough()).min(1),
   additionalHtsNumbers: z
     .array(z.string().regex(/^99\d{6}$/, 'Chapter 99 numbers are 8 digits starting with 99'))
@@ -153,15 +163,19 @@ const FIELD_TO_COLUMN: Record<string, string> = {
   'values.exchangeRate': 'exchange_rate',
   'values.totalValueOfGoods': 'total_value',
   quantity1: 'quantity1',
+  quantity2: 'quantity2',
   'weight.gross': 'gross_weight',
   'weight.uom': 'weight_uom',
+  chargesUsd: 'charges_usd',
   parties: 'manufacturer_name',
   additionalHtsNumbers: 'chapter99_numbers',
   spiClaimCode: 'spi_claim',
 };
 
 function parseNumber(raw: string): number {
-  return Number(raw.replace(/,/g, '').trim());
+  const text = raw.replace(/,/g, '').trim();
+  // Number('') is 0: an empty cell is no answer, not zero.
+  return text === '' ? NaN : Number(text);
 }
 
 function normaliseWeightUom(raw: string): string {
@@ -215,6 +229,7 @@ export function parseLineImportCsv(text: string): LineImportResult {
         name: mfrName,
         ...(col('manufacturer_address', raw) && { address: col('manufacturer_address', raw) }),
         ...(col('manufacturer_city', raw) && { city: col('manufacturer_city', raw) }),
+        ...(col('manufacturer_postal_code', raw) && { postalCode: col('manufacturer_postal_code', raw) }),
         ...(col('manufacturer_country', raw) && { country: col('manufacturer_country', raw).toUpperCase() }),
       });
     }
@@ -237,7 +252,7 @@ export function parseLineImportCsv(text: string): LineImportResult {
       origin: { country: col('origin_country', raw).toUpperCase() },
       values: {
         currency: (col('currency', raw) || 'USD').toUpperCase(),
-        exchangeRate: col('exchange_rate', raw) === '' ? 1 : parseNumber(col('exchange_rate', raw)),
+        ...(col('exchange_rate', raw) !== '' && { exchangeRate: parseNumber(col('exchange_rate', raw)) }),
         totalValueOfGoods: parseNumber(col('total_value', raw)),
       },
       quantity1: col('quantity1', raw),
@@ -252,6 +267,10 @@ export function parseLineImportCsv(text: string): LineImportResult {
     if (ch99.length > 0) candidate.additionalHtsNumbers = ch99;
     const spi = col('spi_claim', raw).toUpperCase();
     if (spi) candidate.spiClaimCode = spi;
+    const quantity2 = col('quantity2', raw);
+    if (quantity2) candidate.quantity2 = quantity2;
+    const charges = col('charges_usd', raw);
+    if (charges) candidate.chargesUsd = parseNumber(charges);
 
     const parsed = importedItemSchema.safeParse(candidate);
     if (!parsed.success) {

@@ -31,6 +31,16 @@ const wr5 = (code: string, narrative: string) => rec([1, 'WR5'], [4, '111626'], 
 const OCEAN = { bolNumber: 'MAEU123456789', bolType: 'BOLNUMBER' } as const;
 
 describe('manifestQueryRequestFor', () => {
+  it('asks about an in-bond by its 9-digit number', () => {
+    expect(manifestQueryRequestFor({ bolNumber: '261215 017', bolType: 'INBONDNUMBER' })).toEqual({
+      type: 'inbond', inbondNumber: '261215017',
+    });
+  });
+
+  it('refuses an in-bond number that is not 9 digits', () => {
+    expect(() => manifestQueryRequestFor({ bolNumber: '12345678', bolType: 'INBONDNUMBER' })).toThrow(/9 digits/);
+  });
+
   it('splits an ocean bill into carrier code and bill number and asks for related bills', () => {
     expect(manifestQueryRequestFor({ bolNumber: 'maeu-123456789', bolType: 'BOLNUMBER' })).toEqual({
       type: 'bill', issuerCode: 'MAEU', billNumber: '123456789', relatedBills: true,

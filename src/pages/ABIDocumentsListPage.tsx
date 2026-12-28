@@ -13,6 +13,8 @@ import { FilterTabs } from '@/components/dashboard/FilterTabs';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { TINT } from '@/components/dashboard/tones';
 import { EntryStatusPill, EntryStatusTile } from '@/components/entries/EntryStatus';
+import { shownStatus } from '@/components/entries/cbpErrors';
+import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { ENTRY_TABS, entryTabsWithCounts, isEntryTab } from '@/components/entries/status';
 import { usePortName } from '@/components/shipment-detail/usePortName';
 import {
@@ -144,7 +146,8 @@ export default function ABIDocumentsListPage() {
     setParams(next, { replace: true });
   };
 
-  const search = { mbolNumber: mbol || undefined, entryNumber: entry || undefined };
+  // Entry numbers are stored without hyphens; people type them with.
+  const search = { mbolNumber: mbol || undefined, entryNumber: entry.replace(/[\s-]/g, '') || undefined };
   const statuses = ENTRY_TABS.find((t) => t.key === tab)!.statuses;
   const list = useAbiDocumentsPage({ ...search, status: statuses.join(',') || undefined, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE });
   const facets = useAbiDocumentFacets(search);
@@ -204,13 +207,14 @@ export default function ABIDocumentsListPage() {
       <>
         <div className={cn('transition-opacity duration-150', busy && 'opacity-60')}>
           <table className="w-full table-fixed text-[13px]">
-            <thead className="max-sm:sr-only">
+            {/* On a phone the labels are for screen readers only; the cells stay, because they set the column widths. */}
+            <thead>
               <tr>
-                <th scope="col" className={cn(TH, 'pl-4')}>Entry</th>
+                <th scope="col" className={cn(TH, 'pl-4 max-sm:py-0')}><span className="max-sm:sr-only">Entry</span></th>
                 <th scope="col" className={cn(TH, 'hidden w-[22%] md:table-cell')}>Importer</th>
                 <th scope="col" className={cn(TH, 'hidden w-[150px] lg:table-cell')}>Master bill</th>
                 <th scope="col" className={cn(TH, 'hidden w-[18%] xl:table-cell')}>Port of entry</th>
-                <th scope="col" className={cn(TH, 'w-[108px]')}>Status</th>
+                <th scope="col" className={cn(TH, 'w-[108px] max-sm:py-0')}><span className="max-sm:sr-only">Status</span></th>
                 <th scope="col" className={cn(TH, 'hidden w-[96px] sm:table-cell')}>Created</th>
                 <th scope="col" className="w-12 pr-3"><span className="sr-only">Actions</span></th>
               </tr>
@@ -220,10 +224,10 @@ export default function ABIDocumentsListPage() {
                 <tr key={doc.id} className={cn(ROW, 'dash-row')}>
                   <td className="py-2.5 pl-4 pr-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <EntryStatusTile status={doc.status} />
+                      <EntryStatusTile status={shownStatus(doc)} />
                       <div className="min-w-0 flex-1">
-                        <Link to={`/abi-documents/${doc.id}`} className={cn(LINK, 'block truncate', !doc.entryNumber && 'font-sans')}>
-                          {doc.entryNumber ?? 'No entry number yet'}
+                        <Link to={`/abi-documents/${doc.id}`} className={cn(LINK, 'block', !doc.entryNumber && 'font-sans')}>
+                          {formatEntryNumber(doc.entryNumber) || 'No entry number yet'}
                         </Link>
                         <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
                           <span className="max-md:hidden">{TYPE_LABEL[doc.entryType] ?? (doc.entryType ? `Type ${doc.entryType}` : 'No entry type')}</span>
@@ -235,7 +239,7 @@ export default function ABIDocumentsListPage() {
                   <td className="hidden truncate px-3 py-2.5 md:table-cell" title={doc.iorName ?? undefined}>{doc.iorName || <span className="text-muted-foreground">Not set</span>}</td>
                   <td className="hidden truncate px-3 py-2.5 font-mono text-[12.5px] lg:table-cell">{doc.mbolNumber || <span className="font-sans text-[13px] text-muted-foreground">Not set</span>}</td>
                   <td className="hidden px-3 py-2.5 xl:table-cell"><Port code={doc.portOfEntry} /></td>
-                  <td className="whitespace-nowrap px-3 py-2.5"><EntryStatusPill status={doc.status} /></td>
+                  <td className="whitespace-nowrap px-3 py-2.5"><EntryStatusPill status={shownStatus(doc)} /></td>
                   <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground sm:table-cell">
                     {doc.createdAt && <time dateTime={doc.createdAt} title={new Date(doc.createdAt).toLocaleString()}>{ago(doc.createdAt, now)}</time>}
                   </td>
@@ -243,7 +247,7 @@ export default function ABIDocumentsListPage() {
                     {doc.status === 'DRAFT' && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="relative z-10 h-7 w-7" aria-label={`Actions for ${doc.entryNumber ?? 'draft entry'}`}>
+                          <Button variant="ghost" size="icon" className="relative z-10 h-7 w-7" aria-label={`Actions for ${formatEntryNumber(doc.entryNumber) || 'draft entry'}`}>
                             <MoreHorizontal className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -305,7 +309,7 @@ export default function ABIDocumentsListPage() {
             <AlertDialogHeader>
               <AlertDialogTitle>Delete this draft entry?</AlertDialogTitle>
               <AlertDialogDescription>
-                {pendingDelete?.entryNumber ? `Entry ${pendingDelete.entryNumber} and everything entered on it` : 'This draft and everything entered on it'} will be permanently removed. This cannot be undone.
+                {pendingDelete?.entryNumber ? `Entry ${formatEntryNumber(pendingDelete.entryNumber)} and everything entered on it` : 'This draft and everything entered on it'} will be permanently removed. This cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

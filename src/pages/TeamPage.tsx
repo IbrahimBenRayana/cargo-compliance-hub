@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { organizationApi } from '@/api/client';
 import { useAuthStore } from '@/hooks/useAuth';
 import {
   useChangeRole, useOrgInvitations, useOrgMembers, useOrgOverview, useRemoveMember, useRevokeInvitation, useSendInvitation,
@@ -103,13 +104,8 @@ export default function TeamPage() {
       return;
     }
     try {
-      const result = await sendInvitation.mutateAsync({ email: inviteEmail.trim(), role: inviteRole });
+      await sendInvitation.mutateAsync({ email: inviteEmail.trim(), role: inviteRole });
       toast.success(`Invitation sent to ${inviteEmail}`);
-      if (result.inviteLink) {
-        const fullLink = `${window.location.origin}${result.inviteLink}`;
-        await navigator.clipboard.writeText(fullLink);
-        toast.info('Invite link copied');
-      }
       setInviteEmail('');
       setInviteRole('operator');
       setInviteOpen(false);
@@ -145,9 +141,10 @@ export default function TeamPage() {
     }
   };
 
-  const copyInviteLink = async (token: string | undefined) => {
+  const copyInviteLink = async (invitationId: string) => {
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}/register?invite=${token || ''}`);
+      const { inviteLink } = await organizationApi.invitationLink(invitationId);
+      await navigator.clipboard.writeText(`${window.location.origin}${inviteLink}`);
       toast.success('Invite link copied');
     } catch {
       toast.error('The link could not be copied.');
@@ -384,7 +381,7 @@ export default function TeamPage() {
                             <td className="px-2">
                               {open && (
                                 <div className="flex justify-end gap-0.5">
-                                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Copy invite link for ${inv.email}`} onClick={() => copyInviteLink((inv as { token?: string }).token)}>
+                                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Copy invite link for ${inv.email}`} onClick={() => copyInviteLink(inv.id)}>
                                     <Copy className="h-4 w-4" aria-hidden />
                                   </Button>
                                   <AlertDialog>

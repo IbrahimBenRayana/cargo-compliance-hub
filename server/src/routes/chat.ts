@@ -19,7 +19,7 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
-import { isConfigured as aiConfigured } from '../services/ai.js';
+import { isAvailable as aiAvailable } from '../services/ai.js';
 import { chatLimiter, chatCreateLimiter } from '../middleware/rateLimiter.js';
 import {
   chatAuth,
@@ -56,7 +56,7 @@ const SURFACES = ['app', 'marketing'] as const;
 
 // ─── GET /config ──────────────────────────────────────────────────────
 router.get('/config', (_req, res: Response) => {
-  res.json({ enabled: env.CHAT_ENABLED, aiEnabled: aiConfigured() });
+  res.json({ enabled: env.CHAT_ENABLED, aiEnabled: aiAvailable() });
 });
 
 // ─── POST /conversations ──────────────────────────────────────────────

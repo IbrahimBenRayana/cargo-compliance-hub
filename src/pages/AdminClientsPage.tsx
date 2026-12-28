@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {
   UserPlus, Loader2, MoreHorizontal, Mail, ArrowRightLeft, Search, Trash2, UserX, UserCheck,
-  Radio, Landmark, Activity, DollarSign, FileText,
+  Radio, Landmark, Activity, DollarSign, FileText, Plane,
 } from '@/components/icons';
 import { CbpSetupDialog } from '@/components/admin/CbpSetupDialog';
 import { PricingDialog } from '@/components/admin/PricingDialog';
@@ -284,7 +284,7 @@ export function AdminClientsPage() {
     }
 
     try {
-      await provision.mutateAsync({
+      const result = await provision.mutateAsync({
         companyName: form.companyName.trim(),
         iorNumber: form.iorNumber.trim() || undefined,
         ownerEmail: form.ownerEmail.trim(),
@@ -293,7 +293,14 @@ export function AdminClientsPage() {
         planId: form.planId,
         maxUsers: maxUsersNum,
       });
-      toast.success(`Account created. A setup email was sent to ${form.ownerEmail.trim()}`);
+      if (result.setupEmailSent) {
+        toast.success(`Account created. A setup email was sent to ${form.ownerEmail.trim()}`);
+      } else {
+        toast.warning(
+          `Account created, but the setup email to ${form.ownerEmail.trim()} was not confirmed as sent. Use "Resend setup email" in the client's menu.`,
+          { duration: 15_000 },
+        );
+      }
       setForm(EMPTY_FORM);
       setProvisionOpen(false);
       queryClient.invalidateQueries({ queryKey: ['admin', 'organizations'] });
@@ -348,6 +355,12 @@ export function AdminClientsPage() {
           </Button>
           <Button variant="outline" size="sm" asChild>
             <Link to="/admin/cert"><Radio aria-hidden />Certification console</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/air-manifest"><Plane aria-hidden />Air manifest</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/air-manifest/cert"><Plane aria-hidden />Air CERT</Link>
           </Button>
           <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
             <DialogTrigger asChild>
@@ -525,6 +538,9 @@ export function AdminClientsPage() {
                           <Pill tone={org.cbp.serviceCenterApprovedAt ? 'done' : 'soon'}>
                             {org.cbp.serviceCenterApprovedAt ? 'Queue approved' : 'Awaiting rep'}
                           </Pill>
+                          {org.cbp.serviceCenterApprovedAt && org.cbp.isfFilerModeDefault === 'SIGMA' && (
+                            <p className="whitespace-nowrap text-[12px] text-soon">ISFs default to S7P</p>
+                          )}
                         </div>
                       ) : (
                         <span className="whitespace-nowrap text-muted-foreground">ISF via S7P only</span>
@@ -581,7 +597,10 @@ export function AdminClientsPage() {
 
       <UserLookupCard />
 
-      <CbpSetupDialog org={cbpDialogOrg} onClose={() => setCbpDialogOrg(null)} />
+      <CbpSetupDialog
+        org={cbpDialogOrg}
+        onClose={() => setCbpDialogOrg(null)}
+      />
       <PricingDialog org={pricingDialogOrg} onClose={() => setPricingDialogOrg(null)} />
       <UsageInvoicesDialog org={usageDialogOrg} onClose={() => setUsageDialogOrg(null)} />
 

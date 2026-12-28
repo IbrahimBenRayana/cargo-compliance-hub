@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -23,6 +23,8 @@ const AdminClientsPage = lazyPage(() => import("@/pages/AdminClientsPage"), "Adm
 const AdminChatConsolePage = lazyPage(() => import("@/pages/AdminChatConsolePage"), "AdminChatConsolePage");
 const AdminCertConsolePage = lazyPage(() => import("@/pages/AdminCertConsolePage"), "AdminCertConsolePage");
 const AdminCbpTrafficPage = lazyPage(() => import("@/pages/AdminCbpTrafficPage"), "AdminCbpTrafficPage");
+const AirManifestPage = lazyPage(() => import("@/pages/AirManifestPage"), "default");
+const AirCertConsolePage = lazyPage(() => import("@/pages/AirCertConsolePage"), "default");
 const VerifyEmailPage = lazyPage(() => import("@/pages/VerifyEmailPage"), "default");
 const MfaSetupPage = lazyPage(() => import("@/pages/MfaSetupPage"), "default");
 const OnboardingPage = lazyPage(() => import("@/pages/OnboardingPage"), "default");
@@ -99,6 +101,7 @@ const App = () => (
               {/* Main app with sidebar layout */}
               <Route element={<AppLayout />}>
                 <Route path="/" element={<ErrorBoundary><Dashboard /></ErrorBoundary>} />
+                <Route path="/dashboard" element={<Navigate to="/" replace />} />
                 <Route path="/shipments" element={<ErrorBoundary><ShipmentsList /></ErrorBoundary>} />
                 <Route path="/shipments/new" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
                 <Route path="/shipments/:id" element={<ErrorBoundary><ShipmentDetails /></ErrorBoundary>} />
@@ -127,11 +130,14 @@ const App = () => (
                   <Route path="/admin/chat" element={<ErrorBoundary><AdminChatConsolePage /></ErrorBoundary>} />
                   <Route path="/admin/cert" element={<ErrorBoundary><AdminCertConsolePage /></ErrorBoundary>} />
                   <Route path="/admin/cbp" element={<ErrorBoundary><AdminCbpTrafficPage /></ErrorBoundary>} />
+                  {/* ACE Air Manifest house AWBs: staff-only while AIR_AMS_NATIVE=staff (server 404s otherwise) */}
+                  <Route path="/air-manifest" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.AIR_MANIFEST}><AirManifestPage /></CapabilityGate></ErrorBoundary>} />
+                  <Route path="/air-manifest/cert" element={<ErrorBoundary><AirCertConsolePage /></ErrorBoundary>} />
                 </Route>
+
+                <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
-
-            <Route path="*" element={<NotFound />} />
           </Routes>
           </Suspense>
         </BrowserRouter>

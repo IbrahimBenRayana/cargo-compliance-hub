@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useSubscription, useSelectTier } from '@/hooks/useBilling';
 import { CardCapture } from '@/components/billing/CardCapture';
+import { FREE_PLAN_TEXT } from '@/components/billing/noCharge';
 import { PLAN_META, PUBLIC_TIERS, TALK_TO_US_URL } from '@/lib/planMeta';
 import { pricingLines } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
@@ -35,8 +36,16 @@ export function OnboardingPaymentStep({ onDone }: { onDone: () => void }) {
     }
   }, [billing, isLoading]);
 
+  if (isLoading) {
+    return (
+      <p role="status" className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> Loading your plan…
+      </p>
+    );
+  }
+
   // Already able to file (card on file or a $0 tier) — nothing to do here.
-  if (!isLoading && billing?.canFile) {
+  if (billing?.canFile) {
     return (
       <div className="text-center py-4">
         <div className="mx-auto mb-4 grid size-12 place-items-center rounded-full bg-emerald-500/15">
@@ -44,10 +53,14 @@ export function OnboardingPaymentStep({ onDone }: { onDone: () => void }) {
         </div>
         <h3 className="text-lg font-semibold mb-1">You're ready to file</h3>
         <p className="text-sm text-muted-foreground mb-6">
-          {billing.card
-            ? `Card on file ending ${billing.card.last4}.`
-            : 'Your plan is active.'}{' '}
-          You're charged per shipment, only when CBP accepts it.
+          {billing.noCharge ? FREE_PLAN_TEXT : (
+            <>
+              {billing.card
+                ? `Card on file ending ${billing.card.last4}.`
+                : 'Your plan is active.'}{' '}
+              You're charged per shipment, only when CBP accepts it.
+            </>
+          )}
         </p>
         <Button onClick={onDone} className="w-full">Continue</Button>
       </div>

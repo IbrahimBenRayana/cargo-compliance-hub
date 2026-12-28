@@ -47,10 +47,11 @@ behalf as their broker and does not give classification or legal advice.
   314-day liquidation window, with the post-summary correction (PSC) deadline at
   300 days from the date of entry or 15 days before scheduled liquidation,
   whichever is earlier (day 299 on the usual 314-day cycle).
-- **Compliance helpers** — ADD/CVD orders pulled from the Federal Register daily,
-  UFLPA flags, which agencies (FDA, USDA-APHIS, EPA, FCC) may own an HTS code,
+- **Compliance helpers** — UFLPA flags, which agencies (FDA, USDA-APHIS, EPA, FCC) may own an HTS code,
   FTA program lookup, and HTS code suggestions with alternatives and reasoning
   (suggestions only, never rulings).
+- Not available: an AD/CVD order lookup. Point people to the case search on
+  CBP's ACE portal or Commerce's site; never quote a case number yourself.
 - **Duty calculator** and **container tracking** (vessel ETAs, last free day) on
   the Complete plan.
 - **Manifest (MBOL) query** — free on every plan.

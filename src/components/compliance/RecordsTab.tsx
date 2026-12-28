@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
  * countdown plus its PSC deadline (300 days, capped at 15 days before
  * liquidation, so day 299 on the usual cycle; the server computes it). Three layout sections:
  *
- *   1. KPI strip (tracked / PSC open / awaiting / liquidated)
+ *   1. KPI strip (tracked / PSC open / awaiting / past the estimated date)
  *   2. Filter bar (search + status chips)
  *   3. Entry rows: each shows MBOL, entry date, status pill, days to each
  *      deadline, and a horizontal progress bar showing position within the
@@ -138,10 +138,10 @@ function RecordsKpiStrip({
         Icon={Clock}
       />
       <KpiTile
-        label="Liquidated"
+        label="Past est. liquidation"
         value={counts.liquidated}
-        sub="Protest window open 180 days"
-        tone="done"
+        sub="Check ACE for the actual date"
+        tone="calm"
         Icon={Archive}
       />
     </div>
@@ -194,7 +194,7 @@ function PipelineCard({
         <Archive aria-hidden weight="duotone" className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
         <p className="text-[14px] font-semibold text-foreground">No accepted entries yet</p>
         <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">
-          Once CBP accepts an entry, its 314-day liquidation countdown and PSC deadline will appear here.
+          Once CBP accepts an entry, its estimated liquidation date (314 days) and PSC deadline will appear here.
         </p>
       </section>
     );
@@ -206,7 +206,7 @@ function PipelineCard({
       <div className="px-5 pt-3.5">
         <h2 id="pipeline-title" className="text-[14px] font-semibold text-foreground">Liquidation pipeline</h2>
         <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-          Sorted by urgency. PSC is the Post-Summary Correction window (300 days, or 15 days before liquidation if earlier). Liquidation is when the entry is finalized (314 days).
+          Sorted by urgency. PSC is the Post-Summary Correction window (300 days, or 15 days before liquidation if earlier). Liquidation dates are our estimate, 314 days after entry. ACE has the actual date.
         </p>
       </div>
 
@@ -250,7 +250,7 @@ function StatusChips({
     { id: 'all',                  label: 'All' },
     { id: 'psc-window-open',      label: 'PSC',        count: counts.psc },
     { id: 'awaiting-liquidation', label: 'Awaiting',   count: counts.awaiting },
-    { id: 'liquidated',           label: 'Liquidated', count: counts.liquidated },
+    { id: 'liquidated',           label: 'Past est. date', count: counts.liquidated },
   ];
   return (
     <div role="group" aria-label="Filter by status" className="flex shrink-0 flex-wrap rounded-lg bg-muted p-0.5">
@@ -335,15 +335,15 @@ function PipelineRow({ t }: { t: LiquidationTracked }) {
             sub={fmtDate(t.pscDeadline)}
           />
           <Deadline
-            label="Liquidation"
+            label="Est. liquidation"
             color={liqUrgency ? DAYS_TEXT[liqUrgency] : 'text-foreground'}
-            value={t.daysUntilLiquidation < 0 ? 'Liquidated' : `${t.daysUntilLiquidation}d`}
+            value={t.daysUntilLiquidation < 0 ? 'Date passed' : `${t.daysUntilLiquidation}d`}
             sub={fmtDate(t.estimatedLiquidationAt)}
           />
           {t.daysUntilPscDeadline >= 0 && t.daysUntilPscDeadline <= 14 && (
-            <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium', TINT.urgent)}>
+            <span className={cn('inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium', TINT.urgent)}>
               <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
-              File PSC corrections this week
+              PSC window open. File corrections in ACE for now.
             </span>
           )}
         </div>
@@ -363,10 +363,10 @@ function PipelineRow({ t }: { t: LiquidationTracked }) {
             style={{ left: `${pscMarker}%` }}
             title={`PSC deadline (day ${pscDay})`}
           />
-          <div className="mt-1 flex justify-between text-[12px] tabular-nums text-muted-foreground">
+          <div className="mt-1 flex justify-between gap-3 text-[12px] tabular-nums text-muted-foreground">
             <span>Entry</span>
             {/* PSC (299d) sits too close to liquidation (314d) for its own floating label. */}
-            <span>PSC due {pscDay} days after entry, liquidation at 314</span>
+            <span>PSC due {pscDay} days after entry, est. liquidation at 314</span>
           </div>
         </div>
       </Link>
@@ -377,7 +377,7 @@ function PipelineRow({ t }: { t: LiquidationTracked }) {
 const STATUS_TONE: Record<LiquidationTracked['status'], { label: string; tone: Tone }> = {
   'psc-window-open':      { label: 'PSC open',             tone: 'soon' },
   'awaiting-liquidation': { label: 'Awaiting liquidation', tone: 'info' },
-  'liquidated':           { label: 'Liquidated',           tone: 'done' },
+  'liquidated':           { label: 'Past est. liquidation', tone: 'calm' },
   'pending':              { label: 'Pending',              tone: 'calm' },
 };
 

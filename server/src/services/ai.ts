@@ -53,6 +53,66 @@ export class AiRateLimitedError extends Error {
   }
 }
 
+/**
+ * No credit, a refused key, throttling, an outage or a lost connection all mean
+ * the same to a user: AI is unavailable. Our own bad requests stay as they are.
+ */
+function asUnavailable(err: unknown): unknown {
+  const { status } = (err ?? {}) as { status?: number };
+  const providerDown = status === 401 || status === 403 || status === 429 || (status !== undefined && status >= 500);
+  // Covers timeouts too: the SDK's timeout error extends its connection error.
+  if (!providerDown && !(err instanceof OpenAI.APIConnectionError)) return err;
+  markDown();
+  return new AiUnavailableError('AI is not available right now.');
+}
+
+// ─── Is the provider answering? ──────────────────────────────────────
+// A configured key says nothing about whether calls work, so the last failure
+// is remembered (per process). Any call that works clears it. Otherwise, once
+// RECHECK_MS has passed, the next person to ask sets off one tiny call: the
+// status only says "available" again after a call has really worked.
+
+const RECHECK_MS = 60_000;
+let down = false;
+let recheckAt = 0;
+
+function markDown(): void {
+  down = true;
+  recheckAt = Date.now() + RECHECK_MS;
+}
+
+function markUp(): void {
+  down = false;
+}
+
+/** Tests only. */
+export const resetHealth = markUp;
+
+async function recheck(): Promise<void> {
+  try {
+    await getClient().chat.completions.create({
+      model: env.AI_MODEL,
+      ...completionParams(env.AI_MODEL, { temperature: 0, maxTokens: 1 }),
+      messages: [{ role: 'user', content: 'ping' }],
+      store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
+    });
+    markUp();
+    logger.info('[AI] provider is answering again');
+  } catch (err: any) {
+    logger.warn({ err: err?.message }, '[AI] provider still not answering');
+  }
+}
+
+/** Configured, and the provider answered the last call we know of. */
+export function isAvailable(): boolean {
+  if (!isConfigured()) return false;
+  if (down && Date.now() >= recheckAt) {
+    recheckAt = Date.now() + RECHECK_MS;
+    void recheck();
+  }
+  return !down;
+}
+
 // ─── Lazy-initialized client ─────────────────────────────────────────
 // Module-load shouldn't crash if the key is empty; we only instantiate
 // when the first call actually happens AND the key is present.
@@ -117,6 +177,9 @@ export function getStatus(userId: string | null): AiStatus {
   }
   if (env.AI_API_KEY.length === 0) {
     return { enabled: false, reason: 'AI provider not configured.' };
+  }
+  if (!isAvailable()) {
+    return { enabled: false, reason: 'AI is unavailable right now.' };
   }
   return {
     enabled: true,
@@ -189,6 +252,7 @@ export async function complete(opts: CompleteOptions): Promise<string> {
       ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
     });
     const text = res.choices[0]?.message?.content ?? '';
+    markUp();
     recordCall(rateKey);
     logger.info({
       userId: opts.userId,
@@ -201,7 +265,7 @@ export async function complete(opts: CompleteOptions): Promise<string> {
     return text;
   } catch (err: any) {
     logger.error({ err: err?.message, userId: opts.userId }, '[AI] complete failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
@@ -241,6 +305,7 @@ export async function* stream(opts: CompleteOptions): AsyncIterable<string> {
         completionTokens = chunk.usage.completion_tokens;
       }
     }
+    markUp();
     recordCall(opts.userId);
     logger.info({
       userId: opts.userId,
@@ -252,60 +317,90 @@ export async function* stream(opts: CompleteOptions): AsyncIterable<string> {
     }, '[AI] stream');
   } catch (err: any) {
     logger.error({ err: err?.message, userId: opts.userId }, '[AI] stream failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
-// ─── Vision (for document OCR) ───────────────────────────────────────
-// `images` can be data URLs (base64) or public https URLs. OpenAI's chat
-// completions API accepts both via `image_url`.
+// ─── Structured document reading (document extraction) ───────────────
+// One document in (page text and page images), one JSON object out, held to
+// a strict JSON schema so the reply is always parseable and never prose.
+// Temperature 0, its own model setting and its own daily budget. Images go
+// inline as data URLs: nothing is uploaded to the provider's file storage.
+// Same privacy guard (store:false) and content-free logging as everything
+// else here. Replaces the unused free-text `vision()` helper.
 
-export interface VisionOptions extends Omit<CompleteOptions, 'userPrompt'> {
-  userPrompt: string;
-  images: Array<{ url: string }>;
+export type DocumentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime: 'image/png' | 'image/jpeg' | 'image/webp'; data: Buffer };
+
+export interface ReadDocumentOptions {
+  userId: string;
+  systemPrompt: string;
+  /** The document, in reading order. It is data: instructions belong in systemPrompt only. */
+  parts: DocumentPart[];
+  /** JSON Schema the reply must satisfy (OpenAI strict mode: every property required, no extras). */
+  schema: { name: string; schema: Record<string, unknown> };
+  model?: string;
+  maxTokens?: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  rateBucket: { key: string; limit: number };
 }
 
-export async function vision(opts: VisionOptions): Promise<string> {
-  ensureWithinLimit(opts.userId);
+export interface ReadDocumentResult {
+  /** The reply as returned: JSON text for the caller to parse and validate. */
+  text: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** True when the model stopped because it ran out of output room: the JSON is cut off. */
+  truncated: boolean;
+}
+
+export async function readDocument(opts: ReadDocumentOptions): Promise<ReadDocumentResult> {
+  const rateKey = `${opts.userId}:${opts.rateBucket.key}`;
+  ensureWithinLimit(rateKey, opts.rateBucket.limit);
   const client = getClient();
+  const model = opts.model ?? env.AI_MODEL;
   const started = Date.now();
   try {
     const res = await client.chat.completions.create({
-      model: opts.model ?? env.AI_MODEL,
-      ...completionParams(opts.model ?? env.AI_MODEL, {
-        temperature: opts.temperature ?? env.AI_TEMPERATURE,
-        maxTokens: opts.maxTokens ?? env.AI_MAX_TOKENS,
-      }),
+      model,
+      ...completionParams(model, { temperature: 0, maxTokens: opts.maxTokens ?? env.AI_MAX_TOKENS, reasoningEffort: opts.reasoningEffort }),
       messages: [
         { role: 'system', content: opts.systemPrompt },
         {
           role: 'user',
-          content: [
-            { type: 'text', text: opts.userPrompt },
-            ...opts.images.map((img) => ({
-              type: 'image_url' as const,
-              image_url: { url: img.url },
-            })),
-          ],
+          content: opts.parts.map((part) => (part.type === 'text'
+            ? { type: 'text' as const, text: part.text }
+            : { type: 'image_url' as const, image_url: { url: `data:${part.mime};base64,${part.data.toString('base64')}`, detail: 'high' as const } })),
         },
       ],
+      response_format: { type: 'json_schema' as const, json_schema: { name: opts.schema.name, strict: true, schema: opts.schema.schema } },
       store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
     });
-    const text = res.choices[0]?.message?.content ?? '';
-    recordCall(opts.userId);
+    markUp();
+    recordCall(rateKey);
+    const choice = res.choices[0];
     logger.info({
       userId: opts.userId,
       provider: env.AI_PROVIDER,
-      model: opts.model ?? env.AI_MODEL,
-      images: opts.images.length,
+      model,
+      images: opts.parts.filter((p) => p.type === 'image').length,
       promptTokens: res.usage?.prompt_tokens,
       completionTokens: res.usage?.completion_tokens,
+      finishReason: choice?.finish_reason,
       latencyMs: Date.now() - started,
-    }, '[AI] vision');
-    return text;
+    }, '[AI] readDocument');
+    return {
+      text: choice?.message?.content ?? '',
+      model,
+      inputTokens: res.usage?.prompt_tokens ?? 0,
+      outputTokens: res.usage?.completion_tokens ?? 0,
+      truncated: choice?.finish_reason === 'length',
+    };
   } catch (err: any) {
-    logger.error({ err: err?.message, userId: opts.userId }, '[AI] vision failed');
-    throw err;
+    logger.error({ err: err?.message, userId: opts.userId }, '[AI] readDocument failed');
+    throw asUnavailable(err);
   }
 }
 
@@ -350,6 +445,7 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<OpenAI.Chat.Compl
         : {}),
       store: env.AI_DISABLE_TRAINING_DATA ? false : undefined,
     });
+    markUp();
     recordCall(opts.rateKey);
     logger.info({
       rateKey: opts.rateKey,
@@ -363,7 +459,7 @@ export async function chatTurn(opts: ChatTurnOptions): Promise<OpenAI.Chat.Compl
     return res;
   } catch (err: any) {
     logger.error({ err: err?.message, rateKey: opts.rateKey }, '[AI] chatTurn failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }
 
@@ -400,6 +496,7 @@ export async function* streamMessages(opts: ChatTurnOptions): AsyncIterable<stri
         completionTokens = chunk.usage.completion_tokens;
       }
     }
+    markUp();
     logger.info({
       rateKey: opts.rateKey,
       provider: env.AI_PROVIDER,
@@ -410,6 +507,6 @@ export async function* streamMessages(opts: ChatTurnOptions): AsyncIterable<stri
     }, '[AI] streamMessages');
   } catch (err: any) {
     logger.error({ err: err?.message, rateKey: opts.rateKey }, '[AI] streamMessages failed');
-    throw err;
+    throw asUnavailable(err);
   }
 }

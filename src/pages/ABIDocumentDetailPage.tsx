@@ -16,6 +16,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { formatHtsCode } from '@/lib/htsFormat';
 import { cn } from '@/lib/utils';
 import {
   useAbiDocument,
@@ -28,6 +29,7 @@ import type {
   AbiDocument,
   ABIInvoice,
   ABIItem,
+  CbpWarning,
 } from '@/api/client';
 import {
   ENTRY_TYPES,
@@ -40,12 +42,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { BAND, FILL } from '@/components/dashboard/tones';
+import { answeredPayload, standingError, type EntryStepId, shownStatus } from '@/components/entries/cbpErrors';
+import { EntryMoney } from '@/components/entries/EntryMoney';
+import { EntryRejection } from '@/components/entries/EntryRejection';
+import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
 import { entryStatusOf } from '@/components/entries/status';
+import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { summarizeEntry } from '@/components/entries/summary';
 import { CopyButton } from '@/components/shipment-detail/CopyButton';
 import { stamp } from '@/components/shipment-detail/summary';
 import { usePortName } from '@/components/shipment-detail/usePortName';
+import { attestedLine, iorStatusLabel } from '@/components/abi-wizard/IorDeclarationFields';
+import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
 
 function lookupLabel(options: { value: string; label: string }[], value: string | null | undefined) {
   if (!value) return '';
@@ -96,10 +105,10 @@ function LabeledValue({
   return (
     <div className="min-w-0">
       <dt className="text-[12px] text-muted-foreground">{label}</dt>
-      <dd className={cn('mt-0.5 truncate text-[13.5px] font-medium', mono && 'font-mono text-[13px]')}>
+      <dd className={cn('mt-0.5 break-words text-[13.5px] font-medium', mono && 'font-mono text-[13px]')}>
         {value || <span className="font-sans text-[13.5px] font-normal text-muted-foreground">Not provided</span>}
       </dd>
-      {sub && <dd className="truncate text-[12.5px] text-muted-foreground">{sub}</dd>}
+      {sub && <dd className="break-words text-[12.5px] text-muted-foreground">{sub}</dd>}
     </div>
   );
 }
@@ -131,7 +140,7 @@ function ItemsTable({ items }: { items: ABIItem[] }) {
           {items.map((item, i) => (
             <TableRow key={i}>
               <TableCell className="font-mono text-xs">{item.sku ?? ''}</TableCell>
-              <TableCell className="font-mono text-xs">{item.htsNumber ?? ''}</TableCell>
+              <TableCell className="font-mono text-xs">{[...(item.additionalHtsNumbers ?? []), item.htsNumber].filter(Boolean).map((h) => <span key={h} className="block whitespace-nowrap">{formatHtsCode(h)}</span>)}</TableCell>
               <TableCell className="text-xs max-w-[240px]">
                 <span className="block truncate" title={item.description}>
                   {item.description ?? ''}
@@ -142,13 +151,14 @@ function ItemsTable({ items }: { items: ABIItem[] }) {
                 {item.values?.totalValueOfGoods != null
                   ? `${item.values.currency ?? ''} ${item.values.totalValueOfGoods.toLocaleString()}`
                   : ''}
+                {item.chargesUsd !== undefined && <span className="block text-muted-foreground">Charges ${item.chargesUsd.toLocaleString()}</span>}
               </TableCell>
               <TableCell className="text-xs text-right tabular-nums">
                 {item.quantity1 ?? ''}
               </TableCell>
               <TableCell className="text-xs text-right tabular-nums">
                 {item.weight?.gross
-                  ? `${item.weight.gross} ${item.weight.uom ?? ''}`.trim()
+                  ? `${item.weight.gross} ${{ K: 'kg', L: 'lb' }[item.weight.uom as string] ?? item.weight.uom ?? ''}`.trim()
                   : ''}
               </TableCell>
             </TableRow>
@@ -186,7 +196,7 @@ function InvoiceCard({ invoice, index }: { invoice: ABIInvoice; index: number })
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
             <LabeledValue label="Export date" value={formatYYYYMMDD(invoice.exportDate)} />
             <LabeledValue label="Country of export" value={invoice.countryOfExport} />
-            <LabeledValue label="Related parties" value={invoice.relatedParties} />
+            <LabeledValue label="Related parties" value={invoice.relatedParties && (invoice.relatedParties === 'Y' ? 'Yes' : 'No')} />
             <LabeledValue label="Currency" value={invoice.currency} />
           </dl>
           <ItemsTable items={invoice.items ?? []} />
@@ -210,6 +220,11 @@ function DetailSkeleton() {
   );
 }
 
+/** What a refused send says to fix first, for the toast. */
+function firstIssue(err: unknown): string | undefined {
+  return (err as { body?: { issues?: { message: string }[] } } | null)?.body?.issues?.[0]?.message;
+}
+
 export default function ABIDocumentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -223,6 +238,9 @@ export default function ABIDocumentDetailPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [cbpAction, setCbpAction] = useState<'REPLACE' | 'DELETE' | null>(null);
   const [cbpActionPending, setCbpActionPending] = useState(false);
+  // CBP warnings (foreign IOR rule) on a replacement or a send: the server asks first.
+  const [actionWarnings, setActionWarnings] = useState<CbpWarning[] | null>(null);
+  const [sendWarnings, setSendWarnings] = useState<CbpWarning[] | null>(null);
   const [reopening, setReopening] = useState(false);
   const queryClient = useQueryClient();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -250,12 +268,13 @@ export default function ABIDocumentDetailPage() {
   const invoices: ABIInvoice[] = (manifest0?.invoices ?? []) as ABIInvoice[];
   const consignee = payload.entryConsignee as any | undefined;
   const ior = payload.ior as any | undefined;
+  const iorAttested = ior ? attestedLine(ior) : null;
   const bond = payload.bond as any | undefined;
   const payment = payload.payment as any | undefined;
 
-  const handleTransmit = async () => {
+  const handleTransmit = async (acknowledgeWarnings = false) => {
     try {
-      const result = await sendDoc.mutateAsync(doc.id);
+      const result = await sendDoc.mutateAsync({ id: doc.id, acknowledgeWarnings });
       if (result.note) {
         toast.info(result.note);
       } else {
@@ -263,10 +282,14 @@ export default function ABIDocumentDetailPage() {
       }
       setShowTransmitConfirm(false);
     } catch (err: any) {
-      if (err?.status === 429) {
+      const warnings = cbpWarningsFrom(err);
+      if (warnings) {
+        setShowTransmitConfirm(false);
+        setSendWarnings(warnings);
+      } else if (err?.status === 429) {
         toast.error('Please wait a moment before trying again');
       } else {
-        toast.error(err?.body?.error || err?.message || 'Transmission failed');
+        toast.error(err?.body?.error || err?.message || 'Transmission failed', { description: firstIssue(err) });
       }
     }
   };
@@ -329,30 +352,35 @@ export default function ABIDocumentDetailPage() {
       doc.status === 'REJECTED');
   const isCancelled = doc.status === 'CANCELLED';
   const canResend = isNativeResendable(doc);
-  const onFile = isNative && isOnFileAtCbp(doc);
+  // An entry CBP cancelled cannot be changed, though CBP once held it.
+  const onFile = isNative && !isCancelled && isOnFileAtCbp(doc);
 
-  const handleCbpAction = async () => {
+  const handleCbpAction = async (acknowledgeWarnings = false) => {
     if (!cbpAction) return;
     setCbpActionPending(true);
     try {
-      await abiDocumentsApi.cbpAction(doc.id, cbpAction);
+      await abiDocumentsApi.cbpAction(doc.id, cbpAction, acknowledgeWarnings);
       toast.success(cbpAction === 'DELETE' ? 'Deletion sent to CBP.' : 'Replacement sent to CBP.');
       setCbpAction(null);
       queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
-      queryClient.invalidateQueries({ queryKey: ['abi-document', doc.id, 'cbp'] });
     } catch (err: any) {
-      toast.error(err?.body?.error || err?.message || 'Could not send to CBP');
+      const warnings = cbpWarningsFrom(err);
+      if (warnings) {
+        setActionWarnings(warnings);
+        return;
+      }
+      toast.error(err?.body?.error || err?.message || 'Could not send to CBP', { description: firstIssue(err) });
     } finally {
       setCbpActionPending(false);
     }
   };
 
-  const handleReopenRejected = async () => {
+  const handleReopenRejected = async (step?: EntryStepId) => {
     setReopening(true);
     try {
       await abiDocumentsApi.reopenRejected(doc.id);
       await queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
-      navigate(`/abi-documents/${doc.id}/edit`);
+      navigate(editPath(step));
     } catch (err: any) {
       toast.error(err?.body?.error || err?.message || 'Could not reopen the rejected changes');
     } finally {
@@ -360,8 +388,13 @@ export default function ABIDocumentDetailPage() {
     }
   };
 
+  const editPath = (step?: EntryStepId) => `/abi-documents/${doc.id}/edit${step ? `?step=${step}` : ''}`;
+  // A rejected replacement waits outside the entry: put it back before fixing it.
+  const openStep = (step: EntryStepId) => (onFile && doc.rejectedPayload ? handleReopenRejected(step) : navigate(editPath(step)));
+
+  const entryNumber = formatEntryNumber(doc.entryNumber);
   const summary = summarizeEntry(doc);
-  const { icon: StatusIcon } = entryStatusOf(doc.status);
+  const { icon: StatusIcon } = entryStatusOf(shownStatus(doc));
   const typeLabel = lookupLabel(ENTRY_TYPES, doc.entryType);
 
   return (
@@ -373,10 +406,10 @@ export default function ABIDocumentDetailPage() {
       <div className="-mt-2 flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className={cn('break-all text-[24px] font-semibold leading-8 tracking-[-0.01em]', doc.entryNumber && 'font-mono')}>
-              {doc.entryNumber ?? 'Draft entry'}
+            <h1 className={cn('text-[24px] font-semibold leading-8 tracking-[-0.01em]', doc.entryNumber && 'font-mono')}>
+              {entryNumber || 'Draft entry'}
             </h1>
-            <EntryStatusPill status={doc.status} />
+            <EntryStatusPill status={shownStatus(doc)} />
           </div>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             {[typeLabel, doc.iorName ?? ior?.name].filter(Boolean).join(' \u00b7 ') || 'Entry summary'}
@@ -399,7 +432,7 @@ export default function ABIDocumentDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-destructive hover:text-destructive"
+                className="gap-1.5 text-urgent hover:text-urgent"
                 onClick={() => setShowDeleteConfirm(true)}
               >
                 <Trash2 className="h-4 w-4" />
@@ -484,7 +517,7 @@ export default function ABIDocumentDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-destructive hover:text-destructive"
+                className="gap-1.5 text-urgent hover:text-urgent"
                 onClick={() => setCbpAction('DELETE')}
               >
                 <Trash2 className="h-4 w-4" />
@@ -501,7 +534,7 @@ export default function ABIDocumentDetailPage() {
           )}
 
 
-          {/* 7501 PDF — available for every status except cancelled;
+          {/* 7501 data copy (PDF): for every status except cancelled;
               non-accepted copies come out watermarked. */}
           {!isCancelled && (
             <Button
@@ -516,7 +549,7 @@ export default function ABIDocumentDetailPage() {
               ) : (
                 <FileText className="h-4 w-4" />
               )}
-              7501 PDF
+              7501 data copy
             </Button>
           )}
         </div>
@@ -535,8 +568,8 @@ export default function ABIDocumentDetailPage() {
             <div className="sm:text-right">
               <p className="text-[12px] text-foreground/70">Entry number</p>
               <p className="flex items-center gap-1 sm:justify-end">
-                <span className="font-mono text-[15px] font-semibold">{doc.entryNumber}</span>
-                <CopyButton value={doc.entryNumber} label="entry number" />
+                <span className="whitespace-nowrap font-mono text-[15px] font-semibold">{entryNumber}</span>
+                <CopyButton value={entryNumber} label="entry number" />
               </p>
             </div>
           )}
@@ -557,31 +590,12 @@ export default function ABIDocumentDetailPage() {
         </p>
       )}
 
-      {doc.lastError && (
-        <div role="alert" className="rounded-xl bg-urgent-tint px-4 py-3">
-          <p className="flex items-center gap-2 text-[13.5px] font-semibold text-urgent"><AlertTriangle className="h-4 w-4" aria-hidden />Last error</p>
-          <p className="mt-1 whitespace-pre-wrap text-[13px] text-foreground">{doc.lastError}</p>
-        </div>
-      )}
-
-      {/* A rejected replace: the entry went back to what CBP holds; the edits wait here. */}
-      {onFile && doc.rejectedPayload && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-soon-tint px-4 py-3">
-          <div className="min-w-0 flex-1 basis-64">
-            <p className="flex items-center gap-2 text-[13.5px] font-semibold"><AlertTriangle className="h-4 w-4 text-soon" aria-hidden />CBP rejected your replacement</p>
-            <p className="mt-1 text-[13px] text-foreground">CBP still holds the version it accepted before. Reopen your changes to fix and resend them. This replaces any edits made since the rejection.</p>
-          </div>
-          <Button size="sm" variant="outline" disabled={reopening} onClick={handleReopenRejected}>
-            {reopening && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
-            Reopen rejected changes
-          </Button>
-        </div>
-      )}
+      <EntryRejection doc={doc} onFix={openStep} onReopen={() => handleReopenRejected()} reopening={reopening} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
-          {isNative && <EntryCbpTimeline entryId={doc.id} />}
+          {isNative && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(doc)?.kind === 'cbp'} />}
 
           {/* Entries sent before the native connection keep their stored answers. */}
           {!isDraft && !isNative && (
@@ -602,6 +616,8 @@ export default function ABIDocumentDetailPage() {
             </section>
           )}
 
+          {!isCancelled && <EntryMoney entryId={doc.id} />}
+
           <section aria-labelledby="filed-title" className={PANEL}>
             <div className="px-5 pt-4">
               <h2 id="filed-title" className="text-[15px] font-semibold">{isDraft ? 'What will be filed' : 'What was filed'}</h2>
@@ -618,6 +634,12 @@ export default function ABIDocumentDetailPage() {
               <h3 className={H3}>Importer and bond</h3>
               <dl className={GRID}>
                 <LabeledValue label="Importer of record" value={doc.iorName ?? ior?.name} sub={doc.iorNumber ? <span className="font-mono">{doc.iorNumber}</span> : undefined} />
+                <LabeledValue
+                  label="Importer of record status"
+                  value={iorStatusLabel(ior)}
+                  sub={iorAttested ? <span title={iorAttested}>{iorAttested}</span> : undefined}
+                />
+                {ior?.brokerActingAsIor && <LabeledValue label="Broker acting as IOR for" value={ior.principalOnPoa ?? 'Yes'} mono={Boolean(ior.principalOnPoa)} />}
                 <LabeledValue label="Bond type" value={bond?.type ? lookupLabel(BOND_TYPES, bond.type) : null} />
                 <LabeledValue label="Bond tax ID" value={bond?.taxId} mono />
                 <LabeledValue label="Payment type" value={payment?.typeCode != null ? lookupLabel(PAYMENT_TYPE_CODES, String(payment.typeCode)) : null} />
@@ -711,9 +733,10 @@ export default function ABIDocumentDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Transmit entry to CBP?</AlertDialogTitle>
             <AlertDialogDescription>
-              This filing will be submitted to CBP. This action cannot be undone.
+              The entry goes to CBP. You cannot change it until CBP answers. Once CBP accepts it, you can send a replacement, or ask CBP to delete it while CBP still allows that.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <EntrySendFacts entryNumber={doc.entryNumber} importer={doc.iorName ?? ior?.name} />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={sendDoc.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -739,8 +762,17 @@ export default function ABIDocumentDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <SendAnywayDialog
+        warnings={sendWarnings}
+        onCancel={() => setSendWarnings(null)}
+        onSendAnyway={() => {
+          setSendWarnings(null);
+          handleTransmit(true);
+        }}
+      />
+
       {/* Replace / delete at CBP */}
-      <AlertDialog open={cbpAction !== null} onOpenChange={(open) => !open && setCbpAction(null)}>
+      <AlertDialog open={cbpAction !== null && actionWarnings === null} onOpenChange={(open) => !open && setCbpAction(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -749,7 +781,7 @@ export default function ABIDocumentDetailPage() {
             <AlertDialogDescription>
               {cbpAction === 'DELETE'
                 ? 'CBP is asked to delete the entry summary it holds for this entry number. CBP only allows this before the entry is scheduled for a statement or liquidation; if it refuses, the summary stays on file.'
-                : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, the version on file stays.'}
+                : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, it may also delete the version on file, so you would need to fix the entry and send it again right away.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -768,6 +800,18 @@ export default function ABIDocumentDetailPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <SendAnywayDialog
+        warnings={actionWarnings}
+        onCancel={() => {
+          setActionWarnings(null);
+          setCbpAction(null);
+        }}
+        onSendAnyway={() => {
+          setActionWarnings(null);
+          handleCbpAction(true);
+        }}
+      />
 
       {/* Delete confirmation */}
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>

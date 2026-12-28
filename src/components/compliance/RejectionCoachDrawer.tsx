@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Sparkles, Loader2, AlertCircle, RefreshCw, Plane } from '@/components/icons';
 import { complianceApi } from '@/api/client';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -52,6 +53,8 @@ const CONFIGS: Record<CoachMode, CoachConfig> = {
   },
 };
 
+const AI_DOWN = { title: 'AI is unavailable right now.', detail: "Try again in a few minutes. The filing's own page shows its details and any answer from CBP." };
+
 export function RejectionCoachDrawer({
   open,
   onOpenChange,
@@ -64,66 +67,43 @@ export function RejectionCoachDrawer({
   mode?: CoachMode;
 }) {
   const cfg = CONFIGS[mode];
+  const queryClient = useQueryClient();
   const [text, setText] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; detail: string } | null>(null);
   const [streaming, setStreaming] = useState(false);
   // Each run gets a number; a run that is no longer the latest stops writing.
   const runRef = useRef(0);
 
-  useEffect(() => {
-    if (!open || !filingId) return;
+  const start = useCallback(async (id: string) => {
     const run = ++runRef.current;
     setText('');
     setError(null);
     setStreaming(true);
-
-    (async () => {
-      try {
-        for await (const chunk of cfg.fetch(filingId)) {
-          if (runRef.current !== run) return;
-          setText((t) => t + chunk);
-        }
-      } catch (err: any) {
+    try {
+      for await (const chunk of cfg.fetch(id)) {
         if (runRef.current !== run) return;
-        if (err?.code === 'ai_unavailable') {
-          setError('The AI coach is not currently configured for this org.');
-        } else if (err?.code === 'ai_rate_limited') {
-          setError(err.message || 'Daily AI quota reached. Try again after UTC midnight.');
-        } else {
-          setError(err?.message || 'AI request failed. Please try again.');
-        }
-      } finally {
-        if (runRef.current === run) setStreaming(false);
+        setText((t) => t + chunk);
       }
-    })();
+    } catch (err: any) {
+      if (runRef.current !== run) return;
+      const code = err?.code ?? err?.body?.code;
+      setError(code === 'ai_unavailable' ? AI_DOWN : { title: "Couldn't generate guidance", detail: err?.message || 'AI request failed. Please try again.' });
+      // The page's own "AI coach on" line should agree with what just happened.
+      if (code === 'ai_unavailable') void queryClient.invalidateQueries({ queryKey: ['compliance', 'ai-status'] });
+    } finally {
+      if (runRef.current === run) setStreaming(false);
+    }
+  }, [cfg, queryClient]);
 
+  useEffect(() => {
+    if (!open || !filingId) return;
+    void start(filingId);
     return () => {
       // A counter, not a DOM node: bumping the live value is what retires this run.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       runRef.current++;
     };
-  }, [open, filingId, mode, cfg]);
-
-  function regenerate() {
-    if (!filingId) return;
-    const run = ++runRef.current;
-    setText('');
-    setError(null);
-    setStreaming(true);
-    (async () => {
-      try {
-        for await (const chunk of cfg.fetch(filingId)) {
-          if (runRef.current !== run) return;
-          setText((t) => t + chunk);
-        }
-      } catch (err: any) {
-        if (runRef.current !== run) return;
-        setError(err?.message || 'AI request failed.');
-      } finally {
-        if (runRef.current === run) setStreaming(false);
-      }
-    })();
-  }
+  }, [open, filingId, start]);
 
   const HeroIcon = cfg.HeroIcon;
 
@@ -149,14 +129,15 @@ export function RejectionCoachDrawer({
 
         {/* Streaming body */}
         <div className="flex-1 overflow-y-auto px-6 py-5" aria-live="polite">
+          {error && text && <div className="mb-5"><CoachMarkdown text={text} streaming={false} /></div>}
           {error ? (
             <div role="alert" className={cn('flex items-center gap-4 rounded-xl px-4 py-4', BAND.urgent)}>
               <span aria-hidden className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-white dark:text-background', FILL.urgent)}>
                 <AlertCircle weight="duotone" className="h-5 w-5" />
               </span>
               <div className="min-w-0">
-                <p className="text-[16px] font-semibold leading-6">Couldn't generate guidance</p>
-                <p className="mt-0.5 text-[13px] text-foreground/75">{error}</p>
+                <p className="text-[16px] font-semibold leading-6">{error.title}</p>
+                <p className="mt-0.5 text-[13px] text-foreground/75">{error.detail}</p>
               </div>
             </div>
           ) : text.length === 0 && streaming ? (
@@ -188,7 +169,7 @@ export function RejectionCoachDrawer({
           <Button
             variant="outline"
             size="sm"
-            onClick={regenerate}
+            onClick={() => filingId && void start(filingId)}
             disabled={streaming}
             className="shrink-0"
           >

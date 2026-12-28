@@ -44,7 +44,19 @@ export function uiToYYYYMMDD(v: string | undefined | null): string {
 // ─── US states (inline — no existing helper in the codebase) ──
 // US_STATES, COUNTRIES, CURRENCIES live in src/data/geo.ts — re-exported here
 // so existing imports from this module keep working.
-export { US_STATES, COUNTRIES, CURRENCIES } from '@/data/geo';
+export { US_STATES, COUNTRIES } from '@/data/geo';
+
+/**
+ * Currencies the engine converts at CBP's certified rate (server
+ * services/cbp/currency.ts). Another one already on a draft stays visible.
+ */
+const ENTRY_CURRENCIES = ['USD', 'EUR'];
+export function currencyOptions(current: string | undefined) {
+  const options = ENTRY_CURRENCIES.map((c) => ({ value: c, label: c }));
+  return !current || ENTRY_CURRENCIES.includes(current)
+    ? options
+    : [...options, { value: current, label: `${current} (not supported yet, use USD)` }];
+}
 
 // ─── HintLabel ─────────────────────────────────────────────
 export const HintLabel = memo(function HintLabel({
@@ -89,6 +101,7 @@ export const HintLabel = memo(function HintLabel({
 export const TextField = memo(function TextField({
   label,
   hint,
+  note,
   required,
   placeholder,
   value,
@@ -102,6 +115,8 @@ export const TextField = memo(function TextField({
 }: {
   label: string;
   hint?: string;
+  /** A line under the field about what is in it. */
+  note?: string;
   required?: boolean;
   placeholder?: string;
   value: string;
@@ -115,13 +130,14 @@ export const TextField = memo(function TextField({
 }) {
   const fieldId = useId();
   const errorId = `${fieldId}-error`;
+  const noteId = `${fieldId}-note`;
   return (
     <div className={cn('space-y-1.5', cls)}>
       <HintLabel label={label} hint={hint} required={required} labelExtra={labelExtra} htmlFor={fieldId} />
       <Input
         id={fieldId}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={error ? errorId : note ? noteId : undefined}
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -130,6 +146,7 @@ export const TextField = memo(function TextField({
         disabled={disabled}
         className={cn(error && 'border-urgent focus-visible:ring-red-500')}
       />
+      {note && !error && <p id={noteId} className="text-xs text-muted-foreground">{note}</p>}
       {error && (
         <p id={errorId} className="text-xs text-urgent flex items-center gap-1">
           <AlertCircle className="h-3 w-3" />
@@ -148,6 +165,7 @@ const NONE_VALUE = '__none__';
 export const SelectField = memo(function SelectField({
   label,
   hint,
+  note,
   required,
   value,
   onChange,
@@ -161,6 +179,8 @@ export const SelectField = memo(function SelectField({
 }: {
   label: string;
   hint?: string;
+  /** A line under the field about what is in it. */
+  note?: string;
   required?: boolean;
   value: string;
   onChange: (v: string) => void;
@@ -174,6 +194,7 @@ export const SelectField = memo(function SelectField({
 }) {
   const fieldId = useId();
   const errorId = `${fieldId}-error`;
+  const noteId = `${fieldId}-note`;
   return (
     <div className={cn('space-y-1.5', cls)}>
       <HintLabel label={label} hint={hint} required={required} labelExtra={labelExtra} htmlFor={fieldId} />
@@ -185,7 +206,7 @@ export const SelectField = memo(function SelectField({
         <SelectTrigger
           id={fieldId}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={error ? errorId : note ? noteId : undefined}
           className={cn(error && 'border-urgent')}
         >
           <SelectValue placeholder={placeholder || 'Select...'} />
@@ -202,6 +223,7 @@ export const SelectField = memo(function SelectField({
           ))}
         </SelectContent>
       </Select>
+      {note && !error && <p id={noteId} className="text-xs text-muted-foreground">{note}</p>}
       {error && (
         <p id={errorId} className="text-xs text-urgent flex items-center gap-1">
           <AlertCircle className="h-3 w-3" />

@@ -14,11 +14,17 @@ export function useInbondList(params?: InbondListParams) {
   });
 }
 
+/** How often to re-read a filing while CBP's answer is outstanding. */
+export const INBOND_PENDING_POLL_MS = 10_000;
+
 export function useInbondFiling(id: string | undefined) {
   return useQuery({
     queryKey: ['inbond', id],
     queryFn: () => inbondApi.get(id!),
     enabled: !!id,
+    // Poll only while a CBP transaction is in flight; stop once it settles.
+    refetchInterval: (query) =>
+      query.state.data?.filing?.pendingAction ? INBOND_PENDING_POLL_MS : false,
   });
 }
 
@@ -83,5 +89,54 @@ export function useRecordInbondEvent() {
       queryClient.invalidateQueries({ queryKey: ['inbond', id] });
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
     },
+  });
+}
+
+function useInvalidateFiling() {
+  const queryClient = useQueryClient();
+  return (id: string) => {
+    queryClient.invalidateQueries({ queryKey: ['inbond', id] });
+    queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
+  };
+}
+
+/**
+ * Send the in-bond add to CBP. Errors carry err.status and err.body
+ * ({error, code, issues?}); the filing query is re-read either way so the
+ * page shows what the server now holds.
+ */
+export function useTransmitInbond() {
+  const invalidate = useInvalidateFiling();
+  return useMutation({
+    mutationFn: (id: string) => inbondApi.transmit(id),
+    onSettled: (_data, _err, id) => invalidate(id),
+  });
+}
+
+/** Send a CBP delete for an authorized in-bond. */
+export function useCancelInbondAtCbp() {
+  const invalidate = useInvalidateFiling();
+  return useMutation({
+    mutationFn: (id: string) => inbondApi.cancel(id),
+    onSettled: (_data, _err, id) => invalidate(id),
+  });
+}
+
+/** CANCELLED or REJECTED back to DRAFT, same in-bond number. */
+export function useReopenInbond() {
+  const invalidate = useInvalidateFiling();
+  return useMutation({
+    mutationFn: (id: string) => inbondApi.reopen(id),
+    onSettled: (_data, _err, id) => invalidate(id),
+  });
+}
+
+/** Send one recorded or rejected event to CBP. */
+export function useTransmitInbondEvent() {
+  const invalidate = useInvalidateFiling();
+  return useMutation({
+    mutationFn: ({ id, eventId }: { id: string; eventId: string }) =>
+      inbondApi.transmitEvent(id, eventId),
+    onSettled: (_data, _err, { id }) => invalidate(id),
   });
 }

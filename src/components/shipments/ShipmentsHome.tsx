@@ -11,12 +11,15 @@ import { FilterTabs } from '@/components/dashboard/FilterTabs';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { TINT } from '@/components/dashboard/tones';
 import { PlanLimitModal } from '@/components/PlanLimitModal';
+import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { useCurrentUser } from '@/hooks/useAuth';
 import { useNow } from '@/hooks/useDashboard';
 import { useBulkDelete, useBulkSubmit, useFilingFacets, useFilingsPage } from '@/hooks/useFilings';
 import type { Capability } from '@/lib/planMeta';
+import { unsentLines } from '@/lib/sendErrors';
 import { cn } from '@/lib/utils';
+import type { Filing } from '@/types/shipment';
 import { ExportMenu, TemplateMenu } from './ShipmentsActions';
 import { ShipmentsSkeleton } from './ShipmentsSkeleton';
 import { ShipmentsTable } from './ShipmentsTable';
@@ -49,6 +52,10 @@ export default function ShipmentsHome() {
   const now = useNow();
   const [planPrompt, setPlanPrompt] = useState<{ capability?: Capability } | null>(null);
   const { send, sendingId } = useSend(setPlanPrompt);
+  // What the open confirmation is about. Held apart from `asking` so the text stays put while it closes.
+  const [toConfirm, setToConfirm] = useState<Filing[]>([]);
+  const [asking, setAsking] = useState(false);
+  const askToSend = (filings: Filing[]) => { setToConfirm(filings); setAsking(true); };
   const bulkSubmit = useBulkSubmit();
   const bulkDelete = useBulkDelete();
 
@@ -74,7 +81,8 @@ export default function ShipmentsHome() {
   const toSend = tabs.find((t) => t.key === 'draft')!.count + tabs.find((t) => t.key === 'rejected')!.count;
   const filtered = hasFilters(state);
   const pickedRows = rows.filter((r) => selected.has(r.id));
-  const draftIds = pickedRows.filter((r) => r.status === 'draft').map((r) => r.id);
+  const drafts = pickedRows.filter((r) => r.status === 'draft');
+  const draftIds = drafts.map((r) => r.id);
 
   const onSort = (field: Sort) =>
     update(field === state.sort ? { dir: state.dir === 'asc' ? 'desc' : 'asc' } : { sort: field, dir: field === 'createdAt' ? 'desc' : 'asc' });
@@ -84,14 +92,19 @@ export default function ShipmentsHome() {
       ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
       return next;
     });
-  const sendDrafts = async () => {
+  const sendConfirmed = async () => {
+    if (toConfirm.length === 1) await send(toConfirm[0]);
+    else await sendMany(toConfirm.map((f) => f.id));
+    setAsking(false);
+  };
+  const sendMany = async (ids: string[]) => {
     try {
-      const r = await bulkSubmit.mutateAsync(draftIds);
+      const r = await bulkSubmit.mutateAsync(ids);
       setSelected(new Set());
-      if (r.submitted > 0) toast.success(`${r.submitted} sent to CBP${r.failed > 0 ? `, ${r.failed} not sent` : ''}.`);
-      else toast.error(`None of the ${r.failed} were sent.`);
-    } catch {
-      toast.error('The drafts were not sent.');
+      if (r.submitted > 0) toast.success(`${r.submitted} sent to CBP.`);
+      if (r.failed > 0) toast.error(`${r.failed} not sent:\n${unsentLines(r.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
+    } catch (err: any) {
+      toast.error(err?.body?.error || 'The drafts were not sent.');
     }
   };
   const deleteDrafts = async () => {
@@ -147,7 +160,7 @@ export default function ShipmentsHome() {
             selected={selected}
             onSelect={onSelect}
             sendingId={sendingId}
-            onSend={send}
+            onSend={(f) => askToSend([f])}
           />
         </div>
         <Pagination page={state.page} pageCount={pageCount} total={total} pageSize={PAGE_SIZE} onChange={(page) => {
@@ -163,6 +176,14 @@ export default function ShipmentsHome() {
     <MotionConfig reducedMotion="user">
       <div className={PAGE}>
         <PlanLimitModal open={planPrompt !== null} onClose={() => setPlanPrompt(null)} capability={planPrompt?.capability} />
+        <TransmitConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          filings={toConfirm}
+          actionLabel={toConfirm.length === 1 ? 'Send this ISF to CBP' : `Send ${toConfirm.length} ISFs to CBP`}
+          onConfirm={sendConfirmed}
+          pending={sendingId !== null || bulkSubmit.isPending}
+        />
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.015em]">Shipments</h1>
@@ -188,7 +209,7 @@ export default function ShipmentsHome() {
               drafts={draftIds.length}
               sending={bulkSubmit.isPending}
               deleting={bulkDelete.isPending}
-              onSend={sendDrafts}
+              onSend={() => askToSend(drafts)}
               onDelete={deleteDrafts}
               onClear={() => setSelected(new Set())}
             />

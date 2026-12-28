@@ -18,6 +18,7 @@
     "hts:ingest": "tsx src/abi-engine/refdata/ingestCli.ts"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.100",
     "@prisma/client": "^6.9.0",
     "@sentry/node": "^10.56.0",
     "@types/pg": "^8.20.0",
@@ -38,6 +39,7 @@
     "nodemailer": "^9.0.1",
     "openai": "^6.37.0",
     "otpauth": "^9.5.1",
+    "pdfjs-dist": "5.6.205",
     "pdfkit": "^0.18.0",
     "pg": "^8.20.0",
     "pino": "^10.3.1",

@@ -16,6 +16,23 @@ export const cbpTransport: GuardedTransport = guardTransport(
   { environment: env.CBP_ENVIRONMENT },
 );
 
+/**
+ * The ACE Air Manifest queue pair on the same bridge and queue manager
+ * (docs/specs/air-ams-native.md), behind the same environment guard. Only
+ * used while AIR_AMS_NATIVE is on; queue names live in the bridge's env.
+ */
+export const cbpAirTransport: GuardedTransport = guardTransport(
+  createTransport(
+    {
+      ABI_TRANSPORT: env.ABI_TRANSPORT,
+      MQIPT_BRIDGE_URL: env.MQIPT_BRIDGE_URL,
+      MQIPT_BRIDGE_TOKEN: env.MQIPT_BRIDGE_TOKEN,
+    },
+    'air',
+  ),
+  { environment: env.CBP_ENVIRONMENT },
+);
+
 /** Inputs for certTrafficGate / certTrafficAllowed. */
 export const cbpTrafficConfig = {
   transport: env.ABI_TRANSPORT,

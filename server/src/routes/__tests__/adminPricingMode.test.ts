@@ -52,3 +52,31 @@ describe('PUT /admin/organizations/:id/pricing billing mode', () => {
     expect(prisma.subscription.update).toHaveBeenCalled();
   });
 });
+
+describe('PUT /admin/organizations/:id/pricing invoiced terms', () => {
+  const PRICES = { isfCents: 500, entryLinkedCents: null, entryOnlyCents: null, billingMode: 'invoiced' };
+
+  it.each([
+    ['blank minimum', { monthlyMinimumCents: null, includedIsfs: 0 }, /monthly minimum/i],
+    ['missing minimum', { includedIsfs: 0 }, /monthly minimum/i],
+    ['blank included ISFs', { monthlyMinimumCents: 0, includedIsfs: null }, /included/i],
+  ])('refuses a %s instead of filling in the pilot terms', async (_name, terms, message) => {
+    const res = await put({ ...PRICES, ...terms });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(message);
+    expect(prisma.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it('saves a $0 minimum as $0', async () => {
+    const res = await put({ ...PRICES, monthlyMinimumCents: 0, includedIsfs: 0 });
+    expect(res.statusCode).toBe(200);
+    expect(prisma.subscription.update.mock.calls[0][0].data).toMatchObject({ monthlyMinimumCents: 0, includedIsfs: 0 });
+  });
+
+  it('keeps saved terms the request leaves out', async () => {
+    prisma.subscription.findUnique.mockResolvedValue({ id: 's1', orgId: 'o1', billingMode: 'invoiced', plan: null, monthlyMinimumCents: 10000, includedIsfs: 5 });
+    const res = await put(PRICES);
+    expect(res.statusCode).toBe(200);
+    expect(prisma.subscription.update.mock.calls[0][0].data).not.toHaveProperty('monthlyMinimumCents');
+  });
+});

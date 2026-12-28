@@ -44,7 +44,7 @@ export function ChatWidget() {
         ? 'Add anything else while we connect you…'
         : 'Ask anything about your shipments…';
 
-  const showHumanCta = !inHumanFlow && (aiUnavailable || aiOn);
+  const showHumanCta = !inHumanFlow;
 
   return (
     <>
@@ -166,7 +166,7 @@ export function ChatWidget() {
             {/* AI fully off and no human flow: explain + the CTA above is the path */}
             {!aiOn && !inHumanFlow && (
               <p className="border-t border-border px-4 py-3 text-center text-[12px] text-muted-foreground">
-                Our AI assistant is offline right now. Use “Talk to a human” to reach a specialist.
+                The AI assistant is unavailable right now. Use “Talk to a human” to reach our team.
               </p>
             )}
           </motion.div>

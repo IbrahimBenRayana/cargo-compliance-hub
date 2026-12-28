@@ -1,5 +1,6 @@
 import { Router, type Response } from 'express';
 import { isOverdue } from '../services/cbp/unanswered.js';
+import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
 import { ch99Semantics } from '../abi-engine/duty/rateExpression.js';
 import { ch99SearchWhere, rankCh99Results } from '../abi-engine/payload/ch99.js';
@@ -13,7 +14,8 @@ import { billShipment } from '../services/shipmentBilling.js';
 import { ccApiLimiter } from '../middleware/rateLimiter.js';
 import {
   abiDocumentBodySchema,
-  createABIDocumentSchema,
+  saveABIDocumentSchema,
+  draftSaveMessage,
   updateABIDocumentSchema,
   listABIDocumentsQuerySchema,
 } from '../schemas/abiDocument.js';
@@ -27,7 +29,7 @@ import {
   extractDenormFromPayload,
 } from '../services/abiDocumentMapper.js';
 import { sanitizeErrorMessage } from '../services/errorTranslator.js';
-import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, reopenRejectedReplace } from '../services/abiWrite.js';
+import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../services/abiWrite.js';
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
@@ -36,6 +38,7 @@ import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js'
 import { estimateDutyForBody } from '../services/dutyEstimate.js';
 import { convertInvoiceValuesToUsd } from '../services/cbp/currency.js';
 import type { AbiDocumentBody } from '../services/abi/types.js';
+import { loadHtsUnits } from '../abi-engine/refdata/htsUnits.js';
 import { DbHtsRateSource } from '../abi-engine/refdata/dbRateSource.js';
 import {
   drawEntryNumber,
@@ -44,6 +47,8 @@ import {
 } from '../services/entryNumberBlocks.js';
 import { renderEntry7501Pdf } from '../services/entryPdf.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
+import { stampIorAttestation } from '../services/abi/iorAttestation.js';
+import { rememberImporter } from '../services/importerProfiles.js';
 import {
   parseLineImportCsv,
   LINE_IMPORT_TEMPLATE,
@@ -51,6 +56,7 @@ import {
 } from '../services/lineImport.js';
 
 const router = Router();
+const loadUnits = (htsNumbers: string[]) => loadHtsUnits(prisma.htsRateLine, htsNumbers);
 router.use(authMiddleware);
 // ABI Entry (7501/3461) is gated to the ISF+Entry and Complete tiers. ISF-only
 // orgs get 403 feature_not_in_plan on every route here (the UI also hides it).
@@ -84,18 +90,28 @@ function mergePayload(existing: any, incoming: any): any {
 // ── POST / — Create DRAFT locally ──────────────────────
 
 router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
-  const parsed = createABIDocumentSchema.safeParse(req.body);
+  const parsed = saveABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
     return;
   }
   const outcome = await createAbiDocumentForOrg({
     data: parsed.data,
     orgId: req.user!.orgId,
     userId: req.user!.id,
+    attestedBy: req.user!,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
+
+/** An accepted entry whose replacement CBP rejected lists as rejected: CBP may no longer hold it. */
+function entryStatusWhere(statuses: string[]) {
+  const plain = { status: { in: statuses } };
+  const [accepted, rejected] = [statuses.includes('ACCEPTED'), statuses.includes('REJECTED')];
+  if (accepted === rejected) return plain;
+  const uncertain = { status: 'ACCEPTED', onFileUncertain: true };
+  return accepted ? { ...plain, NOT: uncertain } : { OR: [plain, uncertain] };
+}
 
 // ── GET / — List with filters + pagination ─────────────
 
@@ -106,9 +122,10 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
 
-  const { status, mbolNumber, entryNumber, skip, take } = parsed.data;
+  const { status, mbolNumber, entryNumber, filingId, skip, take } = parsed.data;
   const where: any = { orgId: req.user!.orgId };
-  if (status) where.status = status.length === 1 ? status[0] : { in: status };
+  if (status) Object.assign(where, entryStatusWhere(status));
+  if (filingId) where.filingId = filingId;
   if (mbolNumber) where.mbolNumber = { contains: mbolNumber, mode: 'insensitive' };
   if (entryNumber) where.entryNumber = { contains: entryNumber, mode: 'insensitive' };
 
@@ -144,8 +161,13 @@ router.get('/facets', async (req: AuthRequest, res: Response): Promise<void> => 
   const where: any = { orgId: req.user!.orgId };
   if (mbolNumber) where.mbolNumber = { contains: mbolNumber, mode: 'insensitive' };
   if (entryNumber) where.entryNumber = { contains: entryNumber, mode: 'insensitive' };
-  const rows = await prisma.abiDocument.groupBy({ by: ['status'], where, _count: { _all: true } });
-  res.set('Cache-Control', 'private, no-store').json({ status: Object.fromEntries(rows.map((r) => [r.status, r._count._all])) });
+  const rows = await prisma.abiDocument.groupBy({ by: ['status', 'onFileUncertain'], where, _count: { _all: true } });
+  const status: Record<string, number> = {};
+  for (const r of rows) {
+    const shown = r.status === 'ACCEPTED' && r.onFileUncertain ? 'REJECTED' : r.status;
+    status[shown] = (status[shown] ?? 0) + r._count._all;
+  }
+  res.set('Cache-Control', 'private, no-store').json({ status });
 });
 
 // ── GET /overlay-hts?q= — Chapter 99 overlay subheading lookup ─────
@@ -185,6 +207,15 @@ router.get('/overlay-hts', async (req: AuthRequest, res: Response): Promise<void
         description: r.description,
       })),
   });
+});
+
+// ── GET /hts-units?hts= — CBP's reporting units for HTS numbers ────
+// Comma-separated 10-digit numbers, for the quantity fields' labels. null:
+// the tariff's unit is not known, so the filer types it. BEFORE /:id.
+
+router.get('/hts-units', async (req: AuthRequest, res: Response): Promise<void> => {
+  const asked = (typeof req.query.hts === 'string' ? req.query.hts : '').split(',').filter((n) => /^\d{10}$/.test(n)).slice(0, 200);
+  res.json({ data: Object.fromEntries(await loadUnits(asked)) });
 });
 
 // ── GET /line-import-template — CSV template for bulk line import ──
@@ -232,30 +263,42 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
   if (!isEntryEditable(existing)) {
-    res.status(400).json({
-      error: existing.pendingAction
-        ? 'This entry is waiting for CBP; edit it once CBP has answered.'
-        : `Cannot edit document in status ${existing.status}`,
-    });
+    res.status(400).json({ error: notEditableReason(existing) });
     return;
   }
 
   const parsed = updateABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
     return;
   }
 
-  const merged = mergePayload(existing.payload, parsed.data.payload);
+  const unstamped = mergePayload(existing.payload, parsed.data.payload);
+  const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
   const denorm = extractDenormFromPayload(merged);
 
-  const updated = await prisma.abiDocument.update({
-    where: { id: existing.id },
-    data: {
-      payload: merged,
-      ...denorm,
-    },
-  });
+  let updated;
+  try {
+    updated = await prisma.abiDocument.update({
+      where: { id: existing.id },
+      data: {
+        payload: merged,
+        ...denorm,
+      },
+    });
+  } catch (err) {
+    // The only unique column a save writes is the entry number.
+    if ((err as { code?: string }).code !== 'P2002') throw err;
+    res.status(409).json({
+      error: `Not saved. Entry number ${merged.entryNumber} is already on another entry.`,
+      code: 'ENTRY_NUMBER_TAKEN',
+    });
+    return;
+  }
+  // Saved importers: remember a completed declaration for the next entry.
+  rememberImporter(req.user!.orgId, merged.ior, req.user!).catch((err) =>
+    logger.warn({ err, docId: existing.id }, '[AbiDocuments] saving the importer profile failed')
+  );
 
   res.json({ data: updated });
 });
@@ -347,7 +390,7 @@ router.post('/:id/estimate-duty', async (req: AuthRequest, res: Response): Promi
   const result = await estimateDutyForBody(
     doc.payload,
     new DbHtsRateSource(prisma.htsRateLine),
-    { convertToUsd: convertInvoiceValuesToUsd },
+    { convertToUsd: convertInvoiceValuesToUsd, loadUnits },
   );
   res.json({ data: result });
 });
@@ -470,7 +513,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
 
   const doc = await prisma.abiDocument.findFirst({
     where: { id, orgId: req.user!.orgId },
-    include: { organization: { select: { name: true } } },
+    include: { organization: { select: { name: true, address: true, phone: true } } },
   });
   if (!doc) {
     res.status(404).json({ error: 'ABI document not found' });
@@ -482,14 +525,14 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
   }
 
   try {
-    const estimate = await estimateDutyForBody(doc.payload, new DbHtsRateSource(prisma.htsRateLine), { convertToUsd: convertInvoiceValuesToUsd });
-    // Block 32/35 show dollars: the same CBP-rate conversion the duty uses.
+    const estimate = await estimateDutyForBody(doc.payload, new DbHtsRateSource(prisma.htsRateLine), { convertToUsd: convertInvoiceValuesToUsd, loadUnits });
+    // The value blocks show dollars: the same CBP-rate conversion the duty uses.
     // A currency that cannot be converted prints as entered (the estimate
     // then shows dashes and its issue).
     const pdfBody = await convertInvoiceValuesToUsd(doc.payload as unknown as AbiDocumentBody)
       .then((c) => c.body)
       .catch(() => doc.payload);
-    // Column 33 rate text: exact 10-digit rate line, falling back to the
+    // Rate column text: exact 10-digit rate line, falling back to the
     // 8-digit parent — same resolution DbHtsRateSource uses.
     const rateText = async (hts: string): Promise<string | null> => {
       const flat = hts.replace(/\D/g, '');
@@ -506,6 +549,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
       estimate,
       rateText,
       orgName: doc.organization.name,
+      filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: (await loadOrgCbpConfig(doc.orgId))?.filerCode ?? null },
     });
 
     const filename = `7501-${(doc.entryNumber ?? doc.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
@@ -533,12 +577,13 @@ router.post('/:id/preflight', async (req: AuthRequest, res: Response): Promise<v
     orgId: req.user!.orgId,
     userId: req.user!.id,
     action: doc.cbpState === 'ON_FILE' ? 'REPLACE' : 'ADD',
+    requireUsAttestation: true,
   });
   if (!built.ok) {
     res.json({ ready: false, ...built.body });
     return;
   }
-  res.json({ ready: true, filerCode: built.filerCode, releaseRequested: built.releaseRequested, conversions: built.conversions });
+  res.json({ ready: true, filerCode: built.filerCode, releaseRequested: built.releaseRequested, conversions: built.conversions, warnings: built.warnings });
 });
 
 router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -548,6 +593,8 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     orgId: req.user!.orgId,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
+    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -562,7 +609,11 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
     res.status(400).json({ error: "action must be 'REPLACE' or 'DELETE'" });
     return;
   }
-  const outcome = await transmitEntryNative({ docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action });
+  const outcome = await transmitEntryNative({
+    docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action,
+    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    requireUsAttestation: true,
+  });
   res.status(outcome.httpStatus).json(outcome.body);
 });
 
@@ -594,7 +645,9 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
       inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
     },
   });
-  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: isOverdue(t) })) });
+  // A cancelled entry is no longer waiting for an answer.
+  const live = entry.status !== 'CANCELLED';
+  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t) })) });
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────

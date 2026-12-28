@@ -105,7 +105,7 @@ function keywordOnly(candidates: Candidate[], revision: string, why: string): Cl
   const suggestions = candidates.slice(0, KEYWORD_RESULTS).map(plainSuggestion);
   return {
     status: 'keyword_only',
-    message: `${why} These suggestions are based on matching words only; check each one before you use it.`,
+    message: `${why} The lines below come from matching words only and may be for different goods; check each one before you use it.`,
     suggestions,
     dutySpreadWarning: dutySpreadWarning(suggestions.map((s) => s.generalRate)),
     ...base(revision),

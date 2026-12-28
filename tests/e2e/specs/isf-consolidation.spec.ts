@@ -26,7 +26,9 @@ test('three house bills become three ISFs; bulk submit; CBP accepts each', async
   for (let i = 0; i < 3; i++) await rows.nth(i).getByRole('checkbox').check();
   await page.getByRole('button', { name: /^(Submit 3|Send 3 drafts)$/ }).click();
   const confirm = page.getByRole('alertdialog');
-  if (await confirm.isVisible().catch(() => false)) await confirm.getByRole('button', { name: /Send|Submit|Confirm/ }).last().click();
+  await expect(confirm.getByText('Send 3 ISFs to CBP?')).toBeVisible();
+  for (const hbl of hbls) await expect(confirm.getByText(hbl)).toBeVisible();
+  await confirm.getByRole('button', { name: 'Send to CBP' }).click();
 
   // CBP answers each within a couple of minutes; the list shows the result.
   await expect.poll(async () => {

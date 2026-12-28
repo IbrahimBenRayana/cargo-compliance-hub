@@ -11,6 +11,8 @@ T. Morishita's answer to our Aug 4 versions question before Phase 1 coding.
 | `core/abi-automation-requirements-2022.pdf` | ABI Automation Requirements (2022) | Getting-started/onboarding requirements |
 | `core/batch-block-control-v23-2023-06.pdf` | ABI Batch & Block Control V23 | Envelope builder (A/B…Y/Z records, scenario tag @ B-rec pos 60) |
 | `entry-summary/ae-ax-create-update-2026-07.pdf` | **Entry Summary Create/Update (AE/AX), Jul 2026** | The core spec — all 89 scenarios |
+| `entry-summary/ae-ax-create-update-v114-2026-12.pdf`, `entry-summary/es-query-v29-2026-12.pdf`, `cargo-release/cargo-release-guide-v41.2-2026-12.pdf`, `cargo-release/cargo-release-condition-codes-2026-12.pdf` | Draft chapters: CERT Dec 22 2026, **PROD Jan 5 2027** | Foreign importer of record rule (`docs/specs/foreign-ior-rule.md`), downloaded 2026-12-23 |
+| `reference-data/ace-catair-error-dictionary-v58-2026-12.xlsx` | ES Error Dictionary V58 | `refdata/aeErrorDictionary.ts` via `server/scripts/gen-ae-error-dictionary.py` |
 | `entry-summary/appendix-b-valid-codes-2026-07.pdf` | Appendix B — Valid Codes, Jul 2026 | Validation rules engine + response parsing |
 | `entry-summary/uc-status-notification-v30-2025-06.pdf` | ES Status Notification (UC) V30 | Scenario 062; inbound processor |
 | `entry-summary/es-query-v26-2026-05.pdf` | Entry Summary Query V26 | Scenario 050 |

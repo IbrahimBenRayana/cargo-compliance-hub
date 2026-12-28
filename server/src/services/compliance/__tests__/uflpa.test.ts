@@ -62,15 +62,31 @@ describe('assessUflpaRisk', () => {
     expect(result.htsMatches).toContain('3818.00.00');
   });
 
-  it('promotes "low" to "elevated" when a China-origin party ships China-origin goods on a non-priority HTS', () => {
-    // The defensive "manufacturer is in China + China-origin commodities"
-    // nudge picks up suppliers we'd otherwise miss.
+  it('does not flag China origin on its own, and says what to check', () => {
     const result = assessUflpaRisk({
       manufacturer: { country: 'CN', city: 'Shanghai' },
       commodities: [{ htsCode: '8471.30.01', countryOfOrigin: 'CN' }],
     });
+    expect(result.severity).toBe('low');
+    expect(result.reasons).toEqual(['China origin: check the UFLPA entity list']);
+    expect(result.recommendation).toBe('China origin: check the UFLPA entity list.');
+  });
+
+  it('reads every manufacturer when the filing names several', () => {
+    const result = assessUflpaRisk({
+      manufacturer: [{ country: 'CN', city: 'Shenzhen' }, { country: 'CN', city: 'Urumqi' }],
+      commodities: [{ htsCode: '8471.30.01', countryOfOrigin: 'CN' }],
+    });
     expect(result.severity).toBe('elevated');
-    expect(result.reasons.some((r) => r.toLowerCase().includes('verify supply chain'))).toBe(true);
+    expect(result.reasons[0]).toContain('Urumqi');
+  });
+
+  it('matches whole place names only, and city names only in China', () => {
+    const at = (city: string, country: string, address1 = '') => assessUflpaRisk({ manufacturer: { city, country, address1 }, commodities: [] }).severity;
+    expect(at('Shanghai', 'CN', '12 Military Road')).toBe('low');
+    expect(at('Aksu', 'TR')).toBe('low');
+    expect(at('Ürümqi', 'CN')).toBe('elevated');
+    expect(at('Aksu', '')).toBe('elevated');
   });
 
   it('Xinjiang tokens match case-insensitively in addresses', () => {

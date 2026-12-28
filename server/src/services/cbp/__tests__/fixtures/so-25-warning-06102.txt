@@ -1,0 +1,8 @@
+A1303S7P      102426     SO                                                     
+B  1303S7PSO                                                                    
+SO101303S7P  00006102 0156-123456789                                            
+SO20CR 061                                                                      
+SO40RMAEU123456789012                                      00000100     00000000
+SO60102426000025ENTRY WILL BE CANCELLED IN 7 DAYS                               
+Y  1303S7PSO00004                                                               
+Z1303S7P      102426                                                            

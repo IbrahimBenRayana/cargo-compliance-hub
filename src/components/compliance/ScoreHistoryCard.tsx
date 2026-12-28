@@ -14,8 +14,7 @@ import { StatusPill } from '@/components/shipments/StatusPill';
  * line is rounded; positive trends are emerald, negative are rose, flat
  * is slate. Hover the chart to read the value at each transition.
  *
- * Scores are status-band approximations — see the backend route
- * (GET /filings/:id/score-history) for the mapping rationale.
+ * The scores come from GET /filings/:id/score-history.
  */
 const PANEL = 'rounded-xl border border-border/70 bg-card p-5 shadow-card';
 
@@ -151,7 +150,7 @@ function EventTicker({ points }: { points: ScoreHistoryPoint[] }) {
         const delta = prev ? p.score - prev.score : 0;
         const deltaLabel =
           delta > 0 ? `+${delta}` :
-          delta < 0 ? `${delta}` : '—';
+          delta < 0 ? `${delta}` : '';
         const deltaColor =
           delta > 0 ? 'text-emerald-600 dark:text-emerald-400' :
           delta < 0 ? 'text-rose-600 dark:text-rose-400' :
@@ -164,20 +163,7 @@ function EventTicker({ points }: { points: ScoreHistoryPoint[] }) {
             <StatusPill status={p.status} className="shrink-0" />
             <span className="text-slate-700 dark:text-slate-300 tabular-nums w-12 shrink-0">{p.score}/100</span>
             <span className={cn('font-semibold tabular-nums w-10 shrink-0', deltaColor)}>{deltaLabel}</span>
-            {/* Snapshot enrichment: validation breakdown shown inline when available */}
-            {p.breakdown && (p.breakdown.critical + p.breakdown.warning + p.breakdown.info) > 0 && (
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
-                {p.breakdown.critical > 0 && (
-                  <span className="text-rose-600 dark:text-rose-400">{p.breakdown.critical}c</span>
-                )}
-                {p.breakdown.warning > 0 && (
-                  <span className="text-amber-700 dark:text-amber-400">{p.breakdown.warning}w</span>
-                )}
-                {p.breakdown.info > 0 && (
-                  <span className="text-slate-500 dark:text-slate-400">{p.breakdown.info}i</span>
-                )}
-              </span>
-            )}
+            {p.breakdown && found(p.breakdown) && <span className="shrink-0 text-muted-foreground">{found(p.breakdown)}</span>}
             {p.message && (
               <span className="text-slate-500 dark:text-slate-400 truncate">{p.message}</span>
             )}
@@ -189,6 +175,15 @@ function EventTicker({ points }: { points: ScoreHistoryPoint[] }) {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────
+
+/** "1 critical, 2 warnings, 1 note", leaving out what is zero. */
+function found({ critical, warning, info }: NonNullable<ScoreHistoryPoint['breakdown']>): string {
+  return [
+    critical > 0 && `${critical} critical`,
+    warning > 0 && `${warning} ${warning === 1 ? 'warning' : 'warnings'}`,
+    info > 0 && `${info} ${info === 1 ? 'note' : 'notes'}`,
+  ].filter(Boolean).join(', ');
+}
 
 function fmtAt(iso: string): string {
   try {

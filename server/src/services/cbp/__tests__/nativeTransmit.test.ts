@@ -85,6 +85,11 @@ describe('transmitNative', () => {
     expect((await transmitNative({ ...base, transport })).status).toBe('FAILED');
   });
 
+  it('marks a bridge refusal made before any MQ call FAILED (air queues not configured)', async () => {
+    const transport = { send: vi.fn(async () => { throw new Error('mq-bridge refused before sending: air queues are not configured on this bridge'); }) };
+    expect((await transmitNative({ ...base, transport })).status).toBe('FAILED');
+  });
+
   it('marks any other send error UNKNOWN: CBP may have it, never retry blindly', async () => {
     const transport = { send: vi.fn(async () => { throw new Error('MQRC 2009 connection broken'); }) };
     const out = await transmitNative({ ...base, transport });

@@ -162,6 +162,9 @@ function summaryReplyLines(): string[] {
       entryType: '01',
       districtPortOfEntry: '2704',
       entrySummaryFilingDate: '061526',
+      usImporterOfRecordIndicator: 'N',
+      brokerActingAsIorIndicator: 'Y',
+      principalOnPowerOfAttorney: '12-3456789',
     }),
     writeRecord(OUTPUT_JG, { importSpecialistTeam: '110', centerId: 'CEE007', numberOfLineItems: '001' }),
     writeRecord(OUTPUT_JH, { preliminaryStatementPrintDate: '070126', brokerReferenceNumber: 'REF001' }),
@@ -249,6 +252,7 @@ describe('parseEsQueryResponse', () => {
     expect(s.entryType).toBe('01');
     expect(s.districtPortOfEntry).toBe('2704');
     expect(s.entrySummaryFilingDate).toBe('061526');
+    expect(s).toMatchObject({ usImporterOfRecordIndicator: 'N', brokerActingAsIorIndicator: 'Y', principalOnPowerOfAttorney: '12-3456789' });
     expect(s.importSpecialistTeam).toBe('110');
     expect(s.numberOfLineItems).toBe(1);
     expect(s.preliminaryStatementPrintDate).toBe('070126');

@@ -51,9 +51,11 @@ interface OverviewTabProps {
   /** Opens the AI Coach drawer for the given filing. Provided by parent so
    *  one drawer instance lives at page level — no nested mounts. */
   onOpenAiCoach: (filingId: string, mode: 'rejection' | 'draft-review') => void;
+  /** False while AI is down: the coach buttons are left out. */
+  aiAvailable: boolean;
 }
 
-export function OverviewTab({ onOpenAiCoach }: OverviewTabProps) {
+export function OverviewTab({ onOpenAiCoach, aiAvailable }: OverviewTabProps) {
   const { data, isLoading } = useQuery({
     queryKey: ['compliance', 'action-queue'],
     queryFn: () => complianceApi.actionQueue(),
@@ -105,7 +107,7 @@ export function OverviewTab({ onOpenAiCoach }: OverviewTabProps) {
     <div className="flex flex-col gap-5">
       <HealthBrief />
       <ScoreHero data={data} />
-      <ActionQueue items={visible} focusId={focusId} onSnooze={snooze} onOpenAiCoach={onOpenAiCoach} />
+      <ActionQueue items={visible} focusId={focusId} onSnooze={snooze} onOpenAiCoach={aiAvailable ? onOpenAiCoach : null} />
       {snoozedItems.length > 0 && (
         <SnoozedPanel count={snoozedItems.length} onUnsnoozeAll={unsnoozeAll} />
       )}
@@ -122,6 +124,11 @@ function HealthBrief() {
     queryFn: () => complianceApi.healthNarrative(),
     staleTime: 5 * 60_000,
   });
+  // A brief without AI may mean AI just stopped answering: have the page check.
+  const withoutAi = data?.model === null;
+  useEffect(() => {
+    if (withoutAi) void qc.invalidateQueries({ queryKey: ['compliance', 'ai-status'] });
+  }, [withoutAi, qc]);
   if (isLoading) return <Skeleton className="h-[58px] rounded-xl" />;
   if (!data) return null;
   return <Brief data={data} refreshing={isFetching} onRefresh={() => qc.invalidateQueries({ queryKey: ['compliance', 'health-narrative'] })} />;
@@ -147,21 +154,21 @@ function Brief({ data, refreshing, onRefresh }: { data: HealthNarrativeResponse;
 // ─── Score and what feeds it ─────────────────────────────────────────
 
 function ScoreHero({ data }: { data: ActionQueueResponse }) {
+  const { sent, rejected } = data.stats;
   const tone = scoreTone(data.score);
   const reading =
-    data.score === null ? 'Not enough recent filings to work out a score.'
-    : data.score >= 90 ? 'Strong. Recent filings are being accepted without issues.'
-    : data.score >= 70 ? 'Solid, with a few patterns pulling it down. They are listed below.'
-    : 'Needs work. Several recent filings ran into issues, listed below.';
+    data.score === null ? 'The score starts once an ISF has been sent to CBP.'
+    : rejected > 0 ? `${rejected.toLocaleString()} of ${sent.toLocaleString()} ISFs sent ${rejected === 1 ? 'is' : 'are'} rejected and ${rejected === 1 ? 'needs' : 'need'} a fix.`
+    : sent === 1 ? 'The ISF you sent is not rejected.' : `None of the ${sent.toLocaleString()} ISFs sent is rejected right now.`;
   const stats: Array<{ label: string; value: number; tone: Tone; to: string }> = [
-    { label: 'Sent, awaiting an answer', value: data.stats.awaitingCbp, tone: 'calm', to: '/shipments?tab=sent' },
-    { label: 'Rejected', value: data.stats.withIssues, tone: data.stats.withIssues > 0 ? 'soon' : 'calm', to: '/shipments?tab=rejected' },
+    { label: 'ISFs awaiting an answer', value: data.stats.awaitingCbp, tone: 'calm', to: '/shipments?tab=sent' },
+    { label: 'ISFs rejected', value: rejected, tone: rejected > 0 ? 'urgent' : 'calm', to: '/shipments?tab=rejected' },
     { label: 'High risk', value: data.stats.highRisk, tone: data.stats.highRisk > 0 ? 'urgent' : 'calm', to: '/compliance?tab=risk' },
   ];
   return (
-    <section aria-label="Compliance score" className={cn(PANEL, 'grid grid-cols-1 lg:grid-cols-12')}>
+    <section aria-label="ISF compliance score" className={cn(PANEL, 'grid grid-cols-1 lg:grid-cols-12')}>
       <div className="px-5 py-5 lg:col-span-5">
-        <p className="text-[13px] font-medium text-muted-foreground">Compliance score</p>
+        <p className="text-[13px] font-medium text-muted-foreground">ISF compliance score</p>
         <p className="mt-1 flex items-baseline gap-1.5">
           <span className={cn('text-[40px] font-semibold leading-none tracking-[-0.02em] tabular-nums', TEXT[tone])}>{data.score ?? 'None yet'}</span>
           {data.score !== null && <span className="text-[16px] tabular-nums text-muted-foreground">out of 100</span>}
@@ -190,11 +197,15 @@ function ScoreHero({ data }: { data: ActionQueueResponse }) {
 
 // ─── Filings needing attention ───────────────────────────────────────
 
+/** Alerts link to "kind:filing". A filing rejected after a cutoff alert has moved to its rejection card. */
+const isFocus = (item: ActionItem, focusId: string | null) =>
+  !!focusId && (item.id === focusId || (!!item.filingId && focusId.split(':')[1] === item.filingId));
+
 function ActionQueue({ items, focusId, onSnooze, onOpenAiCoach }: {
   items: ActionItem[];
   focusId: string | null;
   onSnooze: (id: string) => void;
-  onOpenAiCoach: (filingId: string, mode: 'rejection' | 'draft-review') => void;
+  onOpenAiCoach: OverviewTabProps['onOpenAiCoach'] | null;
 }) {
   if (items.length === 0) return <EmptyActionQueue />;
   return (
@@ -207,7 +218,7 @@ function ActionQueue({ items, focusId, onSnooze, onOpenAiCoach }: {
       </header>
       <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {items.map((it) => (
-          <ActionCard key={it.id} item={it} isFocused={focusId === it.id} onSnooze={onSnooze} onOpenAiCoach={onOpenAiCoach} />
+          <ActionCard key={it.id} item={it} isFocused={isFocus(it, focusId)} onSnooze={onSnooze} onOpenAiCoach={onOpenAiCoach} />
         ))}
       </ul>
     </section>
@@ -218,7 +229,7 @@ function ActionCard({ item, isFocused, onSnooze, onOpenAiCoach }: {
   item: ActionItem;
   isFocused: boolean;
   onSnooze: (id: string) => void;
-  onOpenAiCoach: (filingId: string, mode: 'rejection' | 'draft-review') => void;
+  onOpenAiCoach: OverviewTabProps['onOpenAiCoach'] | null;
 }) {
   const cardRef = useRef<HTMLLIElement>(null);
 
@@ -273,7 +284,7 @@ function ActionCard({ item, isFocused, onSnooze, onOpenAiCoach }: {
           if (a.kind === 'open' && a.href) {
             return <Button key={i} asChild size="sm" variant="outline" className="h-8"><Link to={a.href}>{a.label}<ArrowRight aria-hidden /></Link></Button>;
           }
-          if (a.kind === 'coach' && item.filingId) {
+          if (a.kind === 'coach' && item.filingId && onOpenAiCoach) {
             return (
               <Button key={i} type="button" size="sm" variant="outline" className="h-8" onClick={() => onOpenAiCoach(item.filingId!, coachMode)}>
                 <Sparkles aria-hidden />{a.label}

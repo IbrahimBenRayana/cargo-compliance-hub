@@ -1,0 +1,222 @@
+/**
+ * ACE Air Manifest answers (docs/specs/air-ams-native.md): CBP's FSN, FSI,
+ * FER and FSC applied to the house air waybills we filed.
+ *
+ * CAMIR-Air has no correlation tag, so each message is matched on its AWB
+ * line (PPP-SSSSSSSS-HAWB) to the latest non-failed air transmission in the
+ * same environment. Which transmission a message answers:
+ *   - FER 999 answers our latest FSQ; any other FER our latest FRI/FRC/FRX
+ *   - FSC answers our latest FSQ when there is one (FSC/10 may be unsolicited)
+ *   - FSN / FSI are dispositions on the bill, linked to the latest message
+ * One stored row can hold several messages (CBP answers FSQ/05 with a run of
+ * FSC), so every message in it is applied.
+ *
+ * Keys beyond the house PPP-SSSSSSSS-HAWB:
+ *   - simple and master bills: PPP-SSSSSSSS (the "-M" flag is not part of it)
+ *   - an FER rejecting an FDM names the flight (AWB 000-YYYYMMDD-flight, ERF
+ *     line carrier/flight/date, DEP Note 1): matched on FDM-{carrier}{flight}-{date}
+ *   - each FSC/10 answering an FSQ/06 names one house; when no transmission has
+ *     that house key, it belongs to the FSQ/06 sent for its master
+ * Cert messages (airAmsCert.ts) have no bill: CBP's answer settles the
+ * transmission and is kept on the inbound row.
+ */
+import { prisma } from '../../config/database.js';
+import { readMessages, isSmi } from '../../abi-engine/airAms/codec.js';
+import { parseCamirMessage, type CamirMessage } from '../../abi-engine/airAms/parser.js';
+import { awbKey } from '../../abi-engine/airAms/awb.js';
+import { departureKey } from '../../abi-engine/airAms/builder.js';
+import {
+  applyAirEffect,
+  classifyAirMessage,
+  type AirEffect,
+  type HouseState,
+  type HouseStatus,
+} from '../../abi-engine/airAms/status.js';
+import type { InboundHandler, InboundMatch } from './dispatcher.js';
+
+export const AIR_ENTITY = 'air_house_waybill';
+/** Cert messages (services/cbp/airAmsCert.ts): a transmission with no bill behind it. */
+export const AIR_CERT_ENTITY = 'air_cert_message';
+const AIR_ENTITIES = [AIR_ENTITY, AIR_CERT_ENTITY];
+
+/** Application (the first message's SMI) for a stored air row; air rows carry no tag. */
+export function airEnvelopeKeys(lines: string[], text?: string): { application?: string; userDataTag?: string } {
+  const first = readMessages(text ?? lines.join('\n'))[0]?.lines[0];
+  return { application: first && isSmi(first) ? first : undefined, userDataTag: undefined };
+}
+
+function transmissionKinds(effect: AirEffect, msg: CamirMessage): string[] | undefined {
+  if (effect.kind === 'query_rejected') return ['FSQ'];
+  if (effect.kind === 'rejected' || effect.kind === 'warnings') return ['FRI', 'FRC', 'FRX', 'FXI', 'FXC', 'FXX', 'FSN', 'FDM'];
+  if (msg.smi === 'FSC') return ['FSQ'];
+  return undefined;
+}
+
+async function findTransmission(environment: string, key: string, applications?: string[]) {
+  const base = { awbKey: key, environment, status: { not: 'FAILED' }, entityType: { in: AIR_ENTITIES } };
+  if (applications) {
+    const tx = await prisma.cbpTransmission.findFirst({
+      where: { ...base, application: { in: applications } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (tx) return tx;
+  }
+  return prisma.cbpTransmission.findFirst({ where: base, orderBy: { createdAt: 'desc' } });
+}
+
+/** The key a message is matched on: the AWB line, or for an FER on an FDM the flight it names. */
+export function correlationKey(msg: CamirMessage): string | null {
+  if (msg.smi === 'FER' && (!msg.awb || msg.awb.prefix === '000')) {
+    const f = msg.erf;
+    return f?.carrier && f.flight && f.date ? departureKey(f.carrier, f.flight, f.date) : null;
+  }
+  return msg.awb ? awbKey(msg.awb) : null;
+}
+
+/** Settle the transmission a message answers, never overwriting an earlier verdict. */
+async function settle(transmissionId: string, effect: AirEffect) {
+  const verdict = transmissionVerdict(effect);
+  if (!verdict) return;
+  await prisma.cbpTransmission.updateMany({
+    where: { id: transmissionId, status: { in: ['QUEUED', 'SENT', 'UNKNOWN'] } },
+    data: { status: verdict, respondedAt: new Date() },
+  });
+}
+
+/** Our verdict on the transmission a message answers, for the transmissions list. */
+function transmissionVerdict(effect: AirEffect): 'ACCEPTED' | 'REJECTED' | 'CONDITIONAL' | null {
+  switch (effect.kind) {
+    case 'rejected':
+    case 'query_rejected':
+      return 'REJECTED';
+    case 'warnings':
+      return 'CONDITIONAL';
+    case 'condition':
+    case 'disposition':
+      return 'ACCEPTED';
+    default:
+      return null;
+  }
+}
+
+function eventFields(msg: CamirMessage, effect: AirEffect) {
+  switch (effect.kind) {
+    case 'rejected':
+    case 'warnings':
+    case 'query_rejected': {
+      const head = msg.errors[0];
+      return {
+        code: head?.code ?? null,
+        description: effect.kind === 'rejected' ? 'CBP rejected the message' : effect.kind === 'warnings' ? 'Accepted with warnings' : 'CBP rejected the status query',
+        detail: { errors: msg.errors },
+      };
+    }
+    case 'disposition':
+      return {
+        code: effect.csn.action,
+        description: effect.text,
+        pieces: Number.isFinite(effect.csn.pieces) ? effect.csn.pieces : null,
+        cbpTime: `${effect.csn.date}${effect.csn.time}`.slice(0, 9),
+        entryType: effect.csn.entryType ?? null,
+        entryNumber: effect.csn.entryNumber ?? null,
+        remarks: effect.csn.remarks?.slice(0, 60) ?? null,
+        detail: { kind: effect.dispositionKind, arrival: msg.arrivals[0] ?? null },
+      };
+    case 'condition':
+      return { code: effect.code, description: effect.description, detail: { text: effect.text, onFile: msg.onFile ?? null } };
+    default:
+      return { code: null, description: effect.reason, detail: null };
+  }
+}
+
+/** Carrier detail from an FSC/10 (or any FSC/FSN with a CCL), kept so amendments can carry it (CCL Note 1). */
+function carrierDetailFrom(msg: CamirMessage): Record<string, unknown> | null {
+  if (!msg.ccl) return null;
+  const arrival = msg.onFile?.arrivals[0] ?? msg.arrivals[0];
+  const wbl = msg.onFile?.waybill;
+  return {
+    ccl: { airport: msg.ccl.airport, carrier: msg.ccl.operator },
+    arrival: arrival ? { carrier: arrival.carrier, flight: arrival.flight, date: arrival.date, partRef: arrival.partRef } : null,
+    permitToProceed: wbl?.permitToProceedAirport && wbl.permitToProceedDate
+      ? { airport: wbl.permitToProceedAirport, date: wbl.permitToProceedDate }
+      : null,
+  };
+}
+
+/** Apply one parsed message to one bill. Exported for tests. */
+export async function applyAirMessage(input: {
+  waybillId: string;
+  transmissionId: string;
+  inboundMessageId: string;
+  msg: CamirMessage;
+}): Promise<{ status: HouseStatus; effect: AirEffect } | null> {
+  const bill = await prisma.airHouseWaybill.findUnique({ where: { id: input.waybillId } });
+  if (!bill) return null;
+  const effect = classifyAirMessage(input.msg);
+  const prev: HouseState = {
+    status: bill.status as HouseStatus,
+    aceRecord: bill.aceRecord,
+    lastAction: (bill.lastAction as HouseState['lastAction']) ?? null,
+  };
+  const next = applyAirEffect(prev, effect);
+  const carrierDetail = carrierDetailFrom(input.msg);
+  const errors = effect.kind === 'rejected' || effect.kind === 'warnings' ? input.msg.errors : undefined;
+
+  await prisma.airHouseWaybill.update({
+    where: { id: bill.id },
+    data: {
+      status: next.status,
+      aceRecord: next.aceRecord,
+      ...(errors ? { lastErrors: errors as unknown as object } : {}),
+      ...(effect.kind === 'disposition' ? { lastDisposition: effect.csn.action.slice(0, 2) } : {}),
+      ...(carrierDetail ? { carrierDetail: carrierDetail as object } : {}),
+    },
+  });
+  const fields = eventFields(input.msg, effect);
+  await prisma.airWaybillEvent.create({
+    data: {
+      waybillId: bill.id,
+      kind: String(input.msg.smi).slice(0, 3),
+      inboundMessageId: input.inboundMessageId,
+      transmissionId: input.transmissionId,
+      ...fields,
+      detail: (fields.detail ?? undefined) as object | undefined,
+    },
+  });
+
+  await settle(input.transmissionId, effect);
+  return { status: next.status, effect };
+}
+
+/** Dispatcher handler for rows from the air receive queue (dispatch scope 'air'). */
+export const airAmsHandler: InboundHandler = async (row) => {
+  const messages = readMessages(row.lines.join('\n')).map((m) => parseCamirMessage(m.lines));
+  const applied: Array<{ smi: string; awbKey: string; status: HouseStatus | 'CERT'; effect: AirEffect['kind'] }> = [];
+  let first: InboundMatch | null = null;
+
+  for (const msg of messages) {
+    const key = correlationKey(msg);
+    if (!key) continue;
+    const effect = classifyAirMessage(msg);
+    let tx = await findTransmission(row.environment, key, transmissionKinds(effect, msg));
+    // FSC/10 for one house, answering the FSQ/06 sent for its master.
+    if (!tx && msg.smi === 'FSC' && msg.awb?.hawb) {
+      tx = await prisma.cbpTransmission.findFirst({
+        where: { awbKey: awbKey({ prefix: msg.awb.prefix, serial: msg.awb.serial }), environment: row.environment, status: { not: 'FAILED' }, entityType: { in: AIR_ENTITIES }, application: 'FSQ' },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+    if (!tx?.entityId) continue;
+    if (tx.entityType === AIR_CERT_ENTITY) {
+      await settle(tx.id, effect);
+      applied.push({ smi: String(msg.smi), awbKey: key, status: 'CERT', effect: effect.kind });
+      first ??= { entityType: AIR_CERT_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
+      continue;
+    }
+    const result = await applyAirMessage({ waybillId: tx.entityId, transmissionId: tx.id, inboundMessageId: row.id, msg });
+    if (!result) continue;
+    applied.push({ smi: String(msg.smi), awbKey: key, status: result.status, effect: result.effect.kind });
+    first ??= { entityType: AIR_ENTITY, entityId: tx.entityId, transmissionId: tx.id };
+  }
+  return first ? { ...first, parsed: { messages: applied } } : null;
+};
