@@ -150,6 +150,49 @@ jobs:
       - name: Run tests
         run: npm test
 
+  # ── Server Database Tests ────────────────────────────────
+  # Transactions, row locks and triggers, which the mocked client in the job
+  # above cannot prove. The tests create and drop their own database.
+  test-server-db:
+    name: Tests (server database)
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    services:
+      postgres:
+        image: postgres:16-alpine # the version we run (docker-compose.yml)
+        env:
+          POSTGRES_PASSWORD: test # throwaway, only reachable inside this job
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Run database tests
+        run: npm run test:db
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+
   # ── Build & Push Docker Image ────────────────────────────
   # (The standalone "Build" job was removed — its artifact was never consumed,
   #  and the Docker job builds the frontend inside the container via Dockerfile
@@ -157,7 +200,7 @@ jobs:
   docker:
     name: Docker Build & Push
     runs-on: ubuntu-latest
-    needs: [test-frontend, test-server]
+    needs: [test-frontend, test-server, test-server-db]
     timeout-minutes: 20
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
     permissions:
@@ -200,7 +243,7 @@ jobs:
   docker-landing:
     name: Docker Build & Push (Landing)
     runs-on: ubuntu-latest
-    needs: [test-frontend, test-server]
+    needs: [test-frontend, test-server, test-server-db]
     timeout-minutes: 20
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
     permissions:
@@ -244,7 +287,7 @@ jobs:
   docker-mq-bridge:
     name: Docker Build & Push (MQ Bridge)
     runs-on: ubuntu-latest
-    needs: [test-frontend, test-server]
+    needs: [test-frontend, test-server, test-server-db]
     timeout-minutes: 20
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
     permissions:
