@@ -1,6 +1,6 @@
 /**
  * What the records kept on a client have in common (powers of attorney,
- * importer checks): the screen names a new one, so a retry never adds a
+ * importer checks, bonds): the screen names a new one, so a retry never adds a
  * second; a change made on an old page is refused; each change is in the
  * history; and nothing is ever erased, not the record and not its files.
  */
@@ -34,7 +34,7 @@ interface Rows<R> {
   update(q: object): Promise<R>;
 }
 
-export interface Kind<R extends Base, V extends object> {
+export interface Kind<R extends Base, I extends object, V extends object> {
   /** Its name in the history and on its files. */
   entity: string;
   table: string;
@@ -50,6 +50,8 @@ export interface Kind<R extends Base, V extends object> {
   arrange?(shown: V[]): V[];
   /** What the history says about it each time. Never an importer number. */
   facts(r: R): object;
+  /** What only the database can tell about what was typed. The client is held while it asks. */
+  refuse?(db: Db, clientId: string, input: I): Promise<Answer | null>;
   /** Why it can no longer be changed. */
   closed?(r: R): Answer | null;
   documentType?(r: R, file: Upload): string;
@@ -58,7 +60,7 @@ export interface Kind<R extends Base, V extends object> {
 const MAX_FILES = 20;
 const CLIENT_NOT_FOUND: Answer = { httpStatus: 404, body: { error: 'Client not found' } };
 
-export function clientRecords<R extends Base, I extends object, V extends object>(kind: Kind<R, V>) {
+export function clientRecords<R extends Base, I extends object, V extends object>(kind: Kind<R, I, V>) {
   const { entity, rows } = kind;
   const NOT_FOUND: Answer = { httpStatus: 404, body: { error: `${kind.what} not found` } };
 
@@ -84,13 +86,22 @@ export function clientRecords<R extends Base, I extends object, V extends object
     return find(db, actor, clientId, id);
   }
 
+  /**
+   * Held against a save of the client, which may take away an importer number a
+   * bond points at. Always before the record itself, as that save does it.
+   */
+  const holdClient = (db: Db, actor: Actor, clientId: string) => db.$queryRaw`SELECT 1 FROM clients WHERE id = ${clientId}::uuid AND org_id = ${actor.orgId}::uuid FOR KEY SHARE`;
+
   async function update(actor: Actor, clientId: string, id: string, by: Saving, input: I): Promise<Answer> {
     return prisma.$transaction(async (db) => {
+      await holdClient(db, actor, clientId);
       const before = await held(db, actor, clientId, id);
       if (!before) return NOT_FOUND;
       const closed = kind.closed?.(before);
       if (closed) return closed;
       if (isStale(by, before)) return { httpStatus: 409, body: STALE };
+      const refused = await kind.refuse?.(db, clientId, input);
+      if (refused) return refused;
       const changed = Object.entries(input).filter(([k, v]) => JSON.stringify(before[k as keyof R]) !== JSON.stringify(v)).map(([k]) => k);
       if (changed.length === 0) return answer(db, 200, before, before.client);
       const r = await rows(db).update({ where: { id }, data: { ...input, version: { increment: 1 }, lastEditor: by.editor ?? null } });
@@ -115,8 +126,11 @@ export function clientRecords<R extends Base, I extends object, V extends object
       const made = await prisma.$transaction(async (db): Promise<Answer | null> => {
         await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${entity}:${by.id}`}, 0))`;
         if (await rows(db).findUnique({ where: { id: by.id } })) return null;
+        await holdClient(db, actor, clientId);
         const owner = await db.client.findFirst({ where: { id: clientId, orgId: actor.orgId }, select: { legalForm: true } });
         if (!owner) return CLIENT_NOT_FOUND;
+        const refused = await kind.refuse?.(db, clientId, input);
+        if (refused) return refused;
         const r = await rows(db).create({ data: { ...input, id: by.id, lastEditor: by.editor ?? null, orgId: actor.orgId, clientId, createdById: actor.id } });
         await audit(db, actor, r, 'added', kind.facts(r));
         return answer(db, 201, r, owner);

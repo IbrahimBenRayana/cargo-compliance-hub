@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
 import { clientSchema, createClient, getClient, searchClients, searchSchema, setArchived, updateClient, type Answer } from '../services/clients/clients.js';
+import { bonds, bondSchema } from '../services/clients/bonds.js';
 import type { clientRecords } from '../services/clients/clientRecords.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
 import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
@@ -179,5 +180,6 @@ router.post('/:id/powers/:powerId/revoke', isAdmin, async (req: AuthRequest, res
 });
 
 recordRoutes('checks', 'check', checkSchema, importerChecks, 'Check');
+recordRoutes('bonds', 'bond', bondSchema, bonds, 'Bond');
 
 export default router;

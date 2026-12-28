@@ -102,6 +102,28 @@ export interface ImporterCheck {
 }
 export type ImporterCheckInput = Omit<ImporterCheck, 'id' | 'version' | 'correctedOn' | 'keepUntil' | 'status' | 'files'>;
 
+export interface Bond {
+  id: string;
+  version: number;
+  /** One of the client's importer numbers. Null: that number was taken off the client. */
+  numberId: string | null;
+  type: 'CONTINUOUS' | 'SINGLE';
+  /** CBP's activity code. */
+  activity: '1' | '1A' | '2' | '3' | '4' | '16';
+  suretyCode: string;
+  bondNumber: string | null;
+  /** Whole dollars. */
+  amount: number;
+  effectiveOn: string;
+  /** The last day a continuous one can be used. */
+  terminatedOn: string | null;
+  usedFor: string | null;
+  status: 'active' | 'ending' | 'upcoming' | 'single' | 'ended';
+  files: RecordFile[];
+}
+/** The amount goes as it was typed: the server reads "50,000". */
+export type BondInput = Omit<Bond, 'id' | 'version' | 'status' | 'files' | 'amount'> & { amount: string };
+
 /** An importer on past filings that has no client yet. */
 export interface PastImporter {
   /** One of its filings: what a pick names it by. */

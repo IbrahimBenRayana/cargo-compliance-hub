@@ -22,6 +22,8 @@ function useClientChange<T>(change: (input: T) => Promise<{ client: Client }>) {
       queryClient.setQueryData(['clients', client.id], client);
       // How long a power of attorney lasts depends on the legal form.
       queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'powers'] });
+      // A bond loses its importer number when that is taken off the client.
+      queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'bonds'] });
       queryClient.invalidateQueries({ queryKey: ['clients', 'list'] });
     },
   });
@@ -32,7 +34,7 @@ export const useSaveClient = () => useClientChange(({ saved, newId, input }: { s
 export const useArchiveClient = () => useClientChange(({ id, archive }: { id: string; archive: boolean }) =>
   (archive ? clientsApi.archive(id) : clientsApi.restore(id)));
 
-/** What is kept on a client: powers of attorney, importer checks. */
+/** What is kept on a client: powers of attorney, importer checks, bonds. */
 export function useClientRecords<R>(clientId: string, api: { name: string; list: (clientId: string) => Promise<R[]> }) {
   return useQuery({ queryKey: ['clients', clientId, api.name], queryFn: () => api.list(clientId) });
 }

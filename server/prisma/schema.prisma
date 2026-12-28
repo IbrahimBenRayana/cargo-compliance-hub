@@ -49,6 +49,7 @@ model Organization {
   clientNumbers       ClientImporterNumber[]
   clientPowers        ClientPowerOfAttorney[]
   clientChecks        ClientImporterCheck[]
+  clientBonds         ClientBond[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -141,6 +142,7 @@ model User {
   clientsCreated          Client[]
   clientPowersCreated     ClientPowerOfAttorney[]
   clientChecksCreated     ClientImporterCheck[]
+  clientBondsCreated      ClientBond[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -796,7 +798,7 @@ model Document {
   @@map("documents")
 }
 
-/// entityType: filing | power_of_attorney | importer_check.
+/// entityType: filing | power_of_attorney | importer_check | bond.
 model DocumentLink {
   documentId String   @map("document_id") @db.Uuid
   entityType String   @map("entity_type") @db.VarChar(30)
@@ -852,6 +854,7 @@ model Client {
   contacts     ClientContact[]
   powers       ClientPowerOfAttorney[]
   checks       ClientImporterCheck[]
+  bonds        ClientBond[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
@@ -872,6 +875,7 @@ model ClientImporterNumber {
 
   organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  bonds        ClientBond[]
 
   @@unique([orgId, number])
   @@index([clientId])
@@ -962,6 +966,45 @@ model ClientImporterCheck {
   @@index([clientId])
   @@index([orgId])
   @@map("client_importer_checks")
+}
+
+/// A client's customs bond. A continuous one lasts until it is terminated.
+model ClientBond {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  clientId     String    @map("client_id") @db.Uuid
+  /// The importer number it covers. Null: that number was taken off the client.
+  numberId     String?   @map("number_id") @db.Uuid
+  /// CONTINUOUS | SINGLE
+  type         String    @db.VarChar(10)
+  /// CBP's activity code: ACTIVITIES in services/clients/bonds.ts.
+  activity     String    @db.VarChar(2)
+  suretyCode   String    @map("surety_code") @db.VarChar(3)
+  bondNumber   String?   @map("bond_number") @db.VarChar(35)
+  /// Whole dollars.
+  amount       Int
+  effectiveOn  DateTime  @map("effective_on") @db.Date
+  /// The last day a continuous one can be used.
+  terminatedOn DateTime? @map("terminated_on") @db.Date
+  /// The entry or shipment a single one was for.
+  usedFor      String?   @map("used_for") @db.VarChar(255)
+  version      Int       @default(1)
+  lastEditor   String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client                @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  number       ClientImporterNumber? @relation(fields: [numberId], references: [id], onDelete: SetNull)
+  createdBy    User?                 @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@index([numberId])
+  @@map("client_bonds")
 }
 
 // ─── Billing ─────────────────────────────────────────────

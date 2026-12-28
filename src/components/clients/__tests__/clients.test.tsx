@@ -8,9 +8,10 @@ import ClientsPage from '@/pages/ClientsPage';
 
 const api = vi.hoisted(() => ({ search: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn() }));
 const powers = vi.hoisted(() => ({ name: 'powers', list: vi.fn() }));
+const bonds = vi.hoisted(() => ({ name: 'bonds', list: vi.fn() }));
 const checks = vi.hoisted(() => ({ name: 'checks', list: vi.fn() }));
 const auth = vi.hoisted(() => ({ role: 'operator', on: true }));
-vi.mock('@/api/client', () => ({ clientsApi: api, powersApi: powers, importerChecksApi: checks }));
+vi.mock('@/api/client', () => ({ clientsApi: api, powersApi: powers, importerChecksApi: checks, bondsApi: bonds }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: auth.on } } }) }));
 
 const CLIENT: Client = {
@@ -50,6 +51,7 @@ beforeEach(() => {
   api.get.mockResolvedValue({ client: CLIENT });
   powers.list.mockResolvedValue([]);
   checks.list.mockResolvedValue([]);
+  bonds.list.mockResolvedValue([]);
 });
 
 describe('the list', () => {
