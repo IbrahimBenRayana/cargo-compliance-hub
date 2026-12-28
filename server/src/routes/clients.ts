@@ -14,7 +14,7 @@ import { env } from '../config/env.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
 import { clientSchema, createClient, getClient, searchClients, searchSchema, setArchived, updateClient, type Answer } from '../services/clients/clients.js';
 import { bonds, bondSchema } from '../services/clients/bonds.js';
-import type { clientRecords } from '../services/clients/clientRecords.js';
+import { withoutSsn, type clientRecords } from '../services/clients/clientRecords.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
 import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
 import { powers, powerSchema, revokePower, revokeSchema } from '../services/clients/powers.js';
@@ -159,7 +159,7 @@ function recordRoutes<S extends z.ZodTypeAny>(name: string, one: string, schema:
     const stored = doc && path.join(uploadsDir(), doc.storagePath);
     if (!doc || !stored || !fs.existsSync(stored)) { res.status(404).json({ error: 'File not found' }); return; }
     // Saved, never opened under our own address.
-    res.setHeader('Content-Disposition', contentDispositionAttachment(doc.fileName));
+    res.setHeader('Content-Disposition', contentDispositionAttachment(withoutSsn(doc.fileName)));
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     fs.createReadStream(stored).on('error', () => res.destroy()).pipe(res);

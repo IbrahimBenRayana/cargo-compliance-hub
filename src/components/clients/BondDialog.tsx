@@ -8,7 +8,7 @@ import { FileField, Shell } from './RecordDialog';
 import { useRecordForm } from './recordForm';
 
 const TYPES = [{ value: 'CONTINUOUS', label: 'Continuous' }, { value: 'SINGLE', label: 'Single transaction' }];
-const PURPOSES = (['1', '16', '1A', '2', '3', '4'] as const).map((value) => ({ value, label: `${value}: ${ACTIVITIES[value]}` }));
+const PURPOSES = (['1', '16', '1A', '2', '3', '3A', '4'] as const).map((value) => ({ value, label: `${value}: ${ACTIVITIES[value]}` }));
 
 export function BondDialog({ client, bond, onClose }: { client: Client; bond?: Bond; onClose: () => void }) {
   const numbers = client.numbers.map((n) => ({ value: n.id, label: n.nameOnFile ? `${n.number}, ${n.nameOnFile}` : n.number }));
@@ -18,13 +18,16 @@ export function BondDialog({ client, bond, onClose }: { client: Client; bond?: B
     type: bond?.type ?? 'CONTINUOUS', activity: bond?.activity ?? '1', suretyCode: bond?.suretyCode ?? '', bondNumber: bond?.bondNumber ?? '', amount: bond ? bond.amount.toLocaleString('en-US') : '',
     effectiveOn: bond?.effectiveOn ?? '', terminatedOn: bond?.terminatedOn ?? '', usedFor: bond?.usedFor ?? '',
   });
-  const { errors, setFile, shell } = useRecordForm({ clientId: client.id, api: bondsApi, record: bond, input: draft as BondInput, done: bond ? 'Bond saved.' : 'Bond added.', onClose });
+  const continuous = draft.type === 'CONTINUOUS';
+  const numberGone = bond?.numberId === null;
+  // What does not apply is not sent: nobody could see what is wrong with it.
+  const input = { ...draft, numberId: draft.numberId || (numberGone ? null : ''), terminatedOn: continuous ? draft.terminatedOn : '', usedFor: continuous ? '' : draft.usedFor } as BondInput;
+  const { errors, setFile, shell } = useRecordForm({ clientId: client.id, api: bondsApi, record: bond, input, done: bond ? 'Bond saved.' : 'Bond added.', onClose });
   const text = (name: keyof typeof draft) => ({ value: draft[name], onChange: (v: string) => setDraft((d) => ({ ...d, [name]: v })), error: errors[name] });
   const least = lowest(draft.type, draft.activity);
-  const continuous = draft.type === 'CONTINUOUS';
   return (
     <Shell {...shell} title={bond ? 'Edit bond' : 'Add a bond'} about="For your own records: it is not sent to CBP." submit={bond ? 'Save changes' : 'Add'}>
-      <PickField label="Importer number" required empty="Choose" className="sm:col-span-2" options={numbers} {...text('numberId')} />
+      <PickField label="Importer number" required={!numberGone} empty="Choose" hint={numberGone ? 'The number this bond was for was removed from the client. Choose one if it still applies.' : undefined} className="sm:col-span-2" options={numbers} {...text('numberId')} />
       <PickField label="Kind" required empty="Choose" options={TYPES} {...text('type')} />
       <PickField label="For" required empty="Choose" options={PURPOSES} {...text('activity')} />
       <TextField label="Amount in dollars" required hint={least ? `CBP's usual lowest amount is ${dollars(least)}.` : undefined} {...text('amount')} />

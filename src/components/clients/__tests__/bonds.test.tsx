@@ -62,6 +62,23 @@ describe('what is on file', () => {
     expect(await screen.findByText(/its importer number was removed from this client/)).toBeInTheDocument();
     press(/^Edit/);
     expect(screen.getByLabelText(/^Importer number/)).toHaveValue('');
+    // It can still be ended without one.
+    api.update.mockResolvedValue(bond());
+    type(/^Terminated on/, '2027-01-31');
+    press('Save changes');
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('c1', 'b1', expect.anything(), expect.objectContaining({ numberId: null, terminatedOn: '2027-01-31' })));
+  });
+
+  it('does not say that of a number a colleague just added', async () => {
+    api.list.mockResolvedValue([bond({ numberId: 'n9' })]);
+    show();
+    expect(await screen.findByText(/for a number added since you opened this page/)).toBeInTheDocument();
+  });
+
+  it('one that has yet to start also says when it ends', async () => {
+    api.list.mockResolvedValue([bond({ status: 'upcoming', effectiveOn: '2027-02-01', terminatedOn: '2027-03-01' })]);
+    show();
+    expect(await screen.findByText(/from Feb 1, 2027 to Mar 1, 2027/)).toBeInTheDocument();
   });
 
   it('a viewer reads, an operator does not remove', async () => {
@@ -99,7 +116,11 @@ describe('adding one', () => {
     expect(screen.getByLabelText(/^Terminated on/)).toBeInTheDocument();
     type(/^Kind/, 'SINGLE');
     expect(screen.queryByLabelText(/^Terminated on/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/^Used for/)).toBeInTheDocument();
+    type(/^Used for/, 'MAEU123');
+    type(/^Kind/, 'CONTINUOUS');
+    press('Add');
+    // What no longer shows is not sent.
+    await waitFor(() => expect(api.add).toHaveBeenCalledWith('c1', expect.any(String), expect.anything(), expect.objectContaining({ usedFor: '' })));
   });
 
   it('needs an importer number on the client first', async () => {

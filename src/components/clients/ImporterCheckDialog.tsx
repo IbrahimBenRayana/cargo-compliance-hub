@@ -15,7 +15,9 @@ export function ImporterCheckDialog({ client, check, me, onClose }: { client: Cl
     checkedOn: check?.checkedOn ?? '', checkedBy: check?.checkedBy ?? me, result: check?.result ?? '', basis: check?.basis ?? '', otherRecords: check?.otherRecords ?? '', note: check?.note ?? '', nextCheckOn: check?.nextCheckOn ?? '',
   });
   const [records, setRecords] = useState<string[]>(check?.records ?? []);
-  const { errors, setFile, shell } = useRecordForm({ clientId: client.id, api: importerChecksApi, record: check, input: { ...draft, records } as ImporterCheckInput, done: check ? 'Check saved.' : 'Check added.', onClose });
+  // What does not apply is not sent: nobody could see what is wrong with it.
+  const input = { ...draft, basis: draft.result === 'QUALIFIES' ? draft.basis : '', otherRecords: records.includes('OTHER') ? draft.otherRecords : '', records } as ImporterCheckInput;
+  const { errors, setFile, shell } = useRecordForm({ clientId: client.id, api: importerChecksApi, record: check, input, done: check ? 'Check saved.' : 'Check added.', onClose });
   const text = (name: keyof typeof draft) => ({ value: draft[name], onChange: (v: string) => setDraft((d) => ({ ...d, [name]: v })), error: errors[name] });
   const qualifies = draft.result !== 'NOT_PROVEN';
   return (

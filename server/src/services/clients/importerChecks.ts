@@ -31,7 +31,7 @@ const goesWith = z.object({ result: z.unknown(), basis: z.unknown(), records: z.
 
 export const checkSchema = z.object({
   checkedOn: pastDay('Enter the date of the check.').refine((d) => d.getUTCFullYear() >= 2000, 'Check the year.'),
-  checkedBy: z.string().trim().min(1, 'Enter who checked it.').max(255),
+  checkedBy: z.string().trim().min(1, 'Enter who checked it.').max(255, 'Use 255 characters or fewer.'),
   result: pick(['QUALIFIES', 'NOT_PROVEN'], 'Choose what you found.'),
   basis: z.unknown().transform((v) => (isBasis(v) ? v : null)),
   records: z.array(pick([...RECORDS], PICK_RECORDS), { required_error: PICK_RECORDS, invalid_type_error: PICK_RECORDS }).max(50).transform((chosen) => RECORDS.filter((r) => chosen.includes(r))),

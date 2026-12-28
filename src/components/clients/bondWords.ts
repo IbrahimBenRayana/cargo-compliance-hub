@@ -2,7 +2,7 @@
 import type { Bond } from '@/types/client';
 
 export const ACTIVITIES: Record<Bond['activity'], string> = {
-  '1': 'Importing and entry', '1A': 'Drawback refunds', '2': 'Custodian of goods', '3': 'International carrier', '4': 'Foreign trade zone operator', '16': 'ISF only',
+  '1': 'Importing and entry', '1A': 'Drawback refunds', '2': 'Custodian of goods', '3': 'International carrier', '3A': 'Containers and other instruments of international traffic', '4': 'Foreign trade zone operator', '16': 'ISF only',
 };
 export const dollars = (amount: number) => `$${amount.toLocaleString('en-US')}`;
 

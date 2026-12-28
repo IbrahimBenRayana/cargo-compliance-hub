@@ -10,7 +10,7 @@ import { Prisma, type Client } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database.js';
 import { isStale, STALE } from '../editRecord.js';
-import type { Actor, Answer, Saving } from './clients.js';
+import { maskNumber, PATIENT, type Actor, type Answer, type Saving } from './clients.js';
 import { today } from './powerDates.js';
 
 export const text = (max: number) => z.string().trim().max(max, `Use ${max.toLocaleString('en-US')} characters or fewer.`).nullish().transform((v) => v || null);
@@ -19,7 +19,15 @@ export const pastDay = (missing: string) => day(missing).refine((d) => d <= toda
 
 /** A Social Security number somebody typed into a note or a file name: only its last four digits. */
 export const withoutSsn = (s: string) => s.replace(/(?<!\d)\d{3}([- ])\d{2}\1(\d{4})(?!\d)/g, '***-**-$2');
-const noSsn = (v: unknown) => (typeof v === 'string' ? withoutSsn(v) : v);
+/** Nor an EIN or a CBP-assigned number: for viewers and the history. */
+const withoutNumbers = (s: string) => withoutSsn(s).replace(/(?<![\dA-Za-z-])(\d{2}-\d{7}[0-9A-Z]{0,2}|\d{6}-\d{5})(?![\dA-Za-z])/g, maskNumber);
+/** In every text of an answer or a history entry. */
+function masked<T>(v: T): T {
+  if (typeof v === 'string') return withoutNumbers(v) as T;
+  if (Array.isArray(v)) return v.map(masked) as T;
+  if (v && typeof v === 'object' && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, masked(x)])) as T;
+  return v;
+}
 
 export type Db = Prisma.TransactionClient;
 export type Owner = Pick<Client, 'legalForm'>;
@@ -48,10 +56,10 @@ export interface Kind<R extends Base, I extends object, V extends object> {
   view(r: R, owner: Owner, files: RecordFile[]): V;
   /** The order they are shown in, if not newest first. */
   arrange?(shown: V[]): V[];
-  /** What the history says about it each time. Never an importer number. */
-  facts(r: R): object;
+  /** What the history says about it each time. */
+  facts(r: R, db: Db): object | Promise<object>;
   /** What only the database can tell about what was typed. The client is held while it asks. */
-  refuse?(db: Db, clientId: string, input: I): Promise<Answer | null>;
+  refuse?(db: Db, clientId: string, input: I, before?: R): Promise<Answer | null>;
   /** Why it can no longer be changed. */
   closed?(r: R): Answer | null;
   documentType?(r: R, file: Upload): string;
@@ -76,7 +84,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
   const answer = async (db: Db, httpStatus: number, r: R, owner: Owner): Promise<Answer> =>
     ({ httpStatus, body: { [kind.one]: kind.view(r, owner, (await filesOf(db, [r.id])).get(r.id) ?? []) } });
   const audit = (db: Db, actor: Actor, r: R, action: string, newValue: object = {}) =>
-    db.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `${entity}.${action}`, entityType: entity, entityId: r.id, newValue: { clientId: r.clientId, ...newValue } } });
+    db.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `${entity}.${action}`, entityType: entity, entityId: r.id, newValue: { clientId: r.clientId, ...masked(newValue) } } });
   const find = (db: Db, actor: Actor, clientId: string, id: string) =>
     rows(db).findFirst({ where: { id, clientId, orgId: actor.orgId, deletedAt: null }, include: { client: { select: { legalForm: true } } } });
 
@@ -90,7 +98,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
    * Held against a save of the client, which may take away an importer number a
    * bond points at. Always before the record itself, as that save does it.
    */
-  const holdClient = (db: Db, actor: Actor, clientId: string) => db.$queryRaw`SELECT 1 FROM clients WHERE id = ${clientId}::uuid AND org_id = ${actor.orgId}::uuid FOR KEY SHARE`;
+  const holdClient = async (db: Db, actor: Actor, clientId: string) => kind.refuse && db.$queryRaw`SELECT 1 FROM clients WHERE id = ${clientId}::uuid AND org_id = ${actor.orgId}::uuid FOR KEY SHARE`;
 
   async function update(actor: Actor, clientId: string, id: string, by: Saving, input: I): Promise<Answer> {
     return prisma.$transaction(async (db) => {
@@ -100,16 +108,16 @@ export function clientRecords<R extends Base, I extends object, V extends object
       const closed = kind.closed?.(before);
       if (closed) return closed;
       if (isStale(by, before)) return { httpStatus: 409, body: STALE };
-      const refused = await kind.refuse?.(db, clientId, input);
+      const refused = await kind.refuse?.(db, clientId, input, before);
       if (refused) return refused;
       const changed = Object.entries(input).filter(([k, v]) => JSON.stringify(before[k as keyof R]) !== JSON.stringify(v)).map(([k]) => k);
       if (changed.length === 0) return answer(db, 200, before, before.client);
       const r = await rows(db).update({ where: { id }, data: { ...input, version: { increment: 1 }, lastEditor: by.editor ?? null } });
       // These records are kept for years: a correction does not wipe out what stood there.
-      const was = Object.fromEntries(changed.map((k) => [k, noSsn(before[k as keyof R])]));
-      await audit(db, actor, r, 'updated', { changed, was, ...kind.facts(r) });
+      const was = Object.fromEntries(changed.map((k) => [k, before[k as keyof R]]));
+      await audit(db, actor, r, 'updated', { changed, was, ...await kind.facts(r, db) });
       return answer(db, 200, r, before.client);
-    });
+    }, PATIENT);
   }
 
   return {
@@ -119,7 +127,8 @@ export function clientRecords<R extends Base, I extends object, V extends object
       const found = await rows(prisma).findMany({ where: { clientId, orgId: actor.orgId, deletedAt: null }, orderBy: kind.newestFirst });
       const files = await filesOf(prisma, found.map((r) => r.id));
       const shown = found.map((r) => kind.view(r, owner, files.get(r.id) ?? []));
-      return { httpStatus: 200, body: { [kind.many]: kind.arrange?.(shown) ?? shown } };
+      const all = kind.arrange?.(shown) ?? shown;
+      return { httpStatus: 200, body: { [kind.many]: actor.role === 'viewer' ? masked(all) : all } };
     },
 
     async create(actor: Actor, clientId: string, by: Saving & { id: string }, input: I): Promise<Answer> {
@@ -132,9 +141,9 @@ export function clientRecords<R extends Base, I extends object, V extends object
         const refused = await kind.refuse?.(db, clientId, input);
         if (refused) return refused;
         const r = await rows(db).create({ data: { ...input, id: by.id, lastEditor: by.editor ?? null, orgId: actor.orgId, clientId, createdById: actor.id } });
-        await audit(db, actor, r, 'added', kind.facts(r));
+        await audit(db, actor, r, 'added', await kind.facts(r, db));
         return answer(db, 201, r, owner);
-      });
+      }, PATIENT);
       // It was added already and the answer got lost: what the screen says now is saved on it.
       return made ?? update(actor, clientId, by.id, { version: 1, editor: by.editor }, input);
     },
@@ -190,7 +199,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
             documentType: kind.documentType?.(r, file) ?? entity, links: { create: { entityType: entity, entityId: id } },
           },
         });
-        await audit(db, actor, r, 'file_added', { documentId: doc.id, fileName: withoutSsn(doc.fileName) });
+        await audit(db, actor, r, 'file_added', { documentId: doc.id, fileName: doc.fileName });
         return { ...(await answer(db, 201, r, r.client)), kept: true };
       });
     },
@@ -204,7 +213,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
         const doc = r && await fileOf(db, actor, clientId, id, documentId);
         if (!r || !doc) return { httpStatus: 404, body: { error: 'File not found' } };
         await db.document.update({ where: { id: doc.id }, data: { deletedAt: new Date(), deletedById: actor.id } });
-        await audit(db, actor, r, 'file_removed', { documentId: doc.id, fileName: withoutSsn(doc.fileName) });
+        await audit(db, actor, r, 'file_removed', { documentId: doc.id, fileName: doc.fileName });
         return answer(db, 200, r, r.client);
       });
     },

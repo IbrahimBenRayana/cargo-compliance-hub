@@ -109,7 +109,7 @@ export interface Bond {
   numberId: string | null;
   type: 'CONTINUOUS' | 'SINGLE';
   /** CBP's activity code. */
-  activity: '1' | '1A' | '2' | '3' | '4' | '16';
+  activity: '1' | '1A' | '2' | '3' | '3A' | '4' | '16';
   suretyCode: string;
   bondNumber: string | null;
   /** Whole dollars. */

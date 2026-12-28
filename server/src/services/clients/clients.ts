@@ -235,6 +235,17 @@ export async function createClient(actor: Actor, input: ClientInput, by: Saving 
   return answer ?? updateClient(actor, by.id!, { version: 1, editor: by.editor }, input);
 }
 
+/** The bonds for a number that leaves the client. Which number it was stays in their history. */
+async function moveBonds(tx: Prisma.TransactionClient, actor: Actor, gone: { id: string; number: string }, to?: { id: string; number: string }) {
+  const bonds = await tx.clientBond.findMany({ where: { numberId: gone.id }, select: { id: true, clientId: true } });
+  if (bonds.length === 0) return;
+  await tx.clientBond.updateMany({ where: { numberId: gone.id }, data: { numberId: to?.id ?? null, version: { increment: 1 }, lastEditor: null } });
+  await tx.auditLog.createMany({ data: bonds.map((b) => ({
+    orgId: actor.orgId, userId: actor.id, action: to ? 'bond.number_corrected' : 'bond.number_removed', entityType: 'bond', entityId: b.id,
+    newValue: { clientId: b.clientId, was: { importerNumber: maskNumber(gone.number) }, ...(to && { importerNumber: maskNumber(to.number) }) },
+  })) });
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Saves the whole client as the screen has it, unless somebody saved it since. */
@@ -260,13 +271,18 @@ export async function updateClient(actor: Actor, id: string, by: Saving, input: 
     if (numbersChanged) {
       const taken = await takenBy(tx, actor.orgId, input, id);
       if (taken) return taken;
-      // A number that stays or is corrected keeps its row: bonds will point at it.
+      // A number that stays or is corrected keeps its row: bonds point at it.
       const free = before.numbers.filter((b) => !wanted.includes(b.number));
       const rows = next.map((n, i) => {
         const same = before.numbers.find((b) => b.number === n.number);
         const corrected = free.findIndex((b) => b.id === input.numbers[i].id);
         return { n, kept: same ?? (corrected >= 0 ? free.splice(corrected, 1)[0] : undefined) };
       });
+      for (const gone of free) {
+        // Corrected to a number that was there already: its bonds are for that one.
+        const to = rows[input.numbers.findIndex((n) => n.id === gone.id)]?.kept;
+        await moveBonds(tx, actor, gone, to);
+      }
       await tx.clientImporterNumber.deleteMany({ where: { id: { in: free.map((b) => b.id) } } });
       for (const { n, kept } of rows) {
         if (kept) await tx.clientImporterNumber.update({ where: { id: kept.id }, data: n });

@@ -40,21 +40,22 @@ describe('adding one', () => {
     expect(bond).toMatchObject(kept);
     expect(await b.list()).toMatchObject([kept]);
     const history = await prisma.auditLog.findMany({ where: { orgId: b.orgId } });
-    expect(history).toMatchObject([{ action: 'bond.added', entityId: bond.id, userId: b.me, newValue: { amount: 1_250_000, suretyCode: '036' } }]);
+    expect(history).toMatchObject([{ action: 'bond.added', entityId: bond.id, userId: b.me, newValue: { importerNumber: '••-•••6789', amount: 1_250_000, suretyCode: '036' } }]);
     expect(JSON.stringify(history)).not.toContain('3456789');
   });
 
   it.each([
     [{ numberId: '' }, 'numberId'], [{ numberId: undefined }, 'numberId'], [{ type: '' }, 'type'], [{ activity: '99' }, 'activity'], [{ suretyCode: '36' }, 'suretyCode'], [{ suretyCode: '' }, 'suretyCode'], [{ bondNumber: 'A/1' }, 'bondNumber'],
     [{ amount: '' }, 'amount'], [{ amount: null }, 'amount'], [{ amount: '50,00' }, 'amount'], [{ amount: '50.000' }, 'amount'], [{ amount: '50000.50' }, 'amount'], [{ amount: '99' }, 'amount'], [{ amount: '-50000' }, 'amount'], [{ amount: '5e4' }, 'amount'], [{ amount: '1000000000' }, 'amount'],
-    [{ effectiveOn: '' }, 'effectiveOn'], [{ effectiveOn: '0205-01-01' }, 'effectiveOn'], [{ effectiveOn: day(800) }, 'effectiveOn'], [{ terminatedOn: '2025-02-28' }, 'terminatedOn'], [{ terminatedOn: '2026-02-30' }, 'terminatedOn'],
+    [{ amount: '50 00' }, 'amount'], [{ amount: '0,500' }, 'amount'], [{ bondNumber: 'A'.repeat(36) }, 'bondNumber'], [{ usedFor: 'x'.repeat(256), type: 'SINGLE' }, 'usedFor'],
+    [{ terminatedOn: '2127-01-01' }, 'terminatedOn'], [{ effectiveOn: '' }, 'effectiveOn'], [{ effectiveOn: '0205-01-01' }, 'effectiveOn'], [{ effectiveOn: day(800) }, 'effectiveOn'], [{ terminatedOn: '2025-02-28' }, 'terminatedOn'], [{ terminatedOn: '2026-02-30' }, 'terminatedOn'],
   ])('says which field is wrong: %j', async (over: object, field: string) => {
     const b = await broker();
     expect(await b.post(over)).toMatchObject({ status: 422, body: { issues: [{ field: `bond.${field}`, message: expect.stringMatching(/^[A-Z][a-z ].*\.$/) }] } });
     expect(await b.list()).toEqual([]);
   });
 
-  it.each(['50000', '50,000', '$50,000', '50000.00', 50000])('reads %j as fifty thousand dollars', async (amount) => {
+  it.each(['50000', '50,000', '$50,000', '$ 50,000.00', '50000.00', 50000])('reads %j as fifty thousand dollars', async (amount) => {
     expect(await (await broker()).add({ amount })).toMatchObject({ amount: 50_000 });
   });
 
@@ -111,17 +112,53 @@ describe('when the importer numbers change', () => {
     expect(await b.list()).toMatchObject([{ id: bond.id, numberId: null, amount: 50_000 }]);
   });
 
+  it('one that is gone can still be ended, and its history says which it was', async () => {
+    const b = await broker();
+    const bond = await b.add();
+    await save(b, []);
+    const at = { version: 2, bond: { ...BOND, numberId: null, terminatedOn: '2026-01-31' } };
+    expect(await b.call('PUT', `/bonds/${bond.id}`, at)).toMatchObject({ status: 200, body: { bond: { numberId: null, status: 'ended' } } });
+    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'bond.number_removed' } })).toMatchObject({ entityId: bond.id, userId: b.me, newValue: { was: { importerNumber: '••-•••6789' } } });
+    // Only for such a one.
+    expect((await b.post({ numberId: null })).status).toBe(422);
+  });
+
+  it('corrected to a number that was there already, its bond follows; other bonds stay with their number', async () => {
+    const b = await broker();
+    const two = await prisma.clientImporterNumber.create({ data: { orgId: b.orgId, clientId: b.client.id, number: '98-7654321', numberType: 'EI', isMain: false } });
+    const [typo, right] = [await b.add(), await b.add({ numberId: two.id, activity: '16' })];
+    expect((await save(b, [{ id: b.numberId, number: '98-7654321' }])).status).toBe(200);
+    const at = Object.fromEntries((await b.list()).map((x: { id: string; numberId: string }) => [x.id, x.numberId]));
+    expect(at).toEqual({ [typo.id]: two.id, [right.id]: two.id });
+    expect(await prisma.auditLog.findMany({ where: { orgId: b.orgId, action: 'bond.number_corrected' } })).toMatchObject([{ entityId: typo.id, newValue: { was: { importerNumber: '••-•••6789' }, importerNumber: '••-•••4321' } }]);
+  });
+
   it('both at once: neither fails and no bond points at a number that is gone', async () => {
     for (let i = 0; i < 8; i++) {
       const b = await broker();
       const bond = await b.add();
       const [client, edit, added] = await Promise.all([save(b, []), b.call('PUT', `/bonds/${bond.id}`, { version: 1, bond: { ...BOND, numberId: b.numberId, amount: 60000 } }), b.post()]);
       expect(client.status).toBe(200);
-      expect([200, 422]).toContain(edit.status);
+      expect([200, 409, 422]).toContain(edit.status);
       expect([201, 422]).toContain(added.status);
       expect((await b.list()).every((x: { numberId: unknown }) => x.numberId === null)).toBe(true);
     }
   });
+});
+
+it('no full importer number in what a viewer reads, nor in the history', async () => {
+  const b = await broker();
+  const bond = await b.add({ type: 'SINGLE', usedFor: 'For 12-3456789 and 123-45-6789' });
+  const file = new FormData();
+  file.append('file', new Blob([new TextEncoder().encode('%PDF-1.4\n%%EOF')], { type: 'application/pdf' }), 'Bond 12-3456789 Acme.pdf');
+  expect((await b.call('POST', `/bonds/${bond.id}/files`, file)).status).toBe(201);
+  const viewer = (await b.user('viewer')).id;
+  const seen = async (as: string) => (await b.call('GET', '/bonds', undefined, as)).body.bonds;
+  expect(await seen(viewer)).toMatchObject([{ id: bond.id, usedFor: 'For ••-•••6789 and ***-**-6789', files: [{ fileName: 'Bond ••-•••6789 Acme.pdf' }] }]);
+  expect(await seen(b.me)).toMatchObject([{ usedFor: 'For 12-3456789 and 123-45-6789', files: [{ fileName: 'Bond 12-3456789 Acme.pdf' }] }]);
+  await b.call('PUT', `/bonds/${bond.id}`, { version: 1, bond: { ...BOND, type: 'SINGLE', numberId: b.numberId, usedFor: 'Nothing' } });
+  expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'bond.updated' } })).toMatchObject({ newValue: { changed: expect.arrayContaining(['usedFor']), was: { usedFor: 'For ••-•••6789 and ***-**-6789' } } });
+  expect(JSON.stringify(await prisma.auditLog.findMany({ where: { orgId: b.orgId } }))).not.toMatch(/3456789|123-45/);
 });
 
 it('who may do what is the same as for a power of attorney', async () => {

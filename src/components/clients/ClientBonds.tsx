@@ -66,8 +66,8 @@ function BondRow({ client, bond: b, role, onOpen }: { client: Client; bond: Bond
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-60">
           <p className="break-words text-[13px] font-medium">{title}</p>
-          <p className={line}>{ACTIVITIES[b.activity]}, {number ? <>for <span className="font-mono">{number}</span></> : 'its importer number was removed from this client'}</p>
-          <p className={line}>Surety {b.suretyCode}{b.bondNumber && `, bond ${b.bondNumber}`}, from {day(b.effectiveOn)}</p>
+          <p className={line}>{ACTIVITIES[b.activity]}, {number ? <>for <span className="font-mono">{number}</span></> : b.numberId === null ? 'its importer number was removed from this client' : 'for a number added since you opened this page'}</p>
+          <p className={line}>Surety {b.suretyCode}{b.bondNumber && `, bond ${b.bondNumber}`}, from {day(b.effectiveOn)}{b.status === 'upcoming' && b.terminatedOn && ` to ${day(b.terminatedOn)}`}</p>
           {b.usedFor && <p className={line}>Used for {b.usedFor}</p>}
           {b.status !== 'ended' && least && b.amount < least && <p className="mt-0.5 text-[12.5px] text-soon">CBP's usual lowest amount for this kind is {dollars(least)}.</p>}
         </div>
