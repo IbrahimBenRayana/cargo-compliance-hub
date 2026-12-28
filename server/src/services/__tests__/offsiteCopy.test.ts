@@ -32,13 +32,13 @@ describe('saving a copy', () => {
 
   it('can be opened with gpg, as the nightly backup is', async () => {
     try { execFileSync('gpg', ['--version'], { stdio: 'ignore' }); } catch { return; }
-    await make()('received', { text: 'Ünïcode' });
     const home = mkdtempSync(join(tmpdir(), 'oc-'));
     try {
-      const gpg = (...args: string[]) => execFileSync('gpg', ['--homedir', home, '--batch', '--quiet', ...args], { stdio: ['ignore', 'pipe', 'ignore'] });
-      writeFileSync(join(home, 'key'), storage.privateKey);
+      const gpg = (...args: string[]) => execFileSync('gpg', ['--homedir', home, '--batch', '--quiet', ...args], { stdio: 'pipe' }); // what gpg says is part of the error
+      // A key made by gpg, as the real one is: gpg 2.4.8 on Ubuntu 26.04 refuses the secret keys openpgp makes.
+      gpg('--passphrase', '', '--quick-gen-key', 'test', 'default', 'default', 'never');
+      await make({ publicKey: gpg('--armor', '--export', 'test').toString('base64') })('received', { text: 'Ünïcode' });
       writeFileSync(join(home, 'copy'), storage.files.values().next().value!);
-      gpg('--import', join(home, 'key'));
       expect(JSON.parse(gpg('--decrypt', join(home, 'copy')).toString())).toMatchObject({ kind: 'received', text: 'Ünïcode' });
     } finally {
       try { execFileSync('gpgconf', ['--homedir', home, '--kill', 'all'], { stdio: 'ignore' }); } catch { /* not running */ }
