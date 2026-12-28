@@ -117,6 +117,7 @@ services:
       AIR_AMS_PROD_ENABLED: ${AIR_AMS_PROD_ENABLED:-false}
       # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
       DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
+      CLIENT_FILES: ${CLIENT_FILES:-off}
       DOC_AI_MODEL: ${DOC_AI_MODEL:-}
       DOC_LIMIT_USER_DAILY: ${DOC_LIMIT_USER_DAILY:-20}
       DOC_LIMIT_ORG_MONTHLY: ${DOC_LIMIT_ORG_MONTHLY:-100}

@@ -38,6 +38,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     process.env.CC_API_BASE_URL = 'http://127.0.0.1:9';
     process.env.NODE_ENV = 'test';
     process.env.INBOND_NATIVE = 'staff';
+    process.env.CLIENT_FILES = 'all';
     process.env.AIR_AMS_NATIVE = 'staff';
     process.env.CBP_SENDER_SITE = '1303';
     process.env.CBP_SENDER_ID = 'S7P';

@@ -45,6 +45,8 @@ model Organization {
   htsClassifications HtsClassification[]
   documentExtractions DocumentExtraction[]
   storedDocuments     Document[]
+  clients             Client[]
+  clientNumbers       ClientImporterNumber[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -134,6 +136,7 @@ model User {
   invitations             OrgInvitation[]          @relation("InvitationCreator")
   uploadedDocs            FilingDocument[]         @relation("DocumentUploader")
   storedDocuments         Document[]               @relation("StoredDocumentUploader")
+  clientsCreated          Client[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -801,6 +804,84 @@ model DocumentLink {
   @@id([documentId, entityType, entityId])
   @@index([entityType, entityId])
   @@map("document_links")
+}
+
+// ─── Clients ─────────────────────────────────────────────
+
+/// A broker's client. A filing keeps its own copy of what it says about the
+/// importer: changing a client never changes a filing.
+model Client {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  name            String    @db.VarChar(255)
+  /// CORPORATION | LLC | PARTNERSHIP | SOLE_PROPRIETOR | INDIVIDUAL | OTHER
+  legalForm       String?   @map("legal_form") @db.VarChar(20)
+  /// Archived clients stay; there is no delete.
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  notes           String?   @db.VarChar(4000)
+  address1        String?   @db.VarChar(255)
+  address2        String?   @db.VarChar(255)
+  city            String?   @db.VarChar(100)
+  state           String?   @db.VarChar(50)
+  postalCode      String?   @map("postal_code") @db.VarChar(20)
+  country         String?   @db.VarChar(2)
+  /// Not established in the U.S.; residentAgent is then who accepts legal papers for it.
+  nonResident     Boolean   @default(false) @map("non_resident")
+  residentAgent   String?   @map("resident_agent") @db.VarChar(500)
+  /// CBP payment type code: 1, 2, 3, 5, 6, 7 or 8.
+  paymentType     String?   @map("payment_type") @db.VarChar(1)
+  /// CBP's number for the ACH account. Never bank details.
+  payerUnitNumber String?   @map("payer_unit_number") @db.VarChar(6)
+  /// What the broker says about CBP Form 5106. Null: not stated.
+  form5106OnFile  Boolean?  @map("form_5106_on_file")
+  form5106Date    DateTime? @map("form_5106_date") @db.Date
+  version         Int       @default(1)
+  createdById     String?   @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?                  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  numbers      ClientImporterNumber[]
+  contacts     ClientContact[]
+
+  @@index([orgId, name])
+  @@map("clients")
+}
+
+model ClientImporterNumber {
+  id         String   @id @default(uuid()) @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  clientId   String   @map("client_id") @db.Uuid
+  /// Canonical, as in ImporterProfile. Type 34 is a Social Security number: never in a list, a log or audit text.
+  number     String   @db.VarChar(12)
+  /// EI | ANI | 34
+  numberType String   @map("number_type") @db.VarChar(3)
+  nameOnFile String?  @map("name_on_file") @db.VarChar(255)
+  isMain     Boolean  @default(false) @map("is_main")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, number])
+  @@index([clientId])
+  @@map("client_importer_numbers")
+}
+
+model ClientContact {
+  id       String  @id @default(uuid()) @db.Uuid
+  clientId String  @map("client_id") @db.Uuid
+  position Int
+  name     String  @db.VarChar(255)
+  role     String? @db.VarChar(100)
+  email    String? @db.VarChar(255)
+  phone    String? @db.VarChar(40)
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("client_contacts")
 }
 
 // ─── Billing ─────────────────────────────────────────────

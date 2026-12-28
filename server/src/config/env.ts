@@ -157,6 +157,9 @@ const envSchema = z.object({
   DOC_LIMIT_GLOBAL_MONTHLY: z.coerce.number().int().positive().default(600),
   // Days an extraction that was never applied to a filing is kept, with its files.
   DOC_RETENTION_DAYS:       z.coerce.number().int().positive().default(7),
+  // Client records: off = the routes answer 404 and the menu has no Clients page,
+  // staff = platform admins, all = everyone. Rolling back is setting this to off.
+  CLIENT_FILES: z.enum(['off', 'staff', 'all']).default('off'),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,

@@ -677,6 +677,7 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res: Response): Promi
       dashboardV2: seesRollout(env.DASHBOARD_V2, user.isPlatformAdmin),
       shipmentsV2: seesRollout(env.SHIPMENTS_V2, user.isPlatformAdmin),
       docExtraction: seesRollout(env.DOC_EXTRACTION, user.isPlatformAdmin),
+      clientFiles: seesRollout(env.CLIENT_FILES, user.isPlatformAdmin),
     },
     organization: {
       id: user.organization.id,
