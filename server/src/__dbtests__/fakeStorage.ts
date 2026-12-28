@@ -33,7 +33,7 @@ export async function startFakeStorage() {
     return JSON.parse(data as string);
   };
   return {
-    files, requests, faults, privateKey: keys.privateKey,
+    files, requests, faults,
     config: { on: true, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/nightly`, token: 'sig=token', prefix: 'test', publicKey: Buffer.from(keys.publicKey).toString('base64') },
     /** Every copy, in order. */
     copies: () => Promise.all([...files.keys()].map(read)),
