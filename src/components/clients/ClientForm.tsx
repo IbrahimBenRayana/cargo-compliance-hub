@@ -70,6 +70,8 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
   const start = useRef<ClientDraft>();
   start.current ??= kept ? draftOf(kept.saved) : draft;
   const dirty = !sameDraft(draft, start.current);
+  const left = useRef(false);
+  const saving = useRef(false);
   const unsaved = useRef<Kept | null>(null);
   unsaved.current = dirty && canEdit ? { draft, saved, newId } : null;
 
@@ -92,9 +94,13 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
   // Following a link inside the app loses nothing: it is all there on the way back.
   useEffect(() => {
     queryClient.setQueryDefaults(['client-draft'], { gcTime: Infinity });
+    // Taken out by the form that shows it.
+    queryClient.removeQueries({ queryKey: keptAs });
+    left.current = false;
     return () => {
-      if (unsaved.current) queryClient.setQueryData(keptAs, unsaved.current);
-      else queryClient.removeQueries({ queryKey: keptAs });
+      left.current = true;
+      // While it is being saved, onSave decides: kept only if the save fails.
+      if (unsaved.current && !saving.current) queryClient.setQueryData(keptAs, unsaved.current);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (refusal) refusalBox.current?.focus(); }, [refusal]);
@@ -112,17 +118,25 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
     e.preventDefault();
     const { input, rows } = inputOf(draft);
     setErrors({}); setRefusal(null);
+    saving.current = true;
     try {
       const next = await save.mutateAsync({ saved, newId, input });
       show(next);
       toast.success(saved ? 'Client saved.' : `${next.name} added.`);
-      if (!saved) navigate(`/clients/${next.id}`, { replace: true });
+      if (!saved && !left.current) navigate(`/clients/${next.id}`, { replace: true });
     } catch (err: any) {
+      if (left.current) {
+        queryClient.setQueryData<Kept>(keptAs, { draft, saved, newId });
+        toast.error(`${draft.name.trim() || 'The client'} was not saved. Open ${saved ? 'the client' : 'New client'} again to go on: what you typed is still there.`);
+        return;
+      }
       setErrors(errorsByRow(err?.body, rows));
       setRefusal({
         message: err?.body?.code === 'INVALID' ? 'Not saved. Check the fields marked below.' : err?.body?.error || 'Not saved. Check your connection and try again.',
         code: err?.body?.code, client: err?.body?.client,
       });
+    } finally {
+      saving.current = false;
     }
   };
   const onReload = async () => {
@@ -198,11 +212,11 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
         <Section title="Importer numbers" about="Each number belongs to one client. The main one is used first.">
           <ul className="space-y-4">
             {draft.numbers.map((n, i) => {
-              const kind = numberKind(n.number);
+              const kind = numberKind(n.number, draft.legalForm);
               return (
                 <li key={n.key} className="flex items-start gap-2">
                   <div className="grid min-w-0 flex-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-                    <TextField label="Importer number" mono value={n.number} onChange={(number) => setNumber(n.key, { number })} error={errors[`${n.key}.number`]} hint={kind ?? (n.number ? undefined : 'EIN, CBP-assigned, or Social Security number with dashes')} />
+                    <TextField label="Importer number" mono value={n.number} onChange={(number) => setNumber(n.key, { number })} error={errors[`${n.key}.number`]} hint={kind ?? (n.number && !/^\s*\d{9}\s*$/.test(n.number) ? undefined : 'EIN or Social Security number with dashes, or CBP-assigned number')} />
                     <TextField label="Name on file with CBP" value={n.nameOnFile} onChange={(nameOnFile) => setNumber(n.key, { nameOnFile })} error={errors[`${n.key}.nameOnFile`]} />
                     {draft.numbers.length > 1 && (
                       <label className="flex items-center gap-2 text-[13px] sm:col-span-2">

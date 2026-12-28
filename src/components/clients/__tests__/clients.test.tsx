@@ -91,7 +91,10 @@ describe('adding a client', () => {
     api.create.mockResolvedValue({ client: { ...CLIENT, id: 'c9', name: 'New Co' } });
     show('/clients/new');
     type(/^Name \(required\)/, ' New Co ');
+    // Nine digits alone can be either; for a person or an unknown legal form that must be said.
     type('Importer number', '123456789');
+    expect(screen.queryByText('IRS number (EIN)')).toBeNull();
+    type('Importer number', '12-3456789');
     expect(screen.getByText('IRS number (EIN)')).toBeInTheDocument();
     press('Add a number'); press('Add a contact'); press('Add a contact');
     type('Contact name', 'Bob', 1);
@@ -99,7 +102,7 @@ describe('adding a client', () => {
     await waitFor(() => expect(where).toBe('/clients/c9'));
     expect(api.create.mock.calls[0][2]).toMatchObject({
       name: 'New Co', country: 'US', city: null, form5106OnFile: null,
-      numbers: [{ number: '123456789', nameOnFile: null, isMain: true }], contacts: [{ name: 'Bob', role: null, email: null, phone: null }],
+      numbers: [{ number: '12-3456789', nameOnFile: null, isMain: true }], contacts: [{ name: 'Bob', role: null, email: null, phone: null }],
     });
   });
 
@@ -145,6 +148,29 @@ describe('adding a client', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'Clients' }));
     fireEvent.click((await screen.findAllByRole('link', { name: 'New client' }))[0]);
     expect(value(/^Name \(required\)/)).toBe('');
+  });
+
+  it.each([true, false])('leaving while it is being saved: saved is %s', async (works) => {
+    let finish = () => {};
+    api.create.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => (works ? resolve({ client: { ...CLIENT, id: 'c9', name: 'First Co' } }) : reject(new Error('offline')));
+    }));
+    show('/clients/new');
+    type(/^Name \(required\)/, 'First Co');
+    press('Add client');
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('link', { name: 'Clients' }));
+    await act(async () => finish());
+    // Nobody is pulled away from where they went.
+    expect(where).toBe('/clients');
+    fireEvent.click((await screen.findAllByRole('link', { name: 'New client' }))[0]);
+    expect(value(/^Name \(required\)/)).toBe(works ? '' : 'First Co');
+    // A second client is a second client, never the first one written over.
+    type(/^Name \(required\)/, 'Second Co');
+    api.create.mockResolvedValue({ client: { ...CLIENT, id: 'c10' } });
+    press('Add client');
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+    expect(api.create.mock.calls[1][0] === api.create.mock.calls[0][0]).toBe(!works);
   });
 
   it('a field the server refuses is marked, and everything typed stays', async () => {

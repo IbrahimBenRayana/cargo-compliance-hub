@@ -15,7 +15,7 @@ export interface Answer { httpStatus: number; body: unknown }
 
 const text = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
 
-/** People who can have an EIN and a Social Security number, which have the same nine digits. */
+/** Not said, or people, who can have an EIN and a Social Security number, which have the same nine digits. */
 const A_PERSON = ['INDIVIDUAL', 'SOLE_PROPRIETOR'];
 
 export const clientSchema = z.object({
@@ -57,7 +57,7 @@ export const clientSchema = z.object({
     phone: text(40),
   })).max(50).default([]),
 }).superRefine(({ legalForm, numbers }, ctx) => {
-  if (!legalForm || !A_PERSON.includes(legalForm)) return;
+  if (legalForm && !A_PERSON.includes(legalForm)) return;
   numbers.forEach(({ number }, i) => {
     if (number.noDashes) ctx.addIssue({ code: 'custom', path: ['numbers', i, 'number'], message: 'Type the dashes: 12-3456789 for an EIN, 123-45-6789 for a Social Security number.' });
   });

@@ -51,7 +51,7 @@ describe('adding a client', () => {
   });
 
   it.each([
-    [{ name: 'A', legalForm: 'INDIVIDUAL', numbers: [one(EIN), one('123456780')] }, 'numbers.1.number'], [{ name: ' ' }, 'name'], [{ name: 'A', numbers: [one('12-34')] }, 'numbers.0.number'], [{ name: 'A', numbers: [one(EIN), one('123456789')] }, 'numbers.1.number'],
+    [{ name: 'A', legalForm: 'INDIVIDUAL', numbers: [one(EIN), one('123456780')] }, 'numbers.1.number'], [{ name: 'A', numbers: [one('123456780')] }, 'numbers.0.number'], [{ name: ' ' }, 'name'], [{ name: 'A', numbers: [one('12-34')] }, 'numbers.0.number'], [{ name: 'A', legalForm: 'LLC', numbers: [one(EIN), one('123456789')] }, 'numbers.1.number'],
     [{ name: 'A', contacts: [{ name: 'Ann', email: 'nope' }] }, 'contacts.0.email'], [{ name: 'A', payerUnitNumber: '12' }, 'payerUnitNumber'], [{ name: 'A', country: 'USA' }, 'country'], [{ name: 'A', form5106Date: '2026-02-30' }, 'form5106Date'],
   ])('says which field is wrong: %j', async (body, field) => {
     const res = await create(await broker(), body);

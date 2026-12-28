@@ -56,8 +56,9 @@ export const sameDraft = (a: ClientDraft, b: ClientDraft) => JSON.stringify(inpu
 
 const KINDS: Record<ImporterNumberType, string> = { EI: 'IRS number (EIN)', ANI: 'CBP-assigned number', '34': 'Social Security number' };
 
-/** How a typed number will be read. Nine digits without dashes are an EIN, so a Social Security number needs its dashes. */
-export function numberKind(raw: string): string | null {
+/** How a typed number will be read. Nine digits without dashes can be an EIN or a Social Security number; the server takes them as an EIN only for a company. */
+export function numberKind(raw: string, legalForm: string): string | null {
+  if (/^\s*\d{9}\s*$/.test(raw) && ['', 'INDIVIDUAL', 'SOLE_PROPRIETOR'].includes(legalForm)) return null;
   const number = canonicalIorNumber(raw);
   if (!number) return null;
   return KINDS[/^\d{3}-/.test(number) ? '34' : /^\d{6}-/.test(number) ? 'ANI' : 'EI'];
