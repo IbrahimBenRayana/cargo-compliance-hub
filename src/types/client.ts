@@ -124,6 +124,38 @@ export interface Bond {
 /** The amount goes as it was typed: the server reads "50,000". */
 export type BondInput = Omit<Bond, 'id' | 'version' | 'status' | 'files' | 'amount'> & { amount: string };
 
+export interface SuggestedMid {
+  mid: string;
+  /** Another way CBP may have it. */
+  other: string | null;
+}
+export interface Supplier {
+  id: string;
+  version: number;
+  name: string;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+  country: string;
+  /** The manufacturer ID as the broker typed it. */
+  mid: string | null;
+  /** Worked out from the name and address. Null when they are not enough. */
+  suggested: SuggestedMid | null;
+  files: RecordFile[];
+}
+export type SupplierInput = Record<'name' | 'address' | 'city' | 'state' | 'postalCode' | 'country' | 'mid', string>;
+
+/** A manufacturer on this client's past filings, with the details of the newest one. */
+export interface SeenSupplier extends Pick<Supplier, 'name' | 'address' | 'city' | 'state' | 'postalCode'> {
+  country: string | null;
+  /** The saved suppliers of that name. */
+  supplierIds: string[];
+  isfs: number;
+  entries: number;
+  lastSeen: string;
+}
+
 /** An importer on past filings that has no client yet. */
 export interface PastImporter {
   /** One of its filings: what a pick names it by. */

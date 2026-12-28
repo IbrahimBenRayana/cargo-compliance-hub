@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { clientsApi } from '@/api/client';
+import { clientsApi, suppliersApi } from '@/api/client';
 import { shownAs } from '@/lib/openRecord';
-import type { Client, ClientInput, ClientSearch, PastPick } from '@/types/client';
+import type { Client, ClientInput, ClientSearch, PastPick, SupplierInput } from '@/types/client';
 
 export function useClientSearch(input: ClientSearch) {
   return useQuery({ queryKey: ['clients', 'list', input], queryFn: () => clientsApi.search(input), placeholderData: keepPreviousData });
@@ -24,6 +25,8 @@ function useClientChange<T>(change: (input: T) => Promise<{ client: Client }>) {
       queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'powers'] });
       // A bond loses its importer number when that is taken off the client.
       queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'bonds'] });
+      // Which filings are this client's depends on its numbers.
+      queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'suppliers'] });
       queryClient.invalidateQueries({ queryKey: ['clients', 'list'] });
     },
   });
@@ -34,7 +37,7 @@ export const useSaveClient = () => useClientChange(({ saved, newId, input }: { s
 export const useArchiveClient = () => useClientChange(({ id, archive }: { id: string; archive: boolean }) =>
   (archive ? clientsApi.archive(id) : clientsApi.restore(id)));
 
-/** What is kept on a client: powers of attorney, importer checks, bonds. */
+/** What is kept on a client: powers of attorney, importer checks, bonds, suppliers. */
 export function useClientRecords<R>(clientId: string, api: { name: string; list: (clientId: string) => Promise<R[]> }) {
   return useQuery({ queryKey: ['clients', clientId, api.name], queryFn: () => api.list(clientId) });
 }
@@ -42,6 +45,19 @@ export function useClientRecords<R>(clientId: string, api: { name: string; list:
 export function useRecordChange<T, R>(clientId: string, api: { name: string }, change: (input: T) => Promise<R>) {
   const queryClient = useQueryClient();
   return useMutation({ networkMode: 'always', mutationFn: change, onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['clients', clientId, api.name] }); } });
+}
+
+/** Under the suppliers in the cache, so it is read again whenever they change. */
+export function useSeenSuppliers(clientId: string) {
+  return useQuery({ queryKey: ['clients', clientId, 'suppliers', 'seen'], queryFn: () => suppliersApi.seen(clientId), refetchOnWindowFocus: false });
+}
+/** Asked for once the typing pauses. Null while the answer is for other details than those on the screen. */
+export function useSuggestedMid(party: Omit<SupplierInput, 'mid' | 'postalCode'>) {
+  const now = JSON.stringify(party);
+  const [asked, setAsked] = useState(now);
+  useEffect(() => { const wait = setTimeout(() => setAsked(now), 350); return () => clearTimeout(wait); }, [now]);
+  const answer = useQuery({ queryKey: ['suggested-mid', asked], queryFn: () => suppliersApi.suggest(JSON.parse(asked)) });
+  return asked === now ? answer.data ?? null : null;
 }
 
 /** Read anew each time the page opens: it changes with every accepted filing. */

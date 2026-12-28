@@ -4,6 +4,7 @@ import { AlertTriangle } from '@/components/icons';
 import { ClientBonds } from '@/components/clients/ClientBonds';
 import { ClientForm } from '@/components/clients/ClientForm';
 import { ClientPowers } from '@/components/clients/ClientPowers';
+import { ClientSuppliers } from '@/components/clients/ClientSuppliers';
 import { ImporterChecks } from '@/components/clients/ImporterChecks';
 import { PageLoading } from '@/components/PageLoading';
 import { Button } from '@/components/ui/button';
@@ -30,6 +31,7 @@ export default function ClientPage() {
         {/* Below the long form, so a reminder links straight to it. */}
         <ClientPowers key={`${id}-powers`} client={client.data} role={user.role} goTo={hash === '#powers' ? key : undefined} />
         <ClientBonds key={`${id}-bonds`} client={client.data} role={user.role} />
+        <ClientSuppliers key={`${id}-suppliers`} client={client.data} role={user.role} />
         <ImporterChecks key={`${id}-checks`} client={client.data} user={user} />
       </div>
     );
