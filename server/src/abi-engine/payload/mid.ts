@@ -10,15 +10,21 @@
  *      manufacturers always use 'US' (never the 24 state-like ISO codes,
  *      AMF-13 Note 2).
  *   2. Name — first three characters of each of the first two "words".
- *      Articles/conjunctions (A, AN, AND, OF, THE) are ignored; a run of
- *      single-letter initials counts as one word ("A B C Co" → 'ABC');
- *      hyphenated words are one word ("Fritz-Werner" → 'FRITZWERNER' →
- *      'FRI'); punctuation is dropped.
- *   3. Street number — the numeric portion of the address' first number
- *      token, first four digits ("2000 Main St" → '2000'; a P.O. Box
- *      number is used the same way).
+ *      Articles/conjunctions (A, AN, AND, OF, THE), lone initials and the
+ *      prefixes PT, JSC, OAO, OOO and ZAO are ignored; a run of single-letter
+ *      initials counts as one word ("A B C Co" → 'ABC'); hyphenated words
+ *      are one word ("Fritz-Werner" → 'FRI'); punctuation is dropped.
+ *   3. Street number — first four digits of the largest number on the
+ *      street line, a suite or P.O. box included; commas and hyphens inside
+ *      a number are dropped ("25-27" → 2527).
  *   4. City — first three ALPHA characters of the city (English spelling;
  *      no Flughafen/Postfach/Cedex/County prefixes — AMF-16 Note 1).
+ *
+ * Two points of the appendix are not in what entries send, only in
+ * `byRegulation`: a one-word name gives three characters there, and a
+ * city-state its country's name. ACE's certification environment holds
+ * TWNICSAN435TAI for the firm NICSAN and HKG cities as typed, so CBP's
+ * answer to an $I is needed before that changes.
  *
  * ACE is the final authority: the $I Add-Manufacturer application derives
  * the MID server-side and returns it (AMF-18 Note 2) — a locally derived
@@ -50,6 +56,11 @@ export const CANADIAN_PROVINCE_MID_CODES: Record<string, string> = {
 };
 
 const IGNORED_WORDS = new Set(['A', 'AN', 'AND', 'OF', 'THE']);
+/** Company forms that stand in front of the name (paragraph 3b). */
+const IGNORED_PREFIXES = new Set(['PT', 'JSC', 'OAO', 'OOO', 'ZAO']);
+/** General words the appendix itself skips (paragraph 3a and its examples). Others are for a person to see. */
+const GENERAL_WORDS = /^(FABRICA DE ARTIGOS DE VESTUARIO|COMPANHIA TEXTIL) (?=\S)/;
+const CITY_STATES: Record<string, string> = { HK: 'HON', SG: 'SIN', MO: 'MAC' };
 
 /** Strip diacritics so 'MÜLLER' stays one word, MULLER (audit ENG-09). */
 function transliterate(s: string): string {
@@ -58,29 +69,25 @@ function transliterate(s: string): string {
 
 /** Split a firm name into MID "words": initials runs merge, hyphens join. */
 function nameWords(name: string): string[] {
-  const cleaned = transliterate(name)
+  const tokens = transliterate(name)
     .toUpperCase()
-    .replace(/-/g, '') // hyphenated words are treated as a single word
+    .replace(/[-\u2010-\u2015'\u2018\u2019]/g, '') // one word: Fritz-Werner, Marco's
     .replace(/[^A-Z0-9 ]/g, ' ')
-    .trim();
-  const tokens = cleaned.split(/\s+/).filter((w) => w.length > 0);
-  // Ignore articles/conjunctions — but 'A' followed by another single letter
-  // is an initial ("A B C Company" \u2192 ABC), not the article.
-  const raw = tokens.filter(
-    (w, i) => !IGNORED_WORDS.has(w) || (w === 'A' && tokens[i + 1]?.length === 1)
-  );
-  // Merge a run of single-letter tokens into one word ("A B C Co" → "ABC", "CO").
-  const words: string[] = [];
-  let inInitialRun = false;
-  for (const token of raw) {
-    if (token.length === 1 && inInitialRun && words.length > 0) {
-      words[words.length - 1] += token;
-      continue;
-    }
-    words.push(token);
-    inInitialRun = token.length === 1;
+    .trim()
+    .replace(/ +/g, ' ')
+    .replace(GENERAL_WORDS, '')
+    .split(' ')
+    .filter(Boolean);
+  const words: Array<{ text: string; initials: number }> = [];
+  for (const token of tokens) {
+    const last = words[words.length - 1];
+    if (token.length === 1 && last?.initials) { last.text += token; last.initials += 1; }
+    else words.push({ text: token, initials: token.length === 1 ? 1 : 0 });
   }
-  return words;
+  const naming = words.filter((w) => !IGNORED_WORDS.has(w.text) && !(w.initials === 1 && /[A-Z]/.test(w.text)));
+  while (naming.length > 1 && IGNORED_PREFIXES.has(naming[0].text)) naming.shift();
+  // A firm called just "X" still has a name.
+  return (naming.length > 0 ? naming : words).map((w) => w.text);
 }
 
 export interface MidParty {
@@ -95,7 +102,7 @@ export interface MidParty {
 }
 
 /** Derive the MID per Directive 3500-13. Throws when the inputs cannot yield one. */
-export function deriveMid(party: MidParty): string {
+export function deriveMid(party: MidParty, { byRegulation = false } = {}): string {
   const country = party.countryCode?.trim().toUpperCase();
   if (!country || country.length !== 2) {
     fail('countryCode', `a 2-char ISO country code is required, got '${party.countryCode ?? ''}'`);
@@ -114,17 +121,14 @@ export function deriveMid(party: MidParty): string {
   if (words.length === 0) {
     fail('name', 'a firm name is required to derive the MID');
   }
-  // Two+ words: first 3 chars of each of the first two. Single word: its
-  // first 6 chars (matches CBP's own cert-package example, TWNICSAN435TAI
-  // for the single-word firm 'NICSAN').
-  const namePart =
-    words.length === 1 ? words[0].slice(0, 6) : words.slice(0, 2).map((w) => w.slice(0, 3)).join('');
+  // One word: see the note on `byRegulation` above.
+  const namePart = words.length === 1 ? words[0].slice(0, byRegulation ? 3 : 6) : words.slice(0, 2).map((w) => w.slice(0, 3)).join('');
 
   // The first four digits of the LARGEST number on the street line
   // (CBP MID rules: '232 Main Street, Suite 1234' -> 1234; '3F, No. 1288' -> 1288).
   let numberPart = '';
   if (party.address) {
-    const numbers = party.address.match(/\d+/g) ?? [];
+    const numbers = (party.address.match(/\d+(?:[-,]\d+)*/g) ?? []).map((n) => n.replace(/\D/g, ''));
     let largest: string | undefined;
     for (const n of numbers) {
       if (largest === undefined || Number(n) > Number(largest)) largest = n;
@@ -134,8 +138,10 @@ export function deriveMid(party: MidParty): string {
 
   let cityPart = '';
   if (party.city) {
-    cityPart = transliterate(party.city).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+    cityPart = transliterate(party.city).toUpperCase().trim().replace(/^THE /, '').replace(/[^A-Z]/g, '').slice(0, 3);
   }
+
+  if (byRegulation && CITY_STATES[country]) cityPart = CITY_STATES[country];
 
   const mid = `${prefix}${namePart}${numberPart}${cityPart}`;
   if (mid.length > 15) {
