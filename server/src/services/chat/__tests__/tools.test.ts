@@ -13,6 +13,7 @@ const { prisma } = vi.hoisted(() => ({
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
+import { buildSystemPrompt } from '../knowledge/index.js';
 import { dispatchTool, toolsForSurface, type ToolContext } from '../tools.js';
 
 const appCtx: ToolContext = { surface: 'app', orgId: 'ORG_A', escalate: vi.fn() };
@@ -123,5 +124,40 @@ describe('get_filing_status', () => {
     const res = JSON.parse((await dispatchTool('get_filing_status', JSON.stringify({ reference: 'XYZ-1234567-8' }), appCtx)).content);
     expect(res).toMatchObject({ found: true, entries: [{ entryNumber: 'XYZ-1234567-8', status: 'ACCEPTED' }] });
     expect(prisma.abiDocument.findMany.mock.calls.at(-1)![0].where.orgId).toBe('ORG_A');
+  });
+});
+
+// It answered from memory that 771 means a wrong HTS code (Dec 28 2026).
+describe('look_up_cbp_code', () => {
+  const lookUp = async (code: unknown) => JSON.parse((await dispatchTool('look_up_cbp_code', JSON.stringify({ code }), appCtx)).content);
+
+  it("gives CBP's own words", async () => {
+    const { found, meanings } = await lookUp('771');
+    expect(found).toBe(true);
+    expect(meanings).toHaveLength(1);
+    expect(meanings[0]).toMatchObject({ appearsOn: 'Entry summary (7501) error', cbpText: 'TRFF ADJSTMNT HTS OR EXCLSN MISSING' });
+    expect(meanings[0].explanation).toMatch(/Section 232 or Section 301/);
+  });
+
+  it('gives every meaning of a code that several messages use, each with its list', async () => {
+    const { meanings } = await lookUp(' 1 ');
+    expect(new Set(meanings.map((m: { appearsOn: string }) => m.appearsOn)).size).toBeGreaterThan(1);
+  });
+
+  it('includes what to do, where we know it', async () => {
+    expect((await lookUp('s2')).meanings[0].whatToDo).toMatch(/Nothing to do now/);
+    expect((await lookUp('343')).meanings.some((m: { whatToDo?: string }) => /Importer step/.test(m.whatToDo ?? ''))).toBe(true);
+  });
+
+  it.each(['ZZ9', 'constructor', '', undefined, 'x'.repeat(5000)])('says so when a code is on no list: %s', async (code) => {
+    const answer = await lookUp(code);
+    expect(answer.found).toBe(false);
+    expect(answer.note).toMatch(/do not guess/i);
+    expect(JSON.stringify(answer).length).toBeLessThan(500);
+  });
+
+  it('is offered in the app, and explaining a code from memory is forbidden everywhere', () => {
+    expect(toolsForSurface('app').map((t) => t.type === 'function' && t.function.name)).toContain('look_up_cbp_code');
+    for (const surface of ['app', 'marketing'] as const) expect(buildSystemPrompt(surface)).toMatch(/Never explain a CBP code from memory/);
   });
 });
