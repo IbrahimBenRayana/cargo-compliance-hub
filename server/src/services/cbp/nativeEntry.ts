@@ -16,7 +16,7 @@
  *      (FAILED has already put the entry back as it was, UNKNOWN stays
  *      awaiting CBP); CBP's AX/SX settle it (entryVerdicts)
  */
-import { entryBills, newBills, othersOnBill, sameBillRefusal, typedReason, type SameBill } from './sameBill.js';
+import { earlierSendRefusal, earlierSendUnknown, entryBills, newBills, othersOnBill, sameBillRefusal, typedReason, type SameBill } from './sameBill.js';
 import { wireText } from '../../abi-engine/payload/wireText.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
@@ -374,6 +374,8 @@ export async function transmitEntryNative(opts: {
   const bills = opts.action === 'ADD' ? entryBills(doc.payload) : opts.action === 'REPLACE' && held ? newBills(entryBills(doc.payload), entryBills(held)) : [];
   const reason = typedReason(opts.duplicateReason);
   let others: SameBill[] = [];
+  /** From before the organization left CustomsCity. */
+  let again = false;
   const details: Record<string, unknown> = {
     releaseRequested, currencyConversions: conversions,
     ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
@@ -394,8 +396,9 @@ export async function transmitEntryNative(opts: {
     claim: {
       take: async (tx, transmissionId) => {
         others = await othersOnBill(tx, 'abi_document', doc, bills);
-        if (others.length > 0 && !reason) return false;
-        if (others.length > 0) details.sameBill = { reason, others: others.map((o) => o.id) };
+        again = opts.action === 'ADD' && await earlierSendUnknown(tx, 'abi_document', doc.id);
+        if ((others.length > 0 || again) && !reason) return false;
+        if (others.length > 0 || again) details.sameBill = { reason, others: others.map((o) => o.id), ...(again && { earlierSendUnknown: true }) };
         const claimed = await tx.abiDocument.updateMany({
           // payload: an edit landing after the build must not go out unsent, or the
           // row would record as CBP's version something CBP never received.
@@ -440,6 +443,7 @@ export async function transmitEntryNative(opts: {
   });
 
   if (result.status === 'NOT_CLAIMED') {
+    if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
     const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
     if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };

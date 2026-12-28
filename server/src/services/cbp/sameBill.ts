@@ -140,7 +140,8 @@ export async function earlierSendUnknown(tx: Prisma.TransactionClient, kind: Kin
   const about = { method: 'POST', ...(kind === 'filing' ? { filingId: id } : { correlationId: id }) };
   const broke = await tx.submissionLog.findFirst({ where: { ...about, url: { in: PASSED_ON[kind] }, OR: BROKE_OFF.OR }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
   if (!broke) return false;
-  // A later one that was taken settles it. A later refusal does not.
+  // A later one that went out settles it: that was somebody's decision. A later refusal does not.
+  if (await tx.cbpTransmission.count({ where: { entityType: kind, entityId: id, action: 'A', status: 'SENT', createdAt: { gt: broke.createdAt } } })) return false;
   return !(await tx.submissionLog.findFirst({
     where: { ...about, url: { in: ['/api/send', '/api/send (amendment)', CANCELLATION_TAKEN.url, '/api/abi/send'] }, responseStatus: { lt: 400 }, errorMessage: null, createdAt: { gt: broke.createdAt } }, select: { id: true },
   }));

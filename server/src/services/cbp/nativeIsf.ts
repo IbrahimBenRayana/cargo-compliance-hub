@@ -14,7 +14,7 @@
  *      stays awaiting CBP, SENT waits for CBP's response (isfVerdicts)
  */
 import { Prisma } from '@prisma/client';
-import { isfBills, newBills, othersOnBill, sameBillRefusal, typedReason, type Bill, type SameBill } from './sameBill.js';
+import { earlierSendRefusal, earlierSendUnknown, isfBills, newBills, othersOnBill, sameBillRefusal, typedReason, type Bill, type SameBill } from './sameBill.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
@@ -119,6 +119,8 @@ export async function transmitIsfNative(opts: {
     ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
   };
   let others: SameBill[] = [];
+  /** From before the organization left CustomsCity. */
+  let again = false;
   const result = await transmitNative({
     transport: cbpTransport,
     orgId: opts.orgId,
@@ -138,8 +140,9 @@ export async function transmitIsfNative(opts: {
     claim: {
       take: async (tx, transmissionId) => {
         others = await othersOnBill(tx, 'filing', filing, bills);
-        if (others.length > 0 && !reason) return false;
-        if (others.length > 0) details.sameBill = { reason, others: others.map((o) => o.id) };
+        again = opts.action === 'ADD' && await earlierSendUnknown(tx, 'filing', filing.id);
+        if ((others.length > 0 || again) && !reason) return false;
+        if (others.length > 0 || again) details.sameBill = { reason, others: others.map((o) => o.id), ...(again && { earlierSendUnknown: true }) };
         const claimed = await tx.filing.updateMany({
           where: { id: filing.id, version: filing.version, pendingAction: null, status: filing.status, lastTransmissionId: filing.lastTransmissionId },
           data: {
@@ -167,6 +170,7 @@ export async function transmitIsfNative(opts: {
   });
 
   if (result.status === 'NOT_CLAIMED') {
+    if (again && !reason) return earlierSendRefusal('ISF', others);
     if (others.length > 0 && !reason) return sameBillRefusal('ISF', others);
     const now = await prisma.filing.findUnique({ where: { id: filing.id }, select: { version: true } });
     if (now && now.version !== filing.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };

@@ -232,7 +232,27 @@ describe('through CustomsCity', () => {
       await K.send(b, id);
       await prisma.orgCbpConfig.update({ where: { orgId: b.orgId }, data: { gateway: 'NATIVE' } });
       expect(await K.send(b, id)).toMatchObject(EARLIER);
+      // Another one for the bill is named too: the reason must not hide it.
+      const other = await K.make(b, straight(), kind === 'isf' ? { status: 'accepted', cbpState: 'ON_FILE' } : { status: 'ACCEPTED', cbpState: 'ON_FILE' });
+      if (kind === 'isf') await prisma.filing.update({ where: { id: other.id }, data: await prisma.filing.findUniqueOrThrow({ where: { id }, select: { masterBol: true, houseBol: true, scacCode: true, houseBillScac: true } }) });
+      else await prisma.abiDocument.update({ where: { id: other.id }, data: { payload: (await prisma.abiDocument.findUniqueOrThrow({ where: { id } })).payload as never } });
+      expect(await K.send(b, id)).toMatchObject({ status: 409, body: { code: 'EARLIER_SEND_UNKNOWN', total: 1, matches: [{ id: other.id }] } });
+      expect(await prisma.auditLog.count({ where: { entityId: id, action: { contains: 'native_add' } } })).toBe(0);
       expect(await K.send(b, id, { duplicateReason: FOUND })).toMatchObject({ status: 200 });
+      expect(await prisma.auditLog.findFirst({ where: { entityId: id, action: { endsWith: 'native_add' } } })).toMatchObject({ newValue: { sameBill: { reason: FOUND, others: [other.id], earlierSendUnknown: true } } });
+      // That send was somebody's decision: the next one, after CBP's refusal, is asked about no more.
+      expect(await earlierSendUnknown(prisma, kind === 'isf' ? 'filing' : 'abi_document', id)).toBe(false);
+    });
+
+    it('a double click is told that the first one is on its way', async () => {
+      const b = await customsCity(); const cc = gateway(); const { id } = await KINDS.isf.make(b, straight());
+      let done = () => {};
+      cc.isfSend.mockImplementationOnce(() => new Promise((_, no) => { done = () => no(new Error('timed out')); }));
+      const first = KINDS.isf.send(b, id);
+      await vi.waitFor(() => expect(cc.isfSend).toHaveBeenCalled());
+      expect(await KINDS.isf.send(b, id)).toMatchObject({ status: 409, body: { code: 'ISF_ALREADY_PENDING' } });
+      done();
+      await first;
     });
 
     it('several at once: the ISF is not sent again, and the screen learns what to ask', async () => {

@@ -26,6 +26,8 @@ export async function claimIsf(
   const reason = typedReason(by.duplicateReason);
   return prisma.$transaction(async (tx) => {
     const others = await othersOnBill(tx, 'filing', filing, by.bills ?? []);
+    // The other of two clicks, while this one waited for the lock.
+    if ((await tx.filing.findUnique({ where: { id: filing.id }, select: { pendingAction: true } }))?.pendingAction) return { httpStatus: 409, body: BEING_SENT };
     const again = !!by.asNew && await earlierSendUnknown(tx, 'filing', filing.id);
     if (again && !reason) return earlierSendRefusal('ISF', others);
     if (others.length > 0 && !reason) return sameBillRefusal('ISF', others);
@@ -73,13 +75,14 @@ export const UNKNOWN_RESULT = 'We got no clear answer, so this may have reached 
 /** Nothing else would say it: the status checks and the notices about missing answers only know what was sent for certain. */
 export async function tellResultUnknown(what: 'ISF' | 'entry', record: { id: string; orgId: string }, name: string): Promise<void> {
   const linkUrl = `${what === 'ISF' ? '/shipments' : '/abi-documents'}/${record.id}`;
+  const told = await tellStaff(`A send through CustomsCity got no clear answer`, 'CBP may or may not have it. Look it up in CustomsCity or ACE and tell the customer: the app does not follow it any further.', [`${what} ${name}: ${env.FRONTEND_URL}${linkUrl}, organization ${record.orgId}`])
+    .catch(() => false);
+  if (!told) logger.error({ id: record.id, what }, 'Could not tell staff about a send without a clear answer');
   await notify({
     kind: 'cbp_no_answer', audience: { orgId: record.orgId, roles: ['OPERATOR'] }, linkUrl, ...(what === 'ISF' ? { filingId: record.id } : { abiDocumentId: record.id }),
     title: `Delivery to CBP not confirmed for your ${what}`,
-    message: `We got no clear answer when ${name} was sent, so CBP may or may not have it. Do not send it again before you know. Our team has been told.`,
+    message: `We got no clear answer when ${name} was sent, so CBP may or may not have it. Do not send it again before you know. ${told ? 'Our team has been told.' : 'Contact us if you cannot find out.'}`,
   });
-  await tellStaff(`A send through CustomsCity got no clear answer`, 'CBP may or may not have it. Look it up in CustomsCity or ACE and tell the customer: the app does not follow it any further.', [`${what} ${name}: ${env.FRONTEND_URL}${linkUrl}, organization ${record.orgId}`])
-    .catch((err) => logger.error({ err, id: record.id }, 'Could not tell staff about a send without a clear answer'));
 }
 
 /** Kept however the send ends. */

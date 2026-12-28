@@ -282,12 +282,6 @@ export async function sendAbiDocumentToCBP(params: {
     // What was checked above is this version; after an edit it is checked again.
     const { count } = await prisma.abiDocument.updateMany({ where: { id: doc.id, version: doc.version }, data: denorm });
     if (count === 0) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
-    // From before the organization left CustomsCity.
-    if (await earlierSendUnknown(prisma, 'abi_document', doc.id)) {
-      const reason = typedReason(params.duplicateReason);
-      if (!reason) return earlierSendRefusal('entry');
-      await keepReason(prisma, 'abi_document', doc, userId, reason, [], true);
-    }
     const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, checkedVersion: doc.version });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
