@@ -52,6 +52,23 @@ function toKilograms(gross: string, uom: string): number | undefined {
   return uom === 'L' ? Math.round(value * 0.453592) : Math.round(value);
 }
 
+/** The manufacturer ID an entry sends. The 7501 copy prints the same one. */
+export function manufacturerMid(party: AbiItem['parties'][number], origin: string | undefined): string {
+  // The ID keeps only A-Z and 0-9, so it would drop these letters without a word.
+  for (const field of ['name', 'address', 'city'] as const) {
+    const problem = notEnglish(wireText(party[field]));
+    if (problem) fail(`manufacturer.${field}`, `Manufacturer: ${problem}`);
+  }
+  return deriveMid({
+    // The text SE50 sends: CBP matches the two (ESF-89).
+    name: wireText(party.name),
+    address: wireText(party.address),
+    city: wireText(party.city),
+    countryCode: (party.country || origin || '').toUpperCase(),
+    stateOrProvince: party.state,
+  });
+}
+
 function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantities['quantities'], foreignPortOfLading?: string): LineV2 {
   const parties: LineV2['parties'] = [];
   for (const party of item.parties) {
@@ -61,22 +78,7 @@ function migrateItem(item: AbiItem, invoice: AbiInvoice, quantities: LineQuantit
     // ACE remains the authority — the $I application verifies/corrects a
     // derived MID once connected.
     if (party.type === 'manufacturer' && party.name) {
-      // The ID below keeps only A-Z and 0-9, so it would drop these letters without a word.
-      for (const field of ['name', 'address', 'city'] as const) {
-        const problem = notEnglish(wireText(party[field]));
-        if (problem) fail(`manufacturer.${field}`, `Manufacturer: ${problem}`);
-      }
-      parties.push({
-        type: 'M',
-        identifier: deriveMid({
-          // The text SE50 sends: CBP matches the two (ESF-89).
-          name: wireText(party.name),
-          address: wireText(party.address),
-          city: wireText(party.city),
-          countryCode: (party.country || item.origin.country || '').toUpperCase(),
-          stateOrProvince: party.state,
-        }),
-      });
+      parties.push({ type: 'M', identifier: manufacturerMid(party, item.origin.country) });
     }
   }
   return {

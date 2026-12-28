@@ -191,6 +191,12 @@ describe('renderEntry7501Pdf', () => {
     expect(pdf).toContain('387.14'); // grand total
   });
 
+  it('prints the manufacturer MID the entry sends, and none when that could not be sent', async () => {
+    const maker = (over: object) => (b: AbiDocumentBody) => { Object.assign(b.manifest[0].invoices[0].items[0].parties[1], { name: 'Ørsted Shoes', address: '25–27 Calle', city: 'Lisbon', country: undefined, ...over }); };
+    expect(await render('ACCEPTED', maker({}))).toContain('CNORSSHO2527LIS');
+    expect(await render('ACCEPTED', maker({ name: '深圳 Battery' }))).not.toContain('CNBATTER');
+  });
+
   it('derives the manufacturer MID for block 13', async () => {
     const pdf = await render('ACCEPTED');
     expect(pdf).toContain('CNSHEBATSHE');

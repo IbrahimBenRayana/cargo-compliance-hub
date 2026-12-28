@@ -15,8 +15,8 @@
  *      initials counts as one word ("A B C Co" → 'ABC'); hyphenated words
  *      are one word ("Fritz-Werner" → 'FRI'); punctuation is dropped.
  *   3. Street number — first four digits of the largest number on the
- *      street line, a suite or P.O. box included; commas and hyphens inside
- *      a number are dropped ("25-27" → 2527).
+ *      street line, a suite or P.O. box included; commas, hyphens and
+ *      periods inside a number are dropped ("25-27" → 2527).
  *   4. City — first three ALPHA characters of the city (English spelling;
  *      no Flughafen/Postfach/Cedex/County prefixes — AMF-16 Note 1).
  *
@@ -32,6 +32,7 @@
  * connected.
  */
 import { RecordCodecError, type CodecIssue } from '../records/codec.js';
+import { wireText } from './wireText.js';
 
 function fail(field: string, message: string): never {
   const issue: CodecIssue = { record: 'MidDerivation', field, message };
@@ -46,49 +47,45 @@ export const CANADIAN_PROVINCE_MID_CODES: Record<string, string> = {
   MB: 'XM', MANITOBA: 'XM',
   NS: 'XN', 'NOVA SCOTIA': 'XN',
   ON: 'XO', ONTARIO: 'XO',
-  PE: 'XP', 'PRINCE EDWARD ISLAND': 'XP',
+  PE: 'XP', PEI: 'XP', 'PRINCE EDWARD ISLAND': 'XP',
   QC: 'XQ', QUEBEC: 'XQ',
   SK: 'XS', SASKATCHEWAN: 'XS',
   NT: 'XT', 'NORTHWEST TERRITORIES': 'XT',
   NU: 'XV', NUNAVUT: 'XV',
-  NL: 'XW', NEWFOUNDLAND: 'XW',
+  NL: 'XW', NF: 'XW', NEWFOUNDLAND: 'XW', 'NEWFOUNDLAND AND LABRADOR': 'XW',
   YT: 'XY', YUKON: 'XY', 'YUKON TERRITORY': 'XY',
 };
 
-const IGNORED_WORDS = new Set(['A', 'AN', 'AND', 'OF', 'THE']);
+/** Left out before anything else, so "J and K" is "J K". The word "a" is a lone initial. */
+const IGNORED_WORDS = new Set(['AN', 'AND', 'OF', 'THE']);
 /** Company forms that stand in front of the name (paragraph 3b). */
 const IGNORED_PREFIXES = new Set(['PT', 'JSC', 'OAO', 'OOO', 'ZAO']);
-/** General words the appendix itself skips (paragraph 3a and its examples). Others are for a person to see. */
-const GENERAL_WORDS = /^(FABRICA DE ARTIGOS DE VESTUARIO|COMPANHIA TEXTIL) (?=\S)/;
+/** General words the appendix itself skips (paragraph 3a and its examples), unless only a company form follows. Others are for a person to see. */
+const GENERAL_WORDS = /^\W*(FABRICA +DE +ARTIGOS +DE +VESTUARIO|COMPANHIA +TEXTIL)\W+(?=\w)(?!(LTDA|LDA|LTD|LIMITADA|S\W*A|SARL|INC|CO)\W*$)/;
 const CITY_STATES: Record<string, string> = { HK: 'HON', SG: 'SIN', MO: 'MAC' };
-
-/** Strip diacritics so 'MÜLLER' stays one word, MULLER (audit ENG-09). */
-function transliterate(s: string): string {
-  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'SS');
-}
 
 /** Split a firm name into MID "words": initials runs merge, hyphens join. */
 function nameWords(name: string): string[] {
-  const tokens = transliterate(name)
-    .toUpperCase()
-    .replace(/[-\u2010-\u2015'\u2018\u2019]/g, '') // one word: Fritz-Werner, Marco's
-    .replace(/[^A-Z0-9 ]/g, ' ')
-    .trim()
-    .replace(/ +/g, ' ')
+  const tokens = wireText(name)
     .replace(GENERAL_WORDS, '')
+    .replace(/[-'`]/g, '') // one word: Fritz-Werner, Marco's
+    .replace(/[^A-Z0-9 ]/g, ' ')
     .split(' ')
-    .filter(Boolean);
+    .filter((t) => t && !IGNORED_WORDS.has(t));
   const words: Array<{ text: string; initials: number }> = [];
   for (const token of tokens) {
     const last = words[words.length - 1];
     if (token.length === 1 && last?.initials) { last.text += token; last.initials += 1; }
     else words.push({ text: token, initials: token.length === 1 ? 1 : 0 });
   }
-  const naming = words.filter((w) => !IGNORED_WORDS.has(w.text) && !(w.initials === 1 && /[A-Z]/.test(w.text)));
+  const naming = words.filter((w) => !(w.initials === 1 && /[A-Z]/.test(w.text)));
   while (naming.length > 1 && IGNORED_PREFIXES.has(naming[0].text)) naming.shift();
   // A firm called just "X" still has a name.
   return (naming.length > 0 ? naming : words).map((w) => w.text);
 }
+
+/** "Québec", "Newfoundland & Labrador" and "QC, Canada" as the list above has them. */
+const provinceKey = (raw: string | undefined) => wireText(raw).replace(/\./g, '').replace(/&/g, ' AND ').replace(/[^A-Z ]/g, ' ').replace(/ +/g, ' ').trim().replace(/ CANADA$/, '');
 
 export interface MidParty {
   name: string;
@@ -109,8 +106,7 @@ export function deriveMid(party: MidParty, { byRegulation = false } = {}): strin
   }
   let prefix = country;
   if (country === 'CA') {
-    const key = party.stateOrProvince?.trim().toUpperCase() ?? '';
-    const province = CANADIAN_PROVINCE_MID_CODES[key];
+    const province = CANADIAN_PROVINCE_MID_CODES[provinceKey(party.stateOrProvince)];
     if (!province) {
       fail('stateOrProvince', `Canadian manufacturers use province codes in the MID (AMF-13 Note 1); unknown province '${party.stateOrProvince ?? ''}'`);
     }
@@ -128,7 +124,7 @@ export function deriveMid(party: MidParty, { byRegulation = false } = {}): strin
   // (CBP MID rules: '232 Main Street, Suite 1234' -> 1234; '3F, No. 1288' -> 1288).
   let numberPart = '';
   if (party.address) {
-    const numbers = (party.address.match(/\d+(?:[-,]\d+)*/g) ?? []).map((n) => n.replace(/\D/g, ''));
+    const numbers = (wireText(party.address).match(/\d+(?:[-,.]\d+)*/g) ?? []).map((n) => n.replace(/\D/g, ''));
     let largest: string | undefined;
     for (const n of numbers) {
       if (largest === undefined || Number(n) > Number(largest)) largest = n;
@@ -138,7 +134,7 @@ export function deriveMid(party: MidParty, { byRegulation = false } = {}): strin
 
   let cityPart = '';
   if (party.city) {
-    cityPart = transliterate(party.city).toUpperCase().trim().replace(/^THE /, '').replace(/[^A-Z]/g, '').slice(0, 3);
+    cityPart = wireText(party.city).trim().replace(/^THE /, '').replace(/[^A-Z]/g, '').slice(0, 3);
   }
 
   if (byRegulation && CITY_STATES[country]) cityPart = CITY_STATES[country];

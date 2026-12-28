@@ -9,7 +9,7 @@
  * watermark so a draft can never pass as a filed entry.
  */
 import PDFDocument from 'pdfkit';
-import { deriveMid } from '../abi-engine/payload/mid.js';
+import { manufacturerMid } from '../abi-engine/payload/migrateV1.js';
 import { canonicaliseEntryNumber } from './abiDocumentMapper.js';
 import type { AbiDocumentBody } from './abi/types.js';
 import type { DutyEstimateResult } from './dutyEstimate.js';
@@ -134,13 +134,7 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
     const mfr = (item.parties ?? []).find((p) => p.type === 'manufacturer');
     if (mfr?.name) {
       try {
-        manufacturerId = deriveMid({
-          name: mfr.name,
-          address: mfr.address,
-          city: mfr.city,
-          countryCode: mfr.country ?? '',
-          stateOrProvince: mfr.state,
-        });
+        manufacturerId = manufacturerMid(mfr, item.origin?.country);
       } catch {
         manufacturerId = '';
       }
