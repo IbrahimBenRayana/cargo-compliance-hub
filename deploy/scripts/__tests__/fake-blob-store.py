@@ -24,7 +24,7 @@ class Store(BaseHTTPRequestHandler):
             return self.answer(403, b"<Code>AuthorizationPermissionMismatch</Code>")
         if os.path.exists(os.path.join(root, "refuse")) and "settings" in path:
             return self.answer(403, b"<Code>AuthenticationFailed</Code>")
-        if os.path.exists(os.path.join(root, "refuse-base")) and path.endswith("base.tar.gz.gpg"):
+        if any(os.path.exists(os.path.join(root, "refuse-" + what)) and os.path.basename(path).startswith(what) for what in ("base", "ready")):
             return self.answer(403, b"<Code>AuthenticationFailed</Code>")
         if os.path.exists(path):
             return self.answer(409, b"<Code>BlobAlreadyExists</Code>")

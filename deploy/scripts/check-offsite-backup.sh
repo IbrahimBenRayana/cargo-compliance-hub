@@ -34,21 +34,21 @@ done
 
 for prefix in ${CHANGES_PREFIXES:-}; do
   blobs=""
-  for back in 0 1 2; do
+  for back in 0 1; do # a new series starts every day
     blobs+="$(list "$prefix-changes/$(ago $(($(date -u +%s) - back * 86400)) %Y-%m-%d)/")" || { echo "::error::$prefix: could not list the changes"; status=1; continue 2; }
   done
-  # By the storage's clock, and only in a series that has its copy of the database: without it, changes are of no use.
+  # By the storage's clock, and only in a series that counts, see backup-offsite.sh.
   printf '%s' "$blobs" | python3 -c '
 import re, sys, time
 from email.utils import parsedate_to_datetime
 prefix, minutes = sys.argv[1], int(sys.argv[2])
 files = re.findall(r"<Name>([^<]+)</Name>.*?<Last-Modified>([^<]+)<", sys.stdin.read(), re.S)
-usable = {n.rsplit("/", 1)[0] for n, _ in files if n.endswith("/base.tar.gz.gpg")}
+usable = {n.rsplit("/", 1)[0] for n, _ in files if n.endswith("/ready")}
 ages = [(time.time() - parsedate_to_datetime(t).timestamp()) / 60 for n, t in files if n.rsplit("/", 1)[0] in usable]
 if ages and min(ages) <= minutes:
     print(f"{prefix}: OK, latest changes {min(ages):.0f} minutes ago")
 else:
-    print(f"::error::{prefix}: no usable changes of the database arrived in the last {minutes} minutes (latest: " + (f"{min(ages):.0f} minutes ago)" if ages else "none in 3 days)"))
+    print(f"::error::{prefix}: no usable changes of the database arrived in the last {minutes} minutes (latest: " + (f"{min(ages):.0f} minutes ago)" if ages else "none in a series from today or yesterday)"))
     sys.exit(1)' "$prefix" "${MAX_MINUTES:-15}" || status=1
 done
 exit $status

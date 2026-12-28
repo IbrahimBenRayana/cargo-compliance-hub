@@ -92,6 +92,10 @@ sql "delete from filings where id = 77"; backup changes || fail 'sends'
 sleep 1; UNTIL_OK="$(utc)"; sleep 2
 sql "delete from filings where id > 100"
 touch -t 202001010000 "$T/state/series"; backup changes || fail 'a new series'; [ "$(files -changes base.tar.gz.gpg)" = 2 ] || fail 'every day'; ok 'starts a new series every day'
+# Interrupted while starting a series: the one before it still has everything
+touch -t 202001010000 "$T/state/series"; touch "$STORE/refuse-ready"; if backup changes; then fail 'fails when a series is not finished'; fi
+sql "insert into filings values (10004, 'after the interruption')"; if backup changes; then fail 'goes on failing'; fi; check || fail 'the one before is there'
+restore unfinished.gpg || fail 'restores from the series before'; rm "$STORE/refuse-ready"
 sql "insert into filings values (10002, 'the last one sent')"; backup changes || fail 'sends'; sleep 1; LATE="$(utc)"
 want="$(sql "$sum")"
 sleep 1; backup changes || fail 'sends nothing new'
@@ -123,12 +127,17 @@ rm "$STORE/refuse-base"; backup changes || fail 'starts on the new server'; chec
 
 # A snapshot of the server is put back: what came after it did not happen
 sql "create table filings (id int primary key, body text); insert into filings values (1, 'x')"; backup changes
+snapshot_test() {
 docker stop "$DB" >/dev/null; docker commit "$DB" "$DB-snapshot" >/dev/null; cp -R "$T/state" "$T/state-snapshot"; docker start "$DB" >/dev/null; ready
 for i in 100 101 102 103; do sql "insert into filings values ($i, 'abandoned')"; backup changes || fail 'sends'; done
-docker rm -f -v "$DB" >/dev/null; rm -rf "$T/state"; mv "$T/state-snapshot" "$T/state"; server "$DB-snapshot"; sleep 1
+[ "$1" = whole ] || { touch -t 202001010000 "$T/state/series"; sleep 1; backup changes || fail 'a new series'; }
+docker rm -f -v "$DB" >/dev/null; if [ "$1" = whole ]; then rm -rf "$T/state"; mv "$T/state-snapshot" "$T/state"; fi; rm -rf "$T/state-snapshot"; server "$DB-snapshot"; sleep 1
 sql "insert into filings values (2, 'y')"; backup changes || fail 'goes on after a snapshot was put back'; sql "insert into filings values (3, 'z')"; backup changes || fail 'and after that'
-want="$(sql "$sum")"; restore snapshot.gpg || fail 'restores'; open_in snap snapshot.gpg
-[ "$(in_db snap "$sum")" = "$want" ] || fail 'only what happened after the snapshot'; ok 'a server put back to an earlier state starts a new series'
+want="$(sql "$sum")"; restore "$1.gpg" || fail 'restores'; open_in "snap_$1" "$1.gpg"
+[ "$(in_db "snap_$1" "$sum")" = "$want" ] || fail 'only what happened after the snapshot'
+sql "delete from filings where id > 1"; backup changes; docker rmi -f "$DB-snapshot" >/dev/null
+}
+snapshot_test whole; snapshot_test database; ok 'a server, or only its database, put back to an earlier state starts a new series'
 
 docker rm -f -v "$DB" >/dev/null; server postgres:16-alpine; limit; backup changes || fail 'starts'
 sql "create table big as select g, repeat(md5(g::text), 30) from generate_series(1, 250000) g"; sql checkpoint; sql "select pg_switch_wal()" >/dev/null; sql checkpoint

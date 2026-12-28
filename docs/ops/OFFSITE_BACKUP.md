@@ -13,7 +13,7 @@ of rows (43 tables, under a minute). The daily check is not active yet.**
 | Where | Azure Blob Storage, East US 2 (Virginia), second copy in Central US |
 | Who can read it | Whoever has the private key. The server has only the public one |
 | Who can delete it | Nobody for 35 days, once the storage is locked. Not even the account owner |
-| Worst loss | One day of other work. CBP messages and entry numbers are copied one by one, see below |
+| Worst loss | One day of other work; about 2 minutes, except uploads, once changes are sent. CBP messages and entry numbers are copied one by one, see below |
 | When a night is missed | `check-offsite-backup.sh` fails, from outside the server |
 
 Old copies are not cleaned up automatically: Azure's lifecycle rules do not delete
@@ -71,8 +71,10 @@ one sends what is waiting. Measured with a server destroyed just before the next
 
 Changes go in series, `<prefix>-changes/<date>/<time>-<random>/`. Each starts with a copy of the database's own
 files (`base.tar.gz.gpg`), because changes cannot go on top of `database.dump.gpg`. A new one starts every day,
-on a new server, after a server was put back to an earlier state, and after falling too far behind. Until its
-copy has arrived every run fails, and so does the check. While that copy is being sent, changes wait.
+on a new server, after a server was put back to an earlier state, and after falling too far behind. It counts
+once it holds the file `ready`; until then every run fails and the one before it is used. Without one before it
+the check fails too, and it always does when a new series has not started since the day before. While the copy
+is being sent, changes wait.
 
 It needs no restart of the database, and the nightly backup does not depend on it. When the storage stays away,
 the server keeps up to 10 GB of changes, then drops the oldest and starts a new series.
@@ -92,9 +94,9 @@ The first run starts a series. Then add to root's crontab:
 
 `CHANGES_PREFIXES=prod` makes `check-offsite-backup.sh` fail when nothing usable arrived for 15 minutes.
 
-**Switch it off:** remove the line, then **always** drop the slot, or the server goes on keeping changes:
+**Switch it off:** remove the line, wait for a run that is still going, then **always** drop the slot, or the server goes on keeping changes:
 `docker exec mycargolens-db psql -U mycargolens -c "select pg_drop_replication_slot('offsite_changes')"`
-and delete `/var/lib/mycargolens-backup/series`.
+and delete `series`, `series.new` and `sent-to` in `/var/lib/mycargolens-backup`.
 
 ## Copies of CBP messages and entry numbers
 
@@ -151,7 +153,8 @@ next number, and production would stop sending. Blank `OFFSITE_COPY_TOKEN` and s
 
    Use its result in place of `TIME-database.dump.gpg` in step 3. If it says LOOK, something at the end
    is missing, and it says what. With `UNTIL='2027-01-15 14:05:00+00'` it stops at that moment, for example before
-   something was deleted by mistake.
+   something was deleted by mistake. Documents are only copied at night: filings from the last day can
+   name uploads that did not come back.
 2. Settings: `gpg --decrypt TIME-settings.tar.gpg | tar -xf - -C /opt/mycargolens`
 3. Start only the database, then:
    `gpg --decrypt TIME-database.dump.gpg | docker exec -i mycargolens-db pg_restore -U mycargolens --exit-on-error -d mycargolens`

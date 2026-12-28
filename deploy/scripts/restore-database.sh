@@ -27,26 +27,26 @@ LOOK=""
 look() { echo "LOOK: $1" >&2; LOOK=1; }
 CONTAINER="${CONTAINER:-nightly}"
 
-# 1. Which series. The storage's own clock decides, not the server's.
+# 1. Which series: the last one that counts, see backup-offsite.sh. The storage's own clock decides, not the server's.
 az storage blob list --account-name "$ACCOUNT" --only-show-errors --container-name "$CONTAINER" --prefix "$PREFIX-changes/" --num-results '*' \
   --query "[].[properties.creationTime, name]" --output tsv | LC_ALL=C sort > "$WORK/all"
 before="9"; if [ -n "$UNTIL" ]; then before="${UNTIL:0:10}T${UNTIL:11:8}"; fi
-base="$(awk -F'\t' -v before="$before" '$1 < before && $2 ~ /\/base\.tar\.gz\.gpg$/ {last=$2} END {print last}' "$WORK/all")"
+base="$(awk -F'\t' -v before="$before" '$1 < before && $2 ~ /\/ready$/ {last=$2} END {print last}' "$WORK/all")"
 [ -n "$base" ] || fail "nothing of $PREFIX that changes can go on top of${UNTIL:+ from before $UNTIL}. Use a nightly database.dump.gpg"
-series="${base%/base.tar.gz.gpg}"
+series="${base%/ready}"; base="$series/base.tar.gz.gpg"
 awk -F'\t' -v s="$series/" 'index($2, s) == 1 {n=substr($2, length(s) + 1); if (n ~ /^[0-9A-F]+\.gz\.gpg$/ && length(n) == 31) print substr(n, 1, 24) "\t" $1}' "$WORK/all" | LC_ALL=C sort > "$WORK/segments"
 [ -s "$WORK/segments" ] || fail "no changes in $series"
 last="$(tail -1 "$WORK/segments" | cut -f1)"; last_sent="$(tail -1 "$WORK/segments" | cut -f2)"
 echo "Series $series, $(wc -l < "$WORK/segments" | tr -d ' ') files with changes, the last sent at $last_sent" >&2
-newest="$(grep '\.gpg$' "$WORK/all" | tail -1 | cut -f2)"
-if [ -z "$UNTIL" ] && [ "${newest%/*}" != "$series" ]; then look "the server sent changes later, to ${newest%/*}, that cannot be used: their copy of the database never arrived."; fi
+newest="$(grep -E '/[0-9A-F]{24}\.gz\.gpg$' "$WORK/all" | tail -1 | cut -f2)"
+if [ -z "$UNTIL" ] && ! cut -f1 "$WORK/segments" | grep -qx "$(basename "$newest" .gz.gpg)"; then look "the server sent changes later, to ${newest%/*}, that cannot be used: that series was never finished."; fi
 az storage blob download-batch --account-name "$ACCOUNT" --only-show-errors --source "$CONTAINER" --pattern "$series/*" --destination "$WORK" --output none
 
 # 2. Open them into memory. The same kind of processor as the server: some indexes depend on it.
 docker run -d --name "$DB" --network none --platform "${PLATFORM:-linux/amd64}" --tmpfs /restore:exec --entrypoint sleep "${IMAGE:-postgres:16.14-alpine}" infinity >/dev/null
 into() { docker exec -i -u postgres "$DB" sh -c "$1"; }
 docker exec "$DB" sh -c 'mkdir -m 700 /restore/data /restore/changes && chown postgres /restore/data /restore/changes'
-gpg --quiet --decrypt "$WORK/$base" | into 'tar -xzf - -C /restore/data' || fail "the copy of the database could not be opened"
+gpg --quiet --decrypt "$WORK/$base" | into 'tar -xzf - -C /restore/data' || fail "the copy of the database could not be opened. For the series before it, set UNTIL to just before $(awk -F'\t' -v b="$base" '$2 == b {print $1}' "$WORK/all")"
 while read -r segment _; do
   # Without it Postgres stops there, which is noticed below.
   gpg --quiet --decrypt "$WORK/$series/$segment.gz.gpg" < /dev/null | into "cat > /restore/changes/new && gunzip -t < /restore/changes/new && mv /restore/changes/new /restore/changes/$segment.gz" \
@@ -67,9 +67,12 @@ timezone = 'UTC'
 C
 play() { # play [until]: fails when Postgres gives up
   into "pg_ctl -D /restore/data -l /restore/log -W ${1:+-o \"-c recovery_target_time='$1'\"} start >/dev/null; sleep 1" < /dev/null
-  while [ "$(sql 'select pg_is_in_recovery()' 2>/dev/null || true)" != f ]; do
+  local answer
+  while :; do
+    answer="$(sql 'select pg_is_in_recovery()' 2>&1 || true)"
+    [ "$answer" != f ] || return 0
     into 'pg_ctl -D /restore/data status >/dev/null' < /dev/null || return 1
-    sleep 0.5
+    case "$answer" in t|*"database system is"*|*"No such file"*) sleep 0.5;; *) fail "$answer";; esac
   done
 }
 to_end="" # did it go on to the last change there is
@@ -87,7 +90,8 @@ if [ -n "$to_end" ]; then
   reached="$(sql "select '$stopped'::pg_lsn - '0/0' > (('x${last:8:8}'::bit(32)::bigint * 256 + 'x${last:16:8}'::bit(32)::bigint) * 16777216)")"
   [ "$reached" = t ] || look "a file with changes is missing or damaged. The database is as it was at $stopped, and what came after is not in it."
 fi
-echo "The last change played back: $(into "sed -n 's/.*last completed transaction was at log time //p' /restore/log | tail -1" < /dev/null)" >&2
+at="$(into "sed -n 's/.*last completed transaction was at log time //p' /restore/log | tail -1" < /dev/null)"
+echo "The last change played back: ${at:-none, nothing changed after the copy of $started}" >&2
 
 # 4. Reads every row, and gives a file that any server can take
 owner="$(gpg --list-packets --batch "$WORK/$base" 2>/dev/null | sed -n 's/^:pubkey enc packet:.*keyid \([0-9A-F]*\).*/\1/p' | head -1)"

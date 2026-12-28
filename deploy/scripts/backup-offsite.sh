@@ -13,7 +13,8 @@
 # `backup-offsite.sh changes`, every 2 minutes, sends what changed in the
 # database since, in series: <prefix>-changes/<date>/<time>-<random>/ holds one
 # copy of the database's own files (base.tar.gz.gpg) and every change file after
-# it, under Postgres's own names. restore-database.sh puts them together.
+# it, under Postgres's own names. It counts once it holds `ready`.
+# restore-database.sh puts them together.
 set -Eeuo pipefail
 umask 077
 
@@ -43,6 +44,7 @@ exec 9>"$STATE_DIR/$LOCK"
 if command -v flock >/dev/null; then flock -n 9 || { echo "[offsite] another run is busy ($MODE)" >&2; exit 1; }; fi
 
 rm -rf "$STATE_DIR/run-$MODE".* # of a run that was killed
+if [ "$MODE" = full ]; then rm -rf "$STATE_DIR"/run.*; fi # and of an older version of this script
 WORK="$(mktemp -d "$STATE_DIR/run-$MODE.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 trap 'echo "[offsite] FAILED at line $LINENO" >&2' ERR
@@ -86,6 +88,7 @@ send() { # send <file> <name>; 9 when the name exists
 
 SLOT=offsite_changes          # Postgres keeps every change file until this has moved past it
 SERIES="$STATE_DIR/series"    # the one that changes go to now
+SENT_TO="$STATE_DIR/sent-to"  # where in Postgres's changes the last file sent ends
 sql() { docker exec "$DB_CONTAINER" psql -XAtq -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -c "$1" < /dev/null; }
 
 ship() { # ship <series>...: every file since the last run, to each of them. A series that already has another file of that name is over
@@ -115,11 +118,21 @@ ship() { # ship <series>...: every file since the last run, to each of them. A s
       rm "$WORK/change.gpg"
       [ -e "$WORK/over-${newest##*/}" ] && return 0 # not sent anywhere that lasts: stays waiting
       sql "select pg_replication_slot_advance('$SLOT', '$end')" >/dev/null
+      echo "$end" > "$SENT_TO"
     done < "$WORK/files"
-    [ -z "$closed" ] || return 0
     # Postgres gave up on it just now. The next run starts again.
     [ -s "$WORK/files" ] || { echo "[offsite] the server no longer has all changes" >&2; return 1; }
+    [ -z "$closed" ] || return 0
   done
+}
+
+finish() { # makes the new series count, and goes on with it. Until then, everything sent is also in the old one
+  local code=0
+  PLACE="$BACKUP_PREFIX-changes/$(cat "$SERIES.new")/"
+  echo ready > "$WORK/ready"
+  send "$WORK/ready" ready || code=$?
+  [ "$code" = 0 ] || [ "$code" = 9 ] || return 1 # 9: it was sent, and this was interrupted
+  mv "$SERIES.new" "$SERIES"
 }
 
 changes() {
@@ -133,8 +146,13 @@ changes() {
     sql "select pg_drop_replication_slot('$SLOT')" >/dev/null; status=""
   fi
   if [ -z "$status" ]; then
-    rm -f "$SERIES"
+    rm -f "$SERIES" "$SERIES.new" "$SENT_TO"
     sql "select pg_create_physical_replication_slot('$SLOT', true)" >/dev/null
+  fi
+  if [ -s "$SERIES.new" ]; then finish; fi
+  if [ -s "$SENT_TO" ] && [ "$(sql "select restart_lsn < '$(cat "$SENT_TO")' from pg_replication_slots where slot_name = '$SLOT'")" != f ]; then
+    echo "[offsite] changes: the database is at an earlier point than what was sent"
+    rm -f "$SERIES" "$SENT_TO"
   fi
   if [ -s "$SERIES" ]; then
     series="$(cat "$SERIES")"
@@ -153,8 +171,10 @@ changes() {
   # To both, so that the old one reaches past the moment at which the new one starts.
   # shellcheck disable=SC2086 # none or one
   ship $series "$new"
-  echo "$new" > "$SERIES.new"
-  mv "$SERIES.new" "$SERIES"
+  if [ -e "$WORK/over-${new##*/}" ]; then echo "[offsite] changes: $new was interrupted" >&2; return 1; fi
+  echo "$new" > "$SERIES.tmp"
+  mv "$SERIES.tmp" "$SERIES.new"
+  finish
   echo "[offsite] changes: new series $new"
 }
 
