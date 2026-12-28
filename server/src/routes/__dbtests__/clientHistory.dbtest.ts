@@ -111,6 +111,7 @@ describe('filings', () => {
     const [us, acme] = [await b.add('Our Brokerage', OURS), await b.add('Acme', ACME)];
     const own = await b.entry({ number: OURS });
     const forAcme = await b.entry({ number: OURS, brokerActingAsIor: true, principalOnPoa: ACME });
+    await b.entry({ number: OURS, brokerActingAsIor: true }); // for somebody not named yet
     expect(ids(await b.get(us, 'filings'))).toEqual([own.id]);
     expect(ids(await b.get(acme, 'filings'))).toEqual([forAcme.id]);
   });
