@@ -362,6 +362,9 @@ model Filing {
   containerStuffingLocation Json? @map("container_stuffing_location")
   consolidator              Json?
 
+  /// The client a person chose; the fields above stay the filing's own.
+  clientId String? @map("client_id") @db.Uuid
+
   // Consolidation grouping (one Master BOL + multiple House BOLs).
   // ISF goes to CBP at the house-bill level — N HBLs under one MBL =
   // N filings that share this id. Null for single-HBL filings.
@@ -404,6 +407,7 @@ model Filing {
 
   organization     Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy        User                  @relation("FilingCreator", fields: [createdById], references: [id])
+  client           Client?               @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   statusHistory    FilingStatusHistory[]
   scoreSnapshots   FilingScoreSnapshot[]
   submissionLogs   SubmissionLog[]
@@ -420,6 +424,7 @@ model Filing {
   @@index([createdById])
   @@index([filingDeadline])
   @@index([masterBol])
+  @@index([clientId])
   @@index([consolidationId])
   @@index([orgId, status, filingDeadline])
   @@index([orgId, updatedAt(sort: Desc)])
@@ -860,6 +865,8 @@ model Client {
   checks       ClientImporterCheck[]
   bonds        ClientBond[]
   suppliers    ClientSupplier[]
+  filings      Filing[]
+  entries      AbiDocument[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
@@ -1326,6 +1333,8 @@ model AbiDocument {
   // Optional links
   filingId        String? @map("filing_id") @db.Uuid
   manifestQueryId String? @map("manifest_query_id") @db.Uuid
+  /// The client a person chose; the payload stays the entry's own.
+  clientId        String? @map("client_id") @db.Uuid
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
@@ -1334,11 +1343,13 @@ model AbiDocument {
   user           User            @relation(fields: [userId], references: [id])
   filing         Filing?         @relation(fields: [filingId], references: [id], onDelete: SetNull)
   manifestQuery  ManifestQuery?  @relation(fields: [manifestQueryId], references: [id], onDelete: SetNull)
+  client         Client?         @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   notifications  Notification[]
   shipmentCharge ShipmentCharge?
 
   @@index([orgId, status])
   @@index([mbolNumber])
+  @@index([clientId])
   @@index([entryNumber])
   @@index([orgId, createdAt])
   @@index([orgId, filingId, updatedAt(sort: Desc)])

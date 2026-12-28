@@ -90,6 +90,12 @@ function view(client: Full, actor: Actor) {
 
 const NOT_FOUND: Answer = { httpStatus: 404, body: { error: 'Client not found' } };
 
+/** Why this client cannot be chosen for a filing, or null. An archived one can stay on: the send asks about it. */
+export async function notOurs(db: Prisma.TransactionClient, orgId: string, clientId?: string | null) {
+  if (!clientId || await db.client.findFirst({ where: { id: clientId, orgId }, select: { id: true } })) return null;
+  return { status: 422, body: { error: 'Not saved. This client is not in your clients. Choose another.', code: 'CLIENT_NOT_FOUND' } };
+}
+
 export async function getClient(actor: Actor, id: string): Promise<Answer> {
   const client = await prisma.client.findFirst({ where: { id, orgId: actor.orgId }, include: WITH });
   return client ? { httpStatus: 200, body: { client: view(client, actor) } } : NOT_FOUND;

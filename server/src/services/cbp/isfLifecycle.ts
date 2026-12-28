@@ -44,6 +44,8 @@ export function isfEditsToRow(edits: IsfEdits, filing: IsfDates): Record<string,
     else delete row[key];
   }
   if (row.isf5Data === null) delete row.isf5Data;
+  // Another importer: the client chosen for the first one no longer says whose it is.
+  if (edits.importerNumber !== undefined) row.clientId = null;
   const deadline = isfFilingDeadline(
     (edits.estimatedDeparture as string | undefined) || filing.estimatedDeparture,
     (edits.estimatedLading as string | undefined) || filing.estimatedLading,

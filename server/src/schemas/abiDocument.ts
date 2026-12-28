@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SPI_CLAIM_CODES } from '../abi-engine/refdata/spiCodes.js';
 import { CTPAT_STATUSES } from '../services/cbp/ctpatRules.js';
+import { chosenClient } from './filing.js';
 
 // ─── Primitive helpers ──────────────────────────────────────────────────
 
@@ -410,10 +411,11 @@ export const createABIDocumentSchema = z.object({
 });
 
 /** Create and update from the app. The public API keeps the strict create schema: its callers send finished values. */
-export const saveABIDocumentSchema = createABIDocumentSchema.extend({ payload: abiDocumentSaveSchema.default({}) });
+export const saveABIDocumentSchema = createABIDocumentSchema.extend({ payload: abiDocumentSaveSchema.default({}), ...chosenClient });
 
 export const updateABIDocumentSchema = z.object({
   payload: abiDocumentSaveSchema,
+  ...chosenClient,
 });
 
 export const listABIDocumentsQuerySchema = z.object({

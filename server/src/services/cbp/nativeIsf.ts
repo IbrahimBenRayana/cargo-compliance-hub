@@ -93,7 +93,7 @@ export async function transmitIsfNative(opts: {
     transactionLines = buildIsf(input);
     if (opts.action !== 'DELETE') {
       // The number as it goes out: an ISF-5 can name its filer elsewhere.
-      warnings = await clientWarnings(opts, { importerNumber: input.importer.number, ...(input.bond?.type === '8' && { continuousBond: {} }) });
+      warnings = await clientWarnings(opts, { clientId: toSend.clientId, importerNumber: input.importer.number, ...(input.bond?.type === '8' && { continuousBond: {} }) });
     }
   } catch (err) {
     if (err instanceof RecordCodecError) {

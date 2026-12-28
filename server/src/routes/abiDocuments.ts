@@ -1,4 +1,5 @@
 import { acknowledged } from '../services/clients/readiness.js';
+import { notOurs } from '../services/clients/clients.js';
 import { Router, type Response } from 'express';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
@@ -96,6 +97,11 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = saveABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
+    return;
+  }
+  const wrong = await notOurs(prisma, req.user!.orgId, parsed.data.clientId);
+  if (wrong) {
+    res.status(wrong.status).json(wrong.body);
     return;
   }
   const outcome = await createAbiDocumentForOrg({
@@ -275,10 +281,12 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       if (isStale(req.body, existing)) {
         return { status: 409, body: STALE };
       }
+      const wrong = await notOurs(db, orgId, parsed.data.clientId);
+      if (wrong) return { status: wrong.status, body: wrong.body };
       const unstamped = mergePayload(existing.payload, parsed.data.payload);
       const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
       entryNumber = merged.entryNumber;
-      return { doc: await db.abiDocument.update({ where: { id }, data: { payload: merged, ...extractDenormFromPayload(merged) } }) };
+      return { doc: await db.abiDocument.update({ where: { id }, data: { payload: merged, clientId: parsed.data.clientId, ...extractDenormFromPayload(merged) } }) };
     });
     if (!saved.doc) {
       res.status(saved.status).json(saved.body);

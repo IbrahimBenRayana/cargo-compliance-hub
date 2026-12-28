@@ -1,4 +1,5 @@
 import { acknowledged } from '../services/clients/readiness.js';
+import { notOurs } from '../services/clients/clients.js';
 import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
 import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
@@ -26,7 +27,7 @@ import { translateValidationErrors, translateCBPRejection, sanitizeErrorMessage 
 import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
+import { addressSchema, commoditySchema, containerSchema, createFilingInAppSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
@@ -87,7 +88,7 @@ const perHblOverrideSchema = z
   })
   .strict();
 
-const createConsolidationSchema = createFilingSchema.extend({
+const createConsolidationSchema = createFilingInAppSchema.extend({
   // Suppress the single houseBol in favour of an explicit list. We don't
   // strip it from the parent schema because the standard create route
   // still accepts it.
@@ -111,7 +112,12 @@ const createConsolidationSchema = createFilingSchema.extend({
 // ─── POST /api/v1/filings — Create new filing ─────────────
 router.post('/', filingMutationLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const data = createFilingSchema.parse(req.body);
+    const data = createFilingInAppSchema.parse(req.body);
+    const wrong = await notOurs(prisma, req.user!.orgId, data.clientId);
+    if (wrong) {
+      res.status(wrong.status).json(wrong.body);
+      return;
+    }
     const filing = await createFilingForOrg({
       data,
       orgId: req.user!.orgId,
@@ -163,6 +169,12 @@ router.post('/consolidation', filingMutationLimiter, async (req: AuthRequest, re
       return;
     }
 
+    const wrong = await notOurs(prisma, req.user!.orgId, shared.clientId);
+    if (wrong) {
+      res.status(wrong.status).json(wrong.body);
+      return;
+    }
+
     const filingDeadline = isfFilingDeadline(shared.estimatedDeparture, shared.estimatedLading);
 
     const consolidationId = randomUUID();
@@ -190,6 +202,8 @@ router.post('/consolidation', filingMutationLimiter, async (req: AuthRequest, re
               filingType: shared.filingType,
               status: 'draft',
               consolidationId,
+              // The chosen client is the shared importer: another one is found by its number.
+              clientId: o?.importerNumber && o.importerNumber !== shared.importerNumber ? null : shared.clientId,
               // ── LCL-mode overrides (per-HBL importer/consignee) ──
               importerName:    o?.importerName    ?? shared.importerName,
               importerNumber:  o?.importerNumber  ?? shared.importerNumber,
@@ -429,6 +443,8 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
     // undefined = not sent, keep it; null = cleared.
     const data = parsed.data;
+    const wrong = await notOurs(db, where.orgId, data.clientId);
+    if (wrong) return wrong;
     const json = <T,>(v: T | null | undefined) => (v === null ? Prisma.DbNull : v);
     const date = (v: string | null | undefined) => (v ? new Date(v) : v === null ? null : undefined);
 
@@ -1249,6 +1265,7 @@ router.post('/:id/duplicate', filingMutationLimiter, async (req: AuthRequest, re
       createdById: req.user!.id,
       filingType: filing.filingType,
       status: 'draft',
+      clientId: filing.clientId,
       importerName: filing.importerName,
       importerNumber: filing.importerNumber,
       consigneeName: filing.consigneeName,

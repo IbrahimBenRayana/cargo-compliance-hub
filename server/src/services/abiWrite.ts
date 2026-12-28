@@ -48,7 +48,7 @@ type CreateAbiInput = z.infer<typeof createABIDocumentSchema>;
 
 // ─── Create a DRAFT ABI Entry document ─────────────────────
 export async function createAbiDocumentForOrg(params: {
-  data: CreateAbiInput;
+  data: CreateAbiInput & { clientId?: string | null };
   orgId: string;
   userId: string;
   /** The signed-in user, when a person may confirm a U.S. IOR. Absent for the public API. */
@@ -66,6 +66,7 @@ export async function createAbiDocumentForOrg(params: {
   }
 
   let initialPayload: any = providedPayload ?? {};
+  let { clientId } = data;
 
   // Optional pre-fill from a linked ISF filing (same org). Runs first so a
   // manifest query's CBP-derived shipment fields can override it below.
@@ -74,6 +75,7 @@ export async function createAbiDocumentForOrg(params: {
     if (!linkedFiling) {
       return { httpStatus: 404, body: { error: 'Linked ISF filing not found' } };
     }
+    clientId ??= linkedFiling.clientId;
     const filingPrefill = prefillFromFiling(linkedFiling);
     initialPayload = { ...filingPrefill, ...initialPayload };
     if (filingPrefill.manifest && !providedPayload?.manifest) {
@@ -111,6 +113,7 @@ export async function createAbiDocumentForOrg(params: {
         payload: initialPayload,
         filingId: filingId ?? null,
         manifestQueryId: manifestQueryId ?? null,
+        clientId,
         ...denorm,
       },
     });

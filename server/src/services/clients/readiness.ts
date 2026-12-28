@@ -1,12 +1,13 @@
 /**
  * What a client's file says against sending a filing now: the app, a bulk send
  * and the public API all ask here, just before the send. The client is found by
- * the importer number. What is not on file is called that, never expired and
+ * the importer number, which is what CBP gets; the one a person chose says whose
+ * filing it is when the broker files under its own number. What is not on file is called that, never expired and
  * never fine. A broker that keeps no client files is asked nothing.
  *
  * Single transaction bonds are not checked: nothing says which filing one is for.
  */
-import type { ClientPowerOfAttorney } from '@prisma/client';
+import type { ClientPowerOfAttorney, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
@@ -18,7 +19,7 @@ import { lastDay, statusOf } from './powerDates.js';
 
 export interface ClientWarning {
   code:
-    | 'CLIENT_NOT_NAMED' | 'CLIENT_NOT_ON_FILE' | 'CLIENT_ARCHIVED'
+    | 'CLIENT_NOT_NAMED' | 'CLIENT_NOT_ON_FILE' | 'CLIENT_DIFFERS' | 'CLIENT_ARCHIVED'
     | 'POWER_NOT_ON_FILE' | 'POWER_EXPIRED' | 'POWER_REVOKED' | 'POWER_UNSURE' | 'POWER_LIMITED'
     | 'BOND_NOT_ON_FILE' | 'BOND_ENDED' | 'BOND_NOT_STARTED' | 'BOND_SURETY_DIFFERS'
     | 'IMPORTER_CHECK_DIFFERS';
@@ -38,6 +39,8 @@ export const STOPS = {
 type Stop = keyof typeof STOPS;
 
 export interface AboutToSend {
+  /** The client a person chose for it. */
+  clientId?: string | null;
   importerNumber: string;
   /** Entries: the broker is the importer of record, for the client with this number. */
   forPrincipal?: { number?: string };
@@ -120,38 +123,63 @@ async function look({ orgId, userId }: { orgId: string; userId: string }, filing
   if (!(await prisma.client.findFirst({ where: { orgId }, select: { id: true } }))) return [];
 
   const { forPrincipal } = filing;
-  if (forPrincipal && !forPrincipal.number) {
+  const chosen = filing.clientId ? await prisma.client.findFirst({ where: { id: filing.clientId, orgId }, include: { ...FILE, numbers: { select: { number: true } } } }) : null;
+  const typed = forPrincipal ? forPrincipal.number : filing.importerNumber;
+  if (!typed && !chosen) {
     return [{ code: 'CLIENT_NOT_NAMED', message: 'You are the importer of record here and the entry does not name your client, so the power of attorney could not be checked.' }];
   }
-  const typed = forPrincipal?.number ?? filing.importerNumber;
-  const number = importerNumberOf(typed)?.number;
+  const number = typed ? importerNumberOf(typed)?.number : undefined;
 
   const org = await prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { iorNumber: true, einNumber: true } });
   const ours = [org.iorNumber, org.einNumber].flatMap((n) => (n && importerNumberOf(n)?.number) || []);
-  // Nobody gives themselves a power of attorney.
-  if (number && ours.some((n) => company(n) === company(number))) return [];
+  const isOurs = (n: string) => ours.some((own) => company(own) === company(n));
+  const declaredUs = !!filing.declaredUs;
+  if (!typed || (number && isOurs(number))) {
+    // Nobody gives themselves a power of attorney. The bond is then the broker's own, and so is a declaration not made for a principal.
+    if (!chosen || chosen.numbers.some((n) => isOurs(n.number))) return [];
+    return aboutClient(chosen, { declaredUs: declaredUs && !!forPrincipal });
+  }
 
   const row = number && await prisma.clientImporterNumber.findUnique({
     where: { orgId_number: { orgId, number } },
     include: {
-      client: { include: {
-        powers: { where: { deletedAt: null } },
-        checks: { where: { deletedAt: null }, orderBy: [{ checkedOn: 'desc' }, { createdAt: 'desc' }], take: 1 },
-      } },
+      client: { include: FILE },
       // Activity 1, importer: the one our entries and ISFs name.
       bonds: { where: { deletedAt: null, type: 'CONTINUOUS', activity: '1' } },
     },
   });
-  if (!row) return [{ code: 'CLIENT_NOT_ON_FILE', message: `None of your clients has the importer number ${maskNumber(number ?? typed)}, so ${forPrincipal ? 'the power of attorney' : 'the power of attorney and the bond'} could not be checked.` }];
+  if (!row) {
+    const shown = maskNumber(number ?? typed);
+    if (!chosen) return [{ code: 'CLIENT_NOT_ON_FILE', message: `None of your clients has the importer number ${shown}, so ${forPrincipal ? 'the power of attorney' : 'the power of attorney and the bond'} could not be checked.` }];
+    return [
+      { code: 'CLIENT_NOT_ON_FILE', message: `${chosen.name} does not have the importer number ${shown} on file${forPrincipal ? '' : ', so the bond could not be checked'}.`, clientId: chosen.id },
+      ...aboutClient(chosen, { declaredUs }),
+    ];
+  }
 
   const { client, bonds } = row;
-  const [check] = client.checks;
   const bond = forPrincipal ? undefined : filing.continuousBond;
-  const said: Array<Said | null> = [
+  return [
+    ...(chosen && chosen.id !== client.id ? [{ code: 'CLIENT_DIFFERS' as const, message: `${chosen.name} is chosen as the client, but the importer number ${maskNumber(row.number)} belongs to ${client.name}.`, clientId: client.id }] : []),
+    ...aboutClient(client, {
+      declaredUs,
+      bond: bond && !NO_SURETY.includes(bond.suretyCode ?? '') ? aboutBond(`${client.name} (${maskNumber(row.number)})`, bonds, bond.suretyCode) : null,
+    }),
+  ];
+}
+
+const FILE = {
+  powers: { where: { deletedAt: null } },
+  checks: { where: { deletedAt: null }, orderBy: [{ checkedOn: 'desc' }, { createdAt: 'desc' }], take: 1 },
+} satisfies Prisma.ClientInclude;
+
+function aboutClient(client: Prisma.ClientGetPayload<{ include: typeof FILE }>, { bond, declaredUs }: { bond?: Said | null; declaredUs: boolean }): ClientWarning[] {
+  const [check] = client.checks;
+  const said: Array<Said | null | undefined> = [
     client.archivedAt ? { code: 'CLIENT_ARCHIVED', message: `${client.name} is in your archived clients.` } : null,
     aboutPower(client.name, client.powers, client.legalForm),
-    bond && !NO_SURETY.includes(bond.suretyCode ?? '') ? aboutBond(`${client.name} (${maskNumber(row.number)})`, bonds, bond.suretyCode) : null,
-    filing.declaredUs && check?.result === 'NOT_PROVEN'
+    bond,
+    declaredUs && check?.result === 'NOT_PROVEN'
       ? { code: 'IMPORTER_CHECK_DIFFERS', message: `This entry declares a U.S. importer of record, but your check of ${client.name} on ${say(check.checkedOn)} did not prove that.` } : null,
   ];
   return said.flatMap((s) => (s ? [{ ...s, clientId: client.id }] : []));

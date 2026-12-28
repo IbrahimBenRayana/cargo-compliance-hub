@@ -36,7 +36,7 @@ export interface SubmitOutcome {
 
 // ─── Create a draft filing ─────────────────────────────────
 export async function createFilingForOrg(params: {
-  data: CreateFilingInput;
+  data: CreateFilingInput & { clientId?: string | null };
   orgId: string;
   userId: string;
   meta?: AuditMeta;
@@ -52,6 +52,7 @@ export async function createFilingForOrg(params: {
       createdById: userId,
       filingType: data.filingType,
       status: 'draft',
+      clientId: data.clientId,
       importerName: data.importerName,
       importerNumber: data.importerNumber,
       consigneeName: data.consigneeName,

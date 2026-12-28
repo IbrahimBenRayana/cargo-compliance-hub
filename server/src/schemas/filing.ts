@@ -125,12 +125,17 @@ export const createFilingSchema = z.object({
   containers: z.array(containerSchema).default([]),
 });
 
+/** The client a person chose in the app. Not in the public API, which has no clients. */
+export const chosenClient = { clientId: z.string().uuid().nullish() };
+export const createFilingInAppSchema = createFilingSchema.extend(chosenClient);
+
 const f = createFilingSchema.shape;
 /**
  * Changing a saved draft. A field left out keeps its value; null, or an empty
  * string, clears it. Lines and containers are cleared with an empty list.
  */
 const updateFilingFields = createFilingSchema.partial().extend({
+  ...chosenClient,
   importerName: f.importerName.nullable(),
   importerNumber: f.importerNumber.nullable(),
   consigneeName: f.consigneeName.nullable(),

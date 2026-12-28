@@ -323,6 +323,7 @@ export async function buildNativeEntry(opts: {
 
   const { ior, bond } = body;
   const aboutClient = opts.withoutClientFile ? [] : await clientWarnings(opts, {
+    clientId: doc.clientId,
     importerNumber: ior.number,
     ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
     ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
