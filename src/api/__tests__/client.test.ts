@@ -71,3 +71,13 @@ describe('apiFetch 401 handling', () => {
     expect(fetchMock.mock.calls[1][0]).toContain('/api/v1/auth/refresh');
   });
 });
+
+describe('apiFetch and an empty answer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('takes a 204 as success: a deleted draft entry was reported as "Unexpected end of JSON input"', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    const { abiDocumentsApi } = await loadClient();
+    await expect(abiDocumentsApi.remove('e1')).resolves.toBeUndefined();
+  });
+});
