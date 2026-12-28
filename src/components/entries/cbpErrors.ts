@@ -152,6 +152,7 @@ export const ENTRY_SUMMARY_HELP: Record<string, Help> = {
   852: on('invoices', 'The tariff numbers on this line are not in the order CBP asks for.', `Check the tariff numbers. If they are right, ${SUPPORT}: we put them in order for you.`),
   886: on('invoices', 'This tariff number is not allowed for this country of origin.', 'Check the HTS number and the country of origin.'),
   B10: on('entry', 'The port of entry is outside the CBP district where this filer code is set up with us.', `Check the port of entry. If it is right, ${SUPPORT}: your CBP client representative has to add that district.`),
+  ZZZ: on(undefined, "CBP's system failed while it was reading the entry, so the entry was not processed.", `Wait a few minutes, then send the entry again. If it keeps failing for an hour, call your CBP client representative or ${SUPPORT}.`),
   P00: on('invoices', 'CBP needs data for another government agency on this line, and none was sent.', `MyCargoLens cannot send agency data with an entry yet. File it another way, or ${SUPPORT}.`),
   Q03: on('invoices', 'The quota for this line is filled.', 'Check the quota status with CBP before you send the entry again.'),
   Q10: on('invoices', 'This line is subject to quota.'),
@@ -352,6 +353,13 @@ export function standingError(doc: Pick<AbiDocument, 'status' | 'lastError' | 'c
   const staleRelease = error?.kind === 'cbp' && error.conditions.length > 0
     && error.conditions.every((c) => c.source === 'cargo-release') && doc.cargoReleaseStatus === 'ACCEPTED';
   return staleRelease ? null : error;
+}
+
+/** CBP's own system failed (code ZZZ) and it named no error in the entry. */
+export function cbpSystemFailed(doc: Pick<AbiDocument, 'lastError'>): boolean {
+  const error = parseEntryError(doc.lastError);
+  const blocking = error?.kind === 'cbp' ? error.conditions.filter((c) => c.blocking !== false) : [];
+  return blocking.length > 0 && blocking.every((c) => c.source === 'entry-summary' && c.code?.trim() === 'ZZZ');
 }
 
 /** CBP rejected a replacement, and may have deleted the version it accepted before (server: cbp/entryVerdicts.ts). */
