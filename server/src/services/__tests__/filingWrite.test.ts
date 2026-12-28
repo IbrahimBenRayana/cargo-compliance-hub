@@ -95,10 +95,10 @@ describe('submitFilingToCBP', () => {
     expect(billing.billShipmentForFiling).not.toHaveBeenCalled();
   });
 
-  it('400 when CC returns a hard error (status >= 400) — not billed', async () => {
-    abiGateway.createDocument.mockResolvedValue({ persisted: true, status: 500, data: { err: 1 }, latencyMs: 1 });
+  it.each([[403, 400], [500, 502]])('CC answers %i: %i, not billed', async (status, httpStatus) => {
+    abiGateway.createDocument.mockResolvedValue({ persisted: true, status, data: { err: 1 }, latencyMs: 1 });
     const out = await submitFilingToCBP(ARGS);
-    expect(out.httpStatus).toBe(400);
+    expect(out.httpStatus).toBe(httpStatus);
     expect(billing.billShipmentForFiling).not.toHaveBeenCalled();
   });
 

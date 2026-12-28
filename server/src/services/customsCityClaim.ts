@@ -6,6 +6,7 @@
  */
 import type { Filing, Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
+import logger from '../config/logger.js';
 import { othersOnBill, sameBillRefusal, typedReason, type Bill } from './cbp/sameBill.js';
 import { CHANGED_WHILE_SENDING } from './editRecord.js';
 
@@ -34,6 +35,28 @@ export async function claimIsf(
 }
 
 export const releaseIsf = (id: string) => prisma.filing.updateMany({ where: { id, pendingAction: AT_CUSTOMSCITY }, data: { pendingAction: null } });
+
+/** Written before anything leaves. Until a certain answer replaces it, it says for which bills something may have arrived (sameBill.ts). */
+export const onItsWay = (bills: Bill[], payload: unknown) => ({ requestPayload: { bills, payload } as unknown as Prisma.InputJsonValue });
+
+/** Never throws: the record must be let go of whatever happens to this note. */
+export const leftUnknown = async (logId: string, bills: Bill[], payload: unknown, error: string): Promise<void> => {
+  try {
+    await prisma.submissionLog.update({ where: { id: logId }, data: { ...onItsWay(bills, payload), errorMessage: error } });
+  } catch (err) {
+    logger.error({ err, logId }, 'Could not note that the result of a send is unknown');
+  }
+};
+
+/** CustomsCity's answer, when it is one: a server error or an unreadable answer says nothing about what arrived. */
+export function certain<T extends { status: number; persisted?: boolean; validationErrors?: unknown[] }>(result: T): T {
+  if (result.status >= 500 || result.status === 408 || (result.persisted === false && !result.validationErrors && result.status < 400)) {
+    throw new Error(`No clear answer from the filing system (HTTP ${result.status})`);
+  }
+  return result;
+}
+
+export const UNKNOWN_RESULT = 'We got no clear answer, so this may have reached CBP or not. Find out before you send it again.';
 
 /** Kept however the send ends. */
 export function keepReason(tx: Prisma.TransactionClient, entityType: 'filing' | 'abi_document', record: { id: string; orgId: string }, userId: string, reason: string, others: Array<{ id: string }>) {

@@ -1,5 +1,5 @@
 import { optimisticSave } from '@/lib/optimisticSave';
-import { saveRecord } from '@/lib/openRecord';
+import { saveRecord, shownAs } from '@/lib/openRecord';
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -85,10 +85,11 @@ export function useUpdateAbiDocument() {
 export function useSendAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (args: string | { id: string; acknowledgeWarnings?: boolean }) =>
-      typeof args === 'string' ? abiDocumentsApi.send(args) : abiDocumentsApi.send(args.id, args.acknowledgeWarnings),
-    onSuccess: (_data, args) => {
-      queryClient.invalidateQueries({ queryKey: ['abi-documents', typeof args === 'string' ? args : args.id] });
+    /** `version`: as this screen shows it. The server refuses to send one nobody here has seen. */
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: boolean }) => abiDocumentsApi.send(args.id, args.acknowledgeWarnings, shownAs(args)),
+    // Also after a refusal: it can be because somebody else changed the entry.
+    onSettled: (_data, _err, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
     },
   });

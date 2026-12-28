@@ -6,7 +6,8 @@
  * (callers pass userId + audit meta, and submit returns a {httpStatus, body}
  * outcome the caller maps to its response).
  */
-import { claimIsf, releaseIsf } from './customsCityClaim.js';
+import { certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from './customsCityClaim.js';
+import { isStale, STALE_SEND } from './editRecord.js';
 import { isfBills } from './cbp/sameBill.js';
 import { loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { transmitIsfNative } from './cbp/nativeIsf.js';
@@ -107,6 +108,8 @@ export async function submitFilingToCBP(params: {
   apiKeyId?: string;
   /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
+  /** The request: which version the screen showed (editRecord.ts). */
+  opened?: unknown;
 }): Promise<SubmitOutcome> {
   const { filingId, orgId, userId, requestMeta = {} } = params;
 
@@ -114,6 +117,7 @@ export async function submitFilingToCBP(params: {
   if (!filing) {
     return { httpStatus: 404, body: { error: 'Filing not found' } };
   }
+  if (isStale(params.opened, filing)) return { httpStatus: 409, body: STALE_SEND };
 
   // State machine check
   if (!isValidTransition(filing.status, 'submitted')) {
@@ -172,14 +176,16 @@ export async function submitFilingToCBP(params: {
   }
 
   // Taken and logged before anything leaves (customsCityClaim.ts).
+  if (filing.status === 'amended') return { httpStatus: 409, body: { error: 'CBP already has this ISF. Check its status instead of sending it again.', code: 'ISF_ACTION_NOT_ALLOWED' } };
+  const ccPayload = mapFilingToCCPayload(filing);
+  const bills = isfBills(filing);
   let log = { id: '' };
-  const refused = await claimIsf(filing, { userId, bills: isfBills(filing), duplicateReason: params.duplicateReason }, async (tx) => {
-    log = await tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents' } });
+  const refused = await claimIsf(filing, { userId, bills, duplicateReason: params.duplicateReason }, async (tx) => {
+    log = await tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents', ...onItsWay(bills, ccPayload) } });
   });
   if (refused) return refused;
   try {
-    const ccPayload = mapFilingToCCPayload(filing);
-    const createResult = await abiGateway.createDocument(ccPayload);
+    const createResult = certain(await abiGateway.createDocument(ccPayload));
 
     await prisma.submissionLog.update({
       where: { id: log.id },
@@ -252,6 +258,9 @@ export async function submitFilingToCBP(params: {
 
     const ccFilingId = createResult.processId ?? createResult.data?._id ?? createResult.data?.id;
 
+    // Kept before the send: if that breaks off, a cancellation must still reach CustomsCity.
+    if (ccFilingId) await prisma.filing.update({ where: { id: filing.id }, data: { ccFilingId } });
+
     // ISF-5 creates with send=true (one-step). ISF-10 needs a separate send.
     const isISF5 = filing.filingType === 'ISF-5';
     const wasSentDuringCreate = createResult.data?.send === 'add' || isISF5;
@@ -259,7 +268,7 @@ export async function submitFilingToCBP(params: {
     let sendResult: { data: any; status: number; latencyMs: number } | null = null;
     if (!wasSentDuringCreate) {
       const sendPayload = { type: 'isf', sendAs: 'add', BOLNumber: [filing.houseBol ?? filing.masterBol] };
-      sendResult = await abiGateway.sendDocument(sendPayload);
+      sendResult = certain(await abiGateway.sendDocument(sendPayload));
       await prisma.submissionLog.create({
         data: {
           orgId, filingId: filing.id, userId,
@@ -318,17 +327,17 @@ export async function submitFilingToCBP(params: {
     }
 
     return {
-      httpStatus: 200,
-      body: { filing: updatedFiling, ccFilingId, sendResponse: sendResult?.data ?? createResult.data, ...lateWarning },
+      httpStatus: sendOk ? 200 : 422,
+      body: { ...(!sendOk && { error: 'The filing system refused this ISF, so it was not sent to CBP.' }), filing: updatedFiling, ccFilingId, sendResponse: sendResult?.data ?? createResult.data, ...lateWarning },
     };
   } catch (err: any) {
-    await prisma.submissionLog.update({ where: { id: log.id }, data: { errorMessage: err.message } });
+    await leftUnknown(log.id, bills, ccPayload, err.message);
     notifyApiError(orgId, userId, `Failed to submit filing: ${err.message}`);
     return {
       httpStatus: 502,
-      body: { error: 'Failed to communicate with the CBP filing system. Please try again later.', message: err.message },
+      body: { error: UNKNOWN_RESULT, message: err.message },
     };
   } finally {
-    await releaseIsf(filing.id);
+    await releaseIsf(filing.id).catch(() => undefined); // the reaper does it later
   }
 }

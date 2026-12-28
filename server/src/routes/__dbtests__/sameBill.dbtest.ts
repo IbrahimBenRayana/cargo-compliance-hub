@@ -221,6 +221,88 @@ describe('through CustomsCity', () => {
     expect((await cancel()).status).toBe(200);
     expect(await KINDS.isf.state(isf.id)).toMatchObject({ status: 'cancelled', pendingAction: null });
   });
+
+  describe('a result nobody knows is never taken for a no', () => {
+    const lost = { status: 504, data: {}, latencyMs: 1 } as never;
+    const sent = async (over: Json = {}) => {
+      const b = await customsCity(); const cc = gateway(); const bill = straight();
+      return { b, cc, bill, first: await KINDS.isf.make(b, bill, over), second: await KINDS.isf.make(b, bill) };
+    };
+
+    it.each([['draft', 'a timeout'], ['rejected', 'a timeout'], ['draft', 'a 504']])('sent from %s, ended with %s', async (status, how) => {
+      const { b, cc, first, second } = await sent({ status });
+      if (how === 'a 504') cc.isfSend.mockResolvedValueOnce(lost); else cc.isfSend.mockRejectedValueOnce(new Error('timed out'));
+      expect((await KINDS.isf.send(b, first.id)).status).toBe(502);
+      expect(await KINDS.isf.state(first.id)).toMatchObject({ status, pendingAction: null });
+      expect(await KINDS.isf.send(b, second.id)).toMatchObject(refused(first.id));
+    });
+
+    it('nor when it is cancelled here; only when CustomsCity took the cancellation', async () => {
+      const { b, cc, first, second } = await sent();
+      cc.isfSend.mockRejectedValueOnce(new Error('timed out'));
+      await KINDS.isf.send(b, first.id);
+      cc.isfSend.mockResolvedValueOnce(lost);
+      expect((await api.call(b.userId, 'POST', `/isf/${first.id}/cancel`, {})).status).toBe(200);
+      expect(cc.isf).toHaveBeenLastCalledWith(expect.objectContaining({ sendAs: 'cancel' }));
+      expect(await KINDS.isf.send(b, second.id)).toMatchObject(refused(first.id));
+
+      const other = await sent();
+      other.cc.isfSend.mockRejectedValueOnce(new Error('timed out'));
+      await KINDS.isf.send(other.b, other.first.id);
+      await api.call(other.b.userId, 'POST', `/isf/${other.first.id}/cancel`, {});
+      expect((await KINDS.isf.send(other.b, other.second.id)).status).toBe(200);
+    });
+
+    it.each(kinds)('nor when the %s is moved to another bill afterwards', async (kind) => {
+      const K = KINDS[kind]; const b = await customsCity(); const cc = gateway(); const bill = straight();
+      const first = await K.make(b, bill); const second = await K.make(b, bill);
+      cc[kind === 'isf' ? 'isfSend' : 'entrySend'].mockRejectedValueOnce(new Error('timed out'));
+      await K.send(b, first.id);
+      if (kind === 'isf') await prisma.filing.update({ where: { id: first.id }, data: { masterBol: straight().master } });
+      else await prisma.abiDocument.update({ where: { id: first.id }, data: { payload: (await KINDS.entry.make(b, straight())).payload as never } });
+      expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
+    });
+  });
+
+  describe('an amendment', () => {
+    const accepted = async () => {
+      const b = await customsCity(); const cc = gateway(); const bill = straight();
+      const isf = await KINDS.isf.make(b, bill, { status: 'accepted', ccFilingId: 'cc0', vesselName: 'OLD' });
+      const row = () => prisma.filing.findUniqueOrThrow({ where: { id: isf.id } });
+      return { b, cc, bill, isf, row, amend: (body: object) => api.call(b.userId, 'POST', `/isf/${isf.id}/amend`, body) };
+    };
+
+    it.each(['the document', 'the send'])('refused at %s changes nothing here', async (where) => {
+      const { b, cc, bill, amend, row, isf } = await accepted();
+      if (where === 'the send') cc.isfSend.mockResolvedValueOnce({ status: 400, data: { message: 'no' }, latencyMs: 1 } as never);
+      else cc.isf.mockResolvedValueOnce({ persisted: false, status: 400, data: {}, validationErrors: [{ field: 'x', message: 'no' }], latencyMs: 1 } as never);
+      expect((await amend({ masterBol: straight().master, vesselName: 'NEW' })).status).toBe(422);
+      expect(await row()).toMatchObject({ status: 'accepted', pendingAction: null, masterBol: bill.master, vesselName: 'OLD' });
+      expect(await KINDS.isf.send(b, (await KINDS.isf.make(b, bill)).id)).toMatchObject(refused(isf.id));
+    });
+
+    it('with an unknown result can be sent again, and holds both bills', async () => {
+      const { b, cc, bill, amend, row, isf } = await accepted(); const next = straight();
+      cc.isfSend.mockRejectedValueOnce(new Error('timed out'));
+      expect((await amend({ masterBol: next.master, vesselName: 'NEW' })).status).toBe(502);
+      expect(await row()).toMatchObject({ status: 'accepted', pendingAction: null, masterBol: bill.master });
+      for (const on of [bill, next]) expect(await KINDS.isf.send(b, (await KINDS.isf.make(b, on)).id)).toMatchObject(refused(isf.id));
+      expect((await amend({ masterBol: next.master, vesselName: 'NEW' })).status).toBe(200);
+      expect(await row()).toMatchObject({ status: 'amended', masterBol: next.master, vesselName: 'NEW' });
+      // CBP has it: never a second time as a new one.
+      expect((await KINDS.isf.send(b, isf.id)).status).toBe(409);
+    });
+  });
+});
+
+it.each(kinds)('a %s changed after the screen was opened is not sent from that screen', async (kind) => {
+  const K = KINDS[kind]; const b = await broker(); const it_ = await K.make(b, straight());
+  expect(await K.send(b, it_.id, { version: it_.version - 1 })).toMatchObject({ status: 409, body: { code: 'STALE_VERSION' } });
+  if (kind === 'entry') {
+    await KINDS.entry.onFile(it_.id);
+    expect(await api.call(b.userId, 'POST', `/entry/${it_.id}/cbp-action`, { action: 'REPLACE', version: it_.version - 1 })).toMatchObject({ status: 409, body: { code: 'STALE_VERSION' } });
+  }
+  expect(await prisma.cbpTransmission.count({ where: { entityId: it_.id } })).toBe(0);
 });
 
 it('an ISF with the house company left out is the same bill', async () => {

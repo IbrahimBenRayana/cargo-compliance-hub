@@ -24,6 +24,8 @@ it('an entry can name several bills, and a half-typed one names none', () => {
 it.each([
   [{ number: '123', issuer: 'MAEU' }, { number: 'MAEU123' }, true],
   [{ number: 'MAEU123' }, { number: '123' }, true],
+  [{ number: 'MAEUSHAE1234' }, { number: 'SHAE1234' }, true],
+  [{ number: 'MAEUSHAE1234' }, { number: 'SHAE1234', issuer: 'HLCU' }, false],
   [{ number: '123' }, { number: '123', issuer: 'HLCU' }, true],
   [{ number: '123', issuer: 'MAEU' }, { number: '123', issuer: 'HLCU' }, false],
   [{ number: '123' }, { number: '9123' }, false],

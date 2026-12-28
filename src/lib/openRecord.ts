@@ -22,6 +22,9 @@ export function openedAs(id: string): Opened {
   return version === undefined ? {} : { version, editor };
 }
 
+/** What a send starts from: the version this screen shows. */
+export const shownAs = (record?: { version?: number } | null): Opened => (record?.version === undefined ? {} : { version: record.version, editor });
+
 export function saveRecord<T>(id: string, save: (opened: Opened) => Promise<T>, versionOf: (saved: T) => number | undefined): Promise<T> {
   const turn = (lastSave.get(id) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const saved = await save(openedAs(id));

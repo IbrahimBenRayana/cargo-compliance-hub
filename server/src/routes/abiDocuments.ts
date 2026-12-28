@@ -33,7 +33,7 @@ import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEdit
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
-import { editRecord, isStale, STALE } from '../services/editRecord.js';
+import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import logger from '../config/logger.js';
 import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js';
@@ -584,6 +584,7 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     requestMeta: getRequestMeta(req),
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
     duplicateReason: req.body?.duplicateReason,
+    opened: req.body,
     requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -599,8 +600,13 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
     res.status(400).json({ error: "action must be 'REPLACE' or 'DELETE'" });
     return;
   }
+  const doc = await prisma.abiDocument.findFirst({ where: { id: String(req.params.id), orgId: req.user!.orgId }, select: { version: true, lastEditor: true } });
+  if (doc && isStale(req.body, doc)) {
+    res.status(409).json(STALE_SEND);
+    return;
+  }
   const outcome = await transmitEntryNative({
-    docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action,
+    docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action, checkedVersion: doc?.version,
     acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
     duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,

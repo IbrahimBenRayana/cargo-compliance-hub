@@ -1,4 +1,4 @@
-import { claimIsf, releaseIsf } from '../services/customsCityClaim.js';
+import { certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
 import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
 import { withGuidance } from '../services/cbp/conditions.js';
@@ -28,7 +28,7 @@ import { CAPABILITIES } from '../config/plans.js';
 import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
-import { editRecord, isStale, STALE } from '../services/editRecord.js';
+import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
 import logger from '../config/logger.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
@@ -481,6 +481,7 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
     duplicateReason: req.body?.duplicateReason,
+    opened: req.body,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -529,7 +530,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
   }
 
   if (isStale(req.body, filing)) {
-    res.status(409).json({ ...STALE, error: STALE.error.replace('Not saved.', 'Not sent.') });
+    res.status(409).json(STALE_SEND);
     return;
   }
 
@@ -572,79 +573,62 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     return;
   }
 
-  // Released before the answer, so that whoever gets it can go on at once.
-  let release = async (): Promise<unknown> => undefined;
+  let updates: Partial<z.infer<typeof createFilingSchema>>;
   try {
-    // Apply any updated fields from the request body
-    const updates = createFilingSchema.partial().parse(req.body);
+    updates = createFilingSchema.partial().parse(req.body);
+  } catch (err) {
+    if (!(err instanceof z.ZodError)) throw err;
+    res.status(400).json({ error: 'Validation failed', details: err.flatten() });
+    return;
+  }
 
-    // Nothing says which manufacturer made a line: refuse before the filing changes or anything is sent.
-    const unassigned = validateFiling({ ...filing, ...updates }).errors.filter((e) => e.code === 'MANUFACTURER_LINES');
-    if (unassigned.length > 0) {
-      res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
-      return;
-    }
+  // Nothing says which manufacturer made a line: refuse before anything is sent.
+  const unassigned = validateFiling({ ...filing, ...updates }).errors.filter((e) => e.code === 'MANUFACTURER_LINES');
+  if (unassigned.length > 0) {
+    res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
+    return;
+  }
 
-    const refused = await claimIsf(filing, {
-      userId: req.user!.id, duplicateReason: req.body?.duplicateReason, bills: newBills(isfBills({ ...filing, ...updates } as typeof filing), isfBills(filing)),
-    });
-    if (refused) {
-      res.status(refused.httpStatus).json(refused.body);
-      return;
-    }
-    release = () => releaseIsf(filing.id);
+  const day = (v: string | null | undefined) => (v ? new Date(v) : undefined);
+  const dates = { estimatedDeparture: day(updates.estimatedDeparture), estimatedArrival: day(updates.estimatedArrival), estimatedLading: day(updates.estimatedLading) };
+  const data = {
+    ...updates, ...dates,
+    ...((dates.estimatedDeparture || dates.estimatedLading) && {
+      filingDeadline: isfFilingDeadline(updates.estimatedDeparture ?? filing.estimatedDeparture, updates.estimatedLading ?? filing.estimatedLading) ?? undefined,
+    }),
+  };
+  // Saved only once CustomsCity took it: until then the ISF says what CBP holds.
+  const amended = { ...filing, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) } as typeof filing;
+  const ccPayload = mapFilingToCCPayload(amended);
+  ccPayload.sendAs = 'change'; // Amendment
+  if (ccPayload.body[0]) {
+    ccPayload.body[0].amendmentCode = 'FR'; // Full Replace for amendments
+  }
 
-    // Recalculate deadline if departure or lading changed
-    let filingDeadline = filing.filingDeadline;
-    if (updates.estimatedDeparture || updates.estimatedLading) {
-      filingDeadline = isfFilingDeadline(updates.estimatedDeparture ?? filing.estimatedDeparture, updates.estimatedLading ?? filing.estimatedLading);
-    }
-
-    // Update the filing locally first
-    const updatedFiling = await prisma.filing.update({
-      where: { id: filing.id },
+  const bills = isfBills(amended);
+  const who = { orgId: req.user!.orgId, filingId: filing.id, userId: req.user!.id };
+  let log = { id: '' };
+  const refused = await claimIsf(filing, { userId: req.user!.id, duplicateReason: req.body?.duplicateReason, bills: newBills(bills, isfBills(filing)) }, async (tx) => {
+    log = await tx.submissionLog.create({ data: { ...who, method: 'POST', url: '/api/documents (amendment)', ...onItsWay(bills, ccPayload) } });
+  });
+  if (refused) {
+    res.status(refused.httpStatus).json(refused.body);
+    return;
+  }
+  // Released before the answer, so that whoever gets it can go on at once.
+  const release = () => releaseIsf(filing.id).catch(() => undefined); // the reaper does it later
+  try {
+    const ccResult = certain(await abiGateway.createDocument(ccPayload));
+    await prisma.submissionLog.update({
+      where: { id: log.id },
       data: {
-        ...updates,
-        estimatedDeparture: updates.estimatedDeparture ? new Date(updates.estimatedDeparture) : undefined,
-        estimatedArrival: updates.estimatedArrival ? new Date(updates.estimatedArrival) : undefined,
-        estimatedLading: updates.estimatedLading ? new Date(updates.estimatedLading) : undefined,
-        filingDeadline: filingDeadline ?? undefined,
-        status: 'amended',
-        amendedAt: new Date(),
-      },
-    });
-
-    // Map and send amendment to CC API (sendAs = 'change' per official docs)
-    const ccPayload = mapFilingToCCPayload(updatedFiling);
-    ccPayload.sendAs = 'change'; // Amendment
-    if (ccPayload.body[0]) {
-      ccPayload.body[0].amendmentCode = 'FR'; // Full Replace for amendments
-    }
-
-    const ccResult = await abiGateway.createDocument(ccPayload);
-
-    // Log the API call
-    await prisma.submissionLog.create({
-      data: {
-        orgId: req.user!.orgId,
-        filingId: filing.id,
-        userId: req.user!.id,
-        method: 'POST',
-        url: '/api/documents (amendment)',
         requestPayload: ccPayload as any,
         responseStatus: ccResult.status,
         responseBody: (ccResult.validationErrors ?? ccResult.data) as any,
         latencyMs: ccResult.latencyMs,
       },
     });
-
-    // Handle CC validation failures
-    if (!ccResult.persisted) {
-      // Revert the filing status back
-      await prisma.filing.update({
-        where: { id: filing.id },
-        data: { status: 'accepted', amendedAt: null },
-      });
+    if (!ccResult.persisted || ccResult.status >= 400) {
       await release();
       res.status(422).json({
         error: 'Amendment was rejected due to validation errors. Please review and correct the issues.',
@@ -656,28 +640,26 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
 
-    // If CC accepted, send to CBP
-    if (ccResult.status < 400 && ccResult.persisted) {
-      const ccAmendId = ccResult.processId ?? ccResult.data?._id ?? ccResult.data?.id;
-      const amendDocType = filing.filingType === 'ISF-5' ? 'isf-5' : 'isf';
-      const amendSendPayload = { type: amendDocType, sendAs: 'change', BOLNumber: [filing.houseBol ?? filing.masterBol] };
-      const sendResult = await abiGateway.sendDocument(amendSendPayload);
-
-      await prisma.submissionLog.create({
-        data: {
-          orgId: req.user!.orgId,
-          filingId: filing.id,
-          userId: req.user!.id,
-          method: 'POST',
-          url: '/api/send (amendment)',
-          requestPayload: amendSendPayload as any,
-          responseStatus: sendResult.status,
-          responseBody: sendResult.data as any,
-          latencyMs: sendResult.latencyMs,
-        },
-      });
+    const amendSendPayload = { type: filing.filingType === 'ISF-5' ? 'isf-5' : 'isf', sendAs: 'change', BOLNumber: [amended.houseBol ?? amended.masterBol] };
+    const sendResult = certain(await abiGateway.sendDocument(amendSendPayload));
+    await prisma.submissionLog.create({
+      data: {
+        ...who,
+        method: 'POST',
+        url: '/api/send (amendment)',
+        requestPayload: amendSendPayload as any,
+        responseStatus: sendResult.status,
+        responseBody: sendResult.data as any,
+        latencyMs: sendResult.latencyMs,
+      },
+    });
+    if (sendResult.status >= 400) {
+      await release();
+      res.status(422).json({ error: 'The filing system refused this amendment, so CBP still has the earlier version. Nothing was changed.', apiResponse: sendResult.data });
+      return;
     }
 
+    const updatedFiling = await prisma.filing.update({ where: { id: filing.id }, data: { ...data, status: 'amended', amendedAt: new Date() } });
     await prisma.filingStatusHistory.create({
       data: {
         filingId: filing.id,
@@ -702,12 +684,9 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     await release();
     res.json({ filing: updatedFiling, ccResponse: ccResult.data });
   } catch (err: any) {
-    if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.flatten() });
-      return;
-    }
-    await release().catch(() => undefined); // the reaper does it later
-    res.status(502).json({ error: 'Amendment failed', message: err.message });
+    await leftUnknown(log.id, bills, ccPayload, err.message);
+    await release();
+    res.status(502).json({ error: UNKNOWN_RESULT, message: err.message });
     notifyApiError(req.user!.orgId, req.user!.id, `Failed to amend filing: ${err.message}`);
   }
 });

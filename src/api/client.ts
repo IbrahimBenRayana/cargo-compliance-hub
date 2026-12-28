@@ -2,6 +2,7 @@
  * API Client — Typed fetch wrapper with auto-refresh JWT tokens
  */
 
+import type { Opened } from '@/lib/openRecord';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
@@ -11,6 +12,8 @@ import type { Client, ClientInput, ClientPage, ClientSearch } from '@/types/clie
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
+/** No body at all when there is nothing to say. */
+const bodyOf = (body: object) => (Object.keys(body).length > 0 ? { body: JSON.stringify(body) } : {});
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
 // ─── Shared response envelopes ─────────────────────────────
@@ -488,14 +491,14 @@ export const filingsApi = {
     return apiFetch<MessageResponse>(`/api/v1/filings/${id}`, { method: 'DELETE' });
   },
 
-  submit(id: string) {
+  submit(id: string, opened: Opened = {}) {
     return withSameBillReason('isf', (duplicateReason) => apiFetch<{
       filing: Filing;
       ccFilingId: string | null;
       sendResponse?: { success?: boolean; 'Documents sent'?: number } & Record<string, unknown>;
       /** Present when the org files through the native engine. */
       native?: { transmissionId: string; outcome: 'SENT' | 'UNKNOWN'; filerCode: string; status: string; pendingAction: string | null };
-    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...(duplicateReason && { body: JSON.stringify({ duplicateReason }) }) }));
+    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...(duplicateReason && { duplicateReason }) }) }));
   },
 
   amend(id: string, data?: Partial<Filing> & Record<string, unknown>) {
@@ -2573,10 +2576,10 @@ export const abiDocumentsApi = {
   },
 
   /** Replace or delete the entry summary CBP holds (native entries). */
-  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings = false) {
+  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings = false, opened: Opened = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
       method: 'POST',
-      body: JSON.stringify({ action, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+      body: JSON.stringify({ action, ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
     }));
   },
 
@@ -2629,10 +2632,10 @@ export const abiDocumentsApi = {
     return apiFetch<void>(`/api/v1/abi-documents/${id}`, { method: 'DELETE' });
   },
 
-  send(id: string, acknowledgeWarnings = false) {
+  send(id: string, acknowledgeWarnings = false, opened: Opened = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
       method: 'POST',
-      ...((acknowledgeWarnings || duplicateReason) && { body: JSON.stringify({ ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }) }),
+      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
     }));
   },
 

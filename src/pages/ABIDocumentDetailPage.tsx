@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { formatHtsCode } from '@/lib/htsFormat';
 import { cn } from '@/lib/utils';
+import { shownAs } from '@/lib/openRecord';
 import {
   useAbiDocument,
   useDeleteAbiDocument,
@@ -274,7 +275,7 @@ export default function ABIDocumentDetailPage() {
 
   const handleTransmit = async (acknowledgeWarnings = false) => {
     try {
-      const result = await sendDoc.mutateAsync({ id: doc.id, acknowledgeWarnings });
+      const result = await sendDoc.mutateAsync({ id: doc.id, version: doc.version, acknowledgeWarnings });
       if (result.note) {
         toast.info(result.note);
       } else {
@@ -359,7 +360,7 @@ export default function ABIDocumentDetailPage() {
     if (!cbpAction) return;
     setCbpActionPending(true);
     try {
-      await abiDocumentsApi.cbpAction(doc.id, cbpAction, acknowledgeWarnings);
+      await abiDocumentsApi.cbpAction(doc.id, cbpAction, acknowledgeWarnings, shownAs(doc));
       toast.success(cbpAction === 'DELETE' ? 'Deletion sent to CBP.' : 'Replacement sent to CBP.');
       setCbpAction(null);
       queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });

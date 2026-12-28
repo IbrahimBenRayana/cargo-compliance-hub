@@ -37,6 +37,11 @@ export const STALE = {
   code: 'STALE_VERSION',
 };
 
+export const STALE_SEND = {
+  error: 'Not sent. This was changed somewhere else after you opened it. Reload the page, check it, then send it.',
+  code: 'STALE_VERSION',
+};
+
 /** A send that lost to an edit; what was built is not what is saved now. */
 export const CHANGED_WHILE_SENDING = {
   error: 'This was changed while it was being sent, so nothing went to CBP. Check it and send it again.',

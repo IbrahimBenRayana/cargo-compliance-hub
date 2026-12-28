@@ -29,8 +29,8 @@ import { sanitizeErrorMessage } from './errorTranslator.js';
 import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from '../schemas/abiDocument.js';
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
-import { CHANGED_WHILE_SENDING } from './editRecord.js';
-import { keepReason } from './customsCityClaim.js';
+import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from './editRecord.js';
+import { keepReason, leftUnknown, onItsWay } from './customsCityClaim.js';
 import { entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { captureNativeShadow } from './abiShadow.js';
@@ -188,6 +188,8 @@ export async function sendAbiDocumentToCBP(params: {
   requireUsAttestation?: boolean;
   /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
+  /** The request: which version the screen showed (editRecord.ts). */
+  opened?: unknown;
 }): Promise<AbiWriteOutcome> {
   const { docId, orgId, userId, requestMeta = {} } = params;
 
@@ -195,6 +197,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (!doc) {
     return { httpStatus: 404, body: { error: 'ABI document not found' } };
   }
+  if (isStale(params.opened, doc)) return { httpStatus: 409, body: STALE_SEND };
 
   // A native entry CBP rejected is corrected and sent again under the same
   // entry number (audit FNA-12).
@@ -292,13 +295,16 @@ export async function sendAbiDocumentToCBP(params: {
   // Atomic DRAFT→SENDING (single UPDATE with a status predicate — exactly one
   // concurrent caller wins; the loser short-circuits with the current status).
   const reason = typedReason(params.duplicateReason);
+  const bills = entryBills(doc.payload);
+  let log = { id: '' };
   const { others, count } = await prisma.$transaction(async (tx) => {
-    const others = await othersOnBill(tx, 'abi_document', doc, entryBills(doc.payload));
+    const others = await othersOnBill(tx, 'abi_document', doc, bills);
     if (others.length > 0 && !reason) return { others, count: 0 };
     const { count } = await tx.abiDocument.updateMany({
       where: { id: doc.id, status: 'DRAFT', version: doc.version },
       data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
     });
+    if (count > 0) log = await tx.submissionLog.create({ data: { orgId, userId, correlationId: doc.id, method: 'POST', url: '/api/abi/documents', ...onItsWay(bills, null) } });
     if (count > 0 && others.length > 0) await keepReason(tx, 'abi_document', doc, userId, reason!, others);
     return { others, count };
   });
@@ -318,10 +324,9 @@ export async function sendAbiDocumentToCBP(params: {
     const createPayload = mapABIDocumentToCC(sendingDoc);
     let createResult = await abiGateway.createABIDocument(createPayload);
 
-    await prisma.submissionLog.create({
+    await prisma.submissionLog.update({
+      where: { id: log.id },
       data: {
-        orgId, userId, correlationId: sendingDoc.id,
-        method: 'POST', url: '/api/abi/documents',
         requestPayload: createPayload as any,
         responseStatus: createResult.status,
         responseBody: createResult.data as any,
@@ -454,6 +459,8 @@ export async function sendAbiDocumentToCBP(params: {
   } catch (err: any) {
     logger.error({ err, docId: sendingDoc.id }, 'Failed to transmit ABI document');
     const translated = sanitizeErrorMessage(err?.message || 'Failed to transmit ABI document');
+    // What went out stays on record: the draft can be changed to another bill.
+    await leftUnknown(log.id, bills, sendingDoc.payload, translated);
     // Rollback to DRAFT so the user can retry.
     await prisma.abiDocument.update({
       where: { id: sendingDoc.id },

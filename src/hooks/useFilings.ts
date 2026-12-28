@@ -1,5 +1,5 @@
 import { optimisticSave } from '@/lib/optimisticSave';
-import { openedAs, saveRecord } from '@/lib/openRecord';
+import { openedAs, saveRecord, shownAs } from '@/lib/openRecord';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { filingsApi, FilingListParams, notificationsApi, templatesApi, settingsApi, integrationsApi, bulkApi, organizationApi, documentsApi, exportApi } from '../api/client';
@@ -183,18 +183,21 @@ export function useDeleteFiling() {
   });
 }
 
+const idOf = (record: string | { id: string }) => (typeof record === 'string' ? record : record.id);
+
 export function useSubmitFiling() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => filingsApi.submit(id),
+    /** The record as this screen shows it: the server refuses to send a version nobody here has seen. */
+    mutationFn: (filing: string | { id: string; version?: number }) => filingsApi.submit(idOf(filing), typeof filing === 'string' ? {} : shownAs(filing)),
     // onSettled (not onSuccess) — a 422 rejection still mutates the filing
     // server-side (status flips to "rejected", rejectionReason updated),
     // so the cache must refresh even when the mutation throws. Without this,
     // resubmitting a fixed filing kept showing the previous rejection until
     // the user hard-refreshed.
-    onSettled: (_data, _err, id) => {
+    onSettled: (_data, _err, filing) => {
       queryClient.invalidateQueries({ queryKey: ['filings'] });
-      queryClient.invalidateQueries({ queryKey: ['filing', id] });
+      queryClient.invalidateQueries({ queryKey: ['filing', idOf(filing)] });
       queryClient.invalidateQueries({ queryKey: ['filingStats'] });
     },
   });

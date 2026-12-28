@@ -212,6 +212,7 @@ describe('ShipmentsHome', () => {
 
 describe('sending from the list', () => {
   it('asks before one draft goes to CBP, naming what is sent and where', async () => {
+    api.list.mockResolvedValue(page([filing({ version: 4 })]));
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Send HBL001 to CBP' }));
     const dialog = await screen.findByRole('alertdialog');
@@ -221,7 +222,7 @@ describe('sending from the list', () => {
     expect(await within(dialog).findByText(/S7P/)).toBeInTheDocument();
     expect(within(dialog).getByText('CBP certification (test)')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1'));
+    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1', expect.objectContaining({ version: 4 })));
     expect(api.submit).toHaveBeenCalledTimes(1);
   });
 

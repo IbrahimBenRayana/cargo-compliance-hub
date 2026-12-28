@@ -18,7 +18,7 @@
  *   - On terminal step: Save Draft flushes + navigates; Transmit calls
  *     `useSendAbiDocument` after a confirm dialog.
  */
-import { openedRecord } from '@/lib/openRecord';
+import { openedAs, openedRecord } from '@/lib/openRecord';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -304,10 +304,10 @@ export default function ABIDocumentWizard() {
     try {
       if (replacing) {
         setReplacePending(true);
-        await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings);
+        await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings, openedAs(docId));
         toast.success('Replacement sent to CBP.');
       } else {
-        await sendMut.mutateAsync({ id: docId, acknowledgeWarnings });
+        await sendMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings });
         toast.success('Filing transmitted to CBP. Tracking status…');
       }
       navigate(`/abi-documents/${docId}`);

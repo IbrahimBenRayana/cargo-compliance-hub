@@ -12,7 +12,7 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
       findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(),
       update: vi.fn(), updateMany: vi.fn(),
     },
-    submissionLog: { create: vi.fn() },
+    submissionLog: { create: vi.fn(), update: vi.fn() },
     orgCbpConfig: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -86,7 +86,7 @@ beforeEach(() => {
   prisma.abiDocument.findUniqueOrThrow.mockResolvedValue(DRAFT);
   prisma.abiDocument.findUnique.mockResolvedValue(DRAFT);
   prisma.abiDocument.update.mockImplementation(({ data }: any) => Promise.resolve({ ...DRAFT, ...data }));
-  prisma.submissionLog.create.mockResolvedValue({});
+  prisma.submissionLog.create.mockResolvedValue({ id: 'log1' });
   prisma.orgCbpConfig.findUnique.mockResolvedValue(APPROVED_CBP);
   schema.abiDocumentBodySchema.safeParse.mockReturnValue({ success: true });
   mapper.extractDenormFromPayload.mockReturnValue({ mbolNumber: 'MBOL1', entryNumber: 'ENT1', entryType: '01', modeOfTransport: '40' });
