@@ -51,7 +51,7 @@ export function SendAnywayDialog({
             Check this before you send
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-2">
+            <div className="text-left space-y-2">
               {about && <p className="break-words font-medium text-foreground">{about}</p>}
               {warnings?.map((w) => (
                 <p key={w.code}>{w.message}</p>
