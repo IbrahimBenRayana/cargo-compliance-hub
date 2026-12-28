@@ -30,6 +30,13 @@ import { afterSend, transmitNative } from './nativeTransmit.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
 
+/** Today in New York as MMDDYY, for the A and Z records. CBP asked for it on ISFs (Dec 28 2026). */
+function transmissionDate(): string {
+  return new Date()
+    .toLocaleDateString('en-US', { timeZone: 'America/New_York', year: '2-digit', month: '2-digit', day: '2-digit' })
+    .replaceAll('/', '');
+}
+
 const ACTION_CODE: Record<IsfAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 
 export interface IsfTransmitOutcome {
@@ -135,6 +142,7 @@ export async function transmitIsfNative(opts: {
       buildBatch({
         sender,
         appId: 'SF',
+        transmissionDate: transmissionDate(),
         blocks: [{ port: sender.siteCode, filerCode, userData: userDataTag, transactionLines }],
       }),
     claim: {
