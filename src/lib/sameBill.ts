@@ -20,18 +20,22 @@ export function onSameBillQuestion(show: typeof ask): () => void {
 
 type Refused = { matches?: SameBillMatch[]; total?: number };
 let line: Promise<unknown> = Promise.resolve();
+/** Several sends can be stopped at once: one question after the other. */
+export function inTurn<T>(question: () => Promise<T>): Promise<T> {
+  const turn = line.then(question);
+  line = turn.catch(() => undefined);
+  return turn;
+}
 
-/** Several sends can be stopped at once: one question after the other. Null when the person decides not to send. */
+/** Null when the person decides not to send. */
 export function askSameBill(kind: SameBillQuestion['kind'], refused: Refused): Promise<string | null> {
-  const turn = line.then(async () => {
+  return inTurn(async () => {
     const show = ask;
     if (!show) return null;
     const reason = await new Promise<string | null>((answer) => show({ kind, matches: refused.matches ?? [], total: refused.total ?? 0, answer }));
     show(null);
     return reason;
   });
-  line = turn;
-  return turn;
 }
 
 export async function withSameBillReason<T>(kind: SameBillQuestion['kind'], send: (duplicateReason?: string) => Promise<T>): Promise<T> {

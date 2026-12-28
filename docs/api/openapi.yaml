@@ -241,6 +241,13 @@ paths:
         When another ISF for the same bill is already with CBP, the call returns
         409 SAME_BILL_LIVE with the `matches` and sends nothing; repeat it with a
         `duplicateReason` to send this one as well.
+
+
+        If you keep client files in the app, they are checked first: the power of
+        attorney and the continuous bond of the client with this importer number.
+        When something is missing or has ended, the call returns 409
+        CBP_WARNINGS_UNACKNOWLEDGED with the `warnings` and sends nothing; repeat
+        it with `acknowledgeWarnings: true` to send anyway.
       parameters:
         - name: id
           in: path
@@ -253,6 +260,7 @@ paths:
             schema:
               type: object
               properties:
+                acknowledgeWarnings: { type: boolean, default: false, description: "Send despite the warnings a previous call returned with 409." }
                 duplicateReason: { type: string, minLength: 5, maxLength: 500, description: "Why a second ISF for this bill is needed, after a 409 SAME_BILL_LIVE." }
       responses:
         "200":
@@ -362,7 +370,9 @@ paths:
         or completed in the app. When CBP is expected to warn about
         or reject the entry over CTPAT, the call returns 409
         CBP_WARNINGS_UNACKNOWLEDGED with the warnings and sends nothing; repeat
-        it with `acknowledgeWarnings: true` to send anyway.
+        it with `acknowledgeWarnings: true` to send anyway. If you keep client
+        files in the app, a missing or ended power of attorney or bond of the
+        client with this importer number is answered in the same way.
 
 
         When another entry for the same bill is already with CBP, the call

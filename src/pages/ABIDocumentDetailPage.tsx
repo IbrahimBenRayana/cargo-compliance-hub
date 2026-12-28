@@ -30,7 +30,6 @@ import type {
   AbiDocument,
   ABIInvoice,
   ABIItem,
-  CbpWarning,
 } from '@/api/client';
 import {
   ENTRY_TYPES,
@@ -55,7 +54,8 @@ import { CopyButton } from '@/components/shipment-detail/CopyButton';
 import { stamp } from '@/components/shipment-detail/summary';
 import { usePortName } from '@/components/shipment-detail/usePortName';
 import { attestedLine, iorStatusLabel } from '@/components/abi-wizard/IorDeclarationFields';
-import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
+import { SendAnywayDialog } from '@/components/abi-wizard/SendAnywayDialog';
+import { warningsFrom, type SendWarning } from '@/lib/sendWarnings';
 
 function lookupLabel(options: { value: string; label: string }[], value: string | null | undefined) {
   if (!value) return '';
@@ -240,8 +240,8 @@ export default function ABIDocumentDetailPage() {
   const [cbpAction, setCbpAction] = useState<'REPLACE' | 'DELETE' | null>(null);
   const [cbpActionPending, setCbpActionPending] = useState(false);
   // CBP warnings (foreign IOR rule) on a replacement or a send: the server asks first.
-  const [actionWarnings, setActionWarnings] = useState<CbpWarning[] | null>(null);
-  const [sendWarnings, setSendWarnings] = useState<CbpWarning[] | null>(null);
+  const [actionWarnings, setActionWarnings] = useState<SendWarning[] | null>(null);
+  const [sendWarnings, setSendWarnings] = useState<SendWarning[] | null>(null);
   const [reopening, setReopening] = useState(false);
   const queryClient = useQueryClient();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -283,7 +283,7 @@ export default function ABIDocumentDetailPage() {
       }
       setShowTransmitConfirm(false);
     } catch (err: any) {
-      const warnings = cbpWarningsFrom(err);
+      const warnings = warningsFrom(err);
       if (warnings) {
         setShowTransmitConfirm(false);
         setSendWarnings(warnings);
@@ -366,7 +366,7 @@ export default function ABIDocumentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
       queryClient.invalidateQueries({ queryKey: ['abi-document', doc.id, 'cbp'] });
     } catch (err: any) {
-      const warnings = cbpWarningsFrom(err);
+      const warnings = warningsFrom(err);
       if (warnings) {
         setActionWarnings(warnings);
         return;

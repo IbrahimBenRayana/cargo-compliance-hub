@@ -44,11 +44,11 @@ import { abiDocumentsApi } from '@/api/client';
 import type {
   ABIDocumentDraft,
   AbiDocument,
-  CbpWarning,
   HtsUnitsByNumber,
 } from '@/api/client';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
-import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
+import { SendAnywayDialog } from '@/components/abi-wizard/SendAnywayDialog';
+import { warningsFrom, type SendWarning } from '@/lib/sendWarnings';
 import {
   useAbiDocument,
   useAbiDocumentAutosave,
@@ -288,7 +288,7 @@ export default function ABIDocumentWizard() {
   const [transmitOpen, setTransmitOpen] = useState(false);
 
   // CTPAT warnings (foreign IOR rule): the server asks before sending.
-  const [sendWarnings, setSendWarnings] = useState<CbpWarning[] | null>(null);
+  const [sendWarnings, setSendWarnings] = useState<SendWarning[] | null>(null);
 
   const handleTransmit = async (acknowledgeWarnings = false) => {
     if (!docId) return;
@@ -312,7 +312,7 @@ export default function ABIDocumentWizard() {
       }
       navigate(`/abi-documents/${docId}`);
     } catch (err: any) {
-      const warnings = cbpWarningsFrom(err);
+      const warnings = warningsFrom(err);
       if (warnings) {
         setSendWarnings(warnings);
         return;

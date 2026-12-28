@@ -4,6 +4,7 @@
 
 import { shownAs, type Opened } from '@/lib/openRecord';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
+import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
@@ -492,20 +493,20 @@ export const filingsApi = {
   },
 
   submit(id: string, opened: Opened = {}) {
-    return withSameBillReason('isf', (duplicateReason) => apiFetch<{
+    return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{
       filing: Filing;
       ccFilingId: string | null;
       sendResponse?: { success?: boolean; 'Documents sent'?: number } & Record<string, unknown>;
       /** Present when the org files through the native engine. */
       native?: { transmissionId: string; outcome: 'SENT' | 'UNKNOWN'; filerCode: string; status: string; pendingAction: string | null };
-    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...(duplicateReason && { duplicateReason }) }) }));
+    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...seen, ...(duplicateReason && { duplicateReason }) }) })));
   },
 
   amend(id: string, data?: Partial<Filing> & Record<string, unknown>) {
-    return withSameBillReason('isf', (duplicateReason) => apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
+    return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
       method: 'POST',
-      body: data || duplicateReason ? JSON.stringify({ ...data, ...(duplicateReason && { duplicateReason }) }) : undefined,
-    }));
+      ...bodyOf({ ...data, ...seen, ...(duplicateReason && { duplicateReason }) }),
+    })));
   },
 
   cancel(id: string, reason?: string) {
@@ -878,7 +879,7 @@ export const bulkApi = {
       submitted: number; failed: number; skipped: number;
       results: Array<{
         filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string;
-        sameBill?: { matches: SameBillMatch[]; total: number };
+        sameBill?: { matches: SameBillMatch[]; total: number }; warnings?: SendWarning[];
       }>;
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
@@ -890,10 +891,13 @@ export const bulkApi = {
       }),
     });
     for (const r of answer.results ?? []) {
+      const send = (more: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...more }) });
       const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill);
-      if (!duplicateReason) continue;
+      const seen = !!r.warnings && await askWarnings(r.warnings, `Bill ${r.bol}`);
+      if (!duplicateReason && !seen) continue;
       try {
-        await apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), duplicateReason }) });
+        // The bill is only looked at once the warnings are out of the way.
+        await (seen ? withSameBillReason('isf', (reason) => send({ acknowledgeWarnings: true, ...(reason && { duplicateReason: reason }) })) : send({ duplicateReason }));
         Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
         answer.submitted += 1;
         answer.failed -= 1;
@@ -2182,12 +2186,6 @@ export interface ABILocation {
 
 export type CtpatStatus = 'VALIDATED' | 'CERTIFIED' | 'NONE' | 'UNKNOWN';
 
-/** CBP will warn about or reject this (foreign IOR rule); sending needs "send anyway". */
-export interface CbpWarning {
-  code: string;
-  message: string;
-}
-
 /** What the org last declared for an importer of record. */
 export interface ImporterProfile {
   iorNumber: string;
@@ -2529,7 +2527,7 @@ export interface EntryPreflight {
   releaseRequested?: boolean;
   conversions?: CbpRateConversion[];
   /** Ready to send, but CBP will warn or reject; sending needs "send anyway". */
-  warnings?: CbpWarning[];
+  warnings?: SendWarning[];
 }
 
 export const clientsApi = {

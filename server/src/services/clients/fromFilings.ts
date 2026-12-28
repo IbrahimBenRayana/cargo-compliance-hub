@@ -22,7 +22,7 @@ const AT_ONCE = 500;
 
 export const plain = (name: string) => name.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** 12-3456789AB is a part of 12-3456789. */
-const company = (number: string) => (/^\d{2}-/.test(number) ? number.slice(0, 10) : number);
+export const company = (number: string) => (/^\d{2}-/.test(number) ? number.slice(0, 10) : number);
 
 /** Nine digits without dashes are an EIN or a Social Security number. Both ways to read them; none for anything else. */
 function readings(raw: string) {

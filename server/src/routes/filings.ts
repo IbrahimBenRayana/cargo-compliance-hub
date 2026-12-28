@@ -481,6 +481,7 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
     duplicateReason: req.body?.duplicateReason,
+    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
     opened: req.body,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -554,7 +555,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, checkedVersion: filing.version });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: req.body?.acknowledgeWarnings === true, checkedVersion: filing.version });
     res.status(out.httpStatus).json(out.body);
     return;
   }
@@ -1397,6 +1398,8 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       newStatus?: string;
       /** Another ISF for the bill was sent: the screen asks for the reason. */
       sameBill?: { matches: unknown; total: unknown };
+      /** What the client's file says against it: the screen asks whether to send anyway. */
+      warnings?: unknown;
     }> = [];
 
     // Each filing goes through the same service as the single Submit button
@@ -1408,7 +1411,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       try {
         const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor } });
         const body = outcome.body as {
-          filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown;
+          filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown; warnings?: unknown;
           issues?: Array<{ field: string; message: string }>;
           validationErrors?: Array<{ field: string; message: string; severity?: string }>;
         } | undefined;
@@ -1417,7 +1420,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

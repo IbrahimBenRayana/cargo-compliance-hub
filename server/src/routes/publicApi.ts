@@ -39,6 +39,9 @@ function clampLimit(raw: unknown): number {
   return Math.min(Math.floor(n), 200);
 }
 
+/** XML has no true, only the word. */
+const acknowledged = (req: ApiRequest) => [true, 'true'].includes(req.body?.acknowledgeWarnings);
+
 // GET /ping — auth check + what this key/org can do.
 router.get('/ping', (req: ApiRequest, res: Response): void => {
   const ctx = req.apiContext!;
@@ -94,6 +97,8 @@ router.post('/shipments/:id/submit', requireScope('filings:write'), async (req: 
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
+    // What the client's file says against it answers 409 CBP_WARNINGS_UNACKNOWLEDGED, as for an entry.
+    acknowledgeWarnings: acknowledged(req),
     duplicateReason: req.body?.duplicateReason,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -143,9 +148,9 @@ router.post('/entries/:id/send', requireScope('entries:write'), async (req: ApiR
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
-    // CTPAT warnings (foreign IOR rule) answer 409 CBP_WARNINGS_UNACKNOWLEDGED
+    // CTPAT warnings (foreign IOR rule) and the client's file answer 409 CBP_WARNINGS_UNACKNOWLEDGED
     // until the caller resends with acknowledgeWarnings: true.
-    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    acknowledgeWarnings: acknowledged(req),
     // A second live entry for the bill answers 409 SAME_BILL_LIVE until it says why.
     duplicateReason: req.body?.duplicateReason,
   });

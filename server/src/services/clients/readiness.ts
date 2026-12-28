@@ -1,0 +1,128 @@
+/**
+ * What a client's file says against sending a filing now: the app, a bulk send
+ * and the public API all ask here, just before the send. The client is found by
+ * the importer number. What is not on file is called that, never expired and
+ * never fine. A broker that keeps no client files is asked nothing.
+ *
+ * Single transaction bonds are not checked: nothing says which filing one is for.
+ */
+import type { ClientPowerOfAttorney } from '@prisma/client';
+import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
+import { prisma } from '../../config/database.js';
+import { env } from '../../config/env.js';
+import { seesRollout } from '../rollout.js';
+import { bondStatus } from './bonds.js';
+import { maskNumber } from './clients.js';
+import { company } from './fromFilings.js';
+import { lastDay, statusOf } from './powerDates.js';
+
+export interface ClientWarning {
+  code:
+    | 'CLIENT_NOT_NAMED' | 'CLIENT_NOT_ON_FILE' | 'CLIENT_ARCHIVED'
+    | 'POWER_NOT_ON_FILE' | 'POWER_EXPIRED' | 'POWER_REVOKED' | 'POWER_UNSURE' | 'POWER_LIMITED'
+    | 'BOND_NOT_ON_FILE' | 'BOND_ENDED' | 'BOND_NOT_STARTED' | 'BOND_SURETY_DIFFERS'
+    | 'IMPORTER_CHECK_DIFFERS';
+  message: string;
+  /** Whose file to open. */
+  clientId?: string;
+}
+
+export interface AboutToSend {
+  importerNumber: string;
+  /** Entries: the broker is the importer of record, for the client with this number. */
+  forPrincipal?: { number?: string };
+  /** The filing uses a continuous bond; the surety when it names one. */
+  continuousBond?: { suretyCode?: string };
+  /** Entries: declared to CBP as a U.S. importer of record. */
+  declaredUs?: boolean;
+}
+
+/** Not a surety company (AE Table 4): there is no surety bond to look up. */
+const NO_SURETY = ['998', '999'];
+const say = (d: Date) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(d);
+
+/** The number as CBP gets it: nine digits alone go as an EIN, and an ISF fills an empty suffix with 00. */
+function read(raw: string): string | null {
+  const number = canonicalImporterNumber(raw)?.number;
+  return number?.replace(/^(\d{2}-\d{7})00$/, '$1') ?? null;
+}
+
+type Said = Pick<ClientWarning, 'code' | 'message'>;
+
+function aboutPower(name: string, powers: ClientPowerOfAttorney[], legalForm: string | null): Said | null {
+  const all = powers.map((p) => ({ ...p, status: statusOf(p, legalForm) }));
+  const usable = all.filter((p) => p.status === 'valid' || p.status === 'ending');
+  if (usable.some((p) => p.kind === 'GENERAL')) return null;
+  if (usable.length > 0) return { code: 'POWER_LIMITED', message: `The power of attorney from ${name} is limited to: ${usable.map((p) => p.scope).join('; ')}. Check that it covers this filing.` };
+  if (all.some((p) => p.status === 'unsure')) return { code: 'POWER_UNSURE', message: `The power of attorney from ${name} is over two years old. If the client is a partnership it has expired. Say on the client's page which kind of company it is.` };
+  // The one that ended last says why there is none now.
+  const [last] = all.map((p) => ({ revoked: !!p.revokedOn, on: p.revokedOn ?? lastDay(p, legalForm)!.on })).sort((a, b) => b.on.getTime() - a.on.getTime());
+  if (!last) return { code: 'POWER_NOT_ON_FILE', message: `No power of attorney from ${name} is on file.` };
+  return last.revoked
+    ? { code: 'POWER_REVOKED', message: `The power of attorney from ${name} was revoked on ${say(last.on)}.` }
+    : { code: 'POWER_EXPIRED', message: `The power of attorney from ${name} expired on ${say(last.on)}.` };
+}
+
+type Bond = Parameters<typeof bondStatus>[0] & { suretyCode: string };
+function aboutBond(who: string, bonds: Bond[], suretyCode?: string): Said | null {
+  const all = bonds.map((b) => ({ ...b, status: bondStatus(b) }));
+  const usable = all.filter((b) => b.status === 'active' || b.status === 'ending');
+  if (usable.length > 0) {
+    if (!suretyCode || usable.some((b) => b.suretyCode === suretyCode)) return null;
+    return { code: 'BOND_SURETY_DIFFERS', message: `This filing names surety ${suretyCode}, but the continuous bond on file for ${who} is with surety ${[...new Set(usable.map((b) => b.suretyCode))].join(' or ')}.` };
+  }
+  const upcoming = all.filter((b) => b.status === 'upcoming').sort((a, b) => a.effectiveOn.getTime() - b.effectiveOn.getTime())[0];
+  if (upcoming) return { code: 'BOND_NOT_STARTED', message: `The continuous bond on file for ${who} only starts on ${say(upcoming.effectiveOn)}.` };
+  const ended = all.sort((a, b) => b.terminatedOn!.getTime() - a.terminatedOn!.getTime())[0];
+  if (ended) return { code: 'BOND_ENDED', message: `The continuous bond on file for ${who} ended on ${say(ended.terminatedOn!)}.` };
+  return { code: 'BOND_NOT_ON_FILE', message: `No continuous import bond for ${who} is on file.` };
+}
+
+/** Nothing was sent: somebody has to say that they saw these. The one answer for every warning before a send. */
+export const warningsRefusal = (warnings: Array<{ code: string; message: string }>) => ({
+  error: 'Not sent. Check these warnings first. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings,
+});
+
+export async function clientWarnings({ orgId, userId }: { orgId: string; userId: string }, filing: AboutToSend): Promise<ClientWarning[]> {
+  if (env.CLIENT_FILES === 'off') return [];
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } });
+  if (!seesRollout(env.CLIENT_FILES, !!user?.isPlatformAdmin)) return [];
+  if (!(await prisma.client.findFirst({ where: { orgId }, select: { id: true } }))) return [];
+
+  const { forPrincipal } = filing;
+  if (forPrincipal && !forPrincipal.number) {
+    return [{ code: 'CLIENT_NOT_NAMED', message: 'You are the importer of record here and the entry does not name your client, so the power of attorney could not be checked.' }];
+  }
+  const typed = forPrincipal?.number ?? filing.importerNumber;
+  const number = read(typed);
+
+  const org = await prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { iorNumber: true, einNumber: true } });
+  const ours = [org.iorNumber, org.einNumber].map((n) => (n ? read(n) : null)).filter((n) => n !== null);
+  // Nobody gives themselves a power of attorney.
+  if (number && ours.some((n) => company(n) === company(number))) return [];
+
+  const row = number && await prisma.clientImporterNumber.findUnique({
+    where: { orgId_number: { orgId, number } },
+    include: {
+      client: { include: {
+        powers: { where: { deletedAt: null } },
+        checks: { where: { deletedAt: null }, orderBy: [{ checkedOn: 'desc' }, { createdAt: 'desc' }], take: 1 },
+      } },
+      // Activity 1, importer: the one our entries and ISFs name.
+      bonds: { where: { deletedAt: null, type: 'CONTINUOUS', activity: '1' } },
+    },
+  });
+  if (!row) return [{ code: 'CLIENT_NOT_ON_FILE', message: `None of your clients has the importer number ${maskNumber(number ?? typed)}, so ${forPrincipal ? 'the power of attorney' : 'the power of attorney and the bond'} could not be checked.` }];
+
+  const { client, bonds } = row;
+  const [check] = client.checks;
+  const bond = forPrincipal ? undefined : filing.continuousBond;
+  const said: Array<Said | null> = [
+    client.archivedAt ? { code: 'CLIENT_ARCHIVED', message: `${client.name} is in your archived clients.` } : null,
+    aboutPower(client.name, client.powers, client.legalForm),
+    bond && !NO_SURETY.includes(bond.suretyCode ?? '') ? aboutBond(`${client.name} (${maskNumber(row.number)})`, bonds, bond.suretyCode) : null,
+    filing.declaredUs && check?.result === 'NOT_PROVEN'
+      ? { code: 'IMPORTER_CHECK_DIFFERS', message: `This entry declares a U.S. importer of record, but your check of ${client.name} on ${say(check.checkedOn)} did not prove that.` } : null,
+  ];
+  return said.flatMap((s) => (s ? [{ ...s, clientId: client.id }] : []));
+}

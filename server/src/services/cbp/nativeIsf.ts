@@ -25,6 +25,7 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import { notifyFilingSubmitted } from '../notifications.js';
 import { canStartIsfAction, isfEditsToRow, isfStateOnStart, type IsfAction, type IsfEdits } from './isfLifecycle.js';
 import { loadOrgCbpConfig, resolveIsfFiler } from './filerIdentity.js';
+import { clientWarnings, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
@@ -49,6 +50,8 @@ export async function transmitIsfNative(opts: {
   apiKeyId?: string;
   /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
+  /** Somebody saw what the client's file says against it (services/clients/readiness.ts). */
+  acknowledgeWarnings?: boolean;
   /** The version the caller checked: only that one goes. */
   checkedVersion?: number;
 }): Promise<IsfTransmitOutcome> {
@@ -78,6 +81,7 @@ export async function transmitIsfNative(opts: {
 
   let transactionLines: string[];
   let bills: Bill[] = [];
+  let warnings: ClientWarning[] = [];
   try {
     const toSend = opts.edits ? { ...filing, ...isfEditsToRow(opts.edits, filing) } : filing;
     if (opts.action === 'ADD') bills = isfBills(filing);
@@ -87,6 +91,7 @@ export async function transmitIsfNative(opts: {
       isfTransactionNumber: filing.cbpTransactionId ?? undefined,
     });
     transactionLines = buildIsf(input);
+    if (opts.action !== 'DELETE') warnings = await clientWarnings(opts, { importerNumber: toSend.importerNumber ?? '', ...(input.bond?.type === '8' && { continuousBond: {} }) });
   } catch (err) {
     if (err instanceof RecordCodecError) {
       return {
@@ -97,12 +102,15 @@ export async function transmitIsfNative(opts: {
     throw err;
   }
 
+  if (warnings.length > 0 && !opts.acknowledgeWarnings) return { httpStatus: 409, body: warningsRefusal(warnings) };
+
   const sender = requireCbpSender();
   const started = isfStateOnStart(filing, opts.action);
   const reason = typedReason(opts.duplicateReason);
+  const sentDespite = [...(opts.sentDespite ?? []), ...warnings.map((w) => w.code)];
   const details: Record<string, unknown> = {
     ...(opts.edits && { changedFields: Object.keys(opts.edits) }),
-    ...(opts.sentDespite?.length && { sentDespite: opts.sentDespite }),
+    ...(sentDespite.length > 0 && { sentDespite }),
     ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
   };
   let others: SameBill[] = [];

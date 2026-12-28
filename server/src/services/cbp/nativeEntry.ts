@@ -46,6 +46,7 @@ import { requireCbpSender } from './sender.js';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
 import { usIorUnattested } from '../abi/iorAttestation.js';
+import { clientWarnings, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
 import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
@@ -127,7 +128,7 @@ type BuildOutcome =
       releaseRequested: boolean;
       conversions: CurrencyConversion[];
       /** Predictions of CBP's answer (services/cbp/ctpatRules.ts): sending needs an explicit "send anyway". */
-      warnings: CbpSendWarning[];
+      warnings: Array<CbpSendWarning | ClientWarning>;
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -318,7 +319,14 @@ export async function buildNativeEntry(opts: {
     throw err;
   }
 
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings };
+  const { ior, bond } = body;
+  const aboutClient = await clientWarnings(opts, {
+    importerNumber: ior.number,
+    ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
+    ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
+    declaredUs: ior.usImporterOfRecord === true,
+  });
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings: [...warnings, ...aboutClient] };
 }
 
 export async function transmitEntryNative(opts: {
@@ -344,7 +352,7 @@ export async function transmitEntryNative(opts: {
   if (built.warnings.length > 0 && !opts.acknowledgeWarnings) {
     return {
       httpStatus: 409,
-      body: { error: 'Check these warnings before sending. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: built.warnings },
+      body: warningsRefusal(built.warnings),
     };
   }
   const { doc, body, lines, districtPort, releaseRequested, conversions } = built;
