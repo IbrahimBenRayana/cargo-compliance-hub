@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
+import logger from '../config/logger.js';
 
 
 
@@ -107,8 +108,22 @@ export async function authMiddleware(
       res.status(401).json({ error: 'Token expired', code: 'TOKEN_EXPIRED' });
       return;
     }
-    res.status(401).json({ error: 'Invalid token' });
+    if (err instanceof jwt.JsonWebTokenError) {
+      res.status(401).json({ error: 'Invalid token' });
+      return;
+    }
+    // Ours, not theirs: a 401 would sign the person out.
+    logger.error({ err }, '[Auth] Could not check a session');
+    res.status(503).json({ error: 'We could not check your session. Please try again.' });
   }
+}
+
+/** The refresh token's cookie, and whose it is. Throws when it is not one of ours. */
+export const REFRESH_COOKIE = 'mcl_refresh';
+export function verifyRefreshToken(token: string): { sub: string } {
+  const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET) as { sub: string; type?: string };
+  if (decoded.type !== 'refresh') throw new InvalidTokenTypeError('Invalid token type');
+  return decoded;
 }
 
 // Role-based access control middleware

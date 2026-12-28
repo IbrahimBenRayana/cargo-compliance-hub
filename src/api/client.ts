@@ -70,8 +70,19 @@ try {
   /* private browsing / SSR fallback */
 }
 
+// Signing out can fail to reach the server, which leaves a working refresh
+// cookie behind. This keeps the browser signed out until someone signs in.
+const SIGNED_OUT = 'mcl_signed_out';
+const signedOut = {
+  is: () => { try { return localStorage.getItem(SIGNED_OUT) !== null; } catch { return false; } },
+  set: () => { try { localStorage.setItem(SIGNED_OUT, '1'); } catch { /* private browsing */ } },
+  clear: () => { try { localStorage.removeItem(SIGNED_OUT); } catch { /* private browsing */ } },
+};
+
+/** After signing in. */
 export function setAccessToken(access: string | null) {
   accessToken = access;
+  if (access) signedOut.clear();
 }
 
 export function clearTokens() {
@@ -122,7 +133,7 @@ async function apiFetch<T = any>(
       // Refresh failed — force logout
       clearTokens();
       window.location.href = '/login';
-      throw new Error('Session expired');
+      throw Object.assign(new Error('Session expired'), { status: 401 });
     }
   }
 
@@ -175,7 +186,16 @@ async function apiFetch<T = any>(
 // on the same promise and all see the same outcome.
 let refreshInFlight: Promise<boolean> | null = null;
 
+/** Too many requests, or the server is away: that says nothing about the session, so nobody is signed out. */
+const notNow = (status: 429 | 503) => {
+  const error = status === 429 ? 'Too many requests. Please wait a minute and try again.' : 'We could not reach the server. Please try again.';
+  return Object.assign(new Error(error), { status, body: { error } });
+};
+
+/** Whether there is a session. Throws when we could not find out. */
 async function tryRefreshToken(): Promise<boolean> {
+  if (signedOut.is()) return false;
+
   // Concurrent 401s share the in-flight refresh.
   if (refreshInFlight) return refreshInFlight;
 
@@ -188,23 +208,21 @@ async function tryRefreshToken(): Promise<boolean> {
   }
 
   const inflight = (async () => {
-    try {
-      // credentials: 'include' is what tells the browser to send the
-      // path-scoped mcl_refresh cookie. We send no JSON body — the
-      // server reads the token from the cookie only (audit Phase 6).
-      const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
+    // credentials: 'include' is what tells the browser to send the
+    // path-scoped mcl_refresh cookie. We send no JSON body — the
+    // server reads the token from the cookie only (audit Phase 6).
+    const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => { throw notNow(503); });
 
-      if (!res.ok) return false;
+    if (res.status === 429) throw notNow(429);
+    if (res.status >= 500) throw notNow(503);
+    if (!res.ok) return false;
 
-      const data = await res.json();
-      setAccessToken(data.accessToken);
-      return true;
-    } catch {
-      return false;
-    }
+    const data = await res.json().catch(() => { throw notNow(503); });
+    accessToken = data.accessToken;
+    return true;
   })();
 
   refreshInFlight = inflight;
@@ -264,7 +282,9 @@ export const authApi = {
   },
 
   logout() {
-    return apiFetch<MessageResponse>('/api/v1/auth/logout', { method: 'POST' }).finally(clearTokens);
+    return apiFetch<MessageResponse>('/api/v1/auth/logout', { method: 'POST' })
+      .catch((err) => { signedOut.set(); throw err; })
+      .finally(clearTokens);
   },
 
   me() {
@@ -938,7 +958,7 @@ async function apiUpload<T = any>(path: string, formData: FormData): Promise<T> 
     } else {
       clearTokens();
       window.location.href = '/login';
-      throw new Error('Session expired');
+      throw Object.assign(new Error('Session expired'), { status: 401 });
     }
   }
 
