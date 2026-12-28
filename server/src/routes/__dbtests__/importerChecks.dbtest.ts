@@ -22,7 +22,7 @@ afterAll(async () => {
 const day = (n: number) => asDay(new Date(today().getTime() + n * 86_400_000));
 const CHECK = { checkedOn: day(-10), checkedBy: 'Ann Broker', result: 'QUALIFIES', basis: 'OWNERSHIP', records: ['FORMATION', 'OWNERSHIP'], otherRecords: null, note: null, nextCheckOn: null };
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
-const pdf = () => { const f = new FormData(); f.append('file', new Blob([new Uint8Array(PDF)], { type: 'application/pdf' }), 'charter.pdf'); return f; };
+const pdf = (name = 'charter.pdf') => { const f = new FormData(); f.append('file', new Blob([new Uint8Array(PDF)], { type: 'application/pdf' }), name); return f; };
 
 async function broker(role = 'operator') {
   const { org } = await makeOrg();
@@ -64,6 +64,14 @@ describe('a check', () => {
     expect(await prisma.clientImporterCheck.count({ where: { orgId: b.orgId } })).toBe(0);
   });
 
+  it('says everything that is missing at once', async () => {
+    const b = await broker();
+    const fields = async (check: object) => (await b.call('POST', '', { id: randomUUID(), check })).body.issues.map((i: { field: string }) => i.field.replace('check.', '')).sort();
+    expect(await fields({ checkedOn: '', checkedBy: '', result: '', basis: '', records: [] })).toEqual(['checkedBy', 'checkedOn', 'records', 'result']);
+    expect(await fields({ checkedOn: '', checkedBy: 'Ann', result: 'QUALIFIES', basis: '', records: [] })).toEqual(['basis', 'checkedOn', 'records']);
+    expect((await b.call('POST', '', { id: randomUUID(), check: { ...CHECK, note: 'x'.repeat(2001) } })).body.issues).toEqual([{ field: 'check.note', message: 'Use 2,000 characters or fewer.' }]);
+  });
+
   it('one that did not work out needs no basis and no records, and says why', async () => {
     const b = await broker();
     expect((await b.call('POST', '', { id: randomUUID(), check: { ...CHECK, result: 'NOT_PROVEN', records: [] } })).body.issues).toMatchObject([{ field: 'check.note' }]);
@@ -91,10 +99,28 @@ describe('correcting one', () => {
     const b = await broker();
     const c = await b.add();
     expect(await b.call('PUT', `/${c.id}`, { version: 1, check: { ...CHECK, basis: 'PROPERTY', records: ['PROPERTY'] } })).toMatchObject({ status: 200, body: { check: { version: 2, basis: 'PROPERTY' } } });
-    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'importer_check.updated' } })).toMatchObject({ newValue: { changed: ['basis', 'records'], basis: 'PROPERTY', before: { basis: 'OWNERSHIP', records: ['FORMATION', 'OWNERSHIP'] } } });
+    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'importer_check.updated' } })).toMatchObject({ newValue: { changed: ['basis', 'records'], basis: 'PROPERTY', was: { basis: 'OWNERSHIP', records: ['FORMATION', 'OWNERSHIP'] } } });
     // The same again changes nothing, on an old page it is refused.
     expect(await b.call('PUT', `/${c.id}`, { version: 2, check: { ...CHECK, basis: 'PROPERTY', records: ['PROPERTY'] } })).toMatchObject({ body: { check: { version: 2 } } });
     expect((await b.call('PUT', `/${c.id}`, { version: 1, check: CHECK })).status).toBe(409);
+  });
+
+  it('a note that is replaced stays in the history, without a Social Security number', async () => {
+    const b = await broker();
+    const c = await b.add({ note: 'Owner 123-45-6789 is not a citizen' });
+    expect(c.correctedOn).toBeNull();
+    const after = await b.call('PUT', `/${c.id}`, { version: 1, check: { ...CHECK, note: 'Waiting' } });
+    expect(after.body.check).toMatchObject({ note: 'Waiting', correctedOn: day(0) });
+    const { newValue } = await prisma.auditLog.findFirstOrThrow({ where: { orgId: b.orgId, action: 'importer_check.updated' } });
+    expect(newValue).toMatchObject({ changed: ['note'], was: { note: 'Owner ***-**-6789 is not a citizen' } });
+  });
+
+  it('changed after its answer got lost, it is one check that says the last thing typed', async () => {
+    const b = await broker();
+    const by = { id: randomUUID(), editor: randomUUID() };
+    await b.call('POST', '', { ...by, check: CHECK });
+    expect((await b.call('POST', '', { ...by, check: { ...CHECK, note: 'More' } })).status).toBe(200);
+    expect((await b.call('GET')).body.checks).toMatchObject([{ note: 'More' }]);
   });
 
   it('sent again after a lost answer, it is added once', async () => {
@@ -114,6 +140,11 @@ describe('its files, and who sees what', () => {
     expect(await prisma.document.findFirst({ where: { orgId: b.orgId } })).toMatchObject({ documentType: 'importer_check', uploadedById: b.me });
     const down = await b.call('GET', `/${c.id}/files/${res.body.check.files[0].id}`);
     expect(down).toMatchObject({ status: 200, text: PDF.toString() });
+    // A Social Security number in a file's name is seen by nobody.
+    const second = await b.add();
+    const named = await b.call('POST', `/${second.id}/files`, pdf('Jane 123-45-6789 passport.pdf'));
+    expect(named.body.check.files).toMatchObject([{ fileName: 'Jane ***-**-6789 passport.pdf' }]);
+    expect(JSON.stringify(await prisma.auditLog.findMany({ where: { orgId: b.orgId } }))).not.toContain('123-45');
     // It is this record's file, not any record's.
     const other = await b.add();
     expect((await b.call('GET', `/${other.id}/files/${res.body.check.files[0].id}`)).status).toBe(404);
@@ -132,6 +163,8 @@ describe('its files, and who sees what', () => {
     expect((await b.call('DELETE', `/${c.id}/files/${file}`)).status).toBe(403);
     expect((await b.call('DELETE', `/${c.id}`, undefined, admin)).status).toBe(200);
     expect((await b.call('GET')).body.checks).toEqual([]);
+    expect((await b.call('GET', `/${c.id}/files/${file}`)).status).toBe(404);
+    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'importer_check.removed' } })).toMatchObject({ entityId: c.id, userId: admin, newValue: { files: ['charter.pdf'] } });
     expect(await prisma.clientImporterCheck.findUnique({ where: { id: c.id } })).toMatchObject({ checkedBy: 'Ann Broker', deletedAt: expect.any(Date) });
     expect(fs.existsSync(path.join(uploadsDir(), (await prisma.document.findUniqueOrThrow({ where: { id: file } })).storagePath))).toBe(true);
   });

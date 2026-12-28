@@ -118,7 +118,7 @@ describe('changing one', () => {
     expect(await change(1, { signerName: 'Cy Owner' })).toMatchObject({ status: 409, body: { code: 'STALE_VERSION' } });
     // Nothing changed: no new version, nothing in the history.
     expect(await change(2, { signerName: 'Bob Owner' })).toMatchObject({ status: 200, body: { power: { version: 2 } } });
-    expect(await prisma.auditLog.findMany({ where: { orgId: b.orgId, action: 'power_of_attorney.updated' } })).toMatchObject([{ newValue: { changed: ['signerName'] } }]);
+    expect(await prisma.auditLog.findMany({ where: { orgId: b.orgId, action: 'power_of_attorney.updated' } })).toMatchObject([{ newValue: { changed: ['signerName'], was: { signerName: 'Ann Owner' } } }]);
   });
 
   it('only an admin or owner revokes, and what was revoked stays as it was', async () => {

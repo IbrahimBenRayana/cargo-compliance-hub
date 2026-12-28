@@ -4,8 +4,8 @@ import type { ImporterCheck, ImporterRecord } from '@/types/client';
 const COMPANY = 'It is located in the United States and organized under U.S. law, and';
 export const BASES: Record<NonNullable<ImporterCheck['basis']>, { label: string; means: string }> = {
   INDIVIDUAL: { label: 'Person: U.S. citizen or permanent resident', means: 'A U.S. citizen or lawful permanent resident.' },
-  OWNERSHIP: { label: 'Company: at least 51% U.S. owned', means: `${COMPANY} U.S. citizens or lawful permanent residents are at least 51% of its beneficial owners and control it.` },
-  PROPERTY: { label: 'Company: owns U.S. real property', means: `${COMPANY} it directly owns a significant amount of U.S. real property that is free of debt.` },
+  OWNERSHIP: { label: 'Company: at least 51% owned by U.S. citizens or permanent residents', means: `${COMPANY} U.S. citizens or lawful permanent residents are at least 51% of its beneficial owners and control it.` },
+  PROPERTY: { label: 'Company: directly owns U.S. real property', means: `${COMPANY} it directly owns a significant amount of U.S. real property, with no mortgage, lien or other claim on it.` },
 };
 export const RECORDS: Record<ImporterRecord, { label: string; short: string }> = {
   IDENTITY: { label: 'Proof of citizenship or permanent residence', short: 'proof of citizenship or permanent residence' },

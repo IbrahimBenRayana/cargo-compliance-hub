@@ -21,7 +21,7 @@ export function ImporterCheckDialog({ client, check, me, onClose }: { client: Cl
   return (
     <Shell
       {...shell} title={check ? 'Correct this check' : 'Add a U.S. importer check'} submit={check ? 'Save changes' : 'Add'}
-      about={check ? 'Only to correct what was typed. If something changed since, add a new check instead.' : `What you found for ${client.name}. For your own records: it is not sent to CBP, and we do not check it.`}
+      about={check ? 'Only to correct what was typed. If something changed since, add a new check instead. The history keeps what it said before.' : `What you found for ${client.name}. For your own records: it is not sent to CBP, and we do not check it.`}
     >
       <PickField label="What you found" required empty="Choose" className="sm:col-span-2" options={RESULTS} {...text('result')} />
       {draft.result === 'QUALIFIES' && <PickField label="How it qualifies" required empty="Choose" className="sm:col-span-2" options={options(BASES)} hint={BASES[draft.basis as keyof typeof BASES]?.means} {...text('basis')} />}
@@ -29,9 +29,9 @@ export function ImporterCheckDialog({ client, check, me, onClose }: { client: Cl
       <TextField label="Date of the check" required type="date" {...text('checkedOn')} />
       <ChooseField label="What you looked at" required={qualifies} className="sm:col-span-2" options={options(RECORDS)} value={records} onChange={setRecords} error={errors.records} />
       {records.includes('OTHER') && <TextField label="What else" required className="sm:col-span-2" {...text('otherRecords')} />}
-      <LongField label={qualifies ? 'Note' : 'What is missing'} required={!qualifies} max={2000} className="sm:col-span-2" {...text('note')} />
-      <TextField label="Check again on" type="date" hint="CBP expects you to keep checking. It sets no date." {...text('nextCheckOn')} />
-      {!check && <FileField label="Copy of a record" note="Add more after saving. Cover Social Security and bank account numbers first." onChange={setFile} />}
+      <LongField label={qualifies ? 'Note' : 'Why not, or what is missing'} required={!qualifies} className="sm:col-span-2" {...text('note')} />
+      <TextField label="Check again on" type="date" hint="CBP expects you to keep checking and sets no date. We show yours here, without a reminder." {...text('nextCheckOn')} />
+      {!check && <FileField label="Copy of a record" note="Add more after saving. Viewers on your team cannot open them." onChange={setFile} />}
     </Shell>
   );
 }

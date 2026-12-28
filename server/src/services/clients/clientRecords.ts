@@ -13,9 +13,13 @@ import { isStale, STALE } from '../editRecord.js';
 import type { Actor, Answer, Saving } from './clients.js';
 import { today } from './powerDates.js';
 
-export const text = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
+export const text = (max: number) => z.string().trim().max(max, `Use ${max.toLocaleString('en-US')} characters or fewer.`).nullish().transform((v) => v || null);
 export const day = (missing: string) => z.string({ required_error: missing, invalid_type_error: missing }).date(missing).transform((v) => new Date(v));
 export const pastDay = (missing: string) => day(missing).refine((d) => d <= today(), 'This date is in the future.');
+
+/** A Social Security number somebody typed into a note or a file name: only its last four digits. */
+export const withoutSsn = (s: string) => s.replace(/(?<!\d)\d{3}([- ])\d{2}\1(\d{4})(?!\d)/g, '***-**-$2');
+const noSsn = (v: unknown) => (typeof v === 'string' ? withoutSsn(v) : v);
 
 export type Db = Prisma.TransactionClient;
 export type Owner = Pick<Client, 'legalForm'>;
@@ -44,7 +48,7 @@ export interface Kind<R extends Base, V extends object> {
   view(r: R, owner: Owner, files: RecordFile[]): V;
   /** The order they are shown in, if not newest first. */
   arrange?(shown: V[]): V[];
-  /** What the history says about it besides its name. Never an importer number. */
+  /** What the history says about it each time. Never an importer number. */
   facts(r: R): object;
   /** Why it can no longer be changed. */
   closed?(r: R): Answer | null;
@@ -64,7 +68,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
       select: { entityId: true, document: { select: { id: true, fileName: true, fileSizeBytes: true, documentType: true } } },
     });
     const files = new Map<string, RecordFile[]>();
-    for (const { entityId, document } of links) files.set(entityId, [...(files.get(entityId) ?? []), document]);
+    for (const { entityId, document } of links) files.set(entityId, [...(files.get(entityId) ?? []), { ...document, fileName: withoutSsn(document.fileName) }]);
     return files;
   }
   const answer = async (db: Db, httpStatus: number, r: R, owner: Owner): Promise<Answer> =>
@@ -90,7 +94,9 @@ export function clientRecords<R extends Base, I extends object, V extends object
       const changed = Object.entries(input).filter(([k, v]) => JSON.stringify(before[k as keyof R]) !== JSON.stringify(v)).map(([k]) => k);
       if (changed.length === 0) return answer(db, 200, before, before.client);
       const r = await rows(db).update({ where: { id }, data: { ...input, version: { increment: 1 }, lastEditor: by.editor ?? null } });
-      await audit(db, actor, r, 'updated', { changed, before: kind.facts(before), ...kind.facts(r) });
+      // These records are kept for years: a correction does not wipe out what stood there.
+      const was = Object.fromEntries(changed.map((k) => [k, noSsn(before[k as keyof R])]));
+      await audit(db, actor, r, 'updated', { changed, was, ...kind.facts(r) });
       return answer(db, 200, r, before.client);
     });
   }
@@ -170,7 +176,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
             documentType: kind.documentType?.(r, file) ?? entity, links: { create: { entityType: entity, entityId: id } },
           },
         });
-        await audit(db, actor, r, 'file_added', { documentId: doc.id, fileName: doc.fileName });
+        await audit(db, actor, r, 'file_added', { documentId: doc.id, fileName: withoutSsn(doc.fileName) });
         return { ...(await answer(db, 201, r, r.client)), kept: true };
       });
     },
@@ -184,7 +190,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
         const doc = r && await fileOf(db, actor, clientId, id, documentId);
         if (!r || !doc) return { httpStatus: 404, body: { error: 'File not found' } };
         await db.document.update({ where: { id: doc.id }, data: { deletedAt: new Date(), deletedById: actor.id } });
-        await audit(db, actor, r, 'file_removed', { documentId: doc.id, fileName: doc.fileName });
+        await audit(db, actor, r, 'file_removed', { documentId: doc.id, fileName: withoutSsn(doc.fileName) });
         return answer(db, 200, r, r.client);
       });
     },

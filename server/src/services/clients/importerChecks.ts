@@ -15,27 +15,34 @@ export const RECORDS = ['IDENTITY', 'FORMATION', 'OWNERSHIP', 'FINANCIAL', 'BANK
 const PICK_RECORDS = 'Choose what you looked at.';
 const pick = <T extends [string, ...string[]]>(values: T, message: string) => z.enum(values, { errorMap: () => ({ message }) });
 
+const isBasis = (v: unknown): v is 'INDIVIDUAL' | 'OWNERSHIP' | 'PROPERTY' => v === 'INDIVIDUAL' || v === 'OWNERSHIP' || v === 'PROPERTY';
+const blank = (v: unknown) => typeof v !== 'string' || !v.trim();
+
+/** What the answer asks for besides. On its own, so everything that is missing is said at once. */
+const goesWith = z.object({ result: z.unknown(), basis: z.unknown(), records: z.unknown(), otherRecords: z.unknown(), note: z.unknown() }).superRefine((c, ctx) => {
+  const missing = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+  const records = Array.isArray(c.records) ? c.records : null;
+  if (c.result !== 'NOT_PROVEN') {
+    if (c.result === 'QUALIFIES' && !isBasis(c.basis)) missing('basis', 'Choose how it qualifies.');
+    if (records?.length === 0) missing('records', PICK_RECORDS);
+  } else if (blank(c.note)) missing('note', 'Say why not, or what is missing.');
+  if (records?.includes('OTHER') && blank(c.otherRecords)) missing('otherRecords', 'Say what else you looked at.');
+}).transform(() => ({}));
+
 export const checkSchema = z.object({
   checkedOn: pastDay('Enter the date of the check.').refine((d) => d.getUTCFullYear() >= 2000, 'Check the year.'),
   checkedBy: z.string().trim().min(1, 'Enter who checked it.').max(255),
   result: pick(['QUALIFIES', 'NOT_PROVEN'], 'Choose what you found.'),
-  basis: z.unknown(),
+  basis: z.unknown().transform((v) => (isBasis(v) ? v : null)),
   records: z.array(pick([...RECORDS], PICK_RECORDS), { required_error: PICK_RECORDS, invalid_type_error: PICK_RECORDS }).max(50).transform((chosen) => RECORDS.filter((r) => chosen.includes(r))),
   otherRecords: text(500),
   note: text(2000),
   nextCheckOn: z.preprocess((v) => v || null, day('Enter a date.').nullable()),
 }).superRefine((c, ctx) => {
-  const wrong = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
-  if (c.result === 'QUALIFIES') {
-    if (!isBasis(c.basis)) wrong('basis', 'Choose how it qualifies.');
-    if (c.records.length === 0) wrong('records', PICK_RECORDS);
-  } else if (!c.note) wrong('note', 'Say what is missing.');
-  if (c.records.includes('OTHER') && !c.otherRecords) wrong('otherRecords', 'Say what else you looked at.');
-  if (c.nextCheckOn && c.nextCheckOn <= c.checkedOn) wrong('nextCheckOn', 'This is not after the check.');
+  if (c.nextCheckOn && c.nextCheckOn <= c.checkedOn) ctx.addIssue({ code: 'custom', path: ['nextCheckOn'], message: 'This is not after the check.' });
 }).transform((c) => ({
-  ...c, basis: c.result === 'QUALIFIES' && isBasis(c.basis) ? c.basis : null, otherRecords: c.records.includes('OTHER') ? c.otherRecords : null,
-}));
-const isBasis = (v: unknown): v is 'INDIVIDUAL' | 'OWNERSHIP' | 'PROPERTY' => v === 'INDIVIDUAL' || v === 'OWNERSHIP' || v === 'PROPERTY';
+  ...c, basis: c.result === 'QUALIFIES' ? c.basis : null, otherRecords: c.records.includes('OTHER') ? c.otherRecords : null,
+})).and(goesWith);
 export type CheckInput = z.output<typeof checkSchema>;
 
 function fiveYearsOn(d: Date) {
@@ -49,7 +56,7 @@ function view(c: ClientImporterCheck, _client: Owner, files: RecordFile[]) {
   const due = !!c.nextCheckOn && c.nextCheckOn <= today();
   return {
     id: c.id, version: c.version, checkedOn: asDay(c.checkedOn), checkedBy: c.checkedBy, result: c.result, basis: c.basis, records: c.records, otherRecords: c.otherRecords, note: c.note,
-    nextCheckOn: c.nextCheckOn && asDay(c.nextCheckOn), keepUntil: asDay(fiveYearsOn(c.checkedOn)),
+    nextCheckOn: c.nextCheckOn && asDay(c.nextCheckOn), keepUntil: asDay(fiveYearsOn(c.checkedOn)), correctedOn: c.version > 1 ? asDay(today(c.updatedAt)) : null,
     status: c.result !== 'QUALIFIES' ? 'not_proven' : due ? 'due' : 'qualifies',
     files: files.map((f) => ({ id: f.id, fileName: f.fileName, size: f.fileSizeBytes })),
   };

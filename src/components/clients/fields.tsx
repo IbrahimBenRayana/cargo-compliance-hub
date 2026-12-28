@@ -27,11 +27,11 @@ export function TextField({ type = 'text', mono, ...p }: Common & { type?: strin
   );
 }
 
-export function LongField({ max, ...p }: Common & { max: number }) {
+export function LongField(p: Common) {
   const id = useId();
   return (
     <Wrap id={id} {...p}>
-      <Textarea {...about(id, p)} rows={3} maxLength={max} value={p.value} onChange={(e) => p.onChange(e.target.value)} className={cn('min-h-0 text-base md:text-[13px]', p.error && 'border-urgent')} />
+      <Textarea {...about(id, p)} rows={3} value={p.value} onChange={(e) => p.onChange(e.target.value)} className={cn('min-h-0 text-base md:text-[13px]', p.error && 'border-urgent')} />
     </Wrap>
   );
 }

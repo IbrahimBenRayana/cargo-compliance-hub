@@ -92,13 +92,15 @@ export interface ImporterCheck {
   otherRecords: string | null;
   note: string | null;
   nextCheckOn: string | null;
+  /** The last day somebody changed what it says. */
+  correctedOn: string | null;
   /** Five years from the check. */
   keepUntil: string;
   /** due: it qualified, and the day to look again has come. */
   status: 'qualifies' | 'due' | 'not_proven';
   files: RecordFile[];
 }
-export type ImporterCheckInput = Omit<ImporterCheck, 'id' | 'version' | 'keepUntil' | 'status' | 'files'>;
+export type ImporterCheckInput = Omit<ImporterCheck, 'id' | 'version' | 'correctedOn' | 'keepUntil' | 'status' | 'files'>;
 
 /** An importer on past filings that has no client yet. */
 export interface PastImporter {
