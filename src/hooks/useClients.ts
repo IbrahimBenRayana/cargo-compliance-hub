@@ -15,9 +15,13 @@ export function useClient(id: string | undefined) {
 function useClientChange<T>(change: (input: T) => Promise<{ client: Client }>) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Offline it fails and says so, instead of waiting in silence.
+    networkMode: 'always',
     mutationFn: async (input: T) => (await change(input)).client,
     onSuccess: (client) => {
       queryClient.setQueryData(['clients', client.id], client);
+      // How long a power of attorney lasts depends on the legal form.
+      queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'powers'] });
       queryClient.invalidateQueries({ queryKey: ['clients', 'list'] });
     },
   });
@@ -28,6 +32,15 @@ export const useSaveClient = () => useClientChange(({ saved, newId, input }: { s
 export const useArchiveClient = () => useClientChange(({ id, archive }: { id: string; archive: boolean }) =>
   (archive ? clientsApi.archive(id) : clientsApi.restore(id)));
 
+export function usePowers(clientId: string) {
+  return useQuery({ queryKey: ['clients', clientId, 'powers'], queryFn: async () => (await clientsApi.powers(clientId)).powers });
+}
+/** Any change to them. The list is read again also when it failed: its answer may only have got lost. Nobody waits for that. */
+export function usePowerChange<T, R>(clientId: string, change: (input: T) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({ networkMode: 'always', mutationFn: change, onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['clients', clientId, 'powers'] }); } });
+}
+
 /** Read anew each time the page opens: it changes with every accepted filing. */
 export function usePastImporters() {
   return useQuery({ queryKey: ['clients', 'from-filings'], queryFn: () => clientsApi.pastImporters(), staleTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
@@ -35,6 +48,7 @@ export function usePastImporters() {
 export function useAddPastImporters() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (picks: PastPick[]) => clientsApi.addPastImporters(picks),
     // Also when its answer got lost: some may be there now.
     onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: ['clients', 'list'] }), queryClient.invalidateQueries({ queryKey: ['clients', 'from-filings'] })]),

@@ -88,6 +88,7 @@ const KNOWN_KINDS = [
   'filing_stale',
   'deadline_warning',
   'deadline_overdue',
+  'poa_expiring',
   'entry_submitted',
   'entry_accepted',
   'entry_rejected',

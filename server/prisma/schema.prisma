@@ -47,6 +47,7 @@ model Organization {
   storedDocuments     Document[]
   clients             Client[]
   clientNumbers       ClientImporterNumber[]
+  clientPowers        ClientPowerOfAttorney[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -137,6 +138,7 @@ model User {
   uploadedDocs            FilingDocument[]         @relation("DocumentUploader")
   storedDocuments         Document[]               @relation("StoredDocumentUploader")
   clientsCreated          Client[]
+  clientPowersCreated     ClientPowerOfAttorney[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -792,7 +794,7 @@ model Document {
   @@map("documents")
 }
 
-/// entityType: filing. More kinds follow with client records.
+/// entityType: filing | power_of_attorney.
 model DocumentLink {
   documentId String   @map("document_id") @db.Uuid
   entityType String   @map("entity_type") @db.VarChar(30)
@@ -846,6 +848,7 @@ model Client {
   createdBy    User?                  @relation(fields: [createdById], references: [id], onDelete: SetNull)
   numbers      ClientImporterNumber[]
   contacts     ClientContact[]
+  powers       ClientPowerOfAttorney[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
@@ -885,6 +888,42 @@ model ClientContact {
 
   @@index([clientId])
   @@map("client_contacts")
+}
+
+/// Whether it is valid is worked out from its dates (services/clients/powers.ts).
+model ClientPowerOfAttorney {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  clientId     String    @map("client_id") @db.Uuid
+  /// GENERAL | LIMITED
+  kind         String    @db.VarChar(10)
+  /// What a limited one covers.
+  scope        String?   @db.VarChar(500)
+  signerName   String    @map("signer_name") @db.VarChar(255)
+  signerTitle  String?   @map("signer_title") @db.VarChar(255)
+  signedOn     DateTime  @map("signed_on") @db.Date
+  /// The last day the document itself states. Null: it states none.
+  expiresOn    DateTime? @map("expires_on") @db.Date
+  revokedOn    DateTime? @map("revoked_on") @db.Date
+  revokedNote  String?   @map("revoked_note") @db.VarChar(500)
+  /// The last reminder sent: for which last day, and how many days before it.
+  remindedFor  DateTime? @map("reminded_for") @db.Date
+  remindedDays Int?      @map("reminded_days")
+  version      Int       @default(1)
+  lastEditor   String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@map("client_powers_of_attorney")
 }
 
 // ─── Billing ─────────────────────────────────────────────

@@ -63,3 +63,11 @@ export function numberKind(raw: string, legalForm: string): string | null {
   if (!number) return null;
   return KINDS[/^\d{3}-/.test(number) ? '34' : /^\d{6}-/.test(number) ? 'ANI' : 'EI'];
 }
+
+/** A date typed half: the box reports it as empty, so it would be saved as "none". Puts the cursor there. */
+export function unfinishedDate(form: HTMLFormElement): boolean {
+  const box = [...form.elements].find((el): el is HTMLInputElement => el instanceof HTMLInputElement && el.validity.badInput);
+  box?.focus();
+  return !!box;
+}
+export const FINISH_DATE = 'Not saved. Finish the date you started, or clear it.';

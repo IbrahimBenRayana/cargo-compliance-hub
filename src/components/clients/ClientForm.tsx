@@ -11,8 +11,8 @@ import { PAYMENT_TYPE_CODES } from '@/data/abiEnums';
 import { COUNTRIES } from '@/data/geo';
 import { useArchiveClient, useSaveClient } from '@/hooks/useClients';
 import type { Client } from '@/types/client';
-import { draftOf, inputOf, newContact, newNumber, numberKind, sameDraft, type ClientDraft, type ContactRow, type NumberRow } from './clientDraft';
-import { PickField, TextField } from './fields';
+import { draftOf, FINISH_DATE, inputOf, newContact, newNumber, numberKind, sameDraft, unfinishedDate, type ClientDraft, type ContactRow, type NumberRow } from './clientDraft';
+import { PickField, Section, TextField } from './fields';
 
 const LEGAL_FORMS = [
   { value: 'CORPORATION', label: 'Corporation' }, { value: 'LLC', label: 'LLC' }, { value: 'PARTNERSHIP', label: 'Partnership' },
@@ -22,18 +22,6 @@ const YES_NO = [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }];
 
 interface Refusal { message: string; code?: string; client?: { id: string; name: string } }
 type Errors = Record<string, string>;
-
-function Section({ title, about, children }: { title: string; about?: string; children: React.ReactNode }) {
-  return (
-    <section aria-label={title} className="grid gap-x-8 gap-y-4 border-t border-border/70 px-4 py-6 first:border-t-0 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-      <div>
-        <h2 className="text-[14px] font-semibold">{title}</h2>
-        {about && <p className="mt-1 max-w-[46ch] text-[12.5px] text-muted-foreground">{about}</p>}
-      </div>
-      <div className="min-w-0">{children}</div>
-    </section>
-  );
-}
 
 function Remove({ what, onClick }: { what: string; onClick: () => void }) {
   return <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" aria-label={`Remove ${what}`} onClick={onClick}><Trash2 aria-hidden /></Button>;
@@ -118,6 +106,7 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
     e.preventDefault();
     const { input, rows } = inputOf(draft);
     setErrors({}); setRefusal(null);
+    if (unfinishedDate(e.currentTarget as HTMLFormElement)) return setRefusal({ message: FINISH_DATE });
     saving.current = true;
     try {
       const next = await save.mutateAsync({ saved, newId, input });
@@ -161,7 +150,7 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
   const archived = !!saved?.archivedAt;
   const submit = <Button type="submit" size="sm" disabled={save.isPending || archive.isPending || (!!saved && !dirty)}>{save.isPending ? 'Saving…' : saved ? 'Save changes' : 'Add client'}</Button>;
   return (
-    <form onSubmit={onSave} noValidate aria-label={saved ? 'Client' : 'New client'} className="mx-auto flex max-w-[1080px] flex-col gap-5 -mx-2 pb-24 sm:mx-auto sm:pb-12">
+    <form onSubmit={onSave} noValidate aria-label={saved ? 'Client' : 'New client'} className="mx-auto flex max-w-[1080px] flex-col gap-5 -mx-2 sm:mx-auto sm:w-full">
       <header>
         <Link to="/clients" className="inline-flex items-center gap-1 text-[13px] text-muted-foreground outline-none can-hover:hover:text-foreground focus-visible:underline"><ArrowLeft className="h-3.5 w-3.5" aria-hidden />Clients</Link>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3">

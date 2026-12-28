@@ -35,6 +35,7 @@ import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
 import { AT_CUSTOMSCITY } from './customsCityClaim.js';
 import { checkNewFiles } from './documents/fileCheck.js';
+import { remindOfPowers } from './clients/powerReminders.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
@@ -485,6 +486,7 @@ let deliveryDrainTask: ScheduledTask | null = null;
 let addCvdSyncTask: ScheduledTask | null = null;
 let abiReaperTask: ScheduledTask | null = null;
 let documentFileCheckTask: ScheduledTask | null = null;
+let powerRemindersTask: ScheduledTask | null = null;
 let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
@@ -570,6 +572,12 @@ export function startBackgroundJobs(): void {
       .catch(err => logger.error({ err }, '[Jobs:DocumentFileCheck] Unhandled'));
   }, cronOpts);
   logger.info('[Jobs] Document file check scheduled — every 5 minutes (UTC)');
+
+  powerRemindersTask = cron.schedule(CRON.POWER_REMINDERS, () => {
+    withAdvisoryLock('jobs:power-reminders', tracked('power-reminders', async () => { await remindOfPowers(); }))
+      .catch(err => logger.error({ err }, '[Jobs:PowerReminders] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] Power of attorney reminders scheduled — daily at 12:00 UTC');
 
   // Document extraction housekeeping. With the feature off there is nothing to
   // sweep, so the job is not scheduled at all.
@@ -661,6 +669,7 @@ export function stopBackgroundJobs(): void {
   addCvdSyncTask?.stop();
   abiReaperTask?.stop();
   documentFileCheckTask?.stop();
+  powerRemindersTask?.stop();
   docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
@@ -676,6 +685,7 @@ export function stopBackgroundJobs(): void {
   addCvdSyncTask = null;
   abiReaperTask = null;
   documentFileCheckTask = null;
+  powerRemindersTask = null;
   docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;

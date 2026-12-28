@@ -61,6 +61,8 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   // Manifest queries
   manifest_query_complete: 'info',
   manifest_query_failed:   'warning',
+  // Clients
+  poa_expiring: 'warning',
   // Billing
   billing_subscription_changed:  'info',
   billing_subscription_canceled: 'warning',

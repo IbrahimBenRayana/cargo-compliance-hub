@@ -18,6 +18,8 @@ export type NotificationKind =
   // Deadlines
   | 'deadline_warning'
   | 'deadline_overdue'
+  // Clients
+  | 'poa_expiring'
   // ABI / CBP entry
   | 'entry_submitted'
   | 'entry_accepted'

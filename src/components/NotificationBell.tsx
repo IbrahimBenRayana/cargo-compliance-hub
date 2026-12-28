@@ -45,6 +45,8 @@ const typeConfig: Record<string, { icon: React.ElementType; color: string; bg: s
   // Deadlines
   deadline_warning: { icon: Clock,         color: 'text-amber-500',   bg: 'bg-amber-500/10'   },
   deadline_overdue: { icon: Clock,         color: 'text-red-500',     bg: 'bg-red-500/10'     },
+  // Clients
+  poa_expiring:     { icon: FileCheck,     color: 'text-amber-500',   bg: 'bg-amber-500/10'   },
   // ABI / CBP entry
   entry_submitted:  { icon: Upload,        color: 'text-violet-500',  bg: 'bg-violet-500/10'  },
   entry_accepted:   { icon: FileCheck,     color: 'text-emerald-500', bg: 'bg-emerald-500/10' },

@@ -1,4 +1,4 @@
-/** The form's fields: a label, the input, and what is wrong with it. */
+/** What the client page is made of: a section, and fields with a label, the input, and what is wrong with it. */
 import { useId } from 'react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -34,5 +34,17 @@ export function PickField({ options, empty = 'Not set', ...p }: Common & { optio
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </Wrap>
+  );
+}
+
+export function Section({ title, about, children }: { title: string; about?: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={title} className="grid gap-x-8 gap-y-4 border-t border-border/70 px-4 py-6 first:border-t-0 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div>
+        <h2 className="text-[14px] font-semibold">{title}</h2>
+        {about && <p className="mt-1 max-w-[46ch] text-[12.5px] text-muted-foreground">{about}</p>}
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
   );
 }

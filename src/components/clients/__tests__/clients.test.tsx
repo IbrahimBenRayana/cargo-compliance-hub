@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { Client, ClientRow } from '@/types/client';
 import ClientPage from '@/pages/ClientPage';
 import ClientsPage from '@/pages/ClientsPage';
 
-const api = vi.hoisted(() => ({ search: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn() }));
+const api = vi.hoisted(() => ({ search: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn(), powers: vi.fn() }));
 const auth = vi.hoisted(() => ({ role: 'operator', on: true }));
 vi.mock('@/api/client', () => ({ clientsApi: api }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: auth.on } } }) }));
@@ -46,6 +46,7 @@ beforeEach(() => {
   Object.assign(auth, { role: 'operator', on: true });
   api.search.mockResolvedValue(page([row()]));
   api.get.mockResolvedValue({ client: CLIENT });
+  api.powers.mockResolvedValue({ powers: [] });
 });
 
 describe('the list', () => {
@@ -84,6 +85,16 @@ describe('the list', () => {
     expect(api.search).not.toHaveBeenCalled();
     expect(api.get).not.toHaveBeenCalled();
   });
+});
+
+it('a reminder about a power of attorney leads to that part of the page', async () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  show('/clients/c1').unmount();
+  await waitFor(() => expect(api.get).toHaveBeenCalled());
+  show('/clients/c1#powers');
+  await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+  expect(within(scroll.mock.contexts[0] as HTMLElement).getByText('Powers of attorney')).toBeInTheDocument();
 });
 
 describe('adding a client', () => {

@@ -54,6 +54,28 @@ export interface ClientPage {
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
 
+export interface PowerOfAttorney {
+  id: string;
+  version: number;
+  kind: 'GENERAL' | 'LIMITED';
+  /** What a limited one covers. */
+  scope: string | null;
+  signerName: string;
+  signerTitle: string | null;
+  signedOn: string;
+  /** The last day the document states, if it states one. */
+  expiresOn: string | null;
+  revokedOn: string | null;
+  revokedNote: string | null;
+  /** unsure: over two years old, and the client's legal form is not known. */
+  status: 'valid' | 'ending' | 'unsure' | 'expired' | 'revoked';
+  /** Its last valid day, if it has one, and whether that is the two-year limit for partnerships. */
+  lastDay: string | null;
+  twoYearLimit: boolean;
+  files: Array<{ id: string; fileName: string; size: number; revocation: boolean }>;
+}
+export type PowerInput = Pick<PowerOfAttorney, 'kind' | 'scope' | 'signerName' | 'signerTitle' | 'signedOn' | 'expiresOn'>;
+
 /** An importer on past filings that has no client yet. */
 export interface PastImporter {
   /** One of its filings: what a pick names it by. */

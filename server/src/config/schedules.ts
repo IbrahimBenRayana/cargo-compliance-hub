@@ -38,6 +38,8 @@ export const CRON = {
   CBP_STUCK_SENDS: '* * * * *',
   /** Every minute: alert on sends CBP hasn't answered or may not have received (BUG-022). */
   CBP_NO_ANSWER: '* * * * *',
+  /** Daily at 12:00 UTC, morning in the U.S.: powers of attorney that end soon. */
+  POWER_REMINDERS: '0 12 * * *',
   /** Hourly at :15 — retry per-shipment charges that failed (delinquent orgs). */
   CHARGE_RETRY: '15 * * * *',
   /** Every 10 minutes — retry failed marketing-lead notifications. */

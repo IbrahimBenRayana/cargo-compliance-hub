@@ -1,23 +1,35 @@
 /** Routes `/clients/new` and `/clients/:id`. */
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { AlertTriangle } from '@/components/icons';
 import { ClientForm } from '@/components/clients/ClientForm';
+import { ClientPowers } from '@/components/clients/ClientPowers';
 import { PageLoading } from '@/components/PageLoading';
 import { Button } from '@/components/ui/button';
 import { useCurrentUser } from '@/hooks/useAuth';
 import { useClient } from '@/hooks/useClients';
 import NotFound from './NotFound';
 
+const PAGE = 'flex flex-col gap-5 pb-24 sm:pb-12';
+
 export default function ClientPage() {
   const { id } = useParams();
+  const { hash, key } = useLocation();
   const { data: user } = useCurrentUser();
   const on = !!user?.features?.clientFiles;
   const client = useClient(on ? id : undefined);
   if (!user) return <PageLoading />;
   const canEdit = user.role !== 'viewer';
   if (!on || (!id && !canEdit)) return <NotFound />;
-  if (!id) return <ClientForm key="new" canEdit userId={user.id} />;
-  if (client.data) return <ClientForm key={id} client={client.data} canEdit={canEdit} userId={user.id} reload={async () => (await client.refetch({ throwOnError: true })).data} />;
+  if (!id) return <div className={PAGE}><ClientForm key="new" canEdit userId={user.id} /></div>;
+  if (client.data) {
+    return (
+      <div className={PAGE}>
+        <ClientForm key={id} client={client.data} canEdit={canEdit} userId={user.id} reload={async () => (await client.refetch({ throwOnError: true })).data} />
+        {/* Below the long form, so a reminder links straight to it. */}
+        <ClientPowers key={`${id}-powers`} client={client.data} role={user.role} goTo={hash === '#powers' ? key : undefined} />
+      </div>
+    );
+  }
   if ((client.error as { status?: number } | null)?.status === 404) return <NotFound />;
   if (!client.isError) return <PageLoading />;
   return (

@@ -16,11 +16,12 @@ export async function serve(routers: Record<string, Router>) {
     call: async (userId: string, method: string, path: string, body?: unknown) => {
       const res = await fetch(base + path, {
         method,
-        headers: { authorization: `Bearer ${jwt.sign({ sub: userId }, env.JWT_ACCESS_SECRET)}`, 'content-type': 'application/json' },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        // A form sets its own content type.
+        headers: { authorization: `Bearer ${jwt.sign({ sub: userId }, env.JWT_ACCESS_SECRET)}`, ...(!(body instanceof FormData) && { 'content-type': 'application/json' }) },
+        ...(body !== undefined && { body: body instanceof FormData ? body : JSON.stringify(body) }),
       });
       const text = await res.text();
-      return { status: res.status, text, body: (() => { try { return JSON.parse(text); } catch { return null; } })() };
+      return { status: res.status, headers: res.headers, text, body: (() => { try { return JSON.parse(text); } catch { return null; } })() };
     },
     stop: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }),
   };
