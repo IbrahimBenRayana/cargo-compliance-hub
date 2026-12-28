@@ -57,6 +57,8 @@ services:
     image: ghcr.io/ibrahimbenrayana/cargo-compliance-hub:${IMAGE_TAG:-latest}
     container_name: mycargolens-server
     restart: unless-stopped
+    # Time to end a migration that is running (docker-entrypoint.sh).
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy
