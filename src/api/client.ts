@@ -1540,7 +1540,7 @@ export interface CbpTransmissionRow {
 export type ResolveOutcome = 'RECEIVED' | 'NOT_RECEIVED';
 export interface CbpResolution { status: string; reason: string; checkedWhere: string; at: string; by: string | null }
 /** The body of a refused resolve: REVIEW_MESSAGES and CBP_ANSWERED name the messages. */
-export interface ResolveRefusal { code?: string; error?: string; messages?: { id: string; application: string | null; receivedAt: string }[] }
+export interface ResolveRefusal { code?: string; error?: string; messages?: { id: string; application: string | null; receivedAt: string; text?: string }[] }
 
 export interface CbpUnreadableRow { id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: string; size: number | null; text: string | null }
 

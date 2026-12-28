@@ -25,7 +25,7 @@ import { restore, type PriorState } from './unsentRollback.js';
 /** CBP usually answers within minutes; before this, waiting is the better answer. */
 export const RESOLVE_AFTER_MINUTES = 30;
 
-export interface HeldMessage { id: string; application: string | null; receivedAt: Date }
+export interface HeldMessage { id: string; application: string | null; receivedAt: Date; /** When it is not one of the stored messages. */ text?: string }
 
 export type ResolveResult =
   | { ok: true; status: 'SENT' | 'NOT_RECEIVED' }
@@ -178,7 +178,17 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
   }
   const those = (what: 'has it' | 'unclear') =>
     rows.filter((r) => shows(r) === what).map((r) => ({ id: r.id, application: r.application, receivedAt: r.receivedAt }));
-  return { answers: those('has it'), unclear: those('unclear') };
+  return { answers: those('has it'), unclear: [...those('unclear'), ...await unreadableSince(db, tx)] };
+}
+
+/** Those MQ could not read, that somebody settled since: with what they found, and the start of the original. */
+async function unreadableSince(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<HeldMessage[]> {
+  const rows = await db.cbpUnreadableMessage.findMany({ where: { environment: tx.environment, reasonCode: { not: null }, reviewedAt: { not: null }, firstSeenAt: { gte: tx.createdAt } }, orderBy: { firstSeenAt: 'asc' } });
+  const notes = await db.auditLog.findMany({ where: { entityType: 'cbp_unreadable_message', entityId: { in: rows.map((r) => r.id) } }, select: { entityId: true, newValue: true } });
+  return rows.map((r) => ({
+    id: r.id, application: 'Could not be read', receivedAt: r.firstSeenAt,
+    text: `Reviewed by our staff: ${(notes.find((n) => n.entityId === r.id)?.newValue as { reason?: string } | undefined)?.reason ?? ''}\n\n${r.raw ? Buffer.from(r.raw).toString('latin1').slice(0, 20_000) : ''}`,
+  }));
 }
 
 /** Whether what we stored of an answer says CBP refused it: one verdict for ABI, one effect for each air message. */

@@ -33,7 +33,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
   });
   const refusal = resolve.error?.body;
   const messages = refusal?.messages ?? [];
-  const texts = useQueries({ queries: messages.map(({ id }) => ({ queryKey: ['cbp', 'inbound', id], queryFn: () => cbpTrafficApi.inboundMessage(id) })) });
+  const texts = useQueries({ queries: messages.map(({ id, text }) => ({ queryKey: ['cbp', 'inbound', id], queryFn: () => cbpTrafficApi.inboundMessage(id), enabled: text === undefined })) });
   const toReview = outcome === 'NOT_RECEIVED' && refusal?.code === 'REVIEW_MESSAGES';
   const ready = !!outcome && reason.trim().length >= 10 && checkedWhere.trim().length >= 3 && (!toReview || reviewed);
 
@@ -79,7 +79,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
             <div key={m.id}>
               <p className="text-xs font-medium">{m.application ?? 'Unknown type'}, received {new Date(m.receivedAt).toLocaleString()}</p>
               <pre className="mt-1 max-h-48 overflow-auto rounded border bg-background p-2 font-mono text-[11px] text-foreground">
-                {texts[i]?.data?.message.rawText ?? (texts[i]?.isError ? 'Could not load this message.' : 'Loading…')}
+                {m.text ?? texts[i]?.data?.message.rawText ?? (texts[i]?.isError ? 'Could not load this message.' : 'Loading…')}
               </pre>
               {texts[i]?.isError && <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => texts[i].refetch()}>Try again</Button>}
             </div>
@@ -88,7 +88,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
       )}
       {toReview && (
         <div className="flex items-start gap-2">
-          <Checkbox id="resolve-reviewed" className="mt-0.5" checked={reviewed} disabled={!texts.every((q) => q.data)} onCheckedChange={(v) => setReviewed(v === true)} />
+          <Checkbox id="resolve-reviewed" className="mt-0.5" checked={reviewed} disabled={!texts.every((q, i) => q.data || messages[i].text !== undefined)} onCheckedChange={(v) => setReviewed(v === true)} />
           <Label htmlFor="resolve-reviewed" className="leading-snug">I read these messages, and none of them is about this send</Label>
         </div>
       )}

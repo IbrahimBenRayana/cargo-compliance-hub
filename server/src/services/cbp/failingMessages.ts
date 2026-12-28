@@ -72,7 +72,7 @@ function originalOf(size: number | null): string {
 export async function alertUnreadableMessages(environment: string, now: Date = new Date()): Promise<number> {
   const rows = await prisma.$queryRaw<Array<{ id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: Date; size: number | null }>>`
     SELECT id, mq_message_id AS "mqMessageId", reason_code AS "reasonCode", ccsid, first_seen_at AS "firstSeenAt", octet_length(raw) AS size
-    FROM cbp_unreadable_messages WHERE environment = ${environment} AND staff_alerted_at IS NULL
+    FROM cbp_unreadable_messages WHERE environment = ${environment} AND staff_alerted_at IS NULL AND reviewed_at IS NULL
     ORDER BY first_seen_at LIMIT ${BATCH}`;
   if (rows.length === 0) return 0;
   const lines = rows.map((r) => `${r.reasonCode === null

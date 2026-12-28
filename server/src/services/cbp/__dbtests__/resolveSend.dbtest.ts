@@ -13,6 +13,7 @@ import { dispatchPending } from '../dispatcher.js';
 import * as inboundJob from '../inboundJob.js';
 import { AIR_NOTICE, AIR_REFUSAL, SN_ACCEPTED } from './lateAnswers.js';
 import { resolveSend } from '../resolveSend.js';
+import { reviewUnreadable } from '../reviewMessage.js';
 import { loadTransmissionLog } from '../transmissionLog.js';
 import { businessKeyHandler, taggedTransmissionHandler } from '../transmissionHandlers.js';
 import { flagUnansweredTransmissions } from '../unanswered.js';
@@ -431,4 +432,13 @@ it('an entry goes back through the same undo', async () => {
   await prisma.abiDocument.update({ where: { id: entry.id }, data: { status: 'SENT', pendingAction: 'ADD', lastTransmissionId: row.id } });
   expect(await settle(row.id)).toMatchObject({ ok: true });
   expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({ status: 'DRAFT', pendingAction: null, lastTransmissionId: null });
+});
+
+it('one CBP message that could not be read has to be looked at, with what was found, also after it was settled', async () => {
+  const { row, user } = await unconfirmed({ environment: 'CERT' }); // it cannot be deleted: not in the way of the others
+  const bad = await prisma.cbpUnreadableMessage.create({ data: { environment: 'CERT', mqMessageId: randomUUID(), reasonCode: 2119, raw: Buffer.from('ISF ACC\u00c9PTED', 'latin1') } });
+  await reviewUnreadable({ id: bad.id, reason: 'This is the acceptance of an ISF', userId: user.id });
+  const refusal = await settle(row.id);
+  expect(refusal).toMatchObject({ ok: false, code: 'REVIEW_MESSAGES', messages: [{ id: bad.id, text: expect.stringMatching(/This is the acceptance of an ISF[^]*ISF ACC\u00c9PTED/) }] });
+  expect(await settle(row.id, { reviewed: [bad.id] })).toEqual({ ok: true, status: 'NOT_RECEIVED' });
 });
