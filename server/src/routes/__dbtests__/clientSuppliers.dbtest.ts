@@ -1,0 +1,136 @@
+/** A client's suppliers: the typed manufacturer ID beside the suggested one, and the past filings that name them. */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { serve } from '../../__dbtests__/http.js';
+import { makeEntry, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
+import { prisma } from '../../config/database.js';
+import clients from '../clients.js';
+
+let api: Awaited<ReturnType<typeof serve>>;
+beforeAll(async () => { api = await serve({ '/api/v1/clients': clients }); });
+afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
+
+type Json = Record<string, any>;
+const MAKER = { name: 'Shenzhen Battery Co', address: '123 Pudong Ave', city: 'Shanghai', state: null, postalCode: '200001', country: 'CN', mid: null };
+const EIN = '12-3456789';
+
+async function broker(number = EIN) {
+  const made = await makeOrg();
+  await prisma.user.update({ where: { id: made.user.id }, data: { role: 'operator' } });
+  const [orgId, userId] = [made.org.id, made.user.id];
+  const makeClient = (n: string) => prisma.client.create({ data: { orgId, name: `Importer ${n}`, numbers: { create: [{ number: n, numberType: n.length === 11 ? '34' : 'EI', isMain: true }] } } });
+  const client = await makeClient(number);
+  const call = (method: string, p = '/suppliers', body?: unknown, as = userId, of = client.id) => api.call(as, method, `/api/v1/clients/${of}${p}`, body);
+  const post = (over: Json = {}) => call('POST', '/suppliers', { id: randomUUID(), supplier: { ...MAKER, ...over } });
+  return {
+    orgId, userId, client, makeClient, call, post,
+    add: async (over: Json = {}) => { const r = await post(over); expect(r.status, r.text).toBe(201); return r.body.supplier; },
+    seen: async (of = client.id) => (await call('GET', '/suppliers-seen', undefined, userId, of)).body.seen,
+    suggest: (body: Json) => api.call(userId, 'POST', '/api/v1/clients/suggest-mid', body),
+    isf: (manufacturer: unknown, over: Json = {}) => makeIsf(orgId, userId, { importerNumber: EIN, manufacturer, status: 'accepted', cbpState: 'ON_FILE', ...over }),
+    entry: async (makers: Json[], over: Json = {}) => {
+      const e = await makeEntry(orgId, userId, made.filerCode);
+      const payload = JSON.parse(JSON.stringify(e.payload));
+      payload.ior.number = EIN;
+      payload.manifest[0].invoices[0].items[0].parties = [...makers.map((m) => ({ type: 'manufacturer', ...m })), { type: 'seller', name: 'Seller Co' }];
+      return prisma.abiDocument.update({ where: { id: e.id }, data: { status: 'ACCEPTED', cbpState: 'ON_FILE', payload, acceptedVersion: { payload }, ...over } as never });
+    },
+  };
+}
+
+describe('the manufacturer ID', () => {
+  it('is kept as typed, beside the one the name and address give', async () => {
+    const b = await broker();
+    expect(await b.add({ mid: ' cnshebat 999sha ' })).toMatchObject({ name: 'Shenzhen Battery Co', mid: 'CNSHEBAT999SHA', suggested: { mid: 'CNSHEBAT123SHA', other: null } });
+    expect(await b.add()).toMatchObject({ mid: null, suggested: { mid: 'CNSHEBAT123SHA' } });
+    expect((await b.call('GET')).body.suppliers).toHaveLength(2);
+    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'supplier.added' } })).toMatchObject({ newValue: { name: 'Shenzhen Battery Co', mid: 'CNSHEBAT999SHA' } });
+  });
+
+  it.each([
+    [{ mid: 'CN' }, 'mid', /15 letters and digits/], [{ mid: 'CNSHEBAT1234SHAX' }, 'mid', /15 letters and digits/], [{ mid: 'CN-SHEBAT' }, 'mid', /15 letters and digits/],
+    [{ mid: 'ZZSHEBAT123SHA' }, 'mid', /country/], [{ mid: 'CATORFUR815TOR' }, 'mid', /province/],
+    [{ name: ' ' }, 'name', /name/], [{ country: 'ZZ' }, 'country', /country/], [{ country: '' }, 'country', /country/], [{ address: 'x'.repeat(256) }, 'address', /255/],
+  ])('says what is wrong: %j', async (over: Json, field: string, message: RegExp) => {
+    const b = await broker();
+    expect(await b.post(over)).toMatchObject({ status: 422, body: { issues: [{ field: `supplier.${field}`, message: expect.stringMatching(message) }] } });
+  });
+
+  it("takes a province's code for Canada", async () => {
+    expect(await (await broker()).add({ country: 'CA', state: 'ON', mid: 'XOTORFUR815TOR' })).toMatchObject({ mid: 'XOTORFUR815TOR' });
+  });
+
+  it('is suggested while typing, with the other way CBP may have it', async () => {
+    const b = await broker();
+    const of = async (over: Json) => (await b.suggest({ ...MAKER, ...over })).body.suggested;
+    expect(await of({})).toEqual({ mid: 'CNSHEBAT123SHA', other: null });
+    expect(await of({ name: 'Bergstrom' })).toEqual({ mid: 'CNBER123SHA', other: 'CNBERGST123SHA' });
+    expect(await of({ country: 'HK', city: 'Kowloon' })).toEqual({ mid: 'HKSHEBAT123HON', other: 'HKSHEBAT123KOW' });
+    // Nothing is suggested on half of the details, nor when letters would be left out in silence.
+    for (const over of [{ name: '' }, { city: '' }, { address: null }, { country: 'ZZ' }, { country: 'CA' }, { name: '深圳 Battery' }]) expect(await of(over), JSON.stringify(over)).toBeNull();
+    expect((await api.call((await prisma.user.create({ data: { orgId: b.orgId, role: 'viewer', email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'V', lastName: 'T' } })).id, 'POST', '/api/v1/clients/suggest-mid', MAKER)).status).toBe(403);
+  });
+});
+
+describe('seen on past filings', () => {
+  it('counts each filing once, whichever way it writes the name, and says what is not saved yet', async () => {
+    const b = await broker();
+    const s = await b.add();
+    await b.isf([{ name: 'SHENZHEN BATTERY CO.', address1: '1 Old Rd', city: 'Shanghai', zip: '200001', country: 'CN' }]);
+    await b.isf({ name: 'Shenzhen Battery Co', country: 'CN' });
+    await b.entry([{ name: 'Shenzhen  Battery Co', address: '123 Pudong Ave' }, { name: 'SHENZHEN BATTERY CO', address: 'Elsewhere 5' }, { name: 'Taiwan Bolt Co', address: '3F, No. 1288', city: 'Taipei', postalCode: '100', country: 'TW' }]);
+    const seen = await b.seen();
+    expect(seen).toHaveLength(2);
+    expect(seen.find((x: Json) => x.supplierIds.length > 0)).toMatchObject({ supplierIds: [s.id], isfs: 2, entries: 1 });
+    expect(seen.find((x: Json) => x.supplierIds.length === 0)).toMatchObject({ name: 'Taiwan Bolt Co', address: '3F, No. 1288', city: 'Taipei', postalCode: '100', country: 'TW', isfs: 0, entries: 1, lastSeen: expect.any(String) });
+  });
+
+  it('shows the details of the newest filing', async () => {
+    const b = await broker();
+    await b.isf({ name: 'Acme', address1: 'New Rd 2' });
+    await b.isf({ name: 'Acme', address1: 'Old Rd 1' }, { createdAt: new Date('2025-01-01') });
+    expect(await b.seen()).toMatchObject([{ name: 'Acme', address: 'New Rd 2', isfs: 2 }]);
+  });
+
+  it('takes a name written alone, and passes over what is not a name', async () => {
+    const b = await broker();
+    for (const odd of ['Plain Name Ltd', [], {}, { name: '  ' }, [null, 5], { name: 7 }]) await b.isf(odd);
+    await b.entry([{ address: 'no name' }]);
+    expect(await b.seen()).toMatchObject([{ name: 'Plain Name Ltd', address: null, country: null, isfs: 1, entries: 0 }]);
+  });
+
+  it("only this client's filings that CBP has: not drafts, other importers or other companies", async () => {
+    const b = await broker();
+    const other = await b.makeClient('98-7654321');
+    await b.isf({ name: 'Draft Co' }, { status: 'draft', cbpState: 'NOT_ON_FILE' });
+    await b.isf({ name: 'Other Co' }, { importerNumber: '98-7654321' });
+    await (await broker()).isf({ name: 'Stranger Co' });
+    expect(await b.seen()).toEqual([]);
+    expect(await b.seen(other.id)).toMatchObject([{ name: 'Other Co' }]);
+    expect((await (await broker()).call('GET', '/suppliers-seen', undefined, undefined, b.client.id)).status).toBe(404);
+  });
+
+  it('reads what CBP accepted, not what was changed since', async () => {
+    const b = await broker();
+    const e = await b.entry([{ name: 'Accepted Maker' }]);
+    const payload = JSON.parse(JSON.stringify(e.payload).replace('Accepted Maker', 'Changed Maker'));
+    await prisma.abiDocument.update({ where: { id: e.id }, data: { payload } });
+    expect(await b.seen()).toMatchObject([{ name: 'Accepted Maker' }]);
+  });
+
+  it('nine digits without dashes count, unless another client has them as the other kind of number', async () => {
+    const b = await broker();
+    await b.isf({ name: 'Acme' }, { importerNumber: '123456789' });
+    expect(await b.seen()).toMatchObject([{ name: 'Acme' }]);
+    const person = await b.makeClient('123-45-6789');
+    expect(await b.seen()).toEqual([]);
+    expect(await b.seen(person.id)).toEqual([]);
+  });
+
+  it('is empty for a client without numbers', async () => {
+    const b = await broker();
+    await b.isf({ name: 'Acme' }, { importerNumber: null });
+    await prisma.clientImporterNumber.deleteMany({ where: { clientId: b.client.id } });
+    expect(await b.seen()).toEqual([]);
+  });
+});

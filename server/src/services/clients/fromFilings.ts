@@ -20,12 +20,12 @@ interface Found { refs: string[]; since: Date; number: string | null; type: stri
 /** Shown and added in one go; the next ones show after that. */
 const AT_ONCE = 500;
 
-const plain = (name: string) => name.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const plain = (name: string) => name.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** 12-3456789AB is a part of 12-3456789. */
 const company = (number: string) => (/^\d{2}-/.test(number) ? number.slice(0, 10) : number);
 
 /** Nine digits without dashes are an EIN or a Social Security number. Both ways to read them; none for anything else. */
-function readings(raw: string) {
+export function readings(raw: string) {
   const d = raw.replace(/\s/g, '');
   return /^\d{9}$/.test(d) ? [`${d.slice(0, 2)}-${d.slice(2)}`, `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`].map((n) => canonicalImporterNumber(n)!) : [];
 }

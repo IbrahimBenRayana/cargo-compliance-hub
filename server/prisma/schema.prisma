@@ -50,6 +50,7 @@ model Organization {
   clientPowers        ClientPowerOfAttorney[]
   clientChecks        ClientImporterCheck[]
   clientBonds         ClientBond[]
+  clientSuppliers     ClientSupplier[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -143,6 +144,7 @@ model User {
   clientPowersCreated     ClientPowerOfAttorney[]
   clientChecksCreated     ClientImporterCheck[]
   clientBondsCreated      ClientBond[]
+  clientSuppliersCreated  ClientSupplier[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -798,7 +800,7 @@ model Document {
   @@map("documents")
 }
 
-/// entityType: filing | power_of_attorney | importer_check | bond.
+/// entityType: filing | power_of_attorney | importer_check | bond | supplier.
 model DocumentLink {
   documentId String   @map("document_id") @db.Uuid
   entityType String   @map("entity_type") @db.VarChar(30)
@@ -855,6 +857,7 @@ model Client {
   powers       ClientPowerOfAttorney[]
   checks       ClientImporterCheck[]
   bonds        ClientBond[]
+  suppliers    ClientSupplier[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
@@ -1005,6 +1008,35 @@ model ClientBond {
   @@index([orgId])
   @@index([numberId])
   @@map("client_bonds")
+}
+
+/// Who makes a client's goods, with the manufacturer ID (MID) the broker typed.
+model ClientSupplier {
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  clientId    String    @map("client_id") @db.Uuid
+  name        String    @db.VarChar(255)
+  address     String?   @db.VarChar(255)
+  city        String?   @db.VarChar(100)
+  state       String?   @db.VarChar(50)
+  postalCode  String?   @map("postal_code") @db.VarChar(20)
+  country     String    @db.VarChar(2)
+  mid         String?   @db.VarChar(15)
+  version     Int       @default(1)
+  lastEditor  String?   @map("last_editor") @db.VarChar(36)
+  /// Taken off the list: hidden from everyone, and kept.
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@map("client_suppliers")
 }
 
 // ─── Billing ─────────────────────────────────────────────

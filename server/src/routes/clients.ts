@@ -14,6 +14,7 @@ import { env } from '../config/env.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
 import { clientSchema, createClient, getClient, searchClients, searchSchema, setArchived, updateClient, type Answer } from '../services/clients/clients.js';
 import { bonds, bondSchema } from '../services/clients/bonds.js';
+import { seenOnFilings, suggestMid, suggestSchema, suppliers, supplierSchema } from '../services/clients/suppliers.js';
 import { withoutSsn, type clientRecords } from '../services/clients/clientRecords.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
 import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
@@ -181,5 +182,13 @@ router.post('/:id/powers/:powerId/revoke', isAdmin, async (req: AuthRequest, res
 
 recordRoutes('checks', 'check', checkSchema, importerChecks, 'Check');
 recordRoutes('bonds', 'bond', bondSchema, bonds, 'Bond');
+recordRoutes('suppliers', 'supplier', supplierSchema, suppliers, 'Supplier');
+router.get('/:id/suppliers-seen', async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await seenOnFilings(req.user!, String(req.params.id)));
+});
+router.post('/suggest-mid', canEdit, (req: AuthRequest, res: Response): void => {
+  const party = parse(suggestSchema, req, res);
+  if (party) res.json({ suggested: suggestMid(party) });
+});
 
 export default router;

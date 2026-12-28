@@ -1,6 +1,6 @@
 /**
  * What the records kept on a client have in common (powers of attorney,
- * importer checks, bonds): the screen names a new one, so a retry never adds a
+ * importer checks, bonds, suppliers): the screen names a new one, so a retry never adds a
  * second; a change made on an old page is refused; each change is in the
  * history; and nothing is ever erased, not the record and not its files.
  */
