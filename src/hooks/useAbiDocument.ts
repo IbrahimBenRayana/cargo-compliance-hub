@@ -122,8 +122,10 @@ export function useDeleteAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => abiDocumentsApi.remove(id),
-    onSuccess: () => {
+    // Also after a failure: the entry may already be gone, deleted in another tab.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }
