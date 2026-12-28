@@ -101,7 +101,7 @@ async function decide(db: Prisma.TransactionClient, request: ResolveRequest, rea
 async function requireNoAnswer(db: Prisma.TransactionClient, tx: CbpTransmission, started: Date, reviewed: string[], read: { abi: boolean; air: boolean } | null): Promise<string[]> {
   if (Date.now() - started.getTime() < RESOLVE_AFTER_MINUTES * 60_000) refuse('TOO_SOON', `Wait ${RESOLVE_AFTER_MINUTES} minutes after the send: CBP may still answer.`);
   if (tx.sendProtocol !== 2 && !tx.priorState) refuse('NOT_RESTORABLE', 'An earlier version of the app sent this and did not keep what to put back. A developer has to settle it.');
-  if (!(isAir(tx) ? read?.air : read?.abi)) refuse('QUEUE_NOT_READ', 'The CBP queue could not be read to its end just now, so an answer may be waiting there. Try again in a minute.');
+  if (!(isAir(tx) ? read?.air : read?.abi)) refuse('QUEUE_NOT_READ', 'The CBP queue could not be read to its end just now, so an answer may be waiting there. Try again in a minute. If it stays like this, look under Unreadable on the CBP traffic page.');
   const held = await heldMessages(db, tx);
   if (held.answers.length > 0) refuse('CBP_ANSWERED', 'We hold a CBP message that shows CBP has this filing, or that is not handled yet.', held.answers);
   if (held.unclear.some((m) => !reviewed.includes(m.id))) refuse('REVIEW_MESSAGES', 'These CBP messages could be about this send. Read them before you decide.', held.unclear);

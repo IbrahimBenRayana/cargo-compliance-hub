@@ -1839,6 +1839,8 @@ model CbpUnreadableMessage {
   raw            Bytes?
   firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz()
   staffAlertedAt DateTime? @map("staff_alerted_at") @db.Timestamptz()
+  /// When our staff settled it (reviewMessage.ts).
+  reviewedAt     DateTime? @map("reviewed_at") @db.Timestamptz()
 
   @@unique([environment, mqMessageId])
   @@map("cbp_unreadable_messages")

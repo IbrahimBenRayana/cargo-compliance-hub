@@ -9,6 +9,9 @@ import { prisma } from '../../../config/database.js';
 import type { BrowsedMessage } from '../../../abi-engine/transport/contract.js';
 import { alertUnreadableMessages } from '../failingMessages.js';
 import { pullInbound } from '../inbound.js';
+import { answersRead } from '../inboundJob.js';
+import { reviewUnreadable } from '../reviewMessage.js';
+import { makeOrg } from '../../../__dbtests__/fixtures.js';
 
 beforeEach(async () => {
   await prisma.cbpUnreadableMessage.updateMany({ data: { staffAlertedAt: new Date() } });
@@ -130,4 +133,19 @@ it('never deletes or changes what was received', async () => {
   const { id } = (await kept(bad.msgId))!;
   await expect(prisma.cbpUnreadableMessage.delete({ where: { id } })).rejects.toThrow();
   await expect(prisma.cbpUnreadableMessage.update({ where: { id }, data: { raw: Buffer.from('y') } })).rejects.toThrow();
+});
+
+it('stops standing for a possible answer once our staff settled it, and only then', async () => {
+  const { user } = await makeOrg();
+  const [bad, other] = [garbled(base64('x')), garbled(base64('y'))];
+  const { run } = await pull(bad, other);
+  const read = async () => answersRead({ pull: await run() } as never).abi;
+  const settle = async (m: BrowsedMessage) => reviewUnreadable({ id: (await kept(m.msgId))!.id, reason: 'CBP says it was not for us', userId: user.id });
+  expect(await read()).toBe(false);
+  expect(await settle(bad)).toBe('done');
+  expect(await read()).toBe(false); // the other one
+  expect(await settle(other)).toBe('done');
+  expect(await read()).toBe(true);
+  expect(await settle(other)).toBe('not_open');
+  expect(await prisma.auditLog.findFirst({ where: { entityId: (await kept(bad.msgId))!.id } })).toMatchObject({ orgId: null, userId: user.id, action: 'cbp.message_reviewed', entityType: 'cbp_unreadable_message', newValue: { reason: 'CBP says it was not for us' } });
 });

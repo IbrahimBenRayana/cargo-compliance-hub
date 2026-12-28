@@ -1,9 +1,9 @@
 import { it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const api = vi.hoisted(() => ({ connection: vi.fn(), inbound: vi.fn(), inboundMessage: vi.fn(), transmissions: vi.fn() }));
+const api = vi.hoisted(() => ({ connection: vi.fn(), inbound: vi.fn(), inboundMessage: vi.fn(), transmissions: vi.fn(), unreadable: vi.fn(), reviewUnreadable: vi.fn() }));
 vi.mock('@/api/client', () => ({ cbpTrafficApi: api }));
 
 import { AdminCbpTrafficPage } from '../AdminCbpTrafficPage';
@@ -51,4 +51,21 @@ it('shows who reviewed a message and why, and marks it in the list', async () =>
   expect(screen.getByText('Meant for another filer')).toBeInTheDocument();
   expect(screen.getByText(/staff@example\.test/)).toBeInTheDocument();
   expect(screen.getAllByText(/^unmatched, reviewed$/)).toHaveLength(2);
+});
+
+it('shows a message that could not be read, from the link in the email, and settles it', async () => {
+  api.unreadable.mockResolvedValue({ messages: [{ id: 'u1', mqMessageId: 'ABCD', reasonCode: 2119, ccsid: 37, firstSeenAt: '2026-12-25T10:00:00Z', size: 3, text: 'xyz' }] });
+  api.reviewUnreadable.mockResolvedValue({ ok: true });
+  show({}, null, '/admin/cbp?tab=unreadable');
+  expect(await screen.findByText('xyz')).toBeInTheDocument();
+  expect(button()).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('What is it about, and what did you do?'), { target: { value: 'CBP says it was not for us' } });
+  fireEvent.click(button()!);
+  await waitFor(() => expect(api.reviewUnreadable).toHaveBeenCalledWith('u1', 'CBP says it was not for us'));
+});
+
+it('does not say that everything could be read when the list did not load', async () => {
+  api.unreadable.mockRejectedValue(new Error('down'));
+  render(<MemoryRouter initialEntries={['/admin/cbp?tab=unreadable']}><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AdminCbpTrafficPage /></QueryClientProvider></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded');
 });

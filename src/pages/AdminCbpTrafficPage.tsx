@@ -171,6 +171,28 @@ function InboundTable({ filter }: { filter: 'all' | 'unmatched' | 'pending' }) {
   );
 }
 
+/** What MQ gave us of messages we could not read, until our staff settle them. */
+function UnreadableList() {
+  const { data, isLoading, isError } = useQuery({ queryKey: ['cbp', 'unreadable'], queryFn: () => cbpTrafficApi.unreadable(), refetchInterval: 30_000 });
+  if (isLoading) return <Loader2 className="m-6 h-5 w-5 animate-spin text-muted-foreground" />;
+  if (isError || !data) return <p role="alert" className="p-6 text-sm">This list could not be loaded. Load the page again.</p>;
+  if (data.messages.length === 0) return <p className="p-6 text-sm text-muted-foreground">Every message from CBP could be read, or was reviewed.</p>;
+  return (
+    <ul className="space-y-6">
+      {data.messages.map((m) => (
+        <li key={m.id} className="space-y-3">
+          <p className="text-sm">
+            {m.reasonCode === null ? 'Some characters are replaced in our copy, which is in the list of CBP messages' : `Could not be read: MQ reason ${m.reasonCode}, character set ${m.ccsid ?? 'unknown'}`}.
+            {' '}First seen {fmt(m.firstSeenAt)}. MQ message <span className="break-all font-mono text-xs">{m.mqMessageId}</span>
+          </p>
+          {m.text === null ? <p className="text-sm text-muted-foreground">We do not have its contents yet.</p> : <RawBlock label={`Start of the original, ${m.size} bytes`} text={m.text} />}
+          <ReviewMessageForm messageId={m.id} unreadable />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function TransmissionDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { data } = useQuery({
     queryKey: ['cbp', 'transmission', id],
@@ -253,7 +275,7 @@ function TransmissionsTable({ status, empty }: { status?: string; empty: string 
 }
 
 export function AdminCbpTrafficPage() {
-  // Our emails to staff link to one message.
+  // Our emails to staff link to one message, or to the unreadable ones.
   const [params, setParams] = useSearchParams();
   return (
     <div className="space-y-6">
@@ -269,11 +291,12 @@ export function AdminCbpTrafficPage() {
       <ConnectionCard />
       <InboundDetail id={params.get('message')} onClose={() => setParams({}, { replace: true })} />
       <Card>
-        <Tabs defaultValue="inbound">
+        <Tabs defaultValue={params.get('tab') === 'unreadable' ? 'unreadable' : 'inbound'}>
           <CardHeader className="pb-0">
             <TabsList>
               <TabsTrigger value="inbound">CBP messages</TabsTrigger>
               <TabsTrigger value="unmatched">Unmatched</TabsTrigger>
+              <TabsTrigger value="unreadable">Unreadable</TabsTrigger>
               <TabsTrigger value="transmissions">Transmissions</TabsTrigger>
               <TabsTrigger value="unknown">Not confirmed</TabsTrigger>
             </TabsList>
@@ -281,6 +304,7 @@ export function AdminCbpTrafficPage() {
           <CardContent className="pt-4">
             <TabsContent value="inbound"><InboundTable filter="all" /></TabsContent>
             <TabsContent value="unmatched"><InboundTable filter="unmatched" /></TabsContent>
+            <TabsContent value="unreadable"><UnreadableList /></TabsContent>
             <TabsContent value="transmissions"><TransmissionsTable empty="No native transmissions yet." /></TabsContent>
             <TabsContent value="unknown"><TransmissionsTable status="UNKNOWN" empty="CBP's receipt of every send is confirmed." /></TabsContent>
           </CardContent>

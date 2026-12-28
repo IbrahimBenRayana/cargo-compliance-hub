@@ -105,7 +105,7 @@ export interface PullResult {
   /** The batches that could be read, in queue order (stored or already stored). */
   batches: string[][];
   received: number;
-  /** Left on the queue because MQ could not read them. */
+  /** Left on the queue because MQ could not read them, and not settled by our staff yet. */
   unreadable: number;
   /** Everything waiting on the queue was seen. */
   emptied: boolean;
@@ -129,6 +129,8 @@ export async function pullInbound(opts: {
     if (unreadable) logger.error({ msgId, environment: opts.environment, ...unreadable }, '[CBP] A message could not be read; it stays on the queue');
   }
   await keepOriginals(opts.environment, browsed.filter((m) => m.unreadable)).catch((err) => logger.error({ err, environment: opts.environment }, '[CBP] Could not keep the bytes of a message that cannot be read; will retry'));
+  const unreadableIds = browsed.filter((m) => m.unreadable).map((m) => m.msgId);
+  const settled = unreadableIds.length === 0 ? 0 : await prisma.cbpUnreadableMessage.count({ where: { environment: opts.environment, mqMessageId: { in: unreadableIds }, reviewedAt: { not: null } } });
   /** Stored: they may go off the queue once they are copied, with their bytes if the text we could store differs. */
   const storedNow: Parameters<typeof copyEach>[0] = [];
   let stored = 0;
@@ -171,5 +173,5 @@ export async function pullInbound(opts: {
     missing = result.missing.length;
   }
   if (failure) throw failure;
-  return { batches: messages.map((m) => m.lines), received: messages.length, unreadable: browsed.length - messages.length, emptied, stored, duplicates, acked, missing };
+  return { batches: messages.map((m) => m.lines), received: messages.length, unreadable: unreadableIds.length - settled, emptied, stored, duplicates, acked, missing };
 }

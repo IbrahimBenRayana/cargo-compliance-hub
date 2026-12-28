@@ -79,7 +79,7 @@ export async function alertUnreadableMessages(environment: string, now: Date = n
     ? 'Some characters could not be read or stored and are replaced in our copy: check it'
     : `Could not be read from CBP's queue (MQ reason ${r.reasonCode}, character set ${r.ccsid ?? 'unknown'})`}, first seen ${r.firstSeenAt.toISOString()}, ${environment}, original ${originalOf(r.size)}, MQ message ${r.mqMessageId}`);
   const sent = await tellStaff(`${rows.length} unreadable ${rows.length === 1 ? 'message' : 'messages'} from CBP`,
-    'CBP sent these messages in a form we could not read as they were. A filing may be waiting for one of them. Originals we have are in the database (cbp_unreadable_messages). Messages behind them still come through.', lines);
+    `CBP sent these messages in a form we could not read as they were. A filing may be waiting for one of them. Messages behind them still come through. But while one that could not be read is not settled, customers are not told that CBP did not answer, and a send that was not confirmed cannot be settled as not received. Find out what each one is, with CBP if needed, then mark it as reviewed: ${env.FRONTEND_URL}/admin/cbp?tab=unreadable`, lines);
   if (!sent) return 0;
   await prisma.cbpUnreadableMessage.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { staffAlertedAt: now } });
   return rows.length;

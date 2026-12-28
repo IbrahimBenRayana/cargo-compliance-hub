@@ -9,7 +9,7 @@ vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../services/cbp/transport.js', () => ({ cbpTransport: {} }));
 vi.mock('../../services/cbp/inboundJob.js', () => ({ inboundEnvironment: () => 'CERT' }));
 vi.mock('../../services/cbp/resolveSend.js', () => ({ resolveSend }));
-vi.mock('../../services/cbp/reviewMessage.js', () => ({ reviewMessage }));
+vi.mock('../../services/cbp/reviewMessage.js', () => ({ reviewMessage, reviewUnreadable: reviewMessage }));
 vi.mock('../../services/auditLog.js', () => ({ getRequestMeta: () => ({ ipAddress: '10.0.0.1', userAgent: 'test' }) }));
 vi.mock('../../middleware/auth.js', () => ({ authMiddleware: vi.fn(), requirePlatformAdmin }));
 

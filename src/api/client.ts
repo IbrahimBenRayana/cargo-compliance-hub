@@ -881,7 +881,7 @@ export const bulkApi = {
       submitted: number; failed: number; skipped: number;
       results: Array<{
         filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string;
-        sameBill?: { matches: SameBillMatch[]; total: number }; warnings?: SendWarning[];
+        sameBill?: { matches: SameBillMatch[]; total: number; earlier?: boolean }; warnings?: SendWarning[];
       }>;
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
@@ -1542,6 +1542,8 @@ export interface CbpResolution { status: string; reason: string; checkedWhere: s
 /** The body of a refused resolve: REVIEW_MESSAGES and CBP_ANSWERED name the messages. */
 export interface ResolveRefusal { code?: string; error?: string; messages?: { id: string; application: string | null; receivedAt: string }[] }
 
+export interface CbpUnreadableRow { id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: string; size: number | null; text: string | null }
+
 export const cbpTrafficApi = {
   connection() {
     return apiFetch<CbpConnectionInfo>('/api/v1/admin/cbp/connection');
@@ -1551,6 +1553,13 @@ export const cbpTrafficApi = {
   },
   inboundMessage(id: string) {
     return apiFetch<{ message: CbpInboundRow & { rawText: string; parsed: unknown; review: { reason: string; at: string; by: string | null } | null } }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}`);
+  },
+  /** Messages MQ could not read, or that we could only store with a character replaced. */
+  unreadable() {
+    return apiFetch<{ messages: CbpUnreadableRow[] }>('/api/v1/admin/cbp/unreadable');
+  },
+  reviewUnreadable(id: string, reason: string) {
+    return apiFetch<{ ok: true }>(`/api/v1/admin/cbp/unreadable/${encodeURIComponent(id)}/review`, { method: 'POST', body: JSON.stringify({ reason }) });
   },
   review(id: string, reason: string) {
     return apiFetch<{ ok: true }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}/review`, { method: 'POST', body: JSON.stringify({ reason }) });
