@@ -74,7 +74,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
   };
 });
 // Proven against a real database in routes/__dbtests__/sameBill.dbtest.ts.
-vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
+vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../../config/logger.js', () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../notifications.js', () => ({ ...n, notifyOrThrow: n.notify, notifyIn: async (_db: unknown, event: unknown) => { n.notify(event); return () => {}; }, ...isfNotify }));
@@ -116,7 +116,7 @@ const OLD = '00000000-0000-4000-8000-000000000001';
 const VERSION = { payload: PAYLOAD, releaseRequested: true, transmissionId: OLD };
 /** CBP holds the entry and its release; the row carries unsent edits. */
 const HELD_ENTRY = {
-  id: 'd1', orgId: 'o1', status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, entrySummaryStatus: 'ACCEPTED',
+  id: 'd1', orgId: 'o1', clientId: null, status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, entrySummaryStatus: 'ACCEPTED',
   cargoReleaseStatus: 'ACCEPTED', releaseRequested: true, lastTransmissionId: OLD, entryType: '01', entryNumber: 'ABC12345676',
   mbolNumber: 'M', payload: EDITED, acceptedVersion: VERSION, rejectedPayload: null, releaseAnswerId: null, lastError: null, respondedAt: null,
 };

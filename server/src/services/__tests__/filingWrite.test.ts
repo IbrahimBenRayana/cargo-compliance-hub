@@ -22,7 +22,7 @@ const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() 
   entitlements: { getOrgEntitlements: vi.fn() },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
-vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
+vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
 vi.mock('../abi/gateway.js', () => ({ abiGateway }));
 vi.mock('../validation.js', () => validation);
 vi.mock('../shipmentBilling.js', () => billing);

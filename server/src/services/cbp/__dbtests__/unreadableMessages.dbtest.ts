@@ -149,3 +149,11 @@ it('stops standing for a possible answer once our staff settled it, and only the
   expect(await settle(other)).toBe('not_open');
   expect(await prisma.auditLog.findFirst({ where: { entityId: (await kept(bad.msgId))!.id } })).toMatchObject({ orgId: null, userId: user.id, action: 'cbp.message_reviewed', entityType: 'cbp_unreadable_message', newValue: { reason: 'CBP says it was not for us' } });
 });
+
+it('counts them all as a possible answer, and still stores the others, when it cannot look up which were settled', async () => {
+  vi.spyOn(prisma.cbpUnreadableMessage, 'count').mockRejectedValue(new Error('down'));
+  const next = good();
+  const { run, acked } = await pull(garbled(base64('x')), next);
+  expect(await run()).toMatchObject({ unreadable: 1, stored: 1 });
+  expect(acked()).toEqual([next.msgId]);
+});

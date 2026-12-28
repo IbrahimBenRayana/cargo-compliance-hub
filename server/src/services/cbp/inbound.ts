@@ -130,7 +130,8 @@ export async function pullInbound(opts: {
   }
   await keepOriginals(opts.environment, browsed.filter((m) => m.unreadable)).catch((err) => logger.error({ err, environment: opts.environment }, '[CBP] Could not keep the bytes of a message that cannot be read; will retry'));
   const unreadableIds = browsed.filter((m) => m.unreadable).map((m) => m.msgId);
-  const settled = unreadableIds.length === 0 ? 0 : await prisma.cbpUnreadableMessage.count({ where: { environment: opts.environment, mqMessageId: { in: unreadableIds }, reviewedAt: { not: null } } });
+  const settled = unreadableIds.length === 0 ? 0 : await prisma.cbpUnreadableMessage.count({ where: { environment: opts.environment, mqMessageId: { in: unreadableIds }, reviewedAt: { not: null } } })
+    .catch(() => 0); // then all of them could still be an answer
   /** Stored: they may go off the queue once they are copied, with their bytes if the text we could store differs. */
   const storedNow: Parameters<typeof copyEach>[0] = [];
   let stored = 0;

@@ -37,7 +37,7 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
 }));
 
 vi.mock('../../config/database.js', () => ({ prisma }));
-vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []) }));
+vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
 const { nativeEntry } = vi.hoisted(() => ({ nativeEntry: { transmitEntryNative: vi.fn() } }));
 vi.mock('../cbp/nativeEntry.js', () => nativeEntry);
 vi.mock('../abi/gateway.js', () => ({ abiGateway }));
