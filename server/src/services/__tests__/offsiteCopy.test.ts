@@ -35,7 +35,7 @@ describe('saving a copy', () => {
     await make()('received', { text: 'Ünïcode' });
     const home = mkdtempSync(join(tmpdir(), 'oc-'));
     try {
-      const gpg = (...args: string[]) => execFileSync('gpg', ['--homedir', home, '--batch', '--quiet', ...args], { stdio: ['ignore', 'pipe', 'ignore'] });
+      const gpg = (...args: string[]) => execFileSync('gpg', ['--homedir', home, '--batch', '--quiet', ...args], { stdio: 'pipe' }); // what gpg says is part of the error
       writeFileSync(join(home, 'key'), storage.privateKey);
       writeFileSync(join(home, 'copy'), storage.files.values().next().value!);
       gpg('--import', join(home, 'key'));
