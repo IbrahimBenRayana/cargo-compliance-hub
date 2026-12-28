@@ -17,7 +17,8 @@ const TABLES: Record<string, string> = {
 };
 /** Links a record can do without: the other row may never have been sent, and be lost. */
 const OPTIONAL_LINKS: Record<string, Record<string, string>> = {
-  abi_documents: { filing_id: 'filings', manifest_query_id: 'manifest_queries' },
+  filings: { client_id: 'clients' },
+  abi_documents: { filing_id: 'filings', manifest_query_id: 'manifest_queries', client_id: 'clients' },
   manifest_queries: { filing_id: 'filings' },
 };
 

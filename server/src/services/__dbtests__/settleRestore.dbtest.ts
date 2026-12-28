@@ -430,6 +430,17 @@ describe('harder cases', () => {
     expect(chargeSavedCard).toHaveBeenCalledTimes(1);
   });
 
+  it('a filing for a client added since the backup comes back, and says that the client is lost', async () => {
+    const { org, user } = await makeOrg();
+    await backUp();
+    const client = await prisma.client.create({ data: { orgId: org.id, name: 'Acme Imports' } });
+    const isf = await makeIsf(org.id, user.id, { clientId: client.id });
+    expect(await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD', acknowledgeWarnings: true })).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    expect(await settle()).toContainEqual(expect.stringMatching(/^LINK LOST: the client chosen for /));
+    expect(await isfNow(isf.id)).toMatchObject({ clientId: null });
+  });
+
   it('an entry sent before its ISF is linked to it again', async () => {
     const { org, user, filerCode } = await makeOrg();
     await backUp();

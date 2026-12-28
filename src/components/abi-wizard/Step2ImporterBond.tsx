@@ -45,6 +45,7 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
       <ClientPicker
         clientId={value.clientId}
         number={(ior.brokerActingAsIor ? ior.principalOnPoa : ior.number) ?? ''}
+        asPrincipal={ior.brokerActingAsIor}
         onChoose={(file, before, numberId) => {
           if (!file) return onChange({ clientId: null });
           const { patch, report } = fillEntry(value, { file, before, numberId });

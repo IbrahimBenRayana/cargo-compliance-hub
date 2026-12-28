@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ClientPicker } from '../ClientPicker';
 
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { error: toastError } }));
 let features: object = { clientFiles: true };
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'operator', features } }) }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -19,6 +21,7 @@ const fetched = vi.fn(async (url: string, init?: RequestInit) => {
   const [, id, what] = /clients\/(\w+)(\/bonds)?$/.exec(url)!;
   if (hold && id === 'a') await hold;
   if (broken) return answer({ error: 'x' }, 500);
+  if (!clients[id]) return answer({ error: 'x' }, 404);
   return answer(what ? { bonds: [] } : { client: clients[id] });
 });
 const onChoose = vi.fn();
@@ -31,11 +34,11 @@ const pick = async (name: string) => { fireEvent.click(await screen.findByRole('
 
 describe('choosing a client', () => {
   it('hands its file to the form, and says what was filled in and what was left', async () => {
-    onChoose.mockReturnValue({ filled: ['importer', 'consignee'], kept: ['bond'] });
+    onChoose.mockReturnValue({ filled: ['importer', 'consignee'], kept: ['bond'], emptied: ['payment type'], left: ['state'] });
     show();
     await pick('Acme Imports');
     await waitFor(() => expect(onChoose).toHaveBeenCalledWith({ client: clients.a, bonds: [] }, null, undefined));
-    expect(await screen.findByText(/Filled in from the client's file: importer, consignee\. Left as it was, though the file says something else: bond\./)).toBeTruthy();
+    expect(await screen.findByText(/Filled in from the client's file: importer, consignee\. Left as it was, though the file says something else: bond\. Emptied, because this client's file has none: payment type\. Left out, because CBP cannot take it as it is on file: state\./)).toBeTruthy();
   });
 
   it('brings the client chosen before along, so its values can go', async () => {
@@ -79,7 +82,45 @@ describe('choosing a client', () => {
   });
 });
 
+describe('leaving or typing too fast', () => {
+  it('says that a client was not chosen when the step is left before it loaded', async () => {
+    hold = new Promise(() => {});
+    const { unmount } = render(ui({}, qc()));
+    await pick('Acme Imports');
+    unmount();
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining('The client was not chosen'));
+  });
+
+  it('Enter right after typing does not take a row of the search before', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Client' }));
+    await screen.findByRole('option', { name: /Acme/ });
+    const box = screen.getByPlaceholderText('Name or importer number');
+    fireEvent.change(box, { target: { value: 'Other' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('option', { name: /Acme/ })).toBeNull());
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when the client chosen before cannot be loaded: what it filled in would stay', async () => {
+    show({ clientId: 'gone', number: '12-3456789' });
+    await pick('Other Co');
+    expect(await screen.findByText(/could not load this client\. Nothing was changed/)).toBeTruthy();
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+});
+
 describe('a chosen client', () => {
+  it('that was removed is still replaced by the next one', async () => {
+    const again = show({ clientId: 'a', number: '12-3456789' });
+    await screen.findByText('Acme Imports');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    again({ clientId: null, number: '12-3456789' });
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Client' }));
+    await pick('Other Co');
+    await waitFor(() => expect(onChoose).toHaveBeenLastCalledWith({ client: clients.b, bonds: [] }, { client: clients.a, bonds: [] }, undefined));
+  });
+
   it('can be removed, which leaves the form as it is', async () => {
     show({ clientId: 'a', number: '12-3456789' });
     await screen.findByText('Acme Imports');

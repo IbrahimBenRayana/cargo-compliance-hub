@@ -417,7 +417,7 @@ export async function transmitEntryNative(opts: {
         });
         return claimed.count === 1;
       },
-      ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested } }),
+      ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),
       prior: {
         kind: 'abi_document',
         status: doc.status,

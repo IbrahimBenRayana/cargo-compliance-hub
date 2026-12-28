@@ -125,19 +125,20 @@ async function look({ orgId, userId }: { orgId: string; userId: string }, filing
   const { forPrincipal } = filing;
   const chosen = filing.clientId ? await prisma.client.findFirst({ where: { id: filing.clientId, orgId }, include: { ...FILE, numbers: { select: { number: true } } } }) : null;
   const typed = forPrincipal ? forPrincipal.number : filing.importerNumber;
-  if (!typed && !chosen) {
-    return [{ code: 'CLIENT_NOT_NAMED', message: 'You are the importer of record here and the entry does not name your client, so the power of attorney could not be checked.' }];
-  }
   const number = typed ? importerNumberOf(typed)?.number : undefined;
 
   const org = await prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { iorNumber: true, einNumber: true } });
   const ours = [org.iorNumber, org.einNumber].flatMap((n) => (n && importerNumberOf(n)?.number) || []);
   const isOurs = (n: string) => ours.some((own) => company(own) === company(n));
+  // The broker's file on itself names no client.
+  const theirs = chosen && !chosen.numbers.some((n) => isOurs(n.number)) ? chosen : null;
+  if (!typed && !theirs) {
+    return [{ code: 'CLIENT_NOT_NAMED', message: 'You are the importer of record here and the entry does not name your client, so the power of attorney could not be checked.' }];
+  }
   const declaredUs = !!filing.declaredUs;
   if (!typed || (number && isOurs(number))) {
     // Nobody gives themselves a power of attorney. The bond is then the broker's own, and so is a declaration not made for a principal.
-    if (!chosen || chosen.numbers.some((n) => isOurs(n.number))) return [];
-    return aboutClient(chosen, { declaredUs: declaredUs && !!forPrincipal });
+    return theirs ? aboutClient(theirs, { declaredUs: declaredUs && !!forPrincipal }) : [];
   }
 
   const row = number && await prisma.clientImporterNumber.findUnique({

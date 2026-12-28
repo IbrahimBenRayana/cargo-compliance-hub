@@ -10,6 +10,7 @@
  * A delete is a CBP transaction; it is only "cancelled" once CBP accepts it.
  * One action at a time: nothing starts while another is pending.
  */
+import { sameImporter } from '../clients/clients.js';
 import { isfFilingDeadline } from '../isfDeadline.js';
 
 export type IsfCbpState = 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
@@ -45,7 +46,7 @@ export function isfEditsToRow(edits: IsfEdits, filing: Amended): Record<string, 
   }
   if (row.isf5Data === null) delete row.isf5Data;
   // Another importer: the client chosen for the first one no longer says whose it is.
-  if (edits.importerNumber !== undefined && edits.importerNumber !== filing.importerNumber) row.clientId = null;
+  if (edits.importerNumber !== undefined && !sameImporter(edits.importerNumber as string, filing.importerNumber)) row.clientId = null;
   const deadline = isfFilingDeadline(
     (edits.estimatedDeparture as string | undefined) || filing.estimatedDeparture,
     (edits.estimatedLading as string | undefined) || filing.estimatedLading,

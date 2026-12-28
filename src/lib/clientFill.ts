@@ -12,8 +12,9 @@ import type { Bond, Client } from '@/types/client';
 /** A client with what a filing needs from its file. */
 export interface ClientFile { client: Client; bonds: Bond[] }
 type NumberRow = Client['numbers'][number];
-/** Which parts were filled in, and which say something else than the client's file. */
-export interface FillReport { filled: string[]; kept: string[] }
+/** Parts filled in; parts that say something else than the client's file; parts of the client before that this one has nothing for; and what is too long for CBP or unclear. */
+export interface FillReport { filled: string[]; kept: string[]; emptied: string[]; left: string[] }
+const newReport = (): FillReport => ({ filled: [], kept: [], emptied: [], left: [] });
 
 /** A suffix of 00 is no suffix (server: importerNumberOf). */
 const plain = (raw: string) => canonicalIorNumber(raw)?.replace(/^(\d{2}-\d{7})00$/, '$1') ?? null;
@@ -33,6 +34,8 @@ function stateOf({ state, country }: Client, max: number) {
   return country === 'US' ? '' : fits(typed, max);
 }
 
+const street = ({ address1, address2 }: Client) => [address1, address2].map((l) => l?.trim()).filter(Boolean).join(', ');
+
 type Values = Record<string, string>;
 const empty = (v: Values) => Object.values(v).every((x) => !x.trim());
 const same = (a: Values, b: Values) => Object.keys(a).every((k) => a[k] === b[k]);
@@ -41,7 +44,7 @@ const same = (a: Values, b: Values) => Object.keys(a).every((k) => a[k] === b[k]
 function group(report: FillReport, label: string, now: Values, next: Values, earlier: Values[]): Values {
   if (same(now, next)) return now;
   if (empty(now) || earlier.some((e) => same(now, e))) {
-    if (!empty(next)) report.filled.push(label);
+    report[empty(next) ? 'emptied' : 'filled'].push(label);
     return next;
   }
   if (!empty(next)) report.kept.push(label);
@@ -49,6 +52,11 @@ function group(report: FillReport, label: string, now: Values, next: Values, ear
 }
 
 const eachNumber = <T,>(files: ClientFile[], of: (file: ClientFile, number?: NumberRow) => T) => files.flatMap((f) => [undefined, ...f.client.numbers].map((n) => of(f, n)));
+
+/** Says which parts of an address did not make it. */
+function saysLeft(report: FillReport, parts: Array<[string, string | null, string]>) {
+  if (report.filled.includes('consignee')) report.left.push(...parts.filter(([, onFile, now]) => onFile?.trim() && !now).map(([label]) => label));
+}
 
 interface Choice { file: ClientFile; before: ClientFile | null; /** The importer number asked for, when a person picked one. */ numberId?: string }
 const filesOf = ({ file, before }: Choice) => (before ? [file, before] : [file]);
@@ -84,7 +92,7 @@ export interface IsfParties {
 }
 
 export function fillIsf<F extends IsfParties>(form: F, choice: Choice): { form: F; report: FillReport } {
-  const report: FillReport = { filled: [], kept: [] };
+  const report = newReport();
   const { use, name, number } = numberAndName(report, 'importer', { name: form.importerName, number: form.importerNumber }, choice);
   const consigneeOf = ({ client }: ClientFile, n = client.numbers[0]): Values => ({
     name: nameOf(client, n), number: n?.number ?? '', address1: fits(client.address1, 35), address2: fits(client.address2, 35),
@@ -92,6 +100,8 @@ export function fillIsf<F extends IsfParties>(form: F, choice: Choice): { form: 
   });
   const { address1, address2, city, state, zip, country } = form.consigneeAddress;
   const c = group(report, 'consignee', { name: form.consigneeName, number: form.consigneeNumber, address1, address2, city, state, zip, country }, consigneeOf(choice.file, use), eachNumber(filesOf(choice), consigneeOf));
+  const { client } = choice.file;
+  saysLeft(report, [['street', client.address1, c.address1], ['address line 2', client.address2, c.address2], ['city', client.city, c.city], ['state', client.state, c.state], ['postal code', client.postalCode, c.zip]]);
   return {
     form: {
       ...form, importerName: name, importerNumber: number, consigneeName: c.name, consigneeNumber: c.number,
@@ -101,11 +111,20 @@ export function fillIsf<F extends IsfParties>(form: F, choice: Choice): { form: 
   };
 }
 
+/** What CBP takes for the filer of an ISF-5: an EIN. */
+const einsOnly = (file: ClientFile): ClientFile => ({ ...file, client: { ...file.client, numbers: file.client.numbers.filter((n) => n.numberType === 'EI') } });
+
 /** An ISF-5 is the carrier's: the client is its filer. */
-export function fillIsf5<F extends { ISFFilerName: string; ISFFilerNumber: string }>(isf5: F, choice: Choice): { isf5: F; report: FillReport } {
-  const report: FillReport = { filled: [], kept: [] };
+export function fillIsf5<F extends { ISFFilerName: string; ISFFilerLastName: string; ISFFilerNumber: string; bondHolderID: string }>(isf5: F, asked: Choice): { isf5: F; report: FillReport } {
+  const report = newReport();
+  const choice = { ...asked, file: einsOnly(asked.file) };
   const { name, number } = numberAndName(report, 'filer', { name: isf5.ISFFilerName, number: isf5.ISFFilerNumber }, choice, 25);
-  return { isf5: { ...isf5, ISFFilerName: name, ISFFilerNumber: number }, report };
+  // Saved as the filer's when left empty, so one that says the same goes along.
+  const follows = (value: string, filer: string) => (value === filer ? '' : value);
+  return {
+    isf5: { ...isf5, ISFFilerName: name, ISFFilerNumber: number, ISFFilerLastName: follows(isf5.ISFFilerLastName, isf5.ISFFilerName), bondHolderID: follows(isf5.bondHolderID, isf5.ISFFilerNumber) },
+    report,
+  };
 }
 
 // ─── Entry ───────────────────────────────────────────────────
@@ -126,7 +145,9 @@ function bondOf({ bonds }: ClientFile, number?: NumberRow): Values {
 
 export function fillEntry(draft: ABIDocumentDraft, choice: Choice): { patch: ABIDocumentDraft; report: FillReport } {
   const { file, before } = choice;
-  const report: FillReport = { filled: [], kept: [] };
+  const report = newReport();
+  // The answer was given for the client before.
+  const unanswered = before && before.client.id !== file.client.id ? { usImporterOfRecord: undefined, usIorAttested: undefined, ctpatStatus: undefined } : {};
   const patch: ABIDocumentDraft = {};
   const ior = draft.ior ?? {};
   let use: NumberRow | undefined;
@@ -136,18 +157,22 @@ export function fillEntry(draft: ABIDocumentDraft, choice: Choice): { patch: ABI
     const now = ior.principalOnPoa ?? '';
     const next = numberAndName(report, "client's importer number", { name: '', number: now }, choice);
     use = next.use;
-    if (next.number !== now) patch.ior = { ...ior, ...principalChange(ior, next.number || undefined) };
+    if (next.number !== now || !now) patch.ior = { ...ior, ...principalChange(ior, next.number || undefined), ...unanswered };
     report.filled = next.number !== now && next.number ? ["client's importer number"] : [];
   } else {
     const now = { name: ior.name ?? '', number: ior.number ?? '' };
     const next = numberAndName(report, 'importer', now, choice);
     use = next.use;
-    if (next.number !== now.number || next.name !== now.name) patch.ior = { ...ior, ...iorNumberChange(ior, next.number), name: next.name };
+    if (next.number !== now.number || next.name !== now.name) patch.ior = { ...ior, ...iorNumberChange(ior, next.number), name: next.name, ...unanswered };
     if (use) {
       const bond = draft.bond ?? {};
       const b = { type: bond.type ?? '', taxId: bond.taxId ?? '', suretyCode: bond.suretyCode ?? '' };
       const nextBond = group(report, 'bond', b, bondOf(file, use), eachNumber(filesOf(choice), bondOf));
-      if (nextBond !== b) patch.bond = nextBond.type ? { ...bond, ...nextBond } as ABIDocumentDraft['bond'] : {};
+      if (nextBond !== b) {
+        // Named, or the form would keep them.
+        const { type, taxId, suretyCode } = nextBond as { type: '8' | ''; taxId: string; suretyCode: string };
+        patch.bond = { ...bond, type: type || undefined, taxId: taxId || undefined, suretyCode: suretyCode || undefined };
+      }
     }
   }
 
@@ -157,12 +182,16 @@ export function fillEntry(draft: ABIDocumentDraft, choice: Choice): { patch: ABI
   if (type !== typed) patch.payment = { ...payment, ...paymentTypeChange(type ? Number(type) : undefined) };
 
   const consigneeOf = ({ client }: ClientFile, n = client.numbers[0]): Values => ({
-    name: nameOf(client, n), taxId: n?.number ?? '', address: fits(client.address1, 35), city: fits(client.city, 35),
-    state: stateOf(client, 20), postalCode: fits(client.postalCode, 10), country: client.country ?? '',
+    name: nameOf(client, n), taxId: n?.number ?? '', address: fits(street(client), 35) || fits(client.address1, 35), city: fits(client.city, 35),
+    state: stateOf(client, 10), postalCode: fits(client.postalCode, 10), country: client.country ?? '',
   });
+  // An entry made from this client's ISF says the same a little differently (server: prefillFromFiling).
+  const fromIsf = (f: ClientFile, n?: NumberRow): Values => ({ ...consigneeOf(f, n), address: street(f.client), state: stateOf(f.client, 4), country: f.client.country || 'US' });
   const c = draft.entryConsignee ?? {};
   const nowC: Values = { name: c.name ?? '', taxId: c.taxId ?? '', address: c.address ?? '', city: c.city ?? '', state: c.state ?? '', postalCode: c.postalCode ?? '', country: c.country ?? '' };
-  const nextC = group(report, 'consignee', nowC, consigneeOf(file, use), eachNumber(filesOf(choice), consigneeOf));
+  const nextC = group(report, 'consignee', nowC, consigneeOf(file, use), [...eachNumber(filesOf(choice), consigneeOf), ...eachNumber(filesOf(choice), fromIsf)]);
+  const { client } = file;
+  saysLeft(report, [['street', client.address1, nextC.address], ['address line 2', client.address2, nextC.address === street(client) ? 'in' : ''], ['city', client.city, nextC.city], ['state', client.state, nextC.state], ['postal code', client.postalCode, nextC.postalCode]]);
   if (nextC !== nowC) patch.entryConsignee = { ...c, ...nextC };
   return { patch, report };
 }

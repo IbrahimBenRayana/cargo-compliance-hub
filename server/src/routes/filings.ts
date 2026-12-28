@@ -1,5 +1,5 @@
 import { acknowledged } from '../services/clients/readiness.js';
-import { notOurs } from '../services/clients/clients.js';
+import { notOurs, sameImporter } from '../services/clients/clients.js';
 import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
 import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
@@ -203,7 +203,7 @@ router.post('/consolidation', filingMutationLimiter, async (req: AuthRequest, re
               status: 'draft',
               consolidationId,
               // The chosen client is the shared importer: another one is found by its number.
-              clientId: o?.importerNumber && o.importerNumber !== shared.importerNumber ? null : shared.clientId,
+              clientId: o?.importerNumber && !sameImporter(o.importerNumber, shared.importerNumber) ? null : shared.clientId,
               // ── LCL-mode overrides (per-HBL importer/consignee) ──
               importerName:    o?.importerName    ?? shared.importerName,
               importerNumber:  o?.importerNumber  ?? shared.importerNumber,

@@ -366,3 +366,21 @@ describe('only what CBP said last counts', () => {
     expect(await entryNow(e.id)).toMatchObject(ACCEPTED);
   });
 });
+
+it('a replacement CBP rejects gives the entry its client back, like the rest', async () => {
+  const e = await acceptedEntry();
+  const { orgId } = await entryNow(e.id);
+  const [a, b] = await Promise.all(['A', 'B'].map((name) => prisma.client.create({ data: { orgId, name } })));
+  const replace = async (clientId: string, verdict: 'ACCEPTED' | 'REJECTED', minute: number) => {
+    await prisma.abiDocument.update({ where: { id: e.id }, data: { clientId } });
+    const { id } = await e.send('REPLACE');
+    await e.says(minute, { app: 'AX', verdict, about: id });
+  };
+  await replace(a.id, 'ACCEPTED', 5);
+  await replace(b.id, 'REJECTED', 10);
+  expect(await entryNow(e.id)).toMatchObject({ clientId: a.id });
+  await prisma.abiDocument.update({ where: { id: e.id }, data: { clientId: null } });
+  await prisma.client.delete({ where: { id: a.id } }); // as after a restore
+  await replace(b.id, 'REJECTED', 15);
+  expect(await entryNow(e.id)).toMatchObject({ clientId: null });
+});

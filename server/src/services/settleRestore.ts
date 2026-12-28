@@ -237,6 +237,10 @@ async function settleAirBills(): Promise<void> {
 /** An entry can have been sent before its ISF, and so come back before it. */
 async function relink(sent: Sent[], say?: (line: string) => void): Promise<void> {
   const latest = new Map(sent.filter((c) => c.entityType === 'abi_document' && c.record.length > 0).map((c) => [c.entityId, c]));
+  for (const copy of say ? new Map(sent.filter((c) => c.record.length > 0).map((c) => [c.entityId, c])).values() : []) {
+    const clientId = copy.record[0].row.client_id as string | null | undefined;
+    if (clientId && !(await prisma.client.findUnique({ where: { id: clientId }, select: { id: true } }))) say!(`LINK LOST: the client chosen for ${describe(copy)} is lost. Add the client again and choose it.`);
+  }
   for (const copy of latest.values()) {
     const { filing_id: filingId, manifest_query_id: lookup } = copy.record[0].row as unknown as { filing_id: string | null; manifest_query_id: string | null };
     if (say && lookup && !(await prisma.manifestQuery.findUnique({ where: { id: lookup }, select: { id: true } }))) say(`LINK LOST: the bill lookup of ${describe(copy)} is lost.`);

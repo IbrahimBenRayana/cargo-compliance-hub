@@ -32,8 +32,10 @@ beforeEach(() => {
       saves.push(body);
       return answer(path.includes('abi-documents') ? { data: { ...entry, version: 2 } } : { ...filing, version: 2 });
     }
-    if (path.endsWith('/clients/search')) return answer({ data: [{ id: 'c1', name: client.name, number: '12-3456789' }], counts: { active: 1, archived: 0 }, pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 } });
+    if (path.endsWith('/clients/search')) return answer({ data: [{ id: 'c1', name: client.name, number: '12-3456789' }, { id: 'c2', name: 'Other Co', number: '98-7654321' }], counts: { active: 2, archived: 0 }, pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 } });
     if (path.endsWith('/clients/c1')) return answer({ client });
+    if (path.endsWith('/clients/c2')) return answer({ client: { ...client, id: 'c2', name: 'Other Co', paymentType: null, numbers: [{ ...client.numbers[0], id: 'n2', number: '98-7654321' }] } });
+    if (path.endsWith('/clients/c2/bonds')) return answer({ bonds: [] });
     if (path.endsWith('/clients/c1/bonds')) return answer({ bonds: [bond] });
     if (path.endsWith('/abi-documents/e1')) return answer({ data: entry });
     if (path.endsWith('/filings/f1')) return answer(filing);
@@ -96,6 +98,18 @@ it('on an entry: fills importer, bond, payment type and consignee, and saves the
   saves.length = 0;
   fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   expect(await saved()).toMatchObject({ clientId: null, payload: {} });
+});
+
+it('on an entry: another client without a bond takes the first one\'s off the screen too', async () => {
+  open('/abi-documents/e1/edit?step=importer');
+  await choose();
+  await screen.findByDisplayValue('036');
+  fireEvent.click(screen.getByRole('combobox', { name: 'Client' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Other/ }));
+  await screen.findByDisplayValue('98-7654321');
+  expect(screen.queryByDisplayValue('036')).toBeNull();
+  expect(screen.queryByDisplayValue('12-3456789')).toBeNull();
+  await waitFor(() => expect(saves.at(-1)).toMatchObject({ clientId: 'c2', payload: { bond: {} } }), { timeout: 4000 });
 });
 
 it('an entry shows the client it was saved with', async () => {

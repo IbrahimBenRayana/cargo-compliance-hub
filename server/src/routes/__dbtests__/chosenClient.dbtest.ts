@@ -82,6 +82,8 @@ describe('the check before a send', () => {
     const ours = { importerNumber: OURS, continuousBond: undefined, forPrincipal: {} };
     expect(codes(await b.ask(ours))).toEqual(['CLIENT_NOT_NAMED']);
     expect(codes(await b.ask({ ...ours, clientId }))).toEqual(['POWER_NOT_ON_FILE']);
+    // The broker's file on itself names nobody.
+    expect(codes(await b.ask({ ...ours, clientId: await b.add('Us', OURS) }))).toEqual(['CLIENT_NOT_NAMED']);
   });
 
   it('says so when the chosen client is archived', async () => {
@@ -111,7 +113,7 @@ describe('the check before a send', () => {
     expect(await b.call('POST', `/isf/${isf.id}/amend`, { importerNumber: OTHER })).toMatchObject({ status: 202 });
     // What CBP's yes writes onto the filing.
     expect(isfEditsToRow({ importerNumber: OTHER }, isf)).toMatchObject({ clientId: null });
-    expect(isfEditsToRow({ vesselName: 'X', importerNumber: ACME }, isf)).not.toHaveProperty('clientId');
+    expect(isfEditsToRow({ vesselName: 'X', importerNumber: '12-345678900' }, isf)).not.toHaveProperty('clientId');
   });
 });
 
@@ -141,6 +143,8 @@ describe('the choice', () => {
     expect((await b.call('PATCH', `/entry/${id}`, { payload: { entryType: '11' } })).body.data).toMatchObject({ clientId });
     const isf = await makeIsf(b.orgId, b.userId, { clientId });
     expect((await b.call('POST', '/entry', { payload: {}, filingId: isf.id })).body.data).toMatchObject({ clientId });
+    const isf3 = await makeIsf(b.orgId, b.userId, { clientId });
+    expect((await b.call('POST', '/entry', { payload: { ior: { number: OTHER } }, filingId: isf3.id })).body.data).toMatchObject({ clientId: null });
     const isf2 = await makeIsf(b.orgId, b.userId, { clientId });
     expect((await b.call('POST', '/entry', { payload: { ior: { number: OTHER } }, filingId: isf2.id, clientId: other })).body.data).toMatchObject({ clientId: other });
   });
@@ -159,7 +163,8 @@ describe('the choice', () => {
 
   it('can only be one of the broker\'s own clients', async () => {
     const [b, stranger] = [await broker(), await broker()];
-    const clientId = await stranger.add('Acme Imports', ACME);
+    const clientId = await stranger.add('Acme Imports', ACME, { power: false });
+    await b.add('Mine', OTHER); // without any file, nothing is checked
     const isf = await makeIsf(b.orgId, b.userId, {});
     const entry = await makeEntry(b.orgId, b.userId, b.filerCode);
     for (const [method, path, body] of [

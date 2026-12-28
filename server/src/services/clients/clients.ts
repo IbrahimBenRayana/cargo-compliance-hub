@@ -88,6 +88,9 @@ function view(client: Full, actor: Actor) {
   };
 }
 
+/** The same importer, however the number is written. */
+export const sameImporter = (a?: string | null, b?: string | null) => (a ?? '') === (b ?? '') || (!!a && !!b && !!importerNumberOf(a) && importerNumberOf(a)!.number === importerNumberOf(b)?.number);
+
 const NOT_FOUND: Answer = { httpStatus: 404, body: { error: 'Client not found' } };
 
 /** Why this client cannot be chosen for a filing, or null. An archived one can stay on: the send asks about it. */

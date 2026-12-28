@@ -52,6 +52,8 @@ import type { ResponseSummary } from './responses.js';
 interface AcceptedEntryVersion {
   payload: Prisma.InputJsonValue;
   releaseRequested: boolean;
+  /** Versions accepted before clients were kept have none. */
+  clientId?: string | null;
   transmissionId?: string;
   /** When CBP's acceptance reached us; versions accepted before this was kept have none. */
   acceptedAt?: string;
@@ -248,10 +250,12 @@ async function settleSummary(tx: Tx, entry: AbiDocument, opts: { transmissionId:
   if (refusedChange === 'REPLACE' && !fallback) {
     logger.warn({ docId: before.id }, '[CBP] Rejected replace of an entry with no accepted version on record; its data was left as sent');
   }
+  // A restored database can miss a client added after its backup.
+  const heldClient = fallback?.clientId ? await tx.client.findFirst({ where: { id: fallback.clientId, orgId: before.orgId }, select: { id: true } }) : null;
   const newVersion = summary.verdict === 'ACCEPTED' && change !== 'DELETE';
   // What was sent; before sends kept it, the entry itself is all there is.
   const kept = newVersion ? (await tx.cbpTransmission.findUnique({ where: { id: transmissionId }, select: { payloadSnapshot: true } }))?.payloadSnapshot : null;
-  const sent = (kept ?? before) as Pick<AbiDocument, 'payload' | 'releaseRequested'>;
+  const sent = (kept ?? before) as Pick<AbiDocument, 'payload' | 'releaseRequested' | 'clientId'>;
   const replaced = change ? [await heldTransmissionId(before, tx), ...(versionOf(before)?.replaced ?? [])].filter((id) => id != null) : [];
   // A rejected release was about the version CBP has now replaced.
   const from = { ...before, ...(newVersion && before.cargoReleaseStatus === 'REJECTED' && { cargoReleaseStatus: null }) };
@@ -284,11 +288,12 @@ async function settleSummary(tx: Tx, entry: AbiDocument, opts: { transmissionId:
         payload: fallback.payload,
         ...extractDenormFromPayload(fallback.payload),
         releaseRequested: fallback.releaseRequested,
+        ...(fallback.clientId !== undefined && { clientId: heldClient?.id ?? null }),
         // Resending what CBP holds carries no edits; keep the ones already saved.
         ...(!isDeepStrictEqual(before.payload, fallback.payload) && { rejectedPayload: before.payload as Prisma.InputJsonValue }),
       }),
       ...(newVersion && {
-        acceptedVersion: { payload: sent.payload, releaseRequested: sent.releaseRequested, transmissionId, acceptedAt: receivedAt.toISOString(), ...(replaced.length > 0 && { replaced }) } as unknown as Prisma.InputJsonValue,
+        acceptedVersion: { payload: sent.payload, releaseRequested: sent.releaseRequested, clientId: sent.clientId, transmissionId, acceptedAt: receivedAt.toISOString(), ...(replaced.length > 0 && { replaced }) } as unknown as Prisma.InputJsonValue,
         rejectedPayload: Prisma.DbNull,
       }),
     },

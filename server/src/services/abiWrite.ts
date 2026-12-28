@@ -7,6 +7,7 @@
  * Covers CREATE (createAbiDocumentForOrg) and SEND (sendAbiDocumentToCBP).
  * The send path's polling subsystem lives in ./abiPolling.ts.
  */
+import { sameImporter } from './clients/clients.js';
 import type { Acknowledged } from './clients/readiness.js';
 import { stampIorAttestation } from './abi/iorAttestation.js';
 import { dataIncomplete } from './cbp/entryIncomplete.js';
@@ -75,7 +76,9 @@ export async function createAbiDocumentForOrg(params: {
     if (!linkedFiling) {
       return { httpStatus: 404, body: { error: 'Linked ISF filing not found' } };
     }
-    clientId ??= linkedFiling.clientId;
+    // Not for another importer than the ISF's, and not when the caller said that there is none.
+    const importer = providedPayload?.ior?.number;
+    if (clientId === undefined && (!importer || sameImporter(importer, linkedFiling.importerNumber))) clientId = linkedFiling.clientId;
     const filingPrefill = prefillFromFiling(linkedFiling);
     initialPayload = { ...filingPrefill, ...initialPayload };
     if (filingPrefill.manifest && !providedPayload?.manifest) {
