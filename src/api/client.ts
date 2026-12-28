@@ -8,7 +8,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
-import type { Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSupplier, SuggestedMid, Supplier, SupplierInput } from '@/types/client';
+import type { Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
@@ -2607,8 +2607,8 @@ export const powersApi = {
 export const bondsApi = clientRecordsApi<Bond, BondInput>('bonds', 'bond');
 export const suppliersApi = {
   ...clientRecordsApi<Supplier, SupplierInput>('suppliers', 'supplier'),
-  async seen(clientId: string) {
-    return (await apiFetch<{ seen: SeenSupplier[] }>(`/api/v1/clients/${clientId}/suppliers-seen`)).seen;
+  seen(clientId: string) {
+    return apiFetch<SeenSuppliers>(`/api/v1/clients/${clientId}/suppliers-seen`);
   },
   async suggest(party: Omit<SupplierInput, 'mid' | 'postalCode'>) {
     return (await apiFetch<{ suggested: SuggestedMid | null }>('/api/v1/clients/suggest-mid', { method: 'POST', body: JSON.stringify(party) })).suggested;

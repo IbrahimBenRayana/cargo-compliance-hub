@@ -51,13 +51,14 @@ export function useRecordChange<T, R>(clientId: string, api: { name: string }, c
 export function useSeenSuppliers(clientId: string) {
   return useQuery({ queryKey: ['clients', clientId, 'suppliers', 'seen'], queryFn: () => suppliersApi.seen(clientId), refetchOnWindowFocus: false });
 }
-/** Asked for once the typing pauses. Null while the answer is for other details than those on the screen. */
+/** Asked for once the typing pauses. An answer is only given for the details now on the screen. */
 export function useSuggestedMid(party: Omit<SupplierInput, 'mid' | 'postalCode'>) {
   const now = JSON.stringify(party);
   const [asked, setAsked] = useState(now);
   useEffect(() => { const wait = setTimeout(() => setAsked(now), 350); return () => clearTimeout(wait); }, [now]);
-  const answer = useQuery({ queryKey: ['suggested-mid', asked], queryFn: () => suppliersApi.suggest(JSON.parse(asked)) });
-  return asked === now ? answer.data ?? null : null;
+  const { data, isError, refetch } = useQuery({ queryKey: ['suggested-mid', asked], queryFn: () => suppliersApi.suggest(JSON.parse(asked)) });
+  const current = asked === now;
+  return { suggested: (current && data) || null, waiting: !current || (data === undefined && !isError), failed: current && isError, retry: () => { void refetch(); } };
 }
 
 /** Read anew each time the page opens: it changes with every accepted filing. */

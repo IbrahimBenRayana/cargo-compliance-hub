@@ -54,7 +54,7 @@ beforeEach(() => {
   checks.list.mockResolvedValue([]);
   bonds.list.mockResolvedValue([]);
   suppliers.list.mockResolvedValue([]);
-  suppliers.seen.mockResolvedValue([]);
+  suppliers.seen.mockResolvedValue({ seen: [], unsaved: 0 });
 });
 
 describe('the list', () => {

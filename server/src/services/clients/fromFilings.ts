@@ -4,7 +4,7 @@
  * whatever is not plain is listed for a person to decide. Nothing remembers
  * that it ran: a number that has a client is simply not offered again.
  */
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { prisma } from '../../config/database.js';
@@ -25,25 +25,29 @@ export const plain = (name: string) => name.toUpperCase().replace(/[^\p{L}\p{N}]
 const company = (number: string) => (/^\d{2}-/.test(number) ? number.slice(0, 10) : number);
 
 /** Nine digits without dashes are an EIN or a Social Security number. Both ways to read them; none for anything else. */
-export function readings(raw: string) {
+function readings(raw: string) {
   const d = raw.replace(/\s/g, '');
   return /^\d{9}$/.test(d) ? [`${d.slice(0, 2)}-${d.slice(2)}`, `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`].map((n) => canonicalImporterNumber(n)!) : [];
 }
 
-async function past(db: Prisma.TransactionClient, orgId: string) {
+/** Every filing CBP accepted, with its importer as it was filed and the manufacturers it names. */
+export const acceptedFilings = (orgId: string) => Prisma.sql`
+  -- Not proven: it may have been changed after CBP accepted it, and CBP's answer to that is not known.
+  -- On an ISF-5 the importer is the carrier or forwarder.
+  SELECT 'isf' AS kind, id, created_at, btrim(coalesce(importer_name, '')) AS name, upper(btrim(coalesce(importer_number, ''))) AS number, false AS by_broker, cbp_state <> 'NOT_ON_FILE' OR status = 'accepted' AS proven,
+    jsonb_path_query_array(manufacturer, 'lax $[*]') AS makers
+  FROM filings WHERE org_id = ${orgId}::uuid AND filing_type <> 'ISF-5' AND (cbp_state <> 'NOT_ON_FILE' OR status IN ('accepted', 'amended'))
+  UNION ALL
+  -- What CBP accepted, not what was changed since.
+  SELECT 'entry', id, created_at, btrim(coalesce(body->'ior'->>'name', '')), upper(btrim(coalesce(body->'ior'->>'number', ''))), coalesce(body->'ior'->>'brokerActingAsIor', '') = 'true', cbp_state = 'NOT_ON_FILE' OR accepted_version IS NOT NULL,
+    jsonb_path_query_array(body, 'lax $.manifest[*].invoices[*].items[*].parties[*] ? (@.type == "manufacturer")')
+  FROM (SELECT *, coalesce(accepted_version->'payload', payload) AS body FROM abi_documents
+        WHERE org_id = ${orgId}::uuid AND (cbp_state <> 'NOT_ON_FILE' OR status = 'ACCEPTED')) AS e`;
+
+export async function past(db: Prisma.TransactionClient, orgId: string) {
   const rows = await db.$queryRaw<Row[]>`
     SELECT kind, name, number, by_broker AS "byBroker", proven, count(*)::int AS count, max(created_at) AS last, min(created_at) AS since, (array_agg(id ORDER BY created_at, id))[1]::text AS first
-    FROM (
-      -- Not proven: it may have been changed after CBP accepted it, and CBP's answer to that is not known.
-      -- On an ISF-5 the importer is the carrier or forwarder.
-      SELECT 'isf' AS kind, id, created_at, btrim(coalesce(importer_name, '')) AS name, upper(btrim(coalesce(importer_number, ''))) AS number, false AS by_broker, cbp_state <> 'NOT_ON_FILE' OR status = 'accepted' AS proven
-      FROM filings WHERE org_id = ${orgId}::uuid AND filing_type <> 'ISF-5' AND (cbp_state <> 'NOT_ON_FILE' OR status IN ('accepted', 'amended'))
-      UNION ALL
-      -- What CBP accepted, not what was changed since.
-      SELECT 'entry', id, created_at, btrim(coalesce(ior->>'name', '')), upper(btrim(coalesce(ior->>'number', ''))), coalesce(ior->>'brokerActingAsIor', '') = 'true', cbp_state = 'NOT_ON_FILE' OR accepted_version IS NOT NULL
-      FROM (SELECT *, coalesce(accepted_version->'payload', payload)->'ior' AS ior FROM abi_documents
-            WHERE org_id = ${orgId}::uuid AND (cbp_state <> 'NOT_ON_FILE' OR status = 'ACCEPTED')) AS e
-    ) AS all_filings
+    FROM (${acceptedFilings(orgId)}) AS all_filings
     GROUP BY kind, name, number, by_broker, proven
     ORDER BY last DESC, first`;
   const [org, taken] = [
@@ -57,21 +61,26 @@ async function past(db: Prisma.TransactionClient, orgId: string) {
   return { rows, own, taken };
 }
 
-async function find(db: Prisma.TransactionClient, orgId: string) {
-  const { rows, own, taken } = await past(db, orgId);
-  const clients = new Map(taken.map((t) => [t.number, t.client]));
+/** Which importer number a filing is under. */
+export function reader({ rows, taken }: Pick<Awaited<ReturnType<typeof past>>, 'rows' | 'taken'>) {
   /** The names each number goes by here. */
   const names = new Map<string, Set<string>>();
   const goesBy = (number: string, name: string | null) => { if (name) names.set(number, (names.get(number) ?? new Set()).add(plain(name))); };
   for (const t of taken) { goesBy(t.number, t.client.name); goesBy(t.number, t.nameOnFile); }
   for (const r of rows) if (readings(r.number).length === 0) { const n = canonicalImporterNumber(r.number); if (n) goesBy(n.number, r.name); }
   /** Nine digits alone count for the one number that they fit under the same name. */
-  const read = (r: Row) => {
+  return (r: Pick<Row, 'name' | 'number'>) => {
     const either = readings(r.number);
     if (either.length === 0) return canonicalImporterNumber(r.number);
     const fits = either.filter((n) => names.get(n.number)?.has(plain(r.name)));
     return fits.length === 1 ? fits[0] : null;
   };
+}
+
+async function find(db: Prisma.TransactionClient, orgId: string) {
+  const { rows, own, taken } = await past(db, orgId);
+  const clients = new Map(taken.map((t) => [t.number, t.client]));
+  const read = reader({ rows, taken });
 
   const found = new Map<string, Found>();
   let leftOut = 0;

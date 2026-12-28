@@ -5,7 +5,6 @@ import { Pencil, Plus } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { COUNTRIES } from '@/data/geo';
 import { useClientRecords, useSeenSuppliers } from '@/hooks/useClients';
-import { formatDay } from '@/lib/calendarDay';
 import type { Client, SeenSupplier, Supplier } from '@/types/client';
 import { can } from './recordForm';
 import { RecordSection, RemoveDialog } from './RecordParts';
@@ -15,8 +14,9 @@ type Open = { what: 'add'; from?: SeenSupplier } | { what: 'edit' | 'remove'; su
 const FIRST = 5;
 const LINE = 'mt-0.5 break-words text-[12.5px] text-muted-foreground';
 
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const count = (n: number, one: string, many: string) => (n > 0 ? `${n} ${n === 1 ? one : many}` : '');
-const seenWords = (s: SeenSupplier) => `On ${[count(s.isfs, 'ISF', 'ISFs'), count(s.entries, 'entry', 'entries')].filter(Boolean).join(' and ')}, last on ${formatDay(s.lastSeen.slice(0, 10))}`;
+const seenWords = (s: SeenSupplier) => `On ${[count(s.isfs, 'ISF', 'ISFs'), count(s.entries, 'entry', 'entries')].filter(Boolean).join(' and ')}, last on ${DAY.format(new Date(s.lastSeen))}`;
 const where = (s: Pick<Supplier, 'address' | 'city' | 'state' | 'postalCode'> & { country: string | null }) =>
   [s.address, s.city, [s.state, s.postalCode].filter(Boolean).join(' '), COUNTRIES.find((c) => c.value === s.country)?.label ?? s.country].filter(Boolean).join(', ');
 
@@ -33,11 +33,11 @@ export function ClientSuppliers({ client, role }: { client: Client; role: string
           <>
             {suppliers.length === 0 && <p className="text-[13px]">None saved.</p>}
             <ul className="divide-y divide-border/70">
-              {suppliers.map((s) => <SupplierRow key={s.id} supplier={s} seen={seen.data?.find((x) => x.supplierIds.includes(s.id))} role={role} onOpen={setOpen} />)}
+              {suppliers.map((s) => <SupplierRow key={s.id} supplier={s} seen={seen.data?.seen.find((x) => x.supplierIds.includes(s.id))} role={role} onOpen={setOpen} />)}
             </ul>
             {canEdit && <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => setOpen({ what: 'add' })}><Plus aria-hidden />Add a supplier</Button>}
             {seen.isError && !seen.data && <p role="alert" className="mt-4 text-[12.5px]">We could not look through the past filings. <button type="button" className="font-medium underline underline-offset-2" onClick={() => seen.refetch()}>Try again</button></p>}
-            <OnFilings seen={(seen.data ?? []).filter((s) => s.supplierIds.length === 0)} onAdd={canEdit ? (from) => setOpen({ what: 'add', from }) : undefined} />
+            <OnFilings seen={(seen.data?.seen ?? []).filter((s) => s.supplierIds.length === 0)} total={seen.data?.unsaved ?? 0} onAdd={canEdit ? (from) => setOpen({ what: 'add', from }) : undefined} />
           </>
         )}
       </RecordSection>
@@ -57,7 +57,7 @@ function SupplierRow({ supplier: s, seen, role, onOpen }: { supplier: Supplier; 
       <p className={LINE}>{where(s)}</p>
       {s.mid
         ? <p className="mt-1 text-[12.5px]">Manufacturer ID <span className="break-all font-mono">{s.mid}</span></p>
-        : <p className={LINE}>No manufacturer ID entered.{s.suggested && <> Suggested: <span className="break-all font-mono">{s.suggested.mid}</span></>}</p>}
+        : <p className={LINE}>No manufacturer ID entered.{s.suggested && <> Suggested: <span className="break-all font-mono">{s.suggested.mid}</span>{s.suggested.other && <> (entries sent from here use <span className="break-all font-mono">{s.suggested.other}</span>)</>}</>}</p>}
       {differs && <p className="mt-0.5 text-[12.5px] text-soon">The name and address give <span className="break-all font-mono">{s.suggested!.mid}</span>. Check which one CBP has.</p>}
       {seen && <p className={LINE}>{seenWords(seen)}</p>}
       {canEdit && (
@@ -70,7 +70,7 @@ function SupplierRow({ supplier: s, seen, role, onOpen }: { supplier: Supplier; 
   );
 }
 
-function OnFilings({ seen, onAdd }: { seen: SeenSupplier[]; onAdd?: (s: SeenSupplier) => void }) {
+function OnFilings({ seen, total, onAdd }: { seen: SeenSupplier[]; total: number; onAdd?: (s: SeenSupplier) => void }) {
   const [all, setAll] = useState(false);
   if (seen.length === 0) return null;
   return (
@@ -88,7 +88,8 @@ function OnFilings({ seen, onAdd }: { seen: SeenSupplier[]; onAdd?: (s: SeenSupp
           </li>
         ))}
       </ul>
-      {!all && seen.length > FIRST && <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 px-2" onClick={() => setAll(true)}>Show all {seen.length}</Button>}
+      {!all && seen.length > FIRST && <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 px-2" onClick={() => setAll(true)}>{total > seen.length ? `Show the latest ${seen.length} of ${total}` : `Show all ${total}`}</Button>}
+      {all && total > seen.length && <p className={LINE}>The latest {seen.length} of {total}. When you add one, the next takes its place.</p>}
     </div>
   );
 }

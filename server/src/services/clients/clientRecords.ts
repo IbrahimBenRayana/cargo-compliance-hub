@@ -22,7 +22,7 @@ export const withoutSsn = (s: string) => s.replace(/(?<!\d)\d{3}([- ])\d{2}\1(\d
 /** Nor an EIN or a CBP-assigned number: for viewers and the history. */
 const withoutNumbers = (s: string) => withoutSsn(s).replace(/(?<![\dA-Za-z-])(\d{2}-\d{7}[0-9A-Z]{0,2}|\d{6}-\d{5})(?![\dA-Za-z])/g, maskNumber);
 /** In every text of an answer or a history entry. */
-function masked<T>(v: T): T {
+export function masked<T>(v: T): T {
   if (typeof v === 'string') return withoutNumbers(v) as T;
   if (Array.isArray(v)) return v.map(masked) as T;
   if (v && typeof v === 'object' && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, masked(x)])) as T;

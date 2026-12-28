@@ -126,7 +126,7 @@ export type BondInput = Omit<Bond, 'id' | 'version' | 'status' | 'files' | 'amou
 
 export interface SuggestedMid {
   mid: string;
-  /** Another way CBP may have it. */
+  /** What an entry sent from here has today, where that is not the same. */
   other: string | null;
 }
 export interface Supplier {
@@ -155,6 +155,8 @@ export interface SeenSupplier extends Pick<Supplier, 'name' | 'address' | 'city'
   entries: number;
   lastSeen: string;
 }
+/** `unsaved`: how many there are in all, also when not every one is listed. */
+export interface SeenSuppliers { seen: SeenSupplier[]; unsaved: number }
 
 /** An importer on past filings that has no client yet. */
 export interface PastImporter {
