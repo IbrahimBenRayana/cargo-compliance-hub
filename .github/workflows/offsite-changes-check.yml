@@ -1,0 +1,28 @@
+name: Off-site Changes Watch
+
+# Looks from OUTSIDE the server whether the database's changes still arrive.
+# The server sends them every 2 minutes; this fails, and emails the repo owner,
+# when nothing usable arrived for 15. See docs/ops/OFFSITE_BACKUP.md.
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check that changes arrive
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Look for recent changes
+        env:
+          BACKUP_URL: ${{ secrets.BACKUP_URL }}
+          BACKUP_LIST_SAS: ${{ secrets.BACKUP_LIST_SAS }}
+          BACKUP_PREFIXES: ' ' # the nightly backup has its own check
+          CHANGES_PREFIXES: prod
+        run: bash deploy/scripts/check-offsite-backup.sh

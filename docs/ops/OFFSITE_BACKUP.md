@@ -92,7 +92,8 @@ The first run starts a series. Then add to root's crontab:
 */2 * * * * /opt/mycargolens/scripts/backup-offsite.sh changes >> /var/log/mycargolens-backup.log 2>&1
 ```
 
-`CHANGES_PREFIXES=prod` makes `check-offsite-backup.sh` fail when nothing usable arrived for 15 minutes.
+`.github/workflows/offsite-changes-check.yml` looks every 30 minutes, once it is on `main`, and fails when nothing
+usable arrived for 15 minutes. **Switch the changes on before that**, or it fails from the start.
 
 **Switch it off:** remove the line, wait for a run that is still going, then **always** drop the slot, or the server goes on keeping changes:
 `docker exec mycargolens-db psql -U mycargolens -c "select pg_drop_replication_slot('offsite_changes')"`
