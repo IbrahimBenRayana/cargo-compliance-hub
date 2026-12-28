@@ -33,19 +33,22 @@ for prefix in ${BACKUP_PREFIXES:-prod}; do
 done
 
 for prefix in ${CHANGES_PREFIXES:-}; do
-  now="$(date -u +%s)"
-  oldest="$(ago $((now - ${MAX_MINUTES:-15} * 60)) '%Y-%m-%d/%H%M%SZ')"
-  latest=""
-  for back in 0 1; do
-    names="$(list "$prefix-changes/$(ago $((now - back * 3600)) '%Y-%m-%d/%H')")" || { echo "::error::$prefix: could not list the changes"; status=1; continue 2; }
-    latest="$(printf '%s' "$names" | grep -o "<Name>$prefix-changes/[^<]*Z-" | sed "s|<Name>$prefix-changes/||; s|-\$||" | LC_ALL=C sort | tail -1 || true)"
-    [ -n "$latest" ] && break
+  blobs=""
+  for back in 0 1 2; do
+    blobs+="$(list "$prefix-changes/$(ago $(($(date -u +%s) - back * 86400)) %Y-%m-%d)/")" || { echo "::error::$prefix: could not list the changes"; status=1; continue 2; }
   done
-  if [ -z "$latest" ] || [[ "$latest" < "$oldest" ]]; then
-    echo "::error::$prefix: no changes of the database arrived in the last ${MAX_MINUTES:-15} minutes (latest: ${latest:-none in an hour})"
-    status=1
-  else
-    echo "$prefix: OK, latest changes $latest"
-  fi
+  # By the storage's clock, and only in a series that has its copy of the database: without it, changes are of no use.
+  printf '%s' "$blobs" | python3 -c '
+import re, sys, time
+from email.utils import parsedate_to_datetime
+prefix, minutes = sys.argv[1], int(sys.argv[2])
+files = re.findall(r"<Name>([^<]+)</Name>.*?<Last-Modified>([^<]+)<", sys.stdin.read(), re.S)
+usable = {n.rsplit("/", 1)[0] for n, _ in files if n.endswith("/base.tar.gz.gpg")}
+ages = [(time.time() - parsedate_to_datetime(t).timestamp()) / 60 for n, t in files if n.rsplit("/", 1)[0] in usable]
+if ages and min(ages) <= minutes:
+    print(f"{prefix}: OK, latest changes {min(ages):.0f} minutes ago")
+else:
+    print(f"::error::{prefix}: no usable changes of the database arrived in the last {minutes} minutes (latest: " + (f"{min(ages):.0f} minutes ago)" if ages else "none in 3 days)"))
+    sys.exit(1)' "$prefix" "${MAX_MINUTES:-15}" || status=1
 done
 exit $status

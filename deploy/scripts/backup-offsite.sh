@@ -11,9 +11,10 @@
 # from outside the server.
 #
 # `backup-offsite.sh changes`, every 2 minutes, sends what changed in the
-# database since: <prefix>-changes/<date>/<time>-<Postgres's own file name>.
-# restore-database.sh puts these on top of the nightly copy.
-set -euo pipefail
+# database since, in series: <prefix>-changes/<date>/<time>-<random>/ holds one
+# copy of the database's own files (base.tar.gz.gpg) and every change file after
+# it, under Postgres's own names. restore-database.sh puts them together.
+set -Eeuo pipefail
 umask 077
 
 CONF="${BACKUP_CONF:-/etc/mycargolens-backup.conf}"
@@ -35,13 +36,14 @@ SETTINGS="${BACKUP_SETTINGS:-.env docker-compose.yml mqipt}" # in APP_DIR
 MAX_BYTES=$((4500 * 1024 * 1024)) # Azure takes up to 5000 MiB in one request
 
 MODE="${1:-full}"
-case "$MODE" in full) LOCK=lock; MAX_TIME=3600;; changes) LOCK=lock-changes; MAX_TIME=90; BACKUP_PREFIX="$BACKUP_PREFIX-changes";; *) echo "usage: $0 [changes]" >&2; exit 2;; esac
+case "$MODE" in full) LOCK=lock;; changes) LOCK=lock-changes;; *) echo "usage: $0 [changes]" >&2; exit 2;; esac
 
 mkdir -p "$STATE_DIR"
 exec 9>"$STATE_DIR/$LOCK"
 if command -v flock >/dev/null; then flock -n 9 || { echo "[offsite] another run is busy ($MODE)" >&2; exit 1; }; fi
 
-WORK="$(mktemp -d "$STATE_DIR/run.XXXXXX")"
+rm -rf "$STATE_DIR/run-$MODE".* # of a run that was killed
+WORK="$(mktemp -d "$STATE_DIR/run-$MODE.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 trap 'echo "[offsite] FAILED at line $LINENO" >&2' ERR
 mkdir "$WORK/gnupg"
@@ -54,18 +56,22 @@ encrypt() { # encrypt <file>, from stdin
     --recipient-file "$BACKUP_PUBKEY" --output "$1" --encrypt
 }
 
-send() { # send <file> <name>
+PLACE="$BACKUP_PREFIX/$DAY/$TIME-"
+MAX_TIME=3600
+RETRY=4
+send() { # send <file> <name>; 9 when the name exists
   local size md5 code
   size="$(wc -c < "$1" | tr -d ' ')"
   if [ "$size" -gt "$MAX_BYTES" ]; then echo "[offsite] $2 is too large for one request ($size bytes)" >&2; return 1; fi
   md5="$(openssl dgst -md5 -binary "$1" | base64)"
   # The token goes through a file: arguments are visible to every process.
   # Azure compares the checksum, and refuses a name that exists.
-  printf 'url = "%s/%s/%s/%s-%s?%s"\n' "$BACKUP_URL" "$BACKUP_PREFIX" "$DAY" "$TIME" "$2" "$BACKUP_SAS" > "$WORK/curl"
+  printf 'url = "%s/%s%s?%s"\n' "$BACKUP_URL" "$PLACE" "$2" "$BACKUP_SAS" > "$WORK/curl"
   code="$(curl --silent --show-error --config "$WORK/curl" --request PUT --upload-file "$1" \
-    --retry 4 --retry-delay 15 --connect-timeout 30 --max-time "$MAX_TIME" \
+    --retry "$RETRY" --retry-delay 15 --connect-timeout 30 --max-time "$MAX_TIME" \
     -H 'Expect:' -H 'x-ms-version: 2023-11-03' -H 'x-ms-blob-type: BlockBlob' -H "Content-MD5: $md5" -H 'If-None-Match: *' \
     --output "$WORK/answer" --write-out '%{http_code}')"
+  if [ "$MODE" = changes ] && [ "$code" = 409 ]; then return 9; fi
   if [ "$code" != 201 ]; then
     echo "[offsite] storage refused $2: HTTP $code $(grep -o '<Code>[^<]*' "$WORK/answer" 2>/dev/null | cut -c7-)" >&2
     return 1
@@ -74,49 +80,87 @@ send() { # send <file> <name>
   [ "$MODE" = changes ] || echo "[offsite] sent $2 ($size bytes)"
 }
 
-sql() { docker exec "$DB_CONTAINER" psql -XAtq -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -c "$1"; }
+: > "$WORK/complete"
 
-# Postgres keeps every change file until this slot has moved past it, so nothing
-# is skipped when a run fails or the storage is away for a while.
-SLOT=offsite_changes
-slot="$(sql "select coalesce(wal_status, 'lost') from pg_replication_slots where slot_name = '$SLOT'")"
-NEEDS_FULL="$STATE_DIR/needs-full" # the changes sent have no nightly copy to go on top of yet
+# ---- Changes ----
 
-changes() {
-  local name end few
-  if [ -z "$slot" ] || [ "$slot" = lost ]; then
-    # Without a limit, a storage that stays away would fill the server's disk.
-    if [ "$(sql 'show max_slot_wal_keep_size')" = -1 ]; then echo "[offsite] set max_slot_wal_keep_size first, see docs/ops/OFFSITE_BACKUP.md" >&2; return 1; fi
-    echo "[offsite] changes: starting$([ -z "$slot" ] || echo " again, some were lost"). A full copy follows"
-    touch -t 200001010000 "$NEEDS_FULL"
-    if [ -n "$slot" ]; then sql "select pg_drop_replication_slot('$SLOT')" >/dev/null; fi
-    sql "select pg_create_physical_replication_slot('$SLOT', true)" >/dev/null
-  fi
-  # Closes the current file. The restore point makes sure that there is one also
-  # when nothing changed: that is how the check sees that this still runs.
-  # Not while many are waiting: each takes 16 MB on this server, however little is in it.
-  few="from pg_replication_slots where slot_name = '$SLOT' and pg_current_wal_lsn() - restart_lsn < 5 * pg_size_bytes(current_setting('wal_segment_size'))"
-  sql "select pg_create_restore_point('offsite') $few" >/dev/null
-  sql "select pg_switch_wal() $few" >/dev/null
-  sql "with s as (select restart_lsn - '0/0' as sent, pg_current_wal_flush_lsn() - '0/0' as written, pg_size_bytes(current_setting('wal_segment_size')) as size from pg_replication_slots where slot_name = '$SLOT')
-    select pg_walfile_name('0/0'::pg_lsn + (n * size + 1)), '0/0'::pg_lsn + (n + 1) * size from s, generate_series(div(sent, size), div(written, size) - 1) as n order by n" > "$WORK/files"
-  while IFS='|' read -r name end; do
-    # shellcheck disable=SC2016 # for the shell in the container
-    docker exec "$DB_CONTAINER" sh -c 'cat "$PGDATA/pg_wal/$1"' - "$name" < /dev/null | gzip | encrypt "$WORK/change.gpg"
-    send "$WORK/change.gpg" "$name.gz.gpg"
-    rm "$WORK/change.gpg"
-    sql "select pg_replication_slot_advance('$SLOT', '$end')" < /dev/null >/dev/null
-  done < "$WORK/files"
-  # Once an hour until it works.
-  if [ -n "$(find "$NEEDS_FULL" -mmin +60 2>/dev/null)" ]; then
-    touch "$NEEDS_FULL"
-    bash "$0" 9>&-
-    rm "$NEEDS_FULL"
-  fi
+SLOT=offsite_changes          # Postgres keeps every change file until this has moved past it
+SERIES="$STATE_DIR/series"    # the one that changes go to now
+sql() { docker exec "$DB_CONTAINER" psql -XAtq -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -c "$1" < /dev/null; }
+
+ship() { # ship <series>...: every file since the last run, to each of them. A series that already has another file of that name is over
+  local few closed name end at code newest="${*: -1}" size="pg_size_bytes(current_setting('wal_segment_size'))"
+  few="from pg_replication_slots where slot_name = '$SLOT' and pg_current_wal_lsn() - restart_lsn < 5 * $size"
+  while :; do
+    # Closes the current file. The restore point makes sure that there is one also when nothing
+    # changed: that is how the check sees that this still runs. Not while many are waiting,
+    # each takes 16 MB on this server: they go first.
+    closed="$(sql "select 1 $few")"
+    if [ -n "$closed" ]; then
+      sql "select pg_create_restore_point('offsite')" >/dev/null
+      sql "select pg_switch_wal()" >/dev/null
+    fi
+    sql "with s as (select restart_lsn - '0/0' as sent, pg_current_wal_flush_lsn() - '0/0' as written, $size as size from pg_replication_slots where slot_name = '$SLOT')
+      select pg_walfile_name('0/0'::pg_lsn + (n * size + 1)), '0/0'::pg_lsn + (n + 1) * size from s, generate_series(div(sent, size), div(written, size) - 1) as n order by n" > "$WORK/files"
+    while IFS='|' read -r name end; do
+      # shellcheck disable=SC2016 # for the shell in the container
+      docker exec "$DB_CONTAINER" sh -c 'cat "$PGDATA/pg_wal/$1"' - "$name" < /dev/null | gzip | encrypt "$WORK/change.gpg"
+      for at in "$@"; do
+        [ -e "$WORK/over-${at##*/}" ] && continue
+        PLACE="$BACKUP_PREFIX-changes/$at/" code=0
+        send "$WORK/change.gpg" "$name.gz.gpg" || code=$?
+        # The server was put back to an earlier state, or an answer got lost.
+        if [ "$code" = 9 ]; then touch "$WORK/over-${at##*/}"; elif [ "$code" != 0 ]; then return 1; fi
+      done
+      rm "$WORK/change.gpg"
+      [ -e "$WORK/over-${newest##*/}" ] && return 0 # not sent anywhere that lasts: stays waiting
+      sql "select pg_replication_slot_advance('$SLOT', '$end')" >/dev/null
+    done < "$WORK/files"
+    [ -z "$closed" ] || return 0
+    # Postgres gave up on it just now. The next run starts again.
+    [ -s "$WORK/files" ] || { echo "[offsite] the server no longer has all changes" >&2; return 1; }
+  done
 }
 
-: > "$WORK/complete"
+changes() {
+  local series="" new status
+  RETRY=1 MAX_TIME=60
+  # Without a limit, a storage that stays away would fill the server's disk.
+  if [ "$(sql 'show max_slot_wal_keep_size')" = -1 ]; then echo "[offsite] set max_slot_wal_keep_size first, see docs/ops/OFFSITE_BACKUP.md" >&2; return 1; fi
+  status="$(sql "select coalesce(wal_status, 'lost') from pg_replication_slots where slot_name = '$SLOT'")"
+  if [ "$status" = lost ]; then
+    echo "[offsite] changes: the storage was away too long, some are lost"
+    sql "select pg_drop_replication_slot('$SLOT')" >/dev/null; status=""
+  fi
+  if [ -z "$status" ]; then
+    rm -f "$SERIES"
+    sql "select pg_create_physical_replication_slot('$SLOT', true)" >/dev/null
+  fi
+  if [ -s "$SERIES" ]; then
+    series="$(cat "$SERIES")"
+    ship "$series"
+    if [ -e "$WORK/over-${series##*/}" ]; then rm -f "$SERIES"; series=""; fi
+  fi
+  if [ -n "$series" ] && [ -z "$(find "$SERIES" -mmin +1430)" ]; then return 0; fi
+
+  # A new series every day. Tried again at each run until it works; the old one goes on until then.
+  new="$DAY/$TIME-$(openssl rand -hex 4)"
+  docker exec "$DB_CONTAINER" pg_basebackup -U "$DB_USER" --pgdata=- --format=tar --wal-method=fetch --checkpoint=fast < /dev/null | gzip | encrypt "$WORK/base.gpg"
+  PLACE="$BACKUP_PREFIX-changes/$new/" MAX_TIME=1800
+  send "$WORK/base.gpg" base.tar.gz.gpg
+  rm "$WORK/base.gpg"
+  MAX_TIME=60
+  # To both, so that the old one reaches past the moment at which the new one starts.
+  # shellcheck disable=SC2086 # none or one
+  ship $series "$new"
+  echo "$new" > "$SERIES.new"
+  mv "$SERIES.new" "$SERIES"
+  echo "[offsite] changes: new series $new"
+}
+
 if [ "$MODE" = changes ]; then changes; exit; fi
+
+# ---- Nightly copy ----
 
 # pg_dump fails here, not at restore time: pipefail stops the run.
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" --format=custom "$DB_NAME" | encrypt "$WORK/database.gpg"
@@ -136,12 +180,6 @@ LC_ALL=C comm -13 "$SENT" "$WORK/uploads" > "$WORK/uploads-new"
 if [ -s "$WORK/uploads-new" ]; then
   tar -cf - -C "$UPLOADS_DIR" -T "$WORK/uploads-new" | encrypt "$WORK/uploads.gpg"
   send "$WORK/uploads.gpg" uploads.tar.gpg
-fi
-
-# Changes only fit on a copy of the database's own files.
-if [ -n "$slot" ]; then
-  docker exec "$DB_CONTAINER" pg_basebackup -U "$DB_USER" --pgdata=- --format=tar --wal-method=fetch --checkpoint=fast | gzip | encrypt "$WORK/base.gpg"
-  send "$WORK/base.gpg" base.tar.gz.gpg
 fi
 
 cp "$WORK/complete" "$WORK/complete-copy"

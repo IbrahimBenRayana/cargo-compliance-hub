@@ -63,6 +63,39 @@ worth doing.
 Put the day the tokens expire in a calendar. After it, backups stop, the check fails, **and nothing can be
 sent to CBP** (next section).
 
+## Changes between the nights
+
+Not live yet. `backup-offsite.sh changes` runs every 2 minutes. It closes the file in which Postgres writes its
+changes, sends it encrypted, and only then lets Postgres discard it. So a failed run skips nothing: the next
+one sends what is waiting. Measured with a server destroyed just before the next run: 1 minute 59 seconds lost.
+
+Changes go in series, `<prefix>-changes/<date>/<time>-<random>/`. Each starts with a copy of the database's own
+files (`base.tar.gz.gpg`), because changes cannot go on top of `database.dump.gpg`. A new one starts every day,
+on a new server, after a server was put back to an earlier state, and after falling too far behind. Until its
+copy has arrived every run fails, and so does the check. While that copy is being sent, changes wait.
+
+It needs no restart of the database, and the nightly backup does not depend on it. When the storage stays away,
+the server keeps up to 10 GB of changes, then drops the oldest and starts a new series.
+
+**Switch it on**, on the server as root, with the current `backup-offsite.sh` installed:
+
+```bash
+docker exec mycargolens-db psql -U mycargolens -c "alter system set max_slot_wal_keep_size = '10GB'" -c "select pg_reload_conf()"
+/opt/mycargolens/scripts/backup-offsite.sh changes
+```
+
+The first run starts a series. Then add to root's crontab:
+
+```
+*/2 * * * * /opt/mycargolens/scripts/backup-offsite.sh changes >> /var/log/mycargolens-backup.log 2>&1
+```
+
+`CHANGES_PREFIXES=prod` makes `check-offsite-backup.sh` fail when nothing usable arrived for 15 minutes.
+
+**Switch it off:** remove the line, then **always** drop the slot, or the server goes on keeping changes:
+`docker exec mycargolens-db psql -U mycargolens -c "select pg_drop_replication_slot('offsite_changes')"`
+and delete `/var/lib/mycargolens-backup/series`.
+
 ## Copies of CBP messages and entry numbers
 
 Not live yet. `server/src/services/offsiteCopy.ts` saves an encrypted copy to the same storage, in
@@ -109,7 +142,16 @@ It does not cover setting up a new server, opening an uploaded document, or read
 next number, and production would stop sending. Blank `OFFSITE_COPY_TOKEN` and set `ABI_TRANSPORT=mock` first.
 
 1. Pick the latest `prod/<date>/<time>-complete` and download the files with the same time. It lists the
-   size and SHA-256 of each.
+   size and SHA-256 of each. If changes were sent too, get the database from minutes before the loss instead,
+   on the computer with the private key and docker, after `az login`:
+
+   ```bash
+   ACCOUNT=<storage account> bash deploy/scripts/restore-database.sh prod database.dump.gpg
+   ```
+
+   Use its result in place of `TIME-database.dump.gpg` in step 3. If it says LOOK, something at the end
+   is missing, and it says what. With `UNTIL='2027-01-15 14:05:00+00'` it stops at that moment, for example before
+   something was deleted by mistake.
 2. Settings: `gpg --decrypt TIME-settings.tar.gpg | tar -xf - -C /opt/mycargolens`
 3. Start only the database, then:
    `gpg --decrypt TIME-database.dump.gpg | docker exec -i mycargolens-db pg_restore -U mycargolens --exit-on-error -d mycargolens`
@@ -168,4 +210,5 @@ real ones are on the messages).
 ```bash
 bash deploy/scripts/__tests__/offsite-backup.test.sh
 bash deploy/scripts/__tests__/read-offsite-copies.test.sh
+bash deploy/scripts/__tests__/restore-database.test.sh
 ```
