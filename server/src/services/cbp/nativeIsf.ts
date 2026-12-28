@@ -25,7 +25,7 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import { notifyFilingSubmitted } from '../notifications.js';
 import { canStartIsfAction, isfEditsToRow, isfStateOnStart, type IsfAction, type IsfEdits } from './isfLifecycle.js';
 import { loadOrgCbpConfig, resolveIsfFiler } from './filerIdentity.js';
-import { clientWarnings, stopped, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
+import { allSeen, clientWarnings, stopped, warningsRefusal, type Acknowledged, type ClientWarning } from '../clients/readiness.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
@@ -51,7 +51,7 @@ export async function transmitIsfNative(opts: {
   /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
   /** Somebody saw what the client's file says against it (services/clients/readiness.ts). */
-  acknowledgeWarnings?: boolean;
+  acknowledgeWarnings?: Acknowledged;
   /** The version the caller checked: only that one goes. */
   checkedVersion?: number;
 }): Promise<IsfTransmitOutcome> {
@@ -91,7 +91,10 @@ export async function transmitIsfNative(opts: {
       isfTransactionNumber: filing.cbpTransactionId ?? undefined,
     });
     transactionLines = buildIsf(input);
-    if (opts.action !== 'DELETE') warnings = await clientWarnings(opts, { importerNumber: toSend.importerNumber ?? '', ...(input.bond?.type === '8' && { continuousBond: {} }) });
+    if (opts.action !== 'DELETE') {
+      // The number as it goes out: an ISF-5 can name its filer elsewhere.
+      warnings = await clientWarnings(opts, { importerNumber: input.importer.number, ...(input.bond?.type === '8' && { continuousBond: {} }) });
+    }
   } catch (err) {
     if (err instanceof RecordCodecError) {
       return {
@@ -104,7 +107,7 @@ export async function transmitIsfNative(opts: {
 
   const stop = stopped(warnings);
   if (stop) return stop;
-  if (warnings.length > 0 && !opts.acknowledgeWarnings) return { httpStatus: 409, body: warningsRefusal(warnings) };
+  if (!allSeen(warnings, opts.acknowledgeWarnings)) return { httpStatus: 409, body: warningsRefusal(warnings) };
 
   const sender = requireCbpSender();
   const started = isfStateOnStart(filing, opts.action);

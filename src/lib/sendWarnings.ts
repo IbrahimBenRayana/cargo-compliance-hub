@@ -34,13 +34,16 @@ export const askWarnings = (warnings: SendWarning[], about?: string): Promise<bo
   return yes;
 });
 
-/** `send` gets what a second try has to carry. */
-export async function withWarningsSeen<T>(send: (seen: { acknowledgeWarnings?: true }) => Promise<T>): Promise<T> {
+/** A yes is only for what was shown: the server asks again when something else came up. */
+export const seenCodes = (warnings: SendWarning[]) => warnings.map((w) => w.code);
+
+/** `send` gets what the next try has to carry. */
+export async function withWarningsSeen<T>(send: (seen: { acknowledgeWarnings?: string[] }) => Promise<T>, about?: string, shown?: SendWarning[]): Promise<T> {
   try {
-    return await send({});
+    return await send(shown ? { acknowledgeWarnings: seenCodes(shown) } : {});
   } catch (err) {
     const warnings = warningsFrom(err);
-    if (!warnings || !(await askWarnings(warnings))) throw err;
-    return send({ acknowledgeWarnings: true });
+    if (!warnings || !(await askWarnings(warnings, about))) throw err;
+    return withWarningsSeen(send, about, warnings);
   }
 }

@@ -6,6 +6,7 @@
  * (callers pass userId + audit meta, and submit returns a {httpStatus, body}
  * outcome the caller maps to its response).
  */
+import type { Acknowledged } from './clients/readiness.js';
 import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from './customsCityClaim.js';
 import { isStale, STALE_SEND } from './editRecord.js';
 import { isfBills } from './cbp/sameBill.js';
@@ -109,7 +110,7 @@ export async function submitFilingToCBP(params: {
   /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
   duplicateReason?: unknown;
   /** Send despite what the client's file says (native only; services/clients/readiness.ts). */
-  acknowledgeWarnings?: boolean;
+  acknowledgeWarnings?: Acknowledged;
   /** The request: which version the screen showed (editRecord.ts). */
   opened?: unknown;
 }): Promise<SubmitOutcome> {

@@ -7,6 +7,7 @@
  * Covers CREATE (createAbiDocumentForOrg) and SEND (sendAbiDocumentToCBP).
  * The send path's polling subsystem lives in ./abiPolling.ts.
  */
+import type { Acknowledged } from './clients/readiness.js';
 import { stampIorAttestation } from './abi/iorAttestation.js';
 import { dataIncomplete } from './cbp/entryIncomplete.js';
 import { transmitEntryNative } from './cbp/nativeEntry.js';
@@ -183,7 +184,7 @@ export async function sendAbiDocumentToCBP(params: {
   /** The API key that asked for it, when it was not a person in the app. */
   apiKeyId?: string;
   /** Send despite CTPAT warnings (native only; spec §4 R4/R5). */
-  acknowledgeWarnings?: boolean;
+  acknowledgeWarnings?: Acknowledged;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). */
   requireUsAttestation?: boolean;
   /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */

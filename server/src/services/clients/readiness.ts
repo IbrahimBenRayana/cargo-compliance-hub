@@ -32,7 +32,7 @@ export interface ClientWarning {
 
 /** What a broker can turn from a question into a stop. Only what is plain: the rest is for a person to judge. */
 export const STOPS = {
-  CLIENT: ['CLIENT_NOT_NAMED', 'CLIENT_NOT_ON_FILE'],
+  CLIENT: ['CLIENT_NOT_ON_FILE'],
   POWER: ['POWER_NOT_ON_FILE', 'POWER_EXPIRED', 'POWER_REVOKED'],
   BOND: ['BOND_NOT_ON_FILE', 'BOND_ENDED', 'BOND_NOT_STARTED'],
 } as const satisfies Record<string, ReadonlyArray<ClientWarning['code']>>;
@@ -52,7 +52,7 @@ export interface AboutToSend {
 const NO_SURETY = ['998', '999'];
 const say = (d: Date) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(d);
 
-/** The number as CBP gets it: nine digits alone go as an EIN, and an ISF fills an empty suffix with 00. */
+/** One way to write a number: nine digits alone go to CBP as an EIN, and an ISF fills an empty suffix with 00. */
 function read(raw: string): string | null {
   const number = canonicalImporterNumber(raw)?.number;
   return number?.replace(/^(\d{2}-\d{7})00$/, '$1') ?? null;
@@ -64,8 +64,11 @@ function aboutPower(name: string, powers: ClientPowerOfAttorney[], legalForm: st
   const all = powers.map((p) => ({ ...p, status: statusOf(p, legalForm) }));
   const usable = all.filter((p) => p.status === 'valid' || p.status === 'ending');
   if (usable.some((p) => p.kind === 'GENERAL')) return null;
+  const unsure = all.filter((p) => p.status === 'unsure');
+  if (unsure.some((p) => p.kind === 'GENERAL') || (unsure.length > 0 && usable.length === 0)) {
+    return { code: 'POWER_UNSURE', message: `The power of attorney from ${name} is over two years old. If the client is a partnership it has expired. Say on the client's page which kind of company it is.` };
+  }
   if (usable.length > 0) return { code: 'POWER_LIMITED', message: `The power of attorney from ${name} is limited to: ${usable.map((p) => p.scope).join('; ')}. Check that it covers this filing.` };
-  if (all.some((p) => p.status === 'unsure')) return { code: 'POWER_UNSURE', message: `The power of attorney from ${name} is over two years old. If the client is a partnership it has expired. Say on the client's page which kind of company it is.` };
   // The one that ended last says why there is none now.
   const [last] = all.map((p) => ({ revoked: !!p.revokedOn, on: p.revokedOn ?? lastDay(p, legalForm)!.on })).sort((a, b) => b.on.getTime() - a.on.getTime());
   if (!last) return { code: 'POWER_NOT_ON_FILE', message: `No power of attorney from ${name} is on file.` };
@@ -93,6 +96,14 @@ function aboutBond(who: string, bonds: Bond[], suretyCode?: string): Said | null
 export const warningsRefusal = (warnings: Array<{ code: string; message: string }>) => ({
   error: 'Not sent. Check these warnings first. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings,
 });
+
+/** Who saw what: everything there is (the API), or the warnings with these codes (the app, which showed them). */
+export type Acknowledged = boolean | string[];
+export function acknowledged(value: unknown): Acknowledged | undefined {
+  if (value === true) return true;
+  return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : undefined;
+}
+export const allSeen = (warnings: Array<{ code: string }>, seen?: Acknowledged) => seen === true || warnings.every((w) => Array.isArray(seen) && seen.includes(w.code));
 
 /** Nothing was sent, and saying that one saw it does not help. Null when nothing stops it. */
 export function stopped(warnings: ClientWarning[]) {
@@ -127,8 +138,10 @@ async function look({ orgId, userId }: { orgId: string; userId: string }, filing
   // Nobody gives themselves a power of attorney.
   if (number && ours.some((n) => company(n) === company(number))) return [];
 
-  const row = number && await prisma.clientImporterNumber.findUnique({
-    where: { orgId_number: { orgId, number } },
+  // A client's file can have the empty suffix written out.
+  const row = number && await prisma.clientImporterNumber.findFirst({
+    where: { orgId, number: { in: [number, `${number}00`] } },
+    orderBy: { number: 'asc' },
     include: {
       client: { include: {
         powers: { where: { deletedAt: null } },

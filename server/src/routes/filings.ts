@@ -1,3 +1,4 @@
+import { acknowledged } from '../services/clients/readiness.js';
 import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
 import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
@@ -481,7 +482,7 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
     duplicateReason: req.body?.duplicateReason,
-    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     opened: req.body,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -555,7 +556,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: req.body?.acknowledgeWarnings === true, checkedVersion: filing.version });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings), checkedVersion: filing.version });
     res.status(out.httpStatus).json(out.body);
     return;
   }

@@ -893,11 +893,12 @@ export const bulkApi = {
     for (const r of answer.results ?? []) {
       const send = (more: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...more }) });
       const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill);
-      const seen = !!r.warnings && await askWarnings(r.warnings, `Bill ${r.bol}`);
+      const about = `Bill ${r.bol}`;
+      const seen = !!r.warnings && await askWarnings(r.warnings, about);
       if (!duplicateReason && !seen) continue;
       try {
         // The bill is only looked at once the warnings are out of the way.
-        await (seen ? withSameBillReason('isf', (reason) => send({ acknowledgeWarnings: true, ...(reason && { duplicateReason: reason }) })) : send({ duplicateReason }));
+        await (seen ? withWarningsSeen((yes) => withSameBillReason('isf', (reason) => send({ ...yes, ...(reason && { duplicateReason: reason }) })), about, r.warnings) : send({ duplicateReason }));
         Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
         answer.submitted += 1;
         answer.failed -= 1;
@@ -2648,7 +2649,7 @@ export const abiDocumentsApi = {
   },
 
   /** Replace or delete the entry summary CBP holds (native entries). */
-  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings = false, opened: Opened = {}) {
+  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings?: string[], opened: Opened = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
       method: 'POST',
       body: JSON.stringify({ action, ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
@@ -2704,7 +2705,7 @@ export const abiDocumentsApi = {
     return apiFetch<void>(`/api/v1/abi-documents/${id}`, { method: 'DELETE' });
   },
 
-  send(id: string, acknowledgeWarnings = false, opened: Opened = {}) {
+  send(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
       method: 'POST',
       ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),

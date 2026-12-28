@@ -38,7 +38,7 @@ describe('a second send for a bill', () => {
 
   it('keeps what an entry or an amendment was sent with', async () => {
     render(<SameBillDialog />);
-    const sends = [() => abiDocumentsApi.send('e1', true), () => abiDocumentsApi.cbpAction('e1', 'REPLACE', true), () => filingsApi.amend('f1', { vesselName: 'NEW' })];
+    const sends = [() => abiDocumentsApi.send('e1', ['CTPAT']), () => abiDocumentsApi.cbpAction('e1', 'REPLACE', ['CTPAT']), () => filingsApi.amend('f1', { vesselName: 'NEW' })];
     for (const send of sends) {
       fetched.mockResolvedValueOnce(answer(409, live)).mockResolvedValueOnce(answer(200, {}));
       const sent = send();
@@ -48,8 +48,8 @@ describe('a second send for a bill', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     }
     expect(bodies().filter((_, i) => i % 2 === 1)).toEqual([
-      { acknowledgeWarnings: true, duplicateReason: 'Second part' },
-      { action: 'REPLACE', acknowledgeWarnings: true, duplicateReason: 'Second part' },
+      { acknowledgeWarnings: ['CTPAT'], duplicateReason: 'Second part' },
+      { action: 'REPLACE', acknowledgeWarnings: ['CTPAT'], duplicateReason: 'Second part' },
       { vesselName: 'NEW', duplicateReason: 'Second part' },
     ]);
   });

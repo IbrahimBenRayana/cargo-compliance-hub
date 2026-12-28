@@ -7,6 +7,8 @@ import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { CAPABILITIES } from '../../config/plans.js';
 import { hashApiKey } from '../../middleware/apiKeyAuth.js';
+import * as cutover from '../../services/cbp/iorDeclaration.js';
+import { clientWarnings } from '../../services/clients/readiness.js';
 import { today } from '../../services/clients/powerDates.js';
 import * as entitlements from '../../services/entitlements.js';
 import abiDocuments from '../abiDocuments.js';
@@ -320,5 +322,84 @@ describe('a rule that stops instead of asking', () => {
     await prisma.user.update({ where: { id: b.userId }, data: { role: 'operator' } });
     expect((await rules(b, [])).status).toBe(403);
     expect((await api.call(b.userId, 'GET', '/clients/send-rules')).body).toEqual({ stops: ['BOND', 'POWER'] });
+  });
+});
+
+describe('the number that is looked up is the one CBP gets', () => {
+  it('finds a client saved with the empty suffix written out', async () => {
+    const b = await broker({ number: '12-345678900' });
+    await b.power(); await b.bond();
+    for (const importerNumber of ['12-345678900', EIN]) expect(await b.sendIsf((await b.isf({ importerNumber })).id)).toMatchObject({ status: 200 });
+    expect(await told(b)).toEqual([]);
+  });
+
+  it.each(['12.3456789', '1234-56789', '12-3456789-00', '123 45 6789'])('reads %s in an ISF as it goes out', async (importerNumber) => {
+    const b = await broker({ number: importerNumber.startsWith('123 ') ? '123-45-6789' : EIN });
+    await b.power(); await b.bond();
+    const r = await b.sendIsf((await b.isf({ importerNumber })).id);
+    // The last one goes as the EIN 12-3456789, which is not this client's Social Security number.
+    if (importerNumber === '123 45 6789') expect(codes(r)).toEqual(['CLIENT_NOT_ON_FILE']);
+    else expect(r).toMatchObject({ status: 200 });
+  });
+
+  it('judges an ISF-5 by its filer number', async () => {
+    const b = await broker();
+    await b.power({ revokedOn: day(-3) }); await b.bond();
+    const isf = await b.isf({ filingType: 'ISF-5', importerNumber: '55-5555555', isf5Data: { ISFFilerNumber: EIN, bookingPartyName: 'Booker', bookingPartyAddress1: '1 A St', bookingPartyCity: 'Miami', bookingPartyStateOrProvince: 'FL', bookingPartyPostalCode: '33101', bookingPartyCountry: 'US' } });
+    const r = await b.sendIsf(isf.id);
+    expect(codes(r), JSON.stringify(r.body)).toEqual(['POWER_REVOKED']);
+  });
+});
+
+describe('what was seen', () => {
+  it('a warning that came up after the question is asked about too', async () => {
+    const b = await broker();
+    const power = await b.power();
+    const [isf, entry] = [await b.isf(), await b.entry()];
+    await prisma.clientPowerOfAttorney.update({ where: { id: power.id }, data: { revokedOn: day(-1) } });
+    for (const [id, send] of [[isf.id, b.sendIsf], [entry.id, b.sendEntry]] as const) {
+      const r = await send(id, { acknowledgeWarnings: ['BOND_NOT_ON_FILE'] });
+      expect(r.status).toBe(409);
+      expect(codes(r)).toEqual(['POWER_REVOKED', 'BOND_NOT_ON_FILE']);
+      expect(await sent(id)).toBe(0);
+      expect(await send(id, { acknowledgeWarnings: codes(r) })).toMatchObject({ status: 200 });
+    }
+  });
+
+  it('nothing else counts as a yes', async () => {
+    const b = await broker();
+    const isf = await b.isf();
+    for (const acknowledgeWarnings of [[], 'true', 1, {}, [true]]) expect((await b.sendIsf(isf.id, { acknowledgeWarnings })).status).toBe(409);
+  });
+});
+
+describe('only what is so', () => {
+  it('says nothing about a declaration that is not sent yet', async () => {
+    const b = await broker();
+    await b.power(); await b.bond(); await b.check();
+    const notYet = vi.spyOn(cutover, 'iorDeclarationRequired').mockReturnValue(false);
+    const warnings = await told(b, { usImporterOfRecord: true }).finally(() => notYet.mockRestore());
+    expect(warnings).toEqual([]);
+  });
+
+  it('does not stop an entry that names no client: that could not be checked, not that it is missing', async () => {
+    const b = await broker();
+    await api.call(b.userId, 'PUT', '/clients/send-rules', { stops: ['CLIENT'] });
+    expect(await clientWarnings(b, { importerNumber: EIN, forPrincipal: {} })).toEqual([expect.not.objectContaining({ stops: true })]);
+  });
+
+  it('asks what kind of company it is, even beside a limited power', async () => {
+    const b = await broker({ legalForm: null });
+    await b.bond(); await b.power({ signedOn: day(-800) }); await b.power({ kind: 'LIMITED', scope: 'ISF only' });
+    expect((await told(b)).map((w) => w.code)).toEqual(['POWER_UNSURE']);
+  });
+
+  it('is not shown to a broker who sends through CustomsCity, which does not ask', async () => {
+    const b = await broker();
+    await api.call(b.userId, 'PUT', '/clients/send-rules', { stops: ['POWER'] });
+    const entry = await b.entry();
+    expect(await b.preflight(entry.id)).toMatchObject({ ready: false, error: expect.stringMatching(/^No power of attorney/) });
+    await prisma.orgCbpConfig.update({ where: { orgId: b.orgId }, data: { gateway: 'CC' } });
+    expect(await b.preflight(entry.id)).toMatchObject({ ready: true, warnings: [] });
   });
 });

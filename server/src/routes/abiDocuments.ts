@@ -1,3 +1,4 @@
+import { acknowledged } from '../services/clients/readiness.js';
 import { Router, type Response } from 'express';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
@@ -567,9 +568,13 @@ router.post('/:id/preflight', async (req: AuthRequest, res: Response): Promise<v
     userId: req.user!.id,
     action: doc.cbpState === 'ON_FILE' ? 'REPLACE' : 'ADD',
     requireUsAttestation: true,
+    // CustomsCity sends do not ask about the client's file.
+    withoutClientFile: (await loadOrgCbpConfig(req.user!.orgId))?.gateway === 'CC',
   });
   if (!built.ok) {
-    res.json({ ready: false, ...built.body });
+    // Nobody tried to send it here.
+    const { error } = built.body as { error?: string };
+    res.json({ ready: false, ...built.body, ...(error && { error: error.replace(/^Not sent\. /, '') }) });
     return;
   }
   res.json({ ready: true, filerCode: built.filerCode, releaseRequested: built.releaseRequested, conversions: built.conversions, warnings: built.warnings });
@@ -582,7 +587,7 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     orgId: req.user!.orgId,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
-    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     duplicateReason: req.body?.duplicateReason,
     opened: req.body,
     requireUsAttestation: true,
@@ -607,7 +612,7 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
   }
   const outcome = await transmitEntryNative({
     docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action, checkedVersion: doc?.version,
-    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,
   });

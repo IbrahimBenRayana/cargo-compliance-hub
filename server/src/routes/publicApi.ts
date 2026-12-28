@@ -40,7 +40,7 @@ function clampLimit(raw: unknown): number {
 }
 
 /** XML has no true, only the word. */
-const acknowledged = (req: ApiRequest) => [true, 'true'].includes(req.body?.acknowledgeWarnings);
+const acknowledged = (req: ApiRequest) => ([true, 'true'].includes(req.body?.acknowledgeWarnings) ? true : undefined);
 
 // GET /ping — auth check + what this key/org can do.
 router.get('/ping', (req: ApiRequest, res: Response): void => {

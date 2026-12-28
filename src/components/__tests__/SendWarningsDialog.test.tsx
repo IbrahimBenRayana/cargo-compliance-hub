@@ -27,7 +27,7 @@ describe("what the client's file says against an ISF", () => {
     expect(go().disabled).toBe(true);
     await sendAnyway();
     await expect(sent).resolves.toMatchObject({ filing: { id: 'f1' } });
-    expect(bodies()).toEqual([{ version: 3, editor: 'e' }, { version: 3, editor: 'e', acknowledgeWarnings: true }]);
+    expect(bodies()).toEqual([{ version: 3, editor: 'e' }, { version: 3, editor: 'e', acknowledgeWarnings: ['POWER_EXPIRED', 'BOND_ENDED'] }]);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
@@ -39,6 +39,17 @@ describe("what the client's file says against an ISF", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
   });
 
+  it('is asked again when something else came up meanwhile', async () => {
+    fetched.mockResolvedValueOnce(answer(409, { ...stopped, warnings: [EXPIRED] })).mockResolvedValueOnce(answer(409, stopped)).mockResolvedValueOnce(answer(200, {}));
+    const sent = filingsApi.submit('f1');
+    await sendAnyway();
+    await screen.findByText(ENDED.message);
+    expect(go().disabled).toBe(true);
+    await sendAnyway();
+    await sent;
+    expect(bodies().map((b) => b?.acknowledgeWarnings)).toEqual([undefined, ['POWER_EXPIRED'], ['POWER_EXPIRED', 'BOND_ENDED']]);
+  });
+
   it('comes before the question about the bill, and both answers go along', async () => {
     fetched.mockResolvedValueOnce(answer(409, stopped)).mockResolvedValueOnce(answer(409, sameBill)).mockResolvedValueOnce(answer(200, {}));
     const sent = filingsApi.amend('f1', { vesselName: 'NEW' });
@@ -46,7 +57,7 @@ describe("what the client's file says against an ISF", () => {
     fireEvent.change(await screen.findByLabelText('Why a second one is needed'), { target: { value: 'Second part' } });
     fireEvent.click(go());
     await sent;
-    expect(bodies()[2]).toEqual({ vesselName: 'NEW', acknowledgeWarnings: true, duplicateReason: 'Second part' });
+    expect(bodies()[2]).toEqual({ vesselName: 'NEW', acknowledgeWarnings: ['POWER_EXPIRED', 'BOND_ENDED'], duplicateReason: 'Second part' });
   });
 
   it('is asked for each one of a bulk send, by its bill, and an answer does not carry over', async () => {
@@ -60,6 +71,6 @@ describe("what the client's file says against an ISF", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
     expect((await sent)).toMatchObject({ submitted: 1, failed: 1, results: [{ success: true }, { success: false, error: 'Not sent.' }] });
     expect(fetched).toHaveBeenCalledTimes(2);
-    expect(bodies()[1]).toMatchObject({ version: 1, acknowledgeWarnings: true });
+    expect(bodies()[1]).toMatchObject({ version: 1, acknowledgeWarnings: ['POWER_EXPIRED'] });
   });
 });

@@ -55,7 +55,7 @@ import { stamp } from '@/components/shipment-detail/summary';
 import { usePortName } from '@/components/shipment-detail/usePortName';
 import { attestedLine, iorStatusLabel } from '@/components/abi-wizard/IorDeclarationFields';
 import { SendAnywayDialog } from '@/components/abi-wizard/SendAnywayDialog';
-import { warningsFrom, type SendWarning } from '@/lib/sendWarnings';
+import { seenCodes, warningsFrom, type SendWarning } from '@/lib/sendWarnings';
 
 function lookupLabel(options: { value: string; label: string }[], value: string | null | undefined) {
   if (!value) return '';
@@ -226,6 +226,9 @@ function firstIssue(err: unknown): string | undefined {
   return (err as { body?: { issues?: { message: string }[] } } | null)?.body?.issues?.[0]?.message;
 }
 
+/** The warnings shown, and the version they are about: a yes is not for a newer one. */
+interface Asked { warnings: SendWarning[]; version?: number }
+
 export default function ABIDocumentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -240,8 +243,8 @@ export default function ABIDocumentDetailPage() {
   const [cbpAction, setCbpAction] = useState<'REPLACE' | 'DELETE' | null>(null);
   const [cbpActionPending, setCbpActionPending] = useState(false);
   // CBP warnings (foreign IOR rule) on a replacement or a send: the server asks first.
-  const [actionWarnings, setActionWarnings] = useState<SendWarning[] | null>(null);
-  const [sendWarnings, setSendWarnings] = useState<SendWarning[] | null>(null);
+  const [actionWarnings, setActionWarnings] = useState<Asked | null>(null);
+  const [sendWarnings, setSendWarnings] = useState<Asked | null>(null);
   const [reopening, setReopening] = useState(false);
   const queryClient = useQueryClient();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -273,9 +276,10 @@ export default function ABIDocumentDetailPage() {
   const bond = payload.bond as any | undefined;
   const payment = payload.payment as any | undefined;
 
-  const handleTransmit = async (acknowledgeWarnings = false) => {
+  const handleTransmit = async (asked?: Asked) => {
+    const version = asked ? asked.version : doc.version;
     try {
-      const result = await sendDoc.mutateAsync({ id: doc.id, version: doc.version, acknowledgeWarnings });
+      const result = await sendDoc.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings) });
       if (result.note) {
         toast.info(result.note);
       } else {
@@ -286,7 +290,7 @@ export default function ABIDocumentDetailPage() {
       const warnings = warningsFrom(err);
       if (warnings) {
         setShowTransmitConfirm(false);
-        setSendWarnings(warnings);
+        setSendWarnings({ warnings, version });
       } else if (err?.status === 429) {
         toast.error('Please wait a moment before trying again');
       } else {
@@ -356,11 +360,12 @@ export default function ABIDocumentDetailPage() {
   // An entry CBP cancelled cannot be changed, though CBP once held it.
   const onFile = isNative && !isCancelled && isOnFileAtCbp(doc);
 
-  const handleCbpAction = async (acknowledgeWarnings = false) => {
+  const handleCbpAction = async (asked?: Asked) => {
     if (!cbpAction) return;
+    const version = asked ? asked.version : doc.version;
     setCbpActionPending(true);
     try {
-      await abiDocumentsApi.cbpAction(doc.id, cbpAction, acknowledgeWarnings, shownAs(doc));
+      await abiDocumentsApi.cbpAction(doc.id, cbpAction, asked && seenCodes(asked.warnings), shownAs({ version }));
       toast.success(cbpAction === 'DELETE' ? 'Deletion sent to CBP.' : 'Replacement sent to CBP.');
       setCbpAction(null);
       queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
@@ -368,7 +373,7 @@ export default function ABIDocumentDetailPage() {
     } catch (err: any) {
       const warnings = warningsFrom(err);
       if (warnings) {
-        setActionWarnings(warnings);
+        setActionWarnings({ warnings, version });
         return;
       }
       toast.error(err?.body?.error || err?.message || 'Could not send to CBP', { description: firstIssue(err) });
@@ -765,11 +770,11 @@ export default function ABIDocumentDetailPage() {
       </AlertDialog>
 
       <SendAnywayDialog
-        warnings={sendWarnings}
+        warnings={sendWarnings?.warnings ?? null}
         onCancel={() => setSendWarnings(null)}
         onSendAnyway={() => {
           setSendWarnings(null);
-          handleTransmit(true);
+          handleTransmit(sendWarnings ?? undefined);
         }}
       />
 
@@ -804,14 +809,14 @@ export default function ABIDocumentDetailPage() {
       </AlertDialog>
 
       <SendAnywayDialog
-        warnings={actionWarnings}
+        warnings={actionWarnings?.warnings ?? null}
         onCancel={() => {
           setActionWarnings(null);
           setCbpAction(null);
         }}
         onSendAnyway={() => {
           setActionWarnings(null);
-          handleCbpAction(true);
+          handleCbpAction(actionWarnings ?? undefined);
         }}
       />
 

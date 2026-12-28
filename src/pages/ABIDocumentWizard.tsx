@@ -48,7 +48,7 @@ import type {
 } from '@/api/client';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
 import { SendAnywayDialog } from '@/components/abi-wizard/SendAnywayDialog';
-import { warningsFrom, type SendWarning } from '@/lib/sendWarnings';
+import { seenCodes, warningsFrom, type SendWarning } from '@/lib/sendWarnings';
 import {
   useAbiDocument,
   useAbiDocumentAutosave,
@@ -290,7 +290,7 @@ export default function ABIDocumentWizard() {
   // CTPAT warnings (foreign IOR rule): the server asks before sending.
   const [sendWarnings, setSendWarnings] = useState<SendWarning[] | null>(null);
 
-  const handleTransmit = async (acknowledgeWarnings = false) => {
+  const handleTransmit = async (acknowledgeWarnings?: string[]) => {
     if (!docId) return;
     // CBP builds from the saved entry: every edit must be on the server
     // before the send starts (audit FPR-01).
@@ -526,7 +526,7 @@ export default function ABIDocumentWizard() {
                 onCancel={() => setSendWarnings(null)}
                 onSendAnyway={() => {
                   setSendWarnings(null);
-                  handleTransmit(true);
+                  handleTransmit(seenCodes(sendWarnings ?? []));
                 }}
               />
             </>

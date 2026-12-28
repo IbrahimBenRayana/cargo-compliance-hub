@@ -86,7 +86,7 @@ export function useSendAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
     /** `version`: as this screen shows it. The server refuses to send one nobody here has seen. */
-    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: boolean }) => abiDocumentsApi.send(args.id, args.acknowledgeWarnings, shownAs(args)),
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[] }) => abiDocumentsApi.send(args.id, args.acknowledgeWarnings, shownAs(args)),
     // Also after a refusal: it can be because somebody else changed the entry.
     onSettled: (_data, _err, { id }) => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });

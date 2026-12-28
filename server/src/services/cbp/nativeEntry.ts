@@ -46,7 +46,7 @@ import { requireCbpSender } from './sender.js';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
 import { usIorUnattested } from '../abi/iorAttestation.js';
-import { clientWarnings, stopped, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
+import { allSeen, clientWarnings, stopped, warningsRefusal, type Acknowledged, type ClientWarning } from '../clients/readiness.js';
 import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
@@ -183,6 +183,8 @@ export async function buildNativeEntry(opts: {
   userId: string;
   action: EntryAction;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). API callers declare by sending. */
+  /** Leave out what the client's file says. */
+  withoutClientFile?: boolean;
   requireUsAttestation?: boolean;
 }): Promise<BuildOutcome> {
   const doc = await prisma.abiDocument.findFirst({ where: { id: opts.docId, orgId: opts.orgId } });
@@ -320,11 +322,11 @@ export async function buildNativeEntry(opts: {
   }
 
   const { ior, bond } = body;
-  const aboutClient = await clientWarnings(opts, {
+  const aboutClient = opts.withoutClientFile ? [] : await clientWarnings(opts, {
     importerNumber: ior.number,
     ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
     ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
-    declaredUs: ior.usImporterOfRecord === true,
+    declaredUs: ior.usImporterOfRecord === true && iorDeclarationRequired(cbpTrafficConfig.environment),
   });
   const stop = stopped(aboutClient);
   if (stop) return { ok: false, ...stop };
@@ -337,7 +339,7 @@ export async function transmitEntryNative(opts: {
   userId: string;
   action: EntryAction;
   /** The user saw the warnings and chose to send anyway (kept in the audit log). */
-  acknowledgeWarnings?: boolean;
+  acknowledgeWarnings?: Acknowledged;
   /** The API key that asked for it, when it was not a person in the app. */
   apiKeyId?: string;
   requireUsAttestation?: boolean;
@@ -351,7 +353,7 @@ export async function transmitEntryNative(opts: {
   }
   const built = await buildNativeEntry(opts);
   if (!built.ok) return { httpStatus: built.httpStatus, body: built.body };
-  if (built.warnings.length > 0 && !opts.acknowledgeWarnings) {
+  if (!allSeen(built.warnings, opts.acknowledgeWarnings)) {
     return {
       httpStatus: 409,
       body: warningsRefusal(built.warnings),
