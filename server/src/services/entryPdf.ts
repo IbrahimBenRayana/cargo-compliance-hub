@@ -131,7 +131,7 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   // engine enforces it strictly at build time).
   let manufacturerId = '';
   for (const { item } of items) {
-    const mfr = (item.parties ?? []).find((p) => p.type === 'manufacturer');
+    const mfr = (item.parties ?? []).find((p) => p.type === 'manufacturer' && p.name);
     if (mfr?.name) {
       try {
         manufacturerId = manufacturerMid(mfr, item.origin?.country);

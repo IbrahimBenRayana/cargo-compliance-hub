@@ -6,6 +6,7 @@
 import type { ClientSupplier } from '@prisma/client';
 import { z } from 'zod';
 import { CANADIAN_PROVINCE_MID_CODES, deriveMid } from '../../abi-engine/payload/mid.js';
+import { asArray, partyField } from '../../abi-engine/isf/fromFiling.js';
 import { wireText } from '../../abi-engine/payload/wireText.js';
 import { notEnglish } from '../../abi-engine/records/codec.js';
 import { prisma } from '../../config/database.js';
@@ -65,26 +66,20 @@ export const suppliers = clientRecords<ClientSupplier, SupplierInput, ReturnType
   facts: (s) => ({ name: s.name, country: s.country, mid: s.mid }),
 });
 
-type Party = Record<string, unknown> | string | null;
-interface Row { kind: 'isf' | 'entry'; party: Party; ids: string[]; last: Date }
+interface Row { kind: 'isf' | 'entry'; party: unknown; ids: string[]; last: Date }
 
-/** What an ISF or an entry says of a manufacturer, whichever way it is written. */
-function details(party: Party) {
-  const of = (...values: unknown[]) => values.map((v) => (typeof v === 'string' ? v.trim() : '')).find(Boolean) || null;
-  if (typeof party === 'string') return { name: of(party), address: null, city: null, state: null, postalCode: null, country: null };
-  const p = party && typeof party === 'object' ? party : {};
-  const a = (p.address && typeof p.address === 'object' ? p.address : {}) as Record<string, unknown>;
-  return {
-    name: of(p.name), address: of(p.address1, p.address, a.street, a.address1), city: of(p.city, a.city), state: of(p.state, a.state),
-    postalCode: of(p.postalCode, p.zip, a.zip), country: of(p.country, a.country)?.toUpperCase() ?? null,
-  };
+/** What a filing says of a manufacturer, read as an ISF is when it is sent. */
+function details(party: unknown) {
+  const of = (field: string) => partyField(party, field) || null;
+  return { name: of('name'), address: of('address1'), city: of('city'), state: of('state'), postalCode: of('zip'), country: of('country')?.toUpperCase() ?? null };
 }
 
 const SHOWN = 200;
 
 /**
  * The manufacturers on this client's filings that CBP accepted, by name.
- * Which filings are the client's is decided as in fromFilings.ts. Read each
+ * Which filings are the client's is decided as in fromFilings.ts, except that
+ * the broker's own number counts when it was saved on this client. Read each
  * time: nothing is kept that could be out of date.
  */
 export async function seenOnFilings(actor: Actor, clientId: string): Promise<Answer> {
@@ -94,7 +89,7 @@ export async function seenOnFilings(actor: Actor, clientId: string): Promise<Ans
   const own = new Set(client.numbers.map((n) => n.number));
   const filings = await past(prisma, orgId);
   const read = reader(filings);
-  const importers = filings.rows.filter((r) => !r.byBroker && r.proven && own.has(read(r)?.number ?? '')).map(({ name, number }) => ({ name, number }));
+  const importers = filings.rows.filter((r) => own.has(read(r)?.number ?? '')).map(({ name, number }) => ({ name, number }));
   const rows = importers.length === 0 ? [] : await prisma.$queryRaw<Row[]>`
     SELECT kind, party, array_agg(DISTINCT id::text) AS ids, max(created_at) AS last
     FROM (${acceptedFilings(orgId)}) AS all_filings, jsonb_array_elements(makers) AS party
@@ -103,7 +98,7 @@ export async function seenOnFilings(actor: Actor, clientId: string): Promise<Ans
     ORDER BY last DESC`;
 
   const byName = new Map<string, ReturnType<typeof details> & { last: Date; isf: Set<string>; entry: Set<string> }>();
-  for (const { kind, party, ids, last } of rows) {
+  for (const { kind, party, ids, last } of rows.flatMap((r) => asArray(r.party).map((p) => ({ ...r, party: p })))) {
     const d = details(party);
     const key = d.name && plain(d.name);
     if (!key) continue;

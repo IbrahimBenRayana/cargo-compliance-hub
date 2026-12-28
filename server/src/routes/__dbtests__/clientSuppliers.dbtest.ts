@@ -109,9 +109,16 @@ describe('seen on past filings', () => {
 
   it('takes a name written alone, and passes over what is not a name', async () => {
     const b = await broker();
-    for (const odd of ['Plain Name Ltd', [], {}, { name: '  ' }, [null, 5], { name: 7 }]) await b.isf(odd);
+    for (const odd of ['Plain Name Ltd', [], {}, { name: '  ' }, [null, 5]]) await b.isf(odd);
     await b.entry([{ address: 'no name' }]);
     expect(await b.seen()).toMatchObject([{ name: 'Plain Name Ltd', address: null, country: null, isfs: 1, entries: 0 }]);
+  });
+
+  it('reads one kept as text, or with its address inside', async () => {
+    const b = await broker();
+    await b.isf('{"name":"Acme Mills","address":{"street":"5 Mill Rd","city":"Ningbo"}}');
+    await b.isf(JSON.stringify([{ name: 'ACME MILLS' }, { name: 'Bolts' }]));
+    expect((await b.seen()).map((x: Json) => [x.name.toUpperCase(), x.isfs]).sort()).toEqual([['ACME MILLS', 2], ['BOLTS', 1]]);
   });
 
   it("only this client's filings that CBP has: not drafts, other importers or other companies", async () => {

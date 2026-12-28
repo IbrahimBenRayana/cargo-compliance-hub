@@ -28,27 +28,31 @@ it.each([
 it.each([
   ['Amalgamated Plastics Corp.', 'AMAPLA'], ['Bergstrom', 'BER'], ['A B C Company', 'ABCCOM'], ['O.A.S.I.S. Corp.', 'OASCOR'], ['Dr. S.A. Smith', 'DRSA'], ['Shavings B L Inc.', 'SHABL'],
   ['The Embassy of Spain', 'EMBSPA'], ['Rawles-Aden Corp.', 'RAWCOR'], ['Rawles—Aden Corp.', 'RAWCOR'], ['20th Century Fox', '20TCEN'], ['Concept 2000', 'CON200'], ['Thomas S. Delvaux Company', 'THODEL'],
-  ['PT Morich Indo Fashion', 'MORIND'], ['P.T. Morich Indo Fashion', 'MORIND'], ['OOO Severstal Metiz', 'SEVMET'], ["Marco's Shoes", 'MARSHO'], ['Marco’s Shoes', 'MARSHO'],
+  ['P.T. Exports Pvt Ltd', 'PTEXP'], ['J.S.C. Knitwear Ltd', 'JSCKNI'], ['JSC Garment 10', 'GAR10'], ['OOO Severstal Metiz', 'SEVMET'], ["Marco's Shoes", 'MARSHO'], ['Marco’s Shoes', 'MARSHO'],
   ['J and K Exports', 'JKEXP'], ['J & K Exports', 'JKEXP'], ['M and S Garments Pvt Ltd', 'MSGAR'], ['A and B Textiles', 'ABTEX'], ['A & B Textiles', 'ABTEX'], ['B and Q', 'BQ'], ['Vita a Bella', 'VITBEL'], ['3M Company', '3MCOM'],
+  ['F.lli Bianchi S.r.l.', 'FLLBIA'], ['AT&T Textiles', 'ATTTEX'], ['KT&G Corporation', 'KTGCOR'], ['J&K Exports', 'JKEXP'], ['Smith&Wesson Co', 'SMIWES'], ['S.Kumar Textiles', 'KUMTEX'],
+  ['Companhia Têxtil Ltda. EPP', 'COMTEX'], ['Companhia Textil S.A. Industria e Comercio', 'COMTEX'], ['Companhia Têxtil de Castanhal', 'CAS'],
   ['O`Neill Shoes', 'ONESHO'], ['O´Neill Shoes', 'ONESHO'], ['Ørsted Shoes', 'ORSSHO'], ['Müller Söhne', 'MULSOH'],
   ['Fabrica de Artigos de Vestuario-Jump High Ltd', 'JUMHIG'], ['Companhia Textil Ltda', 'COMTEX'], ['Companhia Têxtil S.A.', 'COMTEX'], ['Companhia Textil Santa Rita', 'SANRIT'], ['Companhia Textil Coimbra', 'COI'],
   // Nothing else is left to name it by.
-  ['X', 'X'], ['PT', 'PT'],
+  ['X', 'X'], ['JSC', 'JSC'],
 ])('the name %s', (name, part) => { expect(word(name)).toBe(part); });
 
 it.each([
   ['11455 Main Street, Suite 9999', '1145'], ['232 Main Street, Suite 1234', '1234'], ['One Thousand Century Plaza', ''], ['One Thousand Century Plaza, Suite 345', '345'],
-  ['12,34,56 Alaska Road', '1234'], ['12-34-56 Alaska Road', '1234'], ['Apt. 509 2727 Cleveland St.', '2727'], ['3F, No. 1288', '1288'], ['25–27 Calle Grande', '2527'], ['Rua 1.234', '1234'],
+  ['12,34,56 Alaska Road', '1234'], ['12-34-56 Alaska Road', '1234'], ['Apt. 509 2727 Cleveland St.', '2727'], ['3F, No. 1288', '1288'], ['25–27 Calle Grande', '2527'], ['Rua 1.234', '1234'], ['No.288,5th Floor', '288'], ['No.288,5/F', '288'], ['No.18,2nd Industrial Zone', '18'],
 ])('the address %s', (address, part) => { expect(number(address)).toBe(part); });
 
 it.each([
-  ['Tokyo', 'JP', 'TOK'], ['St. Michel', 'FR', 'STM'], ['18-Mile High', 'US', 'MIL'], ['The Hague', 'NL', 'HAG'], ['Jurong', 'SG', 'SIN'], ['Taipa', 'MO', 'MAC'], ['Theux', 'BE', 'THE'],
+  ['Tokyo', 'JP', 'TOK'], ['St. Michel', 'FR', 'STM'], ['18-Mile High', 'US', 'MIL'], ['The Hague', 'NL', 'HAG'], ['2511 The Hague', 'NL', 'HAG'], ['(The) Hague', 'NL', 'HAG'], ['Jurong', 'SG', 'SIN'], ['Taipa', 'MO', 'MAC'], ['Theux', 'BE', 'THE'],
 ])('the city %s', (city, country, part) => { expect(mid('Bergstrom', '', city, country)).toBe(`${country}BER${part}`); });
 
-it.each([['Québec', 'XQ'], ['QC, Canada', 'XQ'], ['Newfoundland and Labrador', 'XW'], ['Newfoundland & Labrador', 'XW'], ['nf', 'XW'], ['P.E.I.', 'XP'], ['Bavaria', undefined], ['Ontario', 'XO']])('the province %s', (stateOrProvince, code) => {
+it.each([['Québec', 'XQ'], ['QC, Canada', 'XQ'], ['Newfoundland and Labrador', 'XW'], ['Newfoundland & Labrador', 'XW'], ['nf', 'XW'], ['Newfoundland (Labrador)', 'XW'], ['PQ', 'XQ'], ['P.E.I.', 'XP'], ['Bavaria', undefined], ['Ontario', 'XO']])('the province %s', (stateOrProvince, code) => {
   const of = () => deriveMid({ name: 'Acme', countryCode: 'CA', stateOrProvince }).slice(0, 2);
   if (code) expect(of()).toBe(code); else expect(of).toThrow();
 });
+it.each(['PT Morich Indo Fashion', 'P.T. Morich Indo Fashion'])('%s in Indonesia', (name) => { expect(mid(name, '', '', 'ID')).toBe('IDMORIND'); });
+it('the initials of a Russian company form', () => { expect(mid('O.O.O. Severstal', '', '', 'RU')).toBe('RUSEV'); });
 it('no name is made of ignored words', () => { expect(() => word('The')).toThrow(); expect(() => word('of the')).toThrow(); });
 
 describe('what entries send', () => {

@@ -140,7 +140,7 @@ function parseJsonish(value: unknown): unknown {
 }
 
 /** JSONB array column: array, single object (wrap), or nothing. */
-function asArray(value: unknown): unknown[] {
+export function asArray(value: unknown): unknown[] {
   const parsed = parseJsonish(value);
   if (Array.isArray(parsed)) return parsed;
   if (parsed == null || parsed === '') return [];
@@ -153,7 +153,7 @@ function asArray(value: unknown): unknown[] {
  * name string; flat and nested address shapes). Re-implemented here because
  * the abi-engine must not import from services/customscity.
  */
-function partyField(party: unknown, field: string): string {
+export function partyField(party: unknown, field: string): string {
   if (party == null) return '';
   if (typeof party === 'string') {
     const parsed = parseJsonish(party);

@@ -48,27 +48,31 @@ export const CANADIAN_PROVINCE_MID_CODES: Record<string, string> = {
   NS: 'XN', 'NOVA SCOTIA': 'XN',
   ON: 'XO', ONTARIO: 'XO',
   PE: 'XP', PEI: 'XP', 'PRINCE EDWARD ISLAND': 'XP',
-  QC: 'XQ', QUEBEC: 'XQ',
+  QC: 'XQ', PQ: 'XQ', QUEBEC: 'XQ',
   SK: 'XS', SASKATCHEWAN: 'XS',
-  NT: 'XT', 'NORTHWEST TERRITORIES': 'XT',
+  NT: 'XT', NWT: 'XT', 'NORTHWEST TERRITORIES': 'XT',
   NU: 'XV', NUNAVUT: 'XV',
-  NL: 'XW', NF: 'XW', NEWFOUNDLAND: 'XW', 'NEWFOUNDLAND AND LABRADOR': 'XW',
+  NL: 'XW', NF: 'XW', NEWFOUNDLAND: 'XW', 'NEWFOUNDLAND AND LABRADOR': 'XW', 'NEWFOUNDLAND LABRADOR': 'XW', NFLD: 'XW',
   YT: 'XY', YUKON: 'XY', 'YUKON TERRITORY': 'XY',
 };
 
 /** Left out before anything else, so "J and K" is "J K". The word "a" is a lone initial. */
 const IGNORED_WORDS = new Set(['AN', 'AND', 'OF', 'THE']);
-/** Company forms that stand in front of the name (paragraph 3b). */
-const IGNORED_PREFIXES = new Set(['PT', 'JSC', 'OAO', 'OOO', 'ZAO']);
-/** General words the appendix itself skips (paragraph 3a and its examples), unless only a company form follows. Others are for a person to see. */
-const GENERAL_WORDS = /^\W*(FABRICA +DE +ARTIGOS +DE +VESTUARIO|COMPANHIA +TEXTIL)\W+(?=\w)(?!(LTDA|LDA|LTD|LIMITADA|S\W*A|SARL|INC|CO)\W*$)/;
+/** Company forms that stand in front of the name (paragraph 3b): PT in Indonesia, the others as a word of their own. */
+const IGNORED_PREFIXES = new Set(['JSC', 'OAO', 'OOO', 'ZAO']);
+/** General words the appendix itself skips (paragraph 3a and its examples), unless a company form comes next. Others are for a person to see. */
+const GENERAL_WORDS = /^\W*(FABRICA +DE +ARTIGOS +DE +VESTUARIO|COMPANHIA +TEXTIL)\W+((DE|DO|DA|DOS|DAS) +)?(?!(LTDA|LDA|LTD|LIMITADA|S\W*A|SARL|INC|CO)\b)(?=\w)/;
+/** Commas, hyphens and periods inside a number are dropped, but "288,5th Floor" is two numbers. */
+const STREET_NUMBERS = /\d+(?:[-.]\d+|,(?!\d+ ?(?:ST|ND|RD|TH|\/?F)\b)\d+)*/g;
 const CITY_STATES: Record<string, string> = { HK: 'HON', SG: 'SIN', MO: 'MAC' };
 
 /** Split a firm name into MID "words": initials runs merge, hyphens join. */
-function nameWords(name: string): string[] {
+function nameWords(name: string, country: string): string[] {
   const tokens = wireText(name)
     .replace(GENERAL_WORDS, '')
     .replace(/[-'`]/g, '') // one word: Fritz-Werner, Marco's
+    .replace(/\bF\.(?=LLI\b)/g, 'F') // F.lli, for Fratelli
+    .replace(/(?<=\b[A-Z])&(?=[A-Z])|(?<=[A-Z])&(?=[A-Z]\b)/g, '') // AT&T
     .replace(/[^A-Z0-9 ]/g, ' ')
     .split(' ')
     .filter((t) => t && !IGNORED_WORDS.has(t));
@@ -78,8 +82,9 @@ function nameWords(name: string): string[] {
     if (token.length === 1 && last?.initials) { last.text += token; last.initials += 1; }
     else words.push({ text: token, initials: token.length === 1 ? 1 : 0 });
   }
+  const prefix = (w: (typeof words)[number]) => (country === 'ID' && w.text === 'PT') || (IGNORED_PREFIXES.has(w.text) && (country === 'RU' || w.initials === 0));
+  while (words.length > 1 && prefix(words[0])) words.shift();
   const naming = words.filter((w) => !(w.initials === 1 && /[A-Z]/.test(w.text)));
-  while (naming.length > 1 && IGNORED_PREFIXES.has(naming[0].text)) naming.shift();
   // A firm called just "X" still has a name.
   return (naming.length > 0 ? naming : words).map((w) => w.text);
 }
@@ -113,7 +118,7 @@ export function deriveMid(party: MidParty, { byRegulation = false } = {}): strin
     prefix = province;
   }
 
-  const words = nameWords(party.name ?? '');
+  const words = nameWords(party.name ?? '', country);
   if (words.length === 0) {
     fail('name', 'a firm name is required to derive the MID');
   }
@@ -124,7 +129,7 @@ export function deriveMid(party: MidParty, { byRegulation = false } = {}): strin
   // (CBP MID rules: '232 Main Street, Suite 1234' -> 1234; '3F, No. 1288' -> 1288).
   let numberPart = '';
   if (party.address) {
-    const numbers = (wireText(party.address).match(/\d+(?:[-,.]\d+)*/g) ?? []).map((n) => n.replace(/\D/g, ''));
+    const numbers = (wireText(party.address).match(STREET_NUMBERS) ?? []).map((n) => n.replace(/\D/g, ''));
     let largest: string | undefined;
     for (const n of numbers) {
       if (largest === undefined || Number(n) > Number(largest)) largest = n;
@@ -134,7 +139,7 @@ export function deriveMid(party: MidParty, { byRegulation = false } = {}): strin
 
   let cityPart = '';
   if (party.city) {
-    cityPart = wireText(party.city).trim().replace(/^THE /, '').replace(/[^A-Z]/g, '').slice(0, 3);
+    cityPart = wireText(party.city).replace(/[^A-Z]+/g, ' ').trim().replace(/^THE /, '').replace(/ /g, '').slice(0, 3);
   }
 
   if (byRegulation && CITY_STATES[country]) cityPart = CITY_STATES[country];
