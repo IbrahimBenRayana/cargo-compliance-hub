@@ -236,7 +236,7 @@ describe('sending from the list', () => {
 
   it('asks before a batch goes, with the count, every bill and how many are late', async () => {
     api.list.mockResolvedValue(page([
-      filing(),
+      filing({ version: 4 }),
       filing({ id: 'b', houseBol: 'HBL002', cutoff: { at: new Date(NOW - HOUR).toISOString(), basis: 'LADING' } }),
     ]));
     show();
@@ -251,7 +251,7 @@ describe('sending from the list', () => {
     expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith(['f1', 'b']));
+    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith([expect.objectContaining({ id: 'f1', version: 4 }), expect.objectContaining({ id: 'b' })]));
   });
 
   const many = (n: number) => Array.from({ length: n }, (_, i) => filing({ id: `f${i}`, houseBol: `HBL${String(i).padStart(3, '0')}` }));

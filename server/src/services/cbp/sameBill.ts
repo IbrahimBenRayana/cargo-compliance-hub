@@ -74,9 +74,18 @@ export async function othersOnBill(tx: Prisma.TransactionClient, kind: Kind, sel
 const LIVE_ISF = ['submitted', 'pending_cbp', 'accepted', 'on_hold', 'amended'];
 const isLive = (f: Pick<Filing, 'status' | 'cbpState' | 'pendingAction'>) => f.status !== 'cancelled' && (!!f.pendingAction || f.cbpState === 'ON_FILE' || LIVE_ISF.includes(f.status));
 /** A CustomsCity send without a certain answer: it may have arrived. */
-const BROKE_OFF = { method: 'POST', url: { startsWith: '/api/documents' }, OR: [{ errorMessage: { not: null } }, { responseStatus: null }] } satisfies Prisma.SubmissionLogWhereInput;
+const BROKE_OFF = { method: 'POST', url: { in: ['/api/documents', '/api/documents (amendment)', '/api/send', '/api/send (amendment)'] }, OR: [{ errorMessage: { not: null } }, { responseStatus: null }] } satisfies Prisma.SubmissionLogWhereInput;
 /** The bills it went out with; the record can have been changed since (customsCityClaim.ts, onItsWay). */
 const sentBills = (requestPayload: unknown) => (requestPayload as { bills?: Bill[] } | null)?.bills;
+
+const CANCELLATION_TAKEN = { url: '/api/send (cancellation)', responseStatus: { lt: 400 } } satisfies Prisma.SubmissionLogWhereInput;
+
+/** A cancellation that CustomsCity took clears the bill it was for, the one the cancelled ISF has. An earlier one stays. */
+function mayHaveArrived(r: Parameters<typeof isfBills>[0] & { status: string; submissionLogs: Array<{ url: string; requestPayload: unknown }> }): Bill[] {
+  const cancelled = r.status === 'cancelled' && r.submissionLogs.some((l) => l.url === CANCELLATION_TAKEN.url) ? isfBills(r) : [];
+  return r.submissionLogs.filter((l) => l.url !== CANCELLATION_TAKEN.url).flatMap((l) => sentBills(l.requestPayload) ?? isfBills(r))
+    .filter((b) => !cancelled.some((c) => c.number === b.number && c.issuer === b.issuer));
+}
 
 async function liveIsfs(tx: Prisma.TransactionClient, self: { id: string; orgId: string }) {
   const rows = await tx.filing.findMany({
@@ -84,18 +93,18 @@ async function liveIsfs(tx: Prisma.TransactionClient, self: { id: string; orgId:
       orgId: self.orgId, id: { not: self.id }, cbpState: { not: 'DELETED' },
       OR: [
         { status: { not: 'cancelled' }, OR: [{ pendingAction: { not: null } }, { cbpState: 'ON_FILE' }, { status: { in: LIVE_ISF } }] },
-        // Whatever became of the ISF here, unless CustomsCity took its cancellation.
-        { submissionLogs: { some: BROKE_OFF }, NOT: { status: 'cancelled', submissionLogs: { some: { url: '/api/send (cancellation)', responseStatus: { lt: 400 } } } } },
+        // Whatever became of the ISF here.
+        { submissionLogs: { some: BROKE_OFF } },
       ],
     },
     orderBy: { createdAt: 'desc' },
     select: { id: true, status: true, createdAt: true, masterBol: true, houseBol: true, scacCode: true, houseBillScac: true, estimatedDeparture: true, estimatedLading: true, pendingChanges: true, cbpState: true, pendingAction: true,
-      submissionLogs: { where: BROKE_OFF, select: { requestPayload: true } } },
+      submissionLogs: { where: { OR: [BROKE_OFF, CANCELLATION_TAKEN] }, select: { url: true, requestPayload: true } } },
   });
   return rows.map((r) => ({
     id: r.id, status: r.status, createdAt: r.createdAt,
     // A change that is on its way may move it to another bill.
-    bills: [...(isLive(r) ? isfBills(r) : []), ...r.submissionLogs.flatMap((l) => sentBills(l.requestPayload) ?? isfBills(r)), ...(r.pendingChanges ? isfBills({ ...r, ...isfEditsToRow(r.pendingChanges as never, r as never) } as never) : [])],
+    bills: [...(isLive(r) ? isfBills(r) : []), ...mayHaveArrived(r), ...(r.pendingChanges ? isfBills({ ...r, ...isfEditsToRow(r.pendingChanges as never, r as never) } as never) : [])],
   }));
 }
 
@@ -103,18 +112,24 @@ async function liveEntries(tx: Prisma.TransactionClient, self: { id: string; org
   // Only what names a bill leaves the database: an entry can have hundreds of lines.
   const slim = (column: string) => `jsonb_build_object('modeOfTransport', ${column}->'modeOfTransport', 'manifest', (
     SELECT jsonb_agg(jsonb_build_object('bill', m->'bill', 'carrier', m->'carrier')) FROM jsonb_path_query(${column}, '$.manifest[*]') AS m))`;
-  const rows = await tx.$queryRawUnsafe<Array<{ id: string; status: string; createdAt: Date; entryNumber: string | null; now: unknown; accepted: unknown; sent: Array<Bill[] | null> | null }>>(`
-    SELECT id, status, created_at AS "createdAt", entry_number AS "entryNumber", ${slim('payload')} AS now, ${slim(`(accepted_version->'payload')`)} AS accepted,
-      CASE WHEN status = 'DRAFT' AND last_transmission_id IS NULL AND sent_at IS NOT NULL THEN (
-        SELECT jsonb_agg(l.request_payload->'bills') FROM submission_logs l
-        WHERE l.org_id = abi_documents.org_id AND l.correlation_id = abi_documents.id::text AND (l.error_message IS NOT NULL OR l.response_status IS NULL)) END AS sent
-    FROM abi_documents
-    WHERE org_id = $1::uuid AND id <> $2::uuid AND status <> 'CANCELLED'
-      AND (pending_action IS NOT NULL OR cbp_state = 'ON_FILE' OR on_file_uncertain OR status IN ('SENDING', 'SENT', 'ACCEPTED')
-        OR (status = 'DRAFT' AND last_transmission_id IS NULL AND (cc_document_id IS NOT NULL OR sent_at IS NOT NULL)))
+  const rows = await tx.$queryRawUnsafe<Array<{ id: string; status: string; createdAt: Date; entryNumber: string | null; live: boolean; now: unknown; accepted: unknown; sent: Bill[][] | null }>>(`
+    WITH broke_off AS (
+      SELECT correlation_id AS id, jsonb_agg(request_payload->'bills') AS bills FROM submission_logs
+      WHERE org_id = $1::uuid AND method = 'POST' AND url IN ('/api/abi/documents', '/api/abi/send') AND (error_message IS NOT NULL OR response_status IS NULL)
+        AND jsonb_typeof(request_payload->'bills') = 'array'
+      GROUP BY correlation_id
+    ), entries AS (
+      SELECT *, status <> 'CANCELLED' AND (pending_action IS NOT NULL OR cbp_state = 'ON_FILE' OR on_file_uncertain OR status IN ('SENDING', 'SENT', 'ACCEPTED')
+        OR (status = 'DRAFT' AND last_transmission_id IS NULL AND (cc_document_id IS NOT NULL OR sent_at IS NOT NULL))) AS live
+      FROM abi_documents WHERE org_id = $1::uuid AND id <> $2::uuid
+    )
+    SELECT e.id, status, created_at AS "createdAt", entry_number AS "entryNumber", live, ${slim('payload')} AS now, ${slim(`(accepted_version->'payload')`)} AS accepted, b.bills AS sent
+    FROM entries e LEFT JOIN broke_off b ON b.id = e.id::text
+    WHERE live OR b.id IS NOT NULL
     ORDER BY created_at DESC`, self.orgId, self.id);
   // What CBP holds counts as well as what is being changed.
-  return rows.map(({ now, accepted, sent, ...r }) => ({ ...r, bills: [...entryBills(now), ...entryBills(accepted), ...(sent ?? []).flatMap((bills) => bills ?? [])] }));
+  // What may have arrived counts whatever became of the entry here.
+  return rows.map(({ now, accepted, sent, live, ...r }) => ({ ...r, bills: [...(live ? [...entryBills(now), ...entryBills(accepted)] : []), ...(sent ?? []).flat()] }));
 }
 
 /** A change is asked only about a bill the record was not already on. */

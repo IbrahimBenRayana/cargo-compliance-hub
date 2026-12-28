@@ -77,13 +77,15 @@ describe('a second send for a bill', () => {
     fetched.mockResolvedValueOnce(answer(200, { submitted: 1, failed: 2, skipped: 0, skippedIds: [], results: [{ filingId: 'f0', bol: 'X', success: true }, stopped('f1', 'ONE'), stopped('f2', 'TWO')] }))
       .mockResolvedValueOnce(answer(200, { filing: { id: 'f2' } }));
     render(<SameBillDialog />);
-    const sent = bulkApi.submit(['f0', 'f1', 'f2']);
+    const sent = bulkApi.submit([{ id: 'f0' }, { id: 'f1', version: 1 }, { id: 'f2', version: 7 }]);
     await answerQuestion('ONE', null);
     await answerQuestion('TWO', 'Second part');
     const result = await sent;
     expect(result).toMatchObject({ submitted: 2, failed: 1 });
     expect(result.results.map((r) => r.success)).toEqual([true, false, true]);
     expect(fetched).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetched.mock.calls[0][1].body)).toMatchObject({ filingIds: ['f0', 'f1', 'f2'], versions: { f1: 1, f2: 7 } });
     expect(fetched.mock.calls[1][0]).toContain('/f2/submit');
+    expect(JSON.parse(fetched.mock.calls[1][1].body)).toMatchObject({ version: 7, duplicateReason: 'Second part' });
   });
 });

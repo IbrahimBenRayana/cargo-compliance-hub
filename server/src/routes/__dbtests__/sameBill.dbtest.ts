@@ -261,6 +261,38 @@ describe('through CustomsCity', () => {
       if (kind === 'isf') await prisma.filing.update({ where: { id: first.id }, data: { masterBol: straight().master } });
       else await prisma.abiDocument.update({ where: { id: first.id }, data: { payload: (await KINDS.entry.make(b, straight())).payload as never } });
       expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
+      // Nor when it is then cancelled for that other bill, or goes out for it.
+      if (kind === 'isf') expect((await api.call(b.userId, 'POST', `/isf/${first.id}/cancel`, {})).status).toBe(200);
+      else expect((await K.send(b, first.id)).status).toBe(200);
+      expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
+      if (kind === 'entry') await prisma.abiDocument.update({ where: { id: first.id }, data: { status: 'CANCELLED' } });
+      expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
+    });
+
+    it('an entry that was certainly refused does not hold a bill it is moved away from', async () => {
+      const b = await customsCity(); const cc = gateway(); const bill = straight();
+      const first = await KINDS.entry.make(b, bill); const second = await KINDS.entry.make(b, bill);
+      cc.entry.mockResolvedValueOnce({ status: 422, data: { message: 'no' }, latencyMs: 1 } as never);
+      expect((await KINDS.entry.send(b, first.id)).status).toBe(502);
+      await prisma.abiDocument.update({ where: { id: first.id }, data: { payload: (await KINDS.entry.make(b, straight())).payload as never } });
+      expect((await KINDS.entry.send(b, second.id)).status).toBe(200);
+    });
+
+    // The server stops: what is in the database at that moment is all there is afterwards.
+    it.each([...kinds, 'amendment'] as const)('nor when the server stops while the %s is on its way', async (what) => {
+      const kind = what === 'entry' ? 'entry' : 'isf'; const K = KINDS[kind];
+      const b = await customsCity(); const cc = gateway(); const bill = straight(); const seen: unknown[] = [];
+      const first = await K.make(b, what === 'amendment' ? straight() : bill, what === 'amendment' ? { status: 'accepted', ccFilingId: 'cc0' } : {});
+      const open = async () => {
+        const logs = await prisma.submissionLog.findMany({ where: { orgId: b.orgId, responseStatus: null }, select: { requestPayload: true } });
+        seen.push(logs.map((l) => (l.requestPayload as Json).bills));
+        return { status: 200, data: {}, latencyMs: 1 } as never;
+      };
+      cc[kind === 'isf' ? 'isfSend' : 'entrySend'].mockImplementationOnce(open);
+      if (what === 'amendment') await api.call(b.userId, 'POST', `/isf/${first.id}/amend`, { masterBol: bill.master });
+      else await K.send(b, first.id);
+      expect(seen).toEqual([[[expect.objectContaining({ number: expect.stringContaining(bill.master.slice(4)) })]]]);
+      expect(await prisma.submissionLog.count({ where: { orgId: b.orgId, responseStatus: null } })).toBe(0);
     });
   });
 
@@ -292,6 +324,22 @@ describe('through CustomsCity', () => {
       // CBP has it: never a second time as a new one.
       expect((await KINDS.isf.send(b, isf.id)).status).toBe(409);
     });
+
+    it('that was taken is not the last one: it can be amended again', async () => {
+      const { amend, row } = await accepted();
+      for (const vesselName of ['ONE', 'TWO']) {
+        expect((await amend({ vesselName })).status).toBe(200);
+        expect(await row()).toMatchObject({ status: 'amended', vesselName, pendingAction: null });
+      }
+    });
+
+    it('with a date that cannot be stored goes nowhere', async () => {
+      const { cc, amend, row } = await accepted();
+      cc.isf.mockClear();
+      expect(await amend({ estimatedArrival: 'soon', vesselName: 'NEW' })).toMatchObject({ status: 400, body: { details: { fieldErrors: { estimatedArrival: ['Invalid date'] } } } });
+      expect(cc.isf).not.toHaveBeenCalled();
+      expect(await row()).toMatchObject({ status: 'accepted', vesselName: 'OLD' });
+    });
   });
 });
 
@@ -310,6 +358,15 @@ it('an ISF with the house company left out is the same bill', async () => {
   const first = await KINDS.isf.make(b, { master: 'MAEU7000009', house: 'HB700009', houseScac: 'HLCU' });
   await KINDS.isf.onFile(first.id);
   expect(await KINDS.isf.send(b, (await KINDS.isf.make(b, { master: 'MAEU7000009', house: 'HB700009' })).id)).toMatchObject(refused(first.id));
+});
+
+it('several ISFs sent at once: one changed since the list was opened stays here', async () => {
+  const b = await broker();
+  const [changed, same] = [await KINDS.isf.make(b, straight()), await KINDS.isf.make(b, straight())];
+  await api.call(b.userId, 'POST', '/isf/bulk-submit', { filingIds: [changed.id, same.id], versions: { [changed.id]: changed.version - 1, [same.id]: same.version } });
+  expect(await prisma.cbpTransmission.count({ where: { entityId: changed.id } })).toBe(0);
+  expect(await prisma.cbpTransmission.count({ where: { entityId: same.id } })).toBe(1);
+  expect((await api.call(b.userId, 'POST', '/isf/bulk-submit', { filingIds: [changed.id], versions: 'x' })).status).toBe(400);
 });
 
 it('several ISFs sent at once: the answer says which ones need a reason', async () => {

@@ -87,6 +87,7 @@ export function summarize(f: Filing, now: number): Summary {
     }
     // Set when the amendment is sent; CBP's answer turns it back to accepted.
     case 'amended':
+      if (f.ccFilingId && !f.pendingAction) return { tone: 'info', title: 'Amendment sent.', detail: "CBP's answer to it is not shown here. You can amend this ISF again." };
       return {
         tone: 'info',
         title: 'Amendment sent to CBP. Waiting for the answer.',

@@ -46,6 +46,10 @@ describe('summarize', () => {
       .toBe(`Accepted ${stamp(at(-48))}. A cancellation sent since is waiting for CBP's answer.`);
   });
 
+  it('does not promise an answer that never comes for an amendment sent through CustomsCity', () => {
+    expect(summarize(filing({ status: 'amended', ccFilingId: 'cc1' }), NOW)).toEqual({ tone: 'info', title: 'Amendment sent.', detail: "CBP's answer to it is not shown here. You can amend this ISF again." });
+  });
+
   it('never calls an amendment accepted before CBP has answered it', () => {
     // The status is "amended" from the moment the amendment is sent.
     for (const pendingAction of ['REPLACE', null]) {

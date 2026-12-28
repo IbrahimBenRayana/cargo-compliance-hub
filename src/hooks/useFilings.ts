@@ -554,7 +554,7 @@ export function useClassifyHTS() {
 export function useBulkSubmit() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (filingIds: string[]) => bulkApi.submit(filingIds),
+    mutationFn: (filings: Array<{ id: string; version?: number }>) => bulkApi.submit(filings),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['filings'] });
       queryClient.invalidateQueries({ queryKey: ['filingStats'] });

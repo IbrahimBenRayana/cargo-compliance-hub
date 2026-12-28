@@ -1,11 +1,11 @@
-import { certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
+import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
 import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
 import { withGuidance } from '../services/cbp/conditions.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { transmitIsfNative } from '../services/cbp/nativeIsf.js';
-import { canStartIsfAction, invalidIsfDates } from '../services/cbp/isfLifecycle.js';
+import { canStartIsfAction, invalidIsfDates, isfEditsToRow } from '../services/cbp/isfLifecycle.js';
 import { isfFilingDeadline } from '../services/isfDeadline.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -559,8 +559,8 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     return;
   }
 
-  // Only accepted filings can be amended
-  if (filing.status !== 'accepted') {
+  // Only what CBP holds can be amended. CustomsCity does not tell us CBP's answer to an amendment, so waiting for it would be forever.
+  if (filing.status !== 'accepted' && filing.status !== 'amended') {
     res.status(400).json({
       error: `Filing cannot be amended from "${filing.status}" status. Only accepted filings can be amended.`,
       allowedTransitions: getAllowedTransitions(filing.status),
@@ -589,14 +589,12 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     return;
   }
 
-  const day = (v: string | null | undefined) => (v ? new Date(v) : undefined);
-  const dates = { estimatedDeparture: day(updates.estimatedDeparture), estimatedArrival: day(updates.estimatedArrival), estimatedLading: day(updates.estimatedLading) };
-  const data = {
-    ...updates, ...dates,
-    ...((dates.estimatedDeparture || dates.estimatedLading) && {
-      filingDeadline: isfFilingDeadline(updates.estimatedDeparture ?? filing.estimatedDeparture, updates.estimatedLading ?? filing.estimatedLading) ?? undefined,
-    }),
-  };
+  const badDates = invalidIsfDates(updates);
+  if (badDates.length > 0) {
+    res.status(400).json({ error: 'Validation failed', details: { fieldErrors: Object.fromEntries(badDates.map((f) => [f, ['Invalid date']])) } });
+    return;
+  }
+  const data = isfEditsToRow(updates, filing);
   // Saved only once CustomsCity took it: until then the ISF says what CBP holds.
   const amended = { ...filing, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) } as typeof filing;
   const ccPayload = mapFilingToCCPayload(amended);
@@ -619,16 +617,8 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
   const release = () => releaseIsf(filing.id).catch(() => undefined); // the reaper does it later
   try {
     const ccResult = certain(await abiGateway.createDocument(ccPayload));
-    await prisma.submissionLog.update({
-      where: { id: log.id },
-      data: {
-        requestPayload: ccPayload as any,
-        responseStatus: ccResult.status,
-        responseBody: (ccResult.validationErrors ?? ccResult.data) as any,
-        latencyMs: ccResult.latencyMs,
-      },
-    });
     if (!ccResult.persisted || ccResult.status >= 400) {
+      await answered(prisma, log.id, ccPayload, ccResult);
       await release();
       res.status(422).json({
         error: 'Amendment was rejected due to validation errors. Please review and correct the issues.',
@@ -641,25 +631,22 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     }
 
     const amendSendPayload = { type: filing.filingType === 'ISF-5' ? 'isf-5' : 'isf', sendAs: 'change', BOLNumber: [amended.houseBol ?? amended.masterBol] };
-    const sendResult = certain(await abiGateway.sendDocument(amendSendPayload));
-    await prisma.submissionLog.create({
-      data: {
-        ...who,
-        method: 'POST',
-        url: '/api/send (amendment)',
-        requestPayload: amendSendPayload as any,
-        responseStatus: sendResult.status,
-        responseBody: sendResult.data as any,
-        latencyMs: sendResult.latencyMs,
-      },
+    log = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, ccPayload, ccResult);
+      return tx.submissionLog.create({ data: { ...who, method: 'POST', url: '/api/send (amendment)', ...onItsWay(bills, amendSendPayload) } });
     });
+    const sendResult = certain(await abiGateway.sendDocument(amendSendPayload));
     if (sendResult.status >= 400) {
+      await answered(prisma, log.id, amendSendPayload, sendResult);
       await release();
       res.status(422).json({ error: 'The filing system refused this amendment, so CBP still has the earlier version. Nothing was changed.', apiResponse: sendResult.data });
       return;
     }
 
-    const updatedFiling = await prisma.filing.update({ where: { id: filing.id }, data: { ...data, status: 'amended', amendedAt: new Date() } });
+    const updatedFiling = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, amendSendPayload, sendResult);
+      return tx.filing.update({ where: { id: filing.id }, data: { ...data, status: 'amended', amendedAt: new Date() } });
+    });
     await prisma.filingStatusHistory.create({
       data: {
         filingId: filing.id,
@@ -684,7 +671,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     await release();
     res.json({ filing: updatedFiling, ccResponse: ccResult.data });
   } catch (err: any) {
-    await leftUnknown(log.id, bills, ccPayload, err.message);
+    await leftUnknown(log.id, err.message);
     await release();
     res.status(502).json({ error: UNKNOWN_RESULT, message: err.message });
     notifyApiError(req.user!.orgId, req.user!.id, `Failed to amend filing: ${err.message}`);
@@ -1380,6 +1367,12 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       res.status(400).json({ error: 'filingIds array is required' });
       return;
     }
+    // The versions the list showed: one changed since then is not sent.
+    const shown = z.object({ versions: z.record(z.string(), z.number().int()).default({}), editor: z.string().optional() }).safeParse(req.body);
+    if (!shown.success) {
+      res.status(400).json({ error: 'versions must name a version number per filing' });
+      return;
+    }
 
     if (filingIds.length > 20) {
       res.status(400).json({ error: 'Maximum 20 filings per bulk operation' });
@@ -1413,7 +1406,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
     for (const filing of filings) {
       const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
       try {
-        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta });
+        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor } });
         const body = outcome.body as {
           filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown;
           issues?: Array<{ field: string; message: string }>;

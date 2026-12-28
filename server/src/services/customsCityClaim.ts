@@ -39,10 +39,17 @@ export const releaseIsf = (id: string) => prisma.filing.updateMany({ where: { id
 /** Written before anything leaves. Until a certain answer replaces it, it says for which bills something may have arrived (sameBill.ts). */
 export const onItsWay = (bills: Bill[], payload: unknown) => ({ requestPayload: { bills, payload } as unknown as Prisma.InputJsonValue });
 
+/** CustomsCity's certain answer, over the note above. Written together with what it means for the record: a crash in between must not leave a record that looks as if nothing went out. */
+export const answered = (db: Prisma.TransactionClient, logId: string, payload: unknown, result: { status: number; data?: unknown; validationErrors?: unknown[]; latencyMs?: number }) =>
+  db.submissionLog.update({
+    where: { id: logId },
+    data: { requestPayload: payload as Prisma.InputJsonValue, responseStatus: result.status, responseBody: (result.validationErrors ?? result.data) as Prisma.InputJsonValue, latencyMs: result.latencyMs },
+  });
+
 /** Never throws: the record must be let go of whatever happens to this note. */
-export const leftUnknown = async (logId: string, bills: Bill[], payload: unknown, error: string): Promise<void> => {
+export const leftUnknown = async (logId: string, error: string): Promise<void> => {
   try {
-    await prisma.submissionLog.update({ where: { id: logId }, data: { ...onItsWay(bills, payload), errorMessage: error } });
+    await prisma.submissionLog.update({ where: { id: logId }, data: { errorMessage: error } });
   } catch (err) {
     logger.error({ err, logId }, 'Could not note that the result of a send is unknown');
   }

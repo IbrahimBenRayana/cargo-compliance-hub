@@ -30,7 +30,7 @@ import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from 
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
 import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from './editRecord.js';
-import { keepReason, leftUnknown, onItsWay } from './customsCityClaim.js';
+import { answered, keepReason, leftUnknown, onItsWay } from './customsCityClaim.js';
 import { entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { captureNativeShadow } from './abiShadow.js';
@@ -319,20 +319,13 @@ export async function sendAbiDocumentToCBP(params: {
   }
   const sendingDoc = await prisma.abiDocument.findUniqueOrThrow({ where: { id: doc.id } });
 
+  let outgoing: unknown = null;
+  let refusal: { status: number; data: unknown; latencyMs: number } | null = null;
   try {
     // Step 1 — POST /api/abi/documents
     const createPayload = mapABIDocumentToCC(sendingDoc);
+    outgoing = createPayload;
     let createResult = await abiGateway.createABIDocument(createPayload);
-
-    await prisma.submissionLog.update({
-      where: { id: log.id },
-      data: {
-        requestPayload: createPayload as any,
-        responseStatus: createResult.status,
-        responseBody: createResult.data as any,
-        latencyMs: createResult.latencyMs,
-      },
-    });
 
     // Auto-recover from CC "already exists" (500): delete the stale entry by
     // entry number, then retry create. Idempotent transmit semantics.
@@ -377,37 +370,30 @@ export async function sendAbiDocumentToCBP(params: {
 
     // CC returns 2xx only when the document was actually accepted.
     if (createResult.status < 200 || createResult.status >= 300) {
+      refusal = createResult;
       throw new Error(extractCCErrorMessage(createResult.data, createResult.status, 'create'));
     }
 
     const ccDocumentId: string | null = createResult.data?._id ?? createResult.data?.documentId ?? null;
-    const postCreateDoc = await prisma.abiDocument.update({
-      where: { id: sendingDoc.id },
-      data: { ...(ccDocumentId ? { ccDocumentId } : {}) },
-    });
 
     // Step 2 — POST /api/abi/send
-    const sendPayload = buildSendPayload(postCreateDoc, 'add');
+    const sendPayload = buildSendPayload({ ...sendingDoc, ...(ccDocumentId && { ccDocumentId }) }, 'add');
+    log = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, createPayload, createResult);
+      if (ccDocumentId) await tx.abiDocument.update({ where: { id: sendingDoc.id }, data: { ccDocumentId } });
+      return tx.submissionLog.create({ data: { orgId, userId, correlationId: sendingDoc.id, method: 'POST', url: '/api/abi/send', ...onItsWay(bills, sendPayload) } });
+    });
+    outgoing = sendPayload;
     const sendResult = await abiGateway.sendABIDocument(sendPayload);
 
-    await prisma.submissionLog.create({
-      data: {
-        orgId, userId, correlationId: postCreateDoc.id,
-        method: 'POST', url: '/api/abi/send',
-        requestPayload: sendPayload as any,
-        responseStatus: sendResult.status,
-        responseBody: sendResult.data as any,
-        latencyMs: sendResult.latencyMs,
-      },
-    });
-
     if (sendResult.status < 200 || sendResult.status >= 300) {
+      refusal = sendResult;
       throw new Error(extractCCErrorMessage(sendResult.data, sendResult.status, 'send'));
     }
 
-    const sentDoc = await prisma.abiDocument.update({
-      where: { id: postCreateDoc.id },
-      data: { status: 'SENT' },
+    const sentDoc = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, sendPayload, sendResult);
+      return tx.abiDocument.update({ where: { id: sendingDoc.id }, data: { status: 'SENT' } });
     });
 
     // Phase-5 parallel-run evidence: generate the native CATAIR equivalent
@@ -459,8 +445,9 @@ export async function sendAbiDocumentToCBP(params: {
   } catch (err: any) {
     logger.error({ err, docId: sendingDoc.id }, 'Failed to transmit ABI document');
     const translated = sanitizeErrorMessage(err?.message || 'Failed to transmit ABI document');
-    // What went out stays on record: the draft can be changed to another bill.
-    await leftUnknown(log.id, bills, sendingDoc.payload, translated);
+    // A clear no is a no. Anything else stays on record with its bills: the draft can be changed to another one.
+    if (refusal && refusal.status >= 400 && refusal.status < 500 && refusal.status !== 408) await answered(prisma, log.id, outgoing, refusal).catch(() => undefined);
+    else await leftUnknown(log.id, translated);
     // Rollback to DRAFT so the user can retry.
     await prisma.abiDocument.update({
       where: { id: sendingDoc.id },

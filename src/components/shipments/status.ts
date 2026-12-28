@@ -58,7 +58,9 @@ export function tabsWithCounts(byStatus: Record<string, number> | undefined): Fi
 
 /** CBP holds this ISF and nothing sent about it is still unanswered. */
 export const canAmend = (f: Pick<Filing, 'status' | 'cbpState' | 'pendingAction' | 'ccFilingId'>) =>
-  f.status === 'accepted' && !f.pendingAction && (f.cbpState === 'ON_FILE' || !!f.ccFilingId);
+  !f.pendingAction && ((f.status === 'accepted' && (f.cbpState === 'ON_FILE' || !!f.ccFilingId))
+    // Sent through CustomsCity, which never tells us CBP's answer: it can be amended again.
+    || (f.status === 'amended' && !!f.ccFilingId));
 
 export const NO_BILL = 'No bill number yet';
 

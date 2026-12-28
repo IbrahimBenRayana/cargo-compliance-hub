@@ -2,7 +2,7 @@
  * API Client — Typed fetch wrapper with auto-refresh JWT tokens
  */
 
-import type { Opened } from '@/lib/openRecord';
+import { shownAs, type Opened } from '@/lib/openRecord';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
@@ -871,7 +871,9 @@ export interface EntryNumberBlock {
 
 // ─── Bulk Operations API ──────────────────────────────────
 export const bulkApi = {
-  async submit(filingIds: string[]) {
+  /** As the list shows them: one that was changed since is not sent. */
+  async submit(filings: Array<{ id: string; version?: number }>) {
+    const opened = new Map(filings.map((f) => [f.id, shownAs(f)]));
     const answer = await apiFetch<{
       submitted: number; failed: number; skipped: number;
       results: Array<{
@@ -881,13 +883,17 @@ export const bulkApi = {
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
       method: 'POST',
-      body: JSON.stringify({ filingIds }),
+      body: JSON.stringify({
+        filingIds: filings.map((f) => f.id),
+        versions: Object.fromEntries(filings.flatMap((f) => (f.version === undefined ? [] : [[f.id, f.version]]))),
+        editor: shownAs({ version: 0 }).editor,
+      }),
     });
     for (const r of answer.results ?? []) {
       const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill);
       if (!duplicateReason) continue;
       try {
-        await apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ duplicateReason }) });
+        await apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), duplicateReason }) });
         Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
         answer.submitted += 1;
         answer.failed -= 1;
