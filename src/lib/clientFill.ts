@@ -164,7 +164,7 @@ export function fillEntry(draft: ABIDocumentDraft, choice: Choice): { patch: ABI
     const next = numberAndName(report, 'importer', now, choice);
     use = next.use;
     if (next.number !== now.number || next.name !== now.name) patch.ior = { ...ior, ...iorNumberChange(ior, next.number), name: next.name, ...unanswered };
-    if (use) {
+    if (use || before) {
       const bond = draft.bond ?? {};
       const b = { type: bond.type ?? '', taxId: bond.taxId ?? '', suretyCode: bond.suretyCode ?? '' };
       const nextBond = group(report, 'bond', b, bondOf(file, use), eachNumber(filesOf(choice), bondOf));

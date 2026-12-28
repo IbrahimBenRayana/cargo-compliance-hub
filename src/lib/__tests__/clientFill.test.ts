@@ -106,6 +106,16 @@ describe('an entry', () => {
     expect(patch.payment).toEqual({ typeCode: undefined, periodicStatementMonth: undefined, preliminaryStatementDate: undefined });
   });
 
+  it('a client without a number takes the first one\'s bond away too', () => {
+    const { patch, report } = fill(ACME, file({ id: 'new', name: 'New Co', numbers: [] }, []), file());
+    expect(patch).toMatchObject({ ior: { number: '', name: 'New Co' } });
+    expect(patch.bond).toEqual({});
+    expect(report.emptied).toContain('bond');
+    // One typed for another importer stays.
+    const typed: ABIDocumentDraft = { ior: { number: '55-5555555', name: 'Us' }, bond: { type: '8', taxId: '55-5555555', suretyCode: '211' } };
+    expect(fill(typed, other, file()).patch).not.toHaveProperty('bond');
+  });
+
   it('an answer given for the client before goes, also when no number was there yet', () => {
     const nameOnly = file({ id: 'new', name: 'New Co', numbers: [] });
     expect(fill({ ior: { name: 'New Co', number: '', usImporterOfRecord: false } }, other, nameOnly).patch.ior).toEqual({ number: '98-7654321', name: 'Other Co' });
