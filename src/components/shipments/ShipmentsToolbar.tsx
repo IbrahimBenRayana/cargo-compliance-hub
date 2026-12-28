@@ -30,7 +30,7 @@ function departsLabel(from: string | null, to: string | null) {
 }
 
 /** Typing waits a moment before it asks the server. */
-function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+export function SearchBox({ value, onChange, label, placeholder }: { value: string; onChange: (q: string) => void; label: string; placeholder: string }) {
   const [text, setText] = useState(value);
   const latest = useRef(onChange);
   latest.current = onChange;
@@ -47,8 +47,8 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
       <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
       <Input
         type="search"
-        aria-label="Search shipments"
-        placeholder="Bill, importer, vessel or ISF number"
+        aria-label={label}
+        placeholder={placeholder}
         value={text}
         onChange={(e) => setText(e.target.value)}
         className="h-8 pl-8 text-[13px] [&::-webkit-search-cancel-button]:hidden"
@@ -71,7 +71,7 @@ export function FiltersBar({ state, update, clearFilters, origins }: {
   const dated = !!(state.from || state.to);
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-      <SearchBox value={state.q} onChange={(q) => update({ q })} />
+      <SearchBox value={state.q} onChange={(q) => update({ q })} label="Search shipments" placeholder="Bill, importer, vessel or ISF number" />
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="outline" size="sm" className={cn(FILTER, state.origins.length > 0 && ACTIVE)}>

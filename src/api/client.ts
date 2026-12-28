@@ -7,6 +7,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
+import type { Client, ClientInput, ClientPage, ClientSearch } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
@@ -2521,6 +2522,28 @@ export interface EntryPreflight {
   /** Ready to send, but CBP will warn or reject; sending needs "send anyway". */
   warnings?: CbpWarning[];
 }
+
+export const clientsApi = {
+  /** A POST: the search can be an importer number, which does not belong in an address. */
+  search(input: ClientSearch) {
+    return apiFetch<ClientPage>('/api/v1/clients/search', { method: 'POST', body: JSON.stringify(input) });
+  },
+  get(id: string) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`);
+  },
+  create(input: ClientInput) {
+    return apiFetch<{ client: Client }>('/api/v1/clients', { method: 'POST', body: JSON.stringify(input) });
+  },
+  update(id: string, version: number, client: ClientInput) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`, { method: 'PUT', body: JSON.stringify({ version, client }) });
+  },
+  archive(id: string) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/archive`, { method: 'POST' });
+  },
+  restore(id: string) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/restore`, { method: 'POST' });
+  },
+};
 
 export const importerProfilesApi = {
   lookup(number: string) {

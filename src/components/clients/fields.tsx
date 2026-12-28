@@ -1,0 +1,38 @@
+/** The form's fields: a label, the input, and what is wrong with it. */
+import { useId } from 'react';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+
+interface Common { label: string; value: string; onChange: (value: string) => void; error?: string; hint?: string; className?: string; required?: boolean }
+
+function Wrap({ id, label, error, hint, className, required, children }: Omit<Common, 'value' | 'onChange'> & { id: string; children: React.ReactNode }) {
+  return (
+    <div className={cn('min-w-0', className)}>
+      <label htmlFor={id} className="mb-1 block text-[13px] font-medium">{label}{required && <span className="font-normal text-muted-foreground"> (required)</span>}</label>
+      {children}
+      {(error || hint) && <p id={`${id}-note`} className={cn('mt-1 text-[12.5px]', error ? 'text-urgent' : 'text-muted-foreground')}>{error || hint}</p>}
+    </div>
+  );
+}
+const about = (id: string, { error, hint }: Pick<Common, 'error' | 'hint'>) => ({ id, 'aria-invalid': !!error, 'aria-describedby': error || hint ? `${id}-note` : undefined });
+
+export function TextField({ type = 'text', mono, ...p }: Common & { type?: string; mono?: boolean }) {
+  const id = useId();
+  return (
+    <Wrap id={id} {...p}>
+      <Input {...about(id, p)} type={type} required={p.required} autoComplete="off" value={p.value} onChange={(e) => p.onChange(e.target.value)} className={cn('h-9 md:text-[13px]', mono && 'font-mono', p.error && 'border-urgent')} />
+    </Wrap>
+  );
+}
+
+export function PickField({ options, empty = 'Not set', ...p }: Common & { options: Array<{ value: string; label: string }>; empty?: string }) {
+  const id = useId();
+  return (
+    <Wrap id={id} {...p}>
+      <select {...about(id, p)} value={p.value} onChange={(e) => p.onChange(e.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-[13px]">
+        <option value="">{empty}</option>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </Wrap>
+  );
+}

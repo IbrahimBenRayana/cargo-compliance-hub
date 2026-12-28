@@ -34,6 +34,8 @@ const UpgradeSuccessPage = lazyPage(() => import("@/pages/UpgradeSuccessPage"), 
 const UpgradeCancelPage = lazyPage(() => import("@/pages/UpgradeCancelPage"), "default");
 const Dashboard = lazyPage(() => import("@/pages/Dashboard"), "default");
 const ShipmentsList = lazyPage(() => import("@/pages/ShipmentsList"), "default");
+const ClientsPage = lazyPage(() => import("@/pages/ClientsPage"), "default");
+const ClientPage = lazyPage(() => import("@/pages/ClientPage"), "default");
 const ShipmentDetails = lazyPage(() => import("@/pages/ShipmentDetails"), "default");
 const ShipmentWizard = lazyPage(() => import("@/pages/ShipmentWizard"), "default");
 const CompliancePage = lazyPage(() => import("@/pages/CompliancePage"), "default");
@@ -108,6 +110,9 @@ const App = () => (
                 <Route path="/shipments/new" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
                 <Route path="/shipments/:id" element={<ErrorBoundary><ShipmentDetails /></ErrorBoundary>} />
                 <Route path="/shipments/:id/edit" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
+                <Route path="/clients" element={<ErrorBoundary><ClientsPage /></ErrorBoundary>} />
+                <Route path="/clients/new" element={<ErrorBoundary><ClientPage /></ErrorBoundary>} />
+                <Route path="/clients/:id" element={<ErrorBoundary><ClientPage /></ErrorBoundary>} />
                 <Route path="/compliance" element={<ErrorBoundary><CompliancePage /></ErrorBoundary>} />
                 <Route path="/tracking" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.CONTAINER_TRACKING}><TrackingPage /></CapabilityGate></ErrorBoundary>} />
                 <Route path="/tracking/:id" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.CONTAINER_TRACKING}><TrackingDetailPage /></CapabilityGate></ErrorBoundary>} />
