@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
 import { clientSchema, createClient, getClient, searchClients, searchSchema, setArchived, updateClient, type Answer } from '../services/clients/clients.js';
+import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
 import { seesRollout } from '../services/rollout.js';
 
 const router = Router();
@@ -36,6 +37,15 @@ const send = (res: Response, { httpStatus, body }: Answer) => { res.status(httpS
 router.post('/search', async (req: AuthRequest, res: Response): Promise<void> => {
   const input = parse(searchSchema, req, res);
   if (input) send(res, await searchClients(req.user!, input));
+});
+
+// Before /:id, which would take the name for a client.
+router.get('/from-filings', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await pastImporters(req.user!));
+});
+router.post('/from-filings', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  const input = parse(addSchema, req, res);
+  if (input) send(res, await addPastImporters(req.user!, input));
 });
 
 router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {

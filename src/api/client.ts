@@ -8,7 +8,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
-import type { Client, ClientInput, ClientPage, ClientSearch } from '@/types/client';
+import type { Client, ClientInput, ClientPage, ClientSearch, PastImporters, PastPick } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
@@ -2546,6 +2546,12 @@ export const clientsApi = {
   },
   update(id: string, opened: Opened, client: ClientInput) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, client }) });
+  },
+  pastImporters() {
+    return apiFetch<PastImporters>('/api/v1/clients/from-filings');
+  },
+  addPastImporters(picks: PastPick[]) {
+    return apiFetch<{ added: number; skipped: number }>('/api/v1/clients/from-filings', { method: 'POST', body: JSON.stringify({ picks }) });
   },
   archive(id: string) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/archive`, { method: 'POST' });

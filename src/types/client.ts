@@ -53,3 +53,23 @@ export interface ClientPage {
   counts: { active: number; archived: number };
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
+
+/** An importer on past filings that has no client yet. */
+export interface PastImporter {
+  /** One of its filings: what a pick names it by. */
+  ref: string;
+  /** Null when it cannot be read; a Social Security number shows its last four digits only. */
+  number: string | null;
+  /** Newest first. */
+  names: string[];
+  isfs: number;
+  entries: number;
+  lastUsed: string;
+  /** Why a person has to look at it first. */
+  reason?: 'NAMES' | 'NO_NAME' | 'RELATED' | 'UNPROVEN' | 'NO_DASHES' | 'NOT_A_NUMBER';
+  /** Its number shows the last four digits only. */
+  related?: { id?: string; name: string; number: string };
+}
+export interface PastImporters { ready: PastImporter[]; unclear: PastImporter[]; totals: { ready: number; unclear: number }; leftOut: number }
+/** `number` and `reason` as they were shown: what changed since is not added. */
+export interface PastPick { ref: string; number: string; name: string; reason?: PastImporter['reason'] }

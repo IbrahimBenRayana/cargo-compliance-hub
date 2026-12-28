@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clientsApi } from '@/api/client';
 import { shownAs } from '@/lib/openRecord';
-import type { Client, ClientInput, ClientSearch } from '@/types/client';
+import type { Client, ClientInput, ClientSearch, PastPick } from '@/types/client';
 
 export function useClientSearch(input: ClientSearch) {
   return useQuery({ queryKey: ['clients', 'list', input], queryFn: () => clientsApi.search(input), placeholderData: keepPreviousData });
@@ -27,3 +27,16 @@ export const useSaveClient = () => useClientChange(({ saved, newId, input }: { s
   (saved ? clientsApi.update(saved.id, shownAs(saved), input) : clientsApi.create(newId, shownAs({ version: 1 }), input)));
 export const useArchiveClient = () => useClientChange(({ id, archive }: { id: string; archive: boolean }) =>
   (archive ? clientsApi.archive(id) : clientsApi.restore(id)));
+
+/** Read anew each time the page opens: it changes with every accepted filing. */
+export function usePastImporters() {
+  return useQuery({ queryKey: ['clients', 'from-filings'], queryFn: () => clientsApi.pastImporters(), staleTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
+}
+export function useAddPastImporters() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (picks: PastPick[]) => clientsApi.addPastImporters(picks),
+    // Also when its answer got lost: some may be there now.
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: ['clients', 'list'] }), queryClient.invalidateQueries({ queryKey: ['clients', 'from-filings'] })]),
+  });
+}

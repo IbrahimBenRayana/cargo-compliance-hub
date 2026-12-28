@@ -157,6 +157,12 @@ export async function searchClients(actor: Actor, input: z.output<typeof searchS
   };
 }
 
+/** One change of importer numbers at a time in an organization. */
+export const lockNumbers = (tx: Prisma.TransactionClient, orgId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client-numbers:${orgId}`}, 0))`;
+/** Long enough to wait for a colleague who adds many at once (fromFilings.ts). */
+export const PATIENT = { timeout: 30_000 };
+
 /**
  * Another client has one of these numbers: say which, so the broker opens that
  * one instead. Asked before anything is written, one save of numbers at a time
@@ -165,7 +171,7 @@ export async function searchClients(actor: Actor, input: z.output<typeof searchS
  */
 async function takenBy(tx: Prisma.TransactionClient, orgId: string, input: ClientInput, id?: string): Promise<Answer | null> {
   if (input.numbers.length === 0) return null;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client-numbers:${orgId}`}, 0))`;
+  await lockNumbers(tx, orgId);
   const taken = await tx.clientImporterNumber.findFirst({
     where: { orgId, number: { in: input.numbers.map((n) => n.number.number) }, ...(id && { clientId: { not: id } }) },
     include: { client: { select: { id: true, name: true, archivedAt: true } } },
@@ -200,26 +206,31 @@ const cameAndWent = (before: string[], next: string[]) => {
 /** Which screen saves: when its answer got lost, it can save again (editRecord.ts). */
 export interface Saving { id?: string; version?: number; editor?: string }
 
-export async function createClient(actor: Actor, input: ClientInput, by: Saving = {}): Promise<Answer> {
+/** `more` goes into the audit entry. */
+export async function insertClient(tx: Prisma.TransactionClient, actor: Actor, input: ClientInput, by: Saving, more: object = {}): Promise<Answer> {
   const { numbers: _numbers, contacts, ...fields } = input;
+  const taken = await takenBy(tx, actor.orgId, input);
+  if (taken) return taken;
+  const client = await tx.client.create({
+    data: {
+      ...fields, ...(by.id && { id: by.id }), lastEditor: by.editor ?? null, orgId: actor.orgId, createdById: actor.id,
+      numbers: { create: numberRows(input) },
+      contacts: { create: contacts.map((c, position) => ({ ...c, position })) },
+    },
+    include: WITH,
+  });
+  await audit(tx, actor, client.id, 'created', client.name, { ...cameAndWent([], client.numbers.map((n) => n.number)), ...more });
+  return { httpStatus: 201, body: { client: view(client, actor) } };
+}
+
+export async function createClient(actor: Actor, input: ClientInput, by: Saving = {}): Promise<Answer> {
   const answer = await prisma.$transaction(async (tx): Promise<Answer | null> => {
     if (by.id) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`client:${by.id}`}, 0))`;
       if (await tx.client.findUnique({ where: { id: by.id }, select: { id: true } })) return null;
     }
-    const taken = await takenBy(tx, actor.orgId, input);
-    if (taken) return taken;
-    const client = await tx.client.create({
-      data: {
-        ...fields, ...(by.id && { id: by.id }), lastEditor: by.editor ?? null, orgId: actor.orgId, createdById: actor.id,
-        numbers: { create: numberRows(input) },
-        contacts: { create: contacts.map((c, position) => ({ ...c, position })) },
-      },
-      include: WITH,
-    });
-    await audit(tx, actor, client.id, 'created', client.name, cameAndWent([], client.numbers.map((n) => n.number)));
-    return { httpStatus: 201, body: { client: view(client, actor) } };
-  });
+    return insertClient(tx, actor, input, by);
+  }, PATIENT);
   // This very client was added already and its answer got lost: what the screen says now is saved on it.
   return answer ?? updateClient(actor, by.id!, { version: 1, editor: by.editor }, input);
 }
@@ -269,7 +280,7 @@ export async function updateClient(actor: Actor, id: string, by: Saving, input: 
     const client = await tx.client.update({ where: { id }, data: { ...fields, version: { increment: 1 }, lastEditor: by.editor ?? null }, include: WITH });
     await audit(tx, actor, id, 'updated', client.name, { changed, ...cameAndWent(before.numbers.map((n) => n.number), wanted) });
     return { httpStatus: 200, body: { client: view(client, actor) } };
-  });
+  }, PATIENT);
 }
 
 /** Archived clients stay, with everything on them; restoring brings them back. */

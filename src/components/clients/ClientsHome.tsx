@@ -47,7 +47,12 @@ export function ClientsHome({ canEdit }: { canEdit: boolean }) {
     if (!list.isPlaceholderData && view.page > pageCount) setView((v) => ({ ...v, page: pageCount }));
   }, [list.isPlaceholderData, pageCount, view.page]);
   const busy = list.isFetching && list.isPlaceholderData;
-  const add = canEdit && <Button asChild size="sm"><Link to="/clients/new"><Plus aria-hidden />New client</Link></Button>;
+  const add = canEdit && (
+    <div className="flex flex-wrap justify-center gap-2">
+      <Button asChild size="sm" variant="outline"><Link to="/clients/from-filings">Add from past filings</Link></Button>
+      <Button asChild size="sm"><Link to="/clients/new"><Plus aria-hidden />New client</Link></Button>
+    </div>
+  );
 
   let body: React.ReactNode;
   if (!data) {
