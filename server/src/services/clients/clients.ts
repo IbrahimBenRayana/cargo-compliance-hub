@@ -13,6 +13,12 @@ import { isStale, STALE } from '../editRecord.js';
 export interface Actor { id: string; orgId: string; role: string }
 export interface Answer { httpStatus: number; body: unknown }
 
+/** The one way a client's number is written: an ISF fills an empty suffix with 00, so 12-345678900 is 12-3456789. */
+export function importerNumberOf(raw: string) {
+  const known = canonicalImporterNumber(raw);
+  return known && { ...known, number: known.number.replace(/^(\d{2}-\d{7})00$/, '$1') };
+}
+
 const text = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
 
 /** Not said, or people, who can have an EIN and a Social Security number, which have the same nine digits. */
@@ -38,7 +44,7 @@ export const clientSchema = z.object({
     /** The row it was read from: correcting a number keeps the row. */
     id: z.string().uuid().nullish(),
     number: z.string().max(20).transform((raw, ctx) => {
-      const known = canonicalImporterNumber(raw);
+      const known = importerNumberOf(raw);
       if (known) return { ...known, noDashes: /^\s*\d{9}\s*$/.test(raw) };
       ctx.addIssue({ code: 'custom', message: 'This is not an importer number. Use 12-3456789, 12-3456789AB, 123-45-6789 or 123456-12345.' });
       return z.NEVER;
@@ -106,9 +112,9 @@ function byNumber(search: string, actor: Actor): Prisma.ClientImporterNumberWher
     return last.length === 4 ? [{ number: { endsWith: last } }] : [];
   }
   // Written as a Social Security number, it is nothing else.
-  if (canonicalImporterNumber(typed)?.type === '34') return [{ number: canonicalImporterNumber(typed)!.number }];
+  if (importerNumberOf(typed)?.type === '34') return [{ number: importerNumberOf(typed)!.number }];
   const digits = typed.replace(/[\s-]/g, '');
-  const whole = [canonicalImporterNumber(typed)?.number, /^\d{9}$/.test(typed) ? `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}` : undefined];
+  const whole = [importerNumberOf(typed)?.number, /^\d{9}$/.test(typed) ? `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}` : undefined];
   return [
     ...whole.flatMap((number) => (number ? [{ number }] : [])),
     ...(digits.length >= 3 ? [

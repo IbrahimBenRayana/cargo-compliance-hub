@@ -6,9 +6,8 @@
  */
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { prisma } from '../../config/database.js';
-import { clientSchema, insertClient, lockNumbers, maskNumber, PATIENT, type Actor, type Answer } from './clients.js';
+import { clientSchema, importerNumberOf, insertClient, lockNumbers, maskNumber, PATIENT, type Actor, type Answer } from './clients.js';
 
 type Reason = 'NAMES' | 'NO_NAME' | 'RELATED' | 'UNPROVEN' | 'NO_DASHES' | 'NOT_A_NUMBER';
 const REASONS = ['NAMES', 'NO_NAME', 'RELATED', 'UNPROVEN'] as const satisfies readonly Reason[];
@@ -27,7 +26,7 @@ export const company = (number: string) => (/^\d{2}-/.test(number) ? number.slic
 /** Nine digits without dashes are an EIN or a Social Security number. Both ways to read them; none for anything else. */
 function readings(raw: string) {
   const d = raw.replace(/\s/g, '');
-  return /^\d{9}$/.test(d) ? [`${d.slice(0, 2)}-${d.slice(2)}`, `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`].map((n) => canonicalImporterNumber(n)!) : [];
+  return /^\d{9}$/.test(d) ? [`${d.slice(0, 2)}-${d.slice(2)}`, `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}`].map((n) => importerNumberOf(n)!) : [];
 }
 
 /** Every filing CBP accepted, with its importer as it was filed and the manufacturers it names. */
@@ -55,7 +54,7 @@ export async function past(db: Prisma.TransactionClient, orgId: string) {
     await db.clientImporterNumber.findMany({ where: { orgId }, select: { number: true, nameOnFile: true, client: { select: { id: true, name: true } } } }),
   ];
   const own = new Set([org.iorNumber, org.einNumber, ...rows.filter((r) => r.byBroker && r.proven).map((r) => r.number)].flatMap((raw) => {
-    const known = raw && canonicalImporterNumber(raw);
+    const known = raw && importerNumberOf(raw);
     return known ? [company(known.number)] : [];
   }));
   return { rows, own, taken };
@@ -67,11 +66,11 @@ export function reader({ rows, taken }: Pick<Awaited<ReturnType<typeof past>>, '
   const names = new Map<string, Set<string>>();
   const goesBy = (number: string, name: string | null) => { if (name) names.set(number, (names.get(number) ?? new Set()).add(plain(name))); };
   for (const t of taken) { goesBy(t.number, t.client.name); goesBy(t.number, t.nameOnFile); }
-  for (const r of rows) if (readings(r.number).length === 0) { const n = canonicalImporterNumber(r.number); if (n) goesBy(n.number, r.name); }
+  for (const r of rows) if (readings(r.number).length === 0) { const n = importerNumberOf(r.number); if (n) goesBy(n.number, r.name); }
   /** Nine digits alone count for the one number that they fit under the same name. */
   return (r: Pick<Row, 'name' | 'number'>) => {
     const either = readings(r.number);
-    if (either.length === 0) return canonicalImporterNumber(r.number);
+    if (either.length === 0) return importerNumberOf(r.number);
     const fits = either.filter((n) => names.get(n.number)?.has(plain(r.name)));
     return fits.length === 1 ? fits[0] : null;
   };

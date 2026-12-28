@@ -8,12 +8,11 @@
  */
 import type { ClientPowerOfAttorney } from '@prisma/client';
 import { z } from 'zod';
-import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { seesRollout } from '../rollout.js';
 import { bondStatus } from './bonds.js';
-import { maskNumber, type Actor, type Answer } from './clients.js';
+import { importerNumberOf, maskNumber, type Actor, type Answer } from './clients.js';
 import { company } from './fromFilings.js';
 import { lastDay, statusOf } from './powerDates.js';
 
@@ -51,12 +50,6 @@ export interface AboutToSend {
 /** Not a surety company (AE Table 4): there is no surety bond to look up. */
 const NO_SURETY = ['998', '999'];
 const say = (d: Date) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(d);
-
-/** One way to write a number: nine digits alone go to CBP as an EIN, and an ISF fills an empty suffix with 00. */
-function read(raw: string): string | null {
-  const number = canonicalImporterNumber(raw)?.number;
-  return number?.replace(/^(\d{2}-\d{7})00$/, '$1') ?? null;
-}
 
 type Said = Pick<ClientWarning, 'code' | 'message'>;
 
@@ -131,17 +124,15 @@ async function look({ orgId, userId }: { orgId: string; userId: string }, filing
     return [{ code: 'CLIENT_NOT_NAMED', message: 'You are the importer of record here and the entry does not name your client, so the power of attorney could not be checked.' }];
   }
   const typed = forPrincipal?.number ?? filing.importerNumber;
-  const number = read(typed);
+  const number = importerNumberOf(typed)?.number;
 
   const org = await prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { iorNumber: true, einNumber: true } });
-  const ours = [org.iorNumber, org.einNumber].map((n) => (n ? read(n) : null)).filter((n) => n !== null);
+  const ours = [org.iorNumber, org.einNumber].flatMap((n) => (n && importerNumberOf(n)?.number) || []);
   // Nobody gives themselves a power of attorney.
   if (number && ours.some((n) => company(n) === company(number))) return [];
 
-  // A client's file can have the empty suffix written out.
-  const row = number && await prisma.clientImporterNumber.findFirst({
-    where: { orgId, number: { in: [number, `${number}00`] } },
-    orderBy: { number: 'asc' },
+  const row = number && await prisma.clientImporterNumber.findUnique({
+    where: { orgId_number: { orgId, number } },
     include: {
       client: { include: {
         powers: { where: { deletedAt: null } },

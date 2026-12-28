@@ -183,9 +183,9 @@ export async function buildNativeEntry(opts: {
   userId: string;
   action: EntryAction;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). API callers declare by sending. */
+  requireUsAttestation?: boolean;
   /** Leave out what the client's file says. */
   withoutClientFile?: boolean;
-  requireUsAttestation?: boolean;
 }): Promise<BuildOutcome> {
   const doc = await prisma.abiDocument.findFirst({ where: { id: opts.docId, orgId: opts.orgId } });
   if (!doc) return { ok: false, httpStatus: 404, body: { error: 'Entry not found' } };

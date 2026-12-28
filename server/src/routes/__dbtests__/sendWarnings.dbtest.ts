@@ -326,9 +326,13 @@ describe('a rule that stops instead of asking', () => {
 });
 
 describe('the number that is looked up is the one CBP gets', () => {
-  it('finds a client saved with the empty suffix written out', async () => {
-    const b = await broker({ number: '12-345678900' });
-    await b.power(); await b.bond();
+  it('finds a client saved with the empty suffix written out, which nobody can save twice', async () => {
+    const b = await broker({ number: '98-7654321' });
+    const add = (number: string) => api.call(b.userId, 'POST', '/clients', { id: randomUUID(), editor: randomUUID(), client: { name: 'Beta', legalForm: 'LLC', numbers: [{ number, isMain: true }] } });
+    const { status, body } = await add('12-345678900');
+    expect([status, body.client?.numbers[0].number], JSON.stringify(body)).toEqual([201, EIN]);
+    expect((await add(EIN)).status).toBe(409);
+    await b.power({ clientId: body.client.id }); await b.bond({ clientId: body.client.id, numberId: body.client.numbers[0].id });
     for (const importerNumber of ['12-345678900', EIN]) expect(await b.sendIsf((await b.isf({ importerNumber })).id)).toMatchObject({ status: 200 });
     expect(await told(b)).toEqual([]);
   });

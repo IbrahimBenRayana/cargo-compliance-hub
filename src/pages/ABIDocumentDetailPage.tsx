@@ -229,8 +229,13 @@ function firstIssue(err: unknown): string | undefined {
 /** The warnings shown, and the version they are about: a yes is not for a newer one. */
 interface Asked { warnings: SendWarning[]; version?: number }
 
+/** Opened anew for each entry: a question left open about one is never answered for the next. */
 export default function ABIDocumentDetailPage() {
   const { id } = useParams<{ id: string }>();
+  return <EntryDetail key={id} id={id} />;
+}
+
+function EntryDetail({ id }: { id: string | undefined }) {
   const navigate = useNavigate();
 
   const { data, isLoading, isError, error, refetch } = useAbiDocument(id);

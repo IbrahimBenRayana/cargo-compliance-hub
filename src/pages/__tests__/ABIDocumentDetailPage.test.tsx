@@ -1,8 +1,8 @@
 /** The entry page: what a filer reads after CBP answers, and where the fix buttons lead. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import ABIDocumentDetailPage from '../ABIDocumentDetailPage';
 
 const { api } = vi.hoisted(() => ({ api: { get: vi.fn(), estimateDuty: vi.fn(), cbpActivity: vi.fn(), reopenRejected: vi.fn(), send: vi.fn() } }));
@@ -19,6 +19,8 @@ const doc = (over: object = {}) => ({
   payload: {}, lastError, ...over,
 });
 const Where = () => { const l = useLocation(); return <p data-testid="where">{l.pathname + l.search}</p>; };
+let goTo: (path: string) => void;
+const Nav = () => { goTo = useNavigate(); return null; };
 let client: QueryClient;
 const show = (over: object = {}) => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -26,6 +28,7 @@ const show = (over: object = {}) => {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/abi-documents/e1']}>
+        <Nav />
         <Routes>
           <Route path="/abi-documents/:id" element={<ABIDocumentDetailPage />} />
           <Route path="*" element={<Where />} />
@@ -92,5 +95,16 @@ describe('ABIDocumentDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
     await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
     expect(api.send.mock.calls[1]).toMatchObject(['e1', ['POWER_EXPIRED'], { version: 3 }]);
+  });
+
+  it('drops the question when another entry is opened', async () => {
+    api.send.mockReset().mockRejectedValueOnce({ status: 409, body: { code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: [{ code: 'POWER_EXPIRED', message: 'Expired.' }] } });
+    show({ status: 'DRAFT', lastTransmissionId: null, lastError: null, version: 3 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Transmit to CBP' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /Transmit/ }));
+    await screen.findByText('Expired.');
+    act(() => goTo('/abi-documents/e2'));
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('e2'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
 });
