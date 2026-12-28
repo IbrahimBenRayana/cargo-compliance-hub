@@ -33,7 +33,7 @@ export function useInbondFiling(id: string | undefined) {
 export function useCreateInbond() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { entryType: InbondEntryType; payload?: InbondPayloadDraft }) =>
+    mutationFn: (body: { entryType: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }) =>
       inbondApi.create(body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
@@ -43,9 +43,9 @@ export function useCreateInbond() {
 
 export function useUpdateInbond() {
   const queryClient = useQueryClient();
-  const show = optimisticSave<{ id: string; entryType?: InbondEntryType; payload?: InbondPayloadDraft }, { filing: object }, { filing?: object }>(queryClient, {
+  const show = optimisticSave<{ id: string; entryType?: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }, { filing: object }, { filing?: object }>(queryClient, {
     key: ({ id }) => ['inbond', id],
-    edit: (old, { entryType, payload }) => ({ ...old, filing: { ...old.filing, ...(entryType && { entryType }), ...(payload && { payload }) } }),
+    edit: (old, { entryType, payload, clientId }) => ({ ...old, filing: { ...old.filing, ...(entryType && { entryType }), ...(payload && { payload }), ...(clientId !== undefined && { clientId }) } }),
     saved: (old, saved) => ({ ...old, filing: { ...old.filing, ...saved?.filing } }),
   });
   return useMutation({
@@ -53,11 +53,13 @@ export function useUpdateInbond() {
       id,
       entryType,
       payload,
+      clientId,
     }: {
       id: string;
       entryType?: InbondEntryType;
       payload?: InbondPayloadDraft;
-    }) => saveRecord(id, (opened) => inbondApi.update(id, { entryType, payload, ...opened }), (saved) => saved?.filing?.version),
+      clientId?: string | null;
+    }) => saveRecord(id, (opened) => inbondApi.update(id, { entryType, payload, clientId, ...opened }), (saved) => saved?.filing?.version),
     ...show,
     onSuccess: (saved, variables) => {
       show.onSuccess(saved, variables);

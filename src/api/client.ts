@@ -10,7 +10,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
-import type { Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
+import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
@@ -2563,6 +2563,15 @@ export const clientsApi = {
   addPastImporters(picks: PastPick[]) {
     return apiFetch<{ added: number; skipped: number }>('/api/v1/clients/from-filings', { method: 'POST', body: JSON.stringify({ picks }) });
   },
+  filings(id: string, page: number, kind?: FilingKind) {
+    return apiFetch<ClientFilings>(`/api/v1/clients/${id}/filings?page=${page}${kind ? `&kind=${kind}` : ''}`);
+  },
+  documents(id: string, page: number) {
+    return apiFetch<PageOf<ClientDocument>>(`/api/v1/clients/${id}/documents?page=${page}`);
+  },
+  changes(id: string, page: number) {
+    return apiFetch<PageOf<ClientChange>>(`/api/v1/clients/${id}/changes?page=${page}`);
+  },
   archive(id: string) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/archive`, { method: 'POST' });
   },
@@ -3017,6 +3026,8 @@ export interface InbondFiling {
   portOfDestination: string | null;
   primaryBill: string | null;
   payload: InbondPayloadDraft;
+  /** The client a person chose for it. */
+  clientId?: string | null;
   wireText: string | null;
   createdAt: string;
   updatedAt: string;
@@ -3078,7 +3089,7 @@ export const inbondApi = {
     return apiFetch<{ filings: InbondListItem[] }>(`/api/v1/inbond${qs ? `?${qs}` : ''}`);
   },
 
-  create(body: { entryType: InbondEntryType; payload?: InbondPayloadDraft }) {
+  create(body: { entryType: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }) {
     return apiFetch<{ filing: InbondFiling }>('/api/v1/inbond', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -3089,7 +3100,7 @@ export const inbondApi = {
     return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
-  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft; version?: number; editor?: string }) {
+  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null; version?: number; editor?: string }) {
     return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),

@@ -60,6 +60,8 @@ const mutation = (fn: ReturnType<typeof vi.fn>) => ({
   variables: undefined,
 });
 
+// This broker keeps no client files; choosing a client is in chosenClient.test.tsx.
+vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'operator', features: {} } }) }));
 vi.mock('@/hooks/useInbond', () => ({
   useInbondFiling: () => ({ data: detail, isLoading: false, isError: false, error: null }),
   useCreateInbond: () => mutation(vi.fn()),

@@ -42,7 +42,8 @@ function errorsByRow(body: any, rows: { numbers: string[]; contacts: string[] })
 /** What was typed and not saved when the page was left. In memory only, for this user. */
 interface Kept { draft: ClientDraft; saved?: Client; newId: string }
 
-export function ClientForm({ client, canEdit, userId, reload }: { client?: Client; canEdit: boolean; userId?: string; reload?: () => Promise<Client | undefined> }) {
+/** `nav` stands under the name. `hidden`: another view of the client is open; what was typed stays, and `onShow` brings the boxes back. */
+export function ClientForm({ client, canEdit, userId, reload, nav, hidden, onShow }: { client?: Client; canEdit: boolean; userId?: string; reload?: () => Promise<Client | undefined>; nav?: React.ReactNode; hidden?: boolean; onShow?: () => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const keptAs = ['client-draft', userId, client?.id ?? 'new'];
@@ -106,7 +107,7 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
     e.preventDefault();
     const { input, rows } = inputOf(draft);
     setErrors({}); setRefusal(null);
-    if (unfinishedDate(e.currentTarget as HTMLFormElement)) return setRefusal({ message: FINISH_DATE });
+    if (unfinishedDate(e.currentTarget as HTMLFormElement)) { onShow?.(); return setRefusal({ message: FINISH_DATE }); }
     saving.current = true;
     try {
       const next = await save.mutateAsync({ saved, newId, input });
@@ -119,6 +120,7 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
         toast.error(`${draft.name.trim() || 'The client'} was not saved. Open ${saved ? 'the client' : 'New client'} again to go on: what you typed is still there.`);
         return;
       }
+      onShow?.(); // what is wrong is said next to its box
       setErrors(errorsByRow(err?.body, rows));
       setRefusal({
         message: err?.body?.code === 'INVALID' ? 'Not saved. Check the fields marked below.' : err?.body?.error || 'Not saved. Check your connection and try again.',
@@ -161,10 +163,11 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
           {canEdit && (
             <div className="flex gap-2">
               {saved && <Button type="button" size="sm" variant="outline" disabled={archive.isPending || save.isPending} onClick={() => onArchive(!archived)}><Archive aria-hidden />{archived ? 'Restore' : 'Archive'}</Button>}
-              {submit}
+              {(!hidden || dirty) && submit}
             </div>
           )}
         </div>
+        {nav}
       </header>
 
       {refusal && (
@@ -184,7 +187,7 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
       )}
 
       {/* A viewer reads the same page with the boxes off. */}
-      <fieldset disabled={!canEdit || save.isPending} className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
+      <fieldset hidden={hidden} disabled={!canEdit || save.isPending} className="min-w-0 rounded-xl border border-border/70 bg-card shadow-card">
         <Section title="Company">
           <div className="grid gap-4 sm:grid-cols-6">
             <TextField label="Name" required className="sm:col-span-4" {...text('name')} />
@@ -262,7 +265,7 @@ export function ClientForm({ client, canEdit, userId, reload }: { client?: Clien
         </Section>
       </fieldset>
       {/* The page is long: no need to go back up to save. */}
-      {canEdit && <div className="flex justify-end">{submit}</div>}
+      {canEdit && !hidden && <div className="flex justify-end">{submit}</div>}
     </form>
   );
 }

@@ -23,6 +23,8 @@ interface Props {
   number: string;
   /** The broker is the importer, so the number is this client's own or wrong. */
   asPrincipal?: boolean;
+  /** The form takes nothing from the client's file. */
+  plain?: boolean;
   /** Write the client into the form, as it is at that moment. `file` is null when no client is chosen any more. */
   onChoose: (file: ClientFile | null, before: ClientFile | null, numberId?: string) => FillReport | void;
 }
@@ -34,7 +36,7 @@ export function ClientPicker(props: Props) {
   return user?.features?.clientFiles ? <Picker {...props} /> : null;
 }
 
-function Picker({ clientId, number, asPrincipal, onChoose }: Props) {
+function Picker({ clientId, number, asPrincipal, plain, onChoose }: Props) {
   const id = useId();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -114,7 +116,7 @@ function Picker({ clientId, number, asPrincipal, onChoose }: Props) {
   const at = late ? '' : rows.some((c) => c.id === marked) ? marked : rows[0]?.id ?? '';
   const more = (found.data?.pagination.total ?? 0) - rows.length;
   const current = file && numberOn(file.client, number);
-  const others = file ? file.client.numbers.filter((n) => n !== current) : [];
+  const others = file && !plain ? file.client.numbers.filter((n) => n !== current) : [];
   const elsewhere = file && !current && canonicalIorNumber(number) !== null;
 
   return (
@@ -158,7 +160,7 @@ function Picker({ clientId, number, asPrincipal, onChoose }: Props) {
         {clientId && <Button type="button" variant="ghost" size="sm" onClick={clear}>Remove</Button>}
       </div>
       <p id={`${id}-about`} className="text-xs text-muted-foreground">
-        {clientId ? 'This filing keeps its own copy: later changes to the client\'s file do not change it.' : 'Fills in what the client\'s file knows. Nothing you typed is replaced. You can also go on without one.'}
+        {plain ? 'Puts it with this client\'s filings. Nothing is filled in, and CBP does not see it.' : clientId ? 'This filing keeps its own copy: later changes to the client\'s file do not change it.' : 'Fills in what the client\'s file knows. Nothing you typed is replaced. You can also go on without one.'}
       </p>
       <div role="status" className="space-y-1 text-[13px]">
         {said && <p className={said.failed ? 'text-urgent' : 'text-muted-foreground'}>{said.text}</p>}

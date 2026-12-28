@@ -51,6 +51,7 @@ import {
   INBOND_WEIGHT_UNITS,
 } from '@/data/inbondEnums';
 import { InbondStatusPill } from '@/pages/InbondListPage';
+import { ClientPicker } from '@/components/clients/ClientPicker';
 import { WirePreview } from '@/components/inbond/WirePreview';
 
 import { Button } from '@/components/ui/button';
@@ -352,6 +353,9 @@ export default function InbondWizard() {
     bills: [newBill()],
   });
 
+  /** Whose it is. Beside the payload: CBP does not get it. */
+  const [clientId, setClientId] = useState<string | null>();
+
   // Build results (review step).
   const [issues, setIssues] = useState<InbondIssue[] | null>(null);
   const [wireText, setWireText] = useState<string | null>(null);
@@ -370,6 +374,7 @@ export default function InbondWizard() {
     if (filing && !hydratedRef.current) {
       const payload = filing.payload ?? {};
       openedRecord(filing);
+      setClientId(filing.clientId);
       setDraft({
         bills: [newBill()],
         ...payload,
@@ -408,12 +413,12 @@ export default function InbondWizard() {
     const entryType = (draft.entryType ?? '61') as InbondEntryType;
     const payload = sanitizeForSave(draft);
     if (!docId) {
-      const res = await createMut.mutateAsync({ entryType, payload });
+      const res = await createMut.mutateAsync({ entryType, payload, clientId });
       setDocId(res.filing.id);
       navigate(`/inbond/${res.filing.id}/edit`, { replace: true });
       return res.filing.id;
     }
-    await updateMut.mutateAsync({ id: docId, entryType, payload });
+    await updateMut.mutateAsync({ id: docId, entryType, payload, clientId });
     return docId;
   };
 
@@ -601,7 +606,13 @@ export default function InbondWizard() {
           <CardDescription>{STEPS[step].desc}</CardDescription>
         </CardHeader>
         <CardContent className="pt-4">
-          {step === 0 && <MovementStep draft={draft} patch={patch} />}
+          {step === 0 && (
+            <div className="space-y-6">
+              {/* Saving it sends the filing back to draft, as any edit does. */}
+              <ClientPicker plain clientId={clientId} number="" onChoose={(file) => { patch(() => {}); setClientId(file?.client.id ?? null); }} />
+              <MovementStep draft={draft} patch={patch} />
+            </div>
+          )}
           {step === 1 && <BillsStep draft={draft} patch={patch} />}
           {step === 2 && (
             <ReviewStep

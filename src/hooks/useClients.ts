@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clientsApi, suppliersApi } from '@/api/client';
 import { shownAs } from '@/lib/openRecord';
-import type { Client, ClientInput, ClientSearch, PastPick, SupplierInput, SendStop } from '@/types/client';
+import type { Client, ClientFilings, ClientInput, FilingKind, PageOf, ClientSearch, PastPick, SupplierInput, SendStop } from '@/types/client';
 
 export function useClientSearch(input: ClientSearch) {
   return useQuery({ queryKey: ['clients', 'list', input], queryFn: () => clientsApi.search(input), placeholderData: keepPreviousData });
@@ -80,3 +80,11 @@ export function useSaveSendRules() {
   const queryClient = useQueryClient();
   return useMutation({ mutationFn: (stops: SendStop[]) => clientsApi.setSendRules(stops), onSuccess: (rules) => queryClient.setQueryData(['send-rules'], rules) });
 }
+
+/** A page of what there is of a client. Read anew each time it opens: filings change without this page. */
+function useClientPages<T extends PageOf<unknown>>(clientId: string, key: unknown[], read: () => Promise<T>) {
+  return useQuery({ queryKey: ['clients', clientId, ...key], queryFn: read, staleTime: 0, placeholderData: (last, query) => (query?.queryKey[1] === clientId ? last : undefined) });
+}
+export const useClientFilings = (id: string, page: number, kind?: FilingKind) => useClientPages<ClientFilings>(id, ['filings', kind, page], () => clientsApi.filings(id, page, kind));
+export const useClientDocuments = (id: string, page: number) => useClientPages(id, ['documents', page], () => clientsApi.documents(id, page));
+export const useClientChanges = (id: string, page: number) => useClientPages(id, ['changes', page], () => clientsApi.changes(id, page));

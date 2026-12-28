@@ -1,4 +1,4 @@
-/** Choosing a client in the two wizards: what lands in the form, and what is saved. */
+/** Choosing a client in the wizards: what lands in the form, and what is saved. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -10,6 +10,7 @@ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect()
 Element.prototype.scrollIntoView = () => {};
 import ShipmentWizard from '../ShipmentWizard';
 import ABIDocumentWizard from '../ABIDocumentWizard';
+import InbondWizard from '../InbondWizard';
 
 const client = {
   id: 'c1', version: 1, name: 'Acme Imports, Inc.', legalForm: 'CORPORATION', address1: '1 Main St', address2: null, city: 'Reno', state: 'NV', postalCode: '89501', country: 'US', paymentType: '7',
@@ -18,6 +19,7 @@ const client = {
 const bond = { id: 'b1', numberId: 'n1', type: 'CONTINUOUS', activity: '1', suretyCode: '036', status: 'active', files: [] };
 let filing: Record<string, unknown>;
 let entry: Record<string, unknown>;
+let inbond: Record<string, unknown>;
 const saves: Array<Record<string, any>> = [];
 const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 
@@ -25,12 +27,13 @@ beforeEach(() => {
   saves.length = 0;
   filing = { id: 'f1', version: 1, filingType: 'ISF-10', status: 'draft', cbpState: 'NOT_ON_FILE', masterBol: 'MAEU1', houseBol: 'HLCU1' };
   entry = { id: 'e1', version: 1, status: 'DRAFT', cbpState: 'NOT_ON_FILE', updatedAt: '2026-12-01T10:00:00.000Z', payload: { entryType: '01' } };
+  inbond = { id: 'i1', version: 1, status: 'DRAFT', entryType: '61', payload: { entryType: '61', carrierCode: 'ABCD' }, clientId: null, events: [], history: [] };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
     if (init.method === 'PATCH') {
       const body = JSON.parse(init.body as string);
       saves.push(body);
-      return answer(path.includes('abi-documents') ? { data: { ...entry, version: 2 } } : { ...filing, version: 2 });
+      return answer(path.includes('/inbond/') ? { filing: { ...inbond, ...body, version: 2 } } : path.includes('abi-documents') ? { data: { ...entry, version: 2 } } : { ...filing, version: 2 });
     }
     if (path.endsWith('/clients/search')) return answer({ data: [{ id: 'c1', name: client.name, number: '12-3456789' }, { id: 'c2', name: 'Other Co', number: '98-7654321' }], counts: { active: 2, archived: 0 }, pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 } });
     if (path.endsWith('/clients/c1')) return answer({ client });
@@ -38,6 +41,7 @@ beforeEach(() => {
     if (path.endsWith('/clients/c2/bonds')) return answer({ bonds: [] });
     if (path.endsWith('/clients/c1/bonds')) return answer({ bonds: [bond] });
     if (path.endsWith('/abi-documents/e1')) return answer({ data: entry });
+    if (path.endsWith('/inbond/i1')) return answer({ filing: inbond });
     if (path.endsWith('/filings/f1')) return answer(filing);
     return answer({});
   }));
@@ -49,6 +53,7 @@ const open = (path: string) => render(
       <Routes>
         <Route path="/shipments/:id/edit" element={<ShipmentWizard />} />
         <Route path="/abi-documents/:id/edit" element={<ABIDocumentWizard />} />
+        <Route path="/inbond/:id/edit" element={<InbondWizard />} />
       </Routes>
     </MemoryRouter>
   </QueryClientProvider>,
@@ -116,4 +121,23 @@ it('an entry shows the client it was saved with', async () => {
   entry.clientId = 'c1';
   open('/abi-documents/e1/edit?step=importer');
   expect(await screen.findByText('Acme Imports, Inc.')).toBeTruthy();
+});
+
+it('an in-bond keeps the client and takes nothing from its file', async () => {
+  open('/inbond/i1/edit');
+  await choose();
+  expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument();
+  expect(screen.queryByText(/Filled in from/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  expect(await saved()).toMatchObject({ clientId: 'c1', payload: { entryType: '61', carrierCode: 'ABCD' } });
+  expect(JSON.stringify(saves.at(-1)!.payload)).not.toContain('3456789');
+});
+
+it('an in-bond opened again still has its client, and it can be taken off', async () => {
+  inbond = { ...inbond, clientId: 'c1' };
+  open('/inbond/i1/edit');
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Client' })).toHaveTextContent('Acme Imports, Inc.'));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  expect(await saved()).toMatchObject({ clientId: null });
 });

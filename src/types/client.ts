@@ -180,3 +180,42 @@ export interface PastPick { ref: string; number: string; name: string; reason?: 
 
 /** What a broker lets nobody send despite (server: services/clients/readiness.ts). */
 export type SendStop = 'CLIENT' | 'POWER' | 'BOND';
+
+export type FilingKind = 'isf' | 'entry' | 'inbond';
+/** One of a client's filings. */
+export interface ClientFiling {
+  kind: FilingKind;
+  id: string;
+  /** ISF-10, 01, 61: what kind of its kind. */
+  type: string;
+  ref: string | null;
+  bill: string | null;
+  status: string;
+  sent: string | null;
+  created: string;
+  /** It is under this client's importer number, but another client was chosen for it. */
+  chosen?: { id: string; name: string };
+}
+export interface ClientDocument {
+  id: string;
+  fileName: string;
+  size: number;
+  documentType: string;
+  added: string;
+  /** What it is on: an ISF, or a record on the client. */
+  entity: 'filing' | 'power_of_attorney' | 'importer_check' | 'bond' | 'supplier';
+  recordId: string;
+  /** The ISF's bill, or the supplier's name. */
+  about: string | null;
+}
+export interface ClientChange {
+  id: string;
+  at: string;
+  /** Null when that account is gone. */
+  by: string | null;
+  /** client.updated, bond.added. */
+  action: string;
+  details: Record<string, unknown> & { changed?: string[]; was?: Record<string, unknown> };
+}
+export interface PageOf<T> { data: T[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } }
+export type ClientFilings = PageOf<ClientFiling> & { counts: Record<FilingKind, number> };
