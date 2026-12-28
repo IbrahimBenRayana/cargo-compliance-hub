@@ -95,7 +95,8 @@ touch -t 202001010000 "$T/state/series"; backup changes || fail 'a new series'; 
 # Interrupted while starting a series: the one before it still has everything
 touch -t 202001010000 "$T/state/series"; touch "$STORE/refuse-ready"; if backup changes; then fail 'fails when a series is not finished'; fi
 sql "insert into filings values (10004, 'after the interruption')"; if backup changes; then fail 'goes on failing'; fi; check || fail 'the one before is there'
-restore unfinished.gpg || fail 'restores from the series before'; rm "$STORE/refuse-ready"
+killed="$STORE/prod-changes/$(date -u +%Y-%m-%d)/235959Z-killed"; mkdir "$killed"; cp "$(find "$STORE/prod-changes" -name 'base*' | tail -1)" "$killed/" # stopped right after its copy
+restore unfinished.gpg || fail 'restores from the series before'; rm -r "$killed"; rm "$STORE/refuse-ready"
 sql "insert into filings values (10002, 'the last one sent')"; backup changes || fail 'sends'; sleep 1; LATE="$(utc)"
 want="$(sql "$sum")"
 sleep 1; backup changes || fail 'sends nothing new'
