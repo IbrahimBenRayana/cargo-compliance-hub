@@ -72,7 +72,7 @@ export function certain<T extends { status: number; persisted?: boolean; validat
 
 export const UNKNOWN_RESULT = 'We got no clear answer, so this may have reached CBP or not. Find out before you send it again.';
 
-/** Nothing else would say it: the status checks and the notices about missing answers only know what was sent for certain. */
+/** Never throws: nobody waits for it. Nothing else would say it: the status checks and the notices about missing answers only know what was sent for certain. */
 export async function tellResultUnknown(what: 'ISF' | 'entry', record: { id: string; orgId: string }, name: string): Promise<void> {
   const linkUrl = `${what === 'ISF' ? '/shipments' : '/abi-documents'}/${record.id}`;
   const told = await tellStaff(`A send through CustomsCity got no clear answer`, 'CBP may or may not have it. Look it up in CustomsCity or ACE and tell the customer: the app does not follow it any further.', [`${what} ${name}: ${env.FRONTEND_URL}${linkUrl}, organization ${record.orgId}`])
@@ -82,7 +82,7 @@ export async function tellResultUnknown(what: 'ISF' | 'entry', record: { id: str
     kind: 'cbp_no_answer', audience: { orgId: record.orgId, roles: ['OPERATOR'] }, linkUrl, ...(what === 'ISF' ? { filingId: record.id } : { abiDocumentId: record.id }),
     title: `Delivery to CBP not confirmed for your ${what}`,
     message: `We got no clear answer when ${name} was sent, so CBP may or may not have it. Do not send it again before you know. ${told ? 'Our team has been told.' : 'Contact us if you cannot find out.'}`,
-  });
+  }).catch((err) => logger.error({ err, id: record.id, what }, 'Could not tell the customer about a send without a clear answer'));
 }
 
 /** Kept however the send ends. */

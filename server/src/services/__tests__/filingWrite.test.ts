@@ -31,7 +31,9 @@ vi.mock('../customscity.js', () => ({ mapFilingToCCPayload: vi.fn(() => ({})) })
 vi.mock('../compliance/scoreSnapshot.js', () => ({ recordScoreSnapshot: vi.fn(), triggerForStatus: vi.fn(() => 'accepted') }));
 vi.mock('../errorTranslator.js', () => ({ translateValidationErrors: vi.fn(() => []) }));
 vi.mock('../auditLog.js', () => ({ writeAuditLog: vi.fn() }));
-vi.mock('../notifications.js', () => ({ notifyFilingSubmitted: vi.fn(), notifyFilingRejected: vi.fn(), notifyApiError: vi.fn() }));
+vi.mock('../cbp/failingMessages.js', () => ({ tellStaff: vi.fn(async () => true) }));
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
+vi.mock('../notifications.js', () => ({ notify, notifyFilingSubmitted: vi.fn(), notifyFilingRejected: vi.fn(), notifyApiError: vi.fn() }));
 // Gateway selection: these tests cover the CustomsCity fallback unless a test says otherwise.
 const { cbpCfg, nativeIsf } = vi.hoisted(() => ({ cbpCfg: { loadOrgCbpConfig: vi.fn() }, nativeIsf: { transmitIsfNative: vi.fn() } }));
 vi.mock('../cbp/filerIdentity.js', () => cbpCfg);
@@ -45,6 +47,7 @@ const DRAFT = { id: 'f1', orgId: 'o1', status: 'draft', filingType: 'ISF-10', ma
 beforeEach(() => {
   cbpCfg.loadOrgCbpConfig.mockResolvedValue({ gateway: 'CC', filerCode: null, isfFilerModeDefault: 'SIGMA', serviceCenterApprovedAt: null });
   vi.clearAllMocks();
+  notify.mockResolvedValue(undefined);
   // Happy defaults — individual tests override.
   prisma.filing.findFirst.mockResolvedValue(DRAFT);
   prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) => work(prisma));
@@ -121,9 +124,11 @@ describe('submitFilingToCBP', () => {
 
   it('502 when the gateway throws — logs and does not bill', async () => {
     abiGateway.createDocument.mockRejectedValue(new Error('network down'));
+    notify.mockRejectedValue(new Error('database down')); // must not take the server down with it
     const out = await submitFilingToCBP(ARGS);
     expect(out.httpStatus).toBe(502);
     expect(billing.billShipmentForFiling).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalled());
   });
 
   it('native gateway: transmits through our engine instead of CustomsCity', async () => {
