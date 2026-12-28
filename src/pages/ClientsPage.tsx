@@ -7,5 +7,5 @@ import NotFound from './NotFound';
 export default function ClientsPage() {
   const { data: user } = useCurrentUser();
   if (!user) return <PageLoading />;
-  return user.features?.clientFiles ? <ClientsHome canEdit={user.role !== 'viewer'} /> : <NotFound />;
+  return user.features?.clientFiles ? <ClientsHome canEdit={user.role !== 'viewer'} isAdmin={['owner', 'admin'].includes(user.role)} /> : <NotFound />;
 }

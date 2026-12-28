@@ -25,7 +25,7 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import { notifyFilingSubmitted } from '../notifications.js';
 import { canStartIsfAction, isfEditsToRow, isfStateOnStart, type IsfAction, type IsfEdits } from './isfLifecycle.js';
 import { loadOrgCbpConfig, resolveIsfFiler } from './filerIdentity.js';
-import { clientWarnings, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
+import { clientWarnings, stopped, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
@@ -102,6 +102,8 @@ export async function transmitIsfNative(opts: {
     throw err;
   }
 
+  const stop = stopped(warnings);
+  if (stop) return stop;
   if (warnings.length > 0 && !opts.acknowledgeWarnings) return { httpStatus: 409, body: warningsRefusal(warnings) };
 
   const sender = requireCbpSender();

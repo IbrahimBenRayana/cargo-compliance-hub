@@ -7,12 +7,13 @@
  * Single transaction bonds are not checked: nothing says which filing one is for.
  */
 import type { ClientPowerOfAttorney } from '@prisma/client';
+import { z } from 'zod';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { seesRollout } from '../rollout.js';
 import { bondStatus } from './bonds.js';
-import { maskNumber } from './clients.js';
+import { maskNumber, type Actor, type Answer } from './clients.js';
 import { company } from './fromFilings.js';
 import { lastDay, statusOf } from './powerDates.js';
 
@@ -25,7 +26,17 @@ export interface ClientWarning {
   message: string;
   /** Whose file to open. */
   clientId?: string;
+  /** This broker lets nobody send despite it. */
+  stops?: true;
 }
+
+/** What a broker can turn from a question into a stop. Only what is plain: the rest is for a person to judge. */
+export const STOPS = {
+  CLIENT: ['CLIENT_NOT_NAMED', 'CLIENT_NOT_ON_FILE'],
+  POWER: ['POWER_NOT_ON_FILE', 'POWER_EXPIRED', 'POWER_REVOKED'],
+  BOND: ['BOND_NOT_ON_FILE', 'BOND_ENDED', 'BOND_NOT_STARTED'],
+} as const satisfies Record<string, ReadonlyArray<ClientWarning['code']>>;
+type Stop = keyof typeof STOPS;
 
 export interface AboutToSend {
   importerNumber: string;
@@ -83,7 +94,22 @@ export const warningsRefusal = (warnings: Array<{ code: string; message: string 
   error: 'Not sent. Check these warnings first. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings,
 });
 
-export async function clientWarnings({ orgId, userId }: { orgId: string; userId: string }, filing: AboutToSend): Promise<ClientWarning[]> {
+/** Nothing was sent, and saying that one saw it does not help. Null when nothing stops it. */
+export function stopped(warnings: ClientWarning[]) {
+  const why = warnings.filter((w) => w.stops);
+  if (why.length === 0) return null;
+  return { httpStatus: 422, body: { error: `Not sent. ${why.map((w) => w.message).join(' ')} Your company's rules do not allow sending until this is fixed.`, code: 'STOPPED_BY_CLIENT_FILE', warnings: why } };
+}
+
+export async function clientWarnings(sender: { orgId: string; userId: string }, filing: AboutToSend): Promise<ClientWarning[]> {
+  const found = await look(sender, filing);
+  if (found.length === 0) return found;
+  const { sendStops } = await prisma.organization.findUniqueOrThrow({ where: { id: sender.orgId }, select: { sendStops: true } });
+  const stops: string[] = sendStops.flatMap((s) => STOPS[s as Stop] ?? []);
+  return found.map((w) => (stops.includes(w.code) ? { ...w, stops: true } : w));
+}
+
+async function look({ orgId, userId }: { orgId: string; userId: string }, filing: AboutToSend): Promise<ClientWarning[]> {
   if (env.CLIENT_FILES === 'off') return [];
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } });
   if (!seesRollout(env.CLIENT_FILES, !!user?.isPlatformAdmin)) return [];
@@ -126,3 +152,20 @@ export async function clientWarnings({ orgId, userId }: { orgId: string; userId:
   ];
   return said.flatMap((s) => (s ? [{ ...s, clientId: client.id }] : []));
 }
+
+export const stopsSchema = z.object({ stops: z.array(z.enum(Object.keys(STOPS) as [Stop, ...Stop[]])).transform((chosen) => [...new Set(chosen)].sort()) });
+
+export async function getStops({ orgId }: Actor): Promise<Answer> {
+  const { sendStops } = await prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { sendStops: true } });
+  return { httpStatus: 200, body: { stops: sendStops } };
+}
+
+export const setStops = ({ id: userId, orgId }: Actor, stops: string[]): Promise<Answer> => prisma.$transaction(async (tx) => {
+  await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+  const { sendStops: was } = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { sendStops: true } });
+  if (was.join() !== stops.join()) {
+    await tx.organization.update({ where: { id: orgId }, data: { sendStops: stops } });
+    await tx.auditLog.create({ data: { orgId, userId, action: 'organization.send_stops_changed', entityType: 'organization', entityId: orgId, oldValue: { stops: was }, newValue: { stops } } });
+  }
+  return { httpStatus: 200, body: { stops } };
+});

@@ -16,6 +16,7 @@ import { clientSchema, createClient, getClient, searchClients, searchSchema, set
 import { bonds, bondSchema } from '../services/clients/bonds.js';
 import { seenOnFilings, suggestMid, suggestSchema, suppliers, supplierSchema } from '../services/clients/suppliers.js';
 import { withoutSsn, type clientRecords } from '../services/clients/clientRecords.js';
+import { getStops, setStops, stopsSchema } from '../services/clients/readiness.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
 import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
 import { powers, powerSchema, revokePower, revokeSchema } from '../services/clients/powers.js';
@@ -30,6 +31,7 @@ router.use((req: AuthRequest, res: Response, next: NextFunction): void => {
   res.status(404).json({ error: 'Not found' });
 });
 const canEdit = requireRole('operator', 'admin', 'owner');
+const isAdmin = requireRole('admin', 'owner');
 
 router.param('id', (_req, res, next, id) => {
   if (z.string().uuid().safeParse(id).success) return next();
@@ -60,6 +62,15 @@ router.post('/from-filings', canEdit, async (req: AuthRequest, res: Response): P
   if (input) send(res, await addPastImporters(req.user!, input));
 });
 
+// What stops a send instead of asking. Everyone here may know; an admin decides.
+router.get('/send-rules', async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await getStops(req.user!));
+});
+router.put('/send-rules', isAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
+  const input = parse(stopsSchema, req, res);
+  if (input) send(res, await setStops(req.user!, input.stops));
+});
+
 router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   send(res, await getClient(req.user!, String(req.params.id)));
 });
@@ -85,7 +96,6 @@ router.post('/:id/restore', canEdit, async (req: AuthRequest, res: Response): Pr
 });
 
 // ─── Records kept on a client ────────────────────────────
-const isAdmin = requireRole('admin', 'owner');
 
 const READABLE: Record<string, string> = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png' };
 const WRONG_TYPE = 'Only PDF, JPEG and PNG files can be added.';

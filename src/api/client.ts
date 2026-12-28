@@ -9,7 +9,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
-import type { Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput } from '@/types/client';
+import type { Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
@@ -2531,6 +2531,12 @@ export interface EntryPreflight {
 }
 
 export const clientsApi = {
+  sendRules() {
+    return apiFetch<{ stops: SendStop[] }>('/api/v1/clients/send-rules');
+  },
+  setSendRules(stops: SendStop[]) {
+    return apiFetch<{ stops: SendStop[] }>('/api/v1/clients/send-rules', { method: 'PUT', body: JSON.stringify({ stops }) });
+  },
   /** A POST: the search can be an importer number, which does not belong in an address. */
   search(input: ClientSearch) {
     return apiFetch<ClientPage>('/api/v1/clients/search', { method: 'POST', body: JSON.stringify(input) });

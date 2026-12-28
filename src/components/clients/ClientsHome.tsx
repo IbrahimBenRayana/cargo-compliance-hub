@@ -8,6 +8,7 @@ import { TINT } from '@/components/dashboard/tones';
 import { countryName } from '@/components/shipments/countries';
 import { SearchBox } from '@/components/shipments/ShipmentsToolbar';
 import { Button } from '@/components/ui/button';
+import { SendRulesDialog } from './SendRulesDialog';
 import { useClientSearch } from '@/hooks/useClients';
 import { cn } from '@/lib/utils';
 import type { ClientRow, ClientSearch } from '@/types/client';
@@ -37,7 +38,8 @@ function Number({ client }: { client: ClientRow }) {
   );
 }
 
-export function ClientsHome({ canEdit }: { canEdit: boolean }) {
+export function ClientsHome({ canEdit, isAdmin }: { canEdit: boolean; isAdmin: boolean }) {
+  const [rulesOpen, setRulesOpen] = useState(false);
   // Not in the address: the search can be an importer number.
   const [view, setView] = useState<ClientSearch>({ search: '', status: 'active', page: 1 });
   const list = useClientSearch(view);
@@ -124,7 +126,11 @@ export function ClientsHome({ canEdit }: { canEdit: boolean }) {
             {list.isRefetchError && <> Could not refresh. <button type="button" onClick={() => list.refetch()} className="text-foreground underline underline-offset-2">Retry</button></>}
           </p>
         </div>
-        {add}
+        <div className="flex flex-wrap gap-2">
+          {isAdmin && <Button size="sm" variant="outline" onClick={() => setRulesOpen(true)}>Sending rules</Button>}
+          {add}
+        </div>
+        {rulesOpen && <SendRulesDialog onClose={() => setRulesOpen(false)} />}
       </header>
       <section aria-label="Clients" className="relative min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card shadow-card">
         <div className="border-b border-border pt-3">

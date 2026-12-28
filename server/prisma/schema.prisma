@@ -25,6 +25,8 @@ model Organization {
   /// The org's own CTPAT validation as a filer (self-attested): VALIDATED | CERTIFIED | NONE | UNKNOWN.
   /// Only drives pre-send warnings for CBP's foreign IOR rule; never sent to CBP.
   ctpatStatus         String   @default("UNKNOWN") @map("ctpat_status") @db.VarChar(10)
+  /// What nobody here may send despite: CLIENT, POWER, BOND (services/clients/readiness.ts).
+  sendStops           String[] @default([]) @map("send_stops")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 

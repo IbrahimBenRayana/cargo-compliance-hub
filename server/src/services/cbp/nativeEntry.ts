@@ -46,7 +46,7 @@ import { requireCbpSender } from './sender.js';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
 import { usIorUnattested } from '../abi/iorAttestation.js';
-import { clientWarnings, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
+import { clientWarnings, stopped, warningsRefusal, type ClientWarning } from '../clients/readiness.js';
 import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
@@ -326,6 +326,8 @@ export async function buildNativeEntry(opts: {
     ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
     declaredUs: ior.usImporterOfRecord === true,
   });
+  const stop = stopped(aboutClient);
+  if (stop) return { ok: false, ...stop };
   return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings: [...warnings, ...aboutClient] };
 }
 

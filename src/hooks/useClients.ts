@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clientsApi, suppliersApi } from '@/api/client';
 import { shownAs } from '@/lib/openRecord';
-import type { Client, ClientInput, ClientSearch, PastPick, SupplierInput } from '@/types/client';
+import type { Client, ClientInput, ClientSearch, PastPick, SupplierInput, SendStop } from '@/types/client';
 
 export function useClientSearch(input: ClientSearch) {
   return useQuery({ queryKey: ['clients', 'list', input], queryFn: () => clientsApi.search(input), placeholderData: keepPreviousData });
@@ -73,4 +73,10 @@ export function useAddPastImporters() {
     // Also when its answer got lost: some may be there now.
     onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: ['clients', 'list'] }), queryClient.invalidateQueries({ queryKey: ['clients', 'from-filings'] })]),
   });
+}
+
+export const useSendRules = () => useQuery({ queryKey: ['send-rules'], queryFn: () => clientsApi.sendRules(), refetchOnWindowFocus: false });
+export function useSaveSendRules() {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: (stops: SendStop[]) => clientsApi.setSendRules(stops), onSuccess: (rules) => queryClient.setQueryData(['send-rules'], rules) });
 }

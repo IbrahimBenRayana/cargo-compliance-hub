@@ -177,3 +177,6 @@ export interface PastImporter {
 export interface PastImporters { ready: PastImporter[]; unclear: PastImporter[]; totals: { ready: number; unclear: number }; leftOut: number }
 /** `number` and `reason` as they were shown: what changed since is not added. */
 export interface PastPick { ref: string; number: string; name: string; reason?: PastImporter['reason'] }
+
+/** What a broker lets nobody send despite (server: services/clients/readiness.ts). */
+export type SendStop = 'CLIENT' | 'POWER' | 'BOND';

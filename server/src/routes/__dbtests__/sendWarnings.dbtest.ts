@@ -10,6 +10,7 @@ import { hashApiKey } from '../../middleware/apiKeyAuth.js';
 import { today } from '../../services/clients/powerDates.js';
 import * as entitlements from '../../services/entitlements.js';
 import abiDocuments from '../abiDocuments.js';
+import clients from '../clients.js';
 import filings from '../filings.js';
 import publicApi from '../publicApi.js';
 
@@ -19,7 +20,7 @@ vi.mock('../../middleware/rateLimiter.js', async (original) =>
 let api: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
   vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ hasActiveTier: true, canFile: true, entryPricingSet: true, capabilities: Object.values(CAPABILITIES) } as never);
-  api = await serve({ '/isf': filings, '/entry': abiDocuments });
+  api = await serve({ '/isf': filings, '/entry': abiDocuments, '/clients': clients });
 });
 afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
 
@@ -271,5 +272,53 @@ describe('a send', () => {
       await prisma.user.update({ where: { id: b.userId }, data: { isPlatformAdmin: false } });
       expect(await told(b)).toEqual([]);
     } finally { env.CLIENT_FILES = was; }
+  });
+});
+
+describe('a rule that stops instead of asking', () => {
+  const rules = (b: Broker, stops: unknown) => api.call(b.userId, 'PUT', '/clients/send-rules', { stops });
+
+  it('cannot be clicked away, and covers only what was chosen', async () => {
+    const b = await broker();
+    await b.power({ expiresOn: day(-1) });
+    expect(await rules(b, ['POWER'])).toMatchObject({ status: 200, body: { stops: ['POWER'] } });
+    const [isf, entry] = [await b.isf(), await b.entry()];
+    for (const [id, send] of [[isf.id, b.sendIsf], [entry.id, b.sendEntry]] as const) {
+      const r = await send(id, { acknowledgeWarnings: true });
+      expect(r).toMatchObject({ status: 422, body: { code: 'STOPPED_BY_CLIENT_FILE', error: expect.stringMatching(/^Not sent\. The power of attorney from Acme Imports expired on .* until this is fixed\.$/) } });
+      expect(codes(r)).toEqual(['POWER_EXPIRED']);
+      expect(await sent(id)).toBe(0);
+    }
+    expect(await b.preflight(entry.id)).toMatchObject({ ready: false, code: 'STOPPED_BY_CLIENT_FILE' });
+    // The bond, missing too, still only asks.
+    await b.power();
+    expect(codes(await b.sendIsf(isf.id))).toEqual(['BOND_NOT_ON_FILE']);
+    expect(await b.sendIsf(isf.id, { acknowledgeWarnings: true })).toMatchObject({ status: 200 });
+  });
+
+  it('leaves what a person has to judge a question', async () => {
+    const b = await broker();
+    await b.power({ kind: 'LIMITED', scope: 'ISF only' }); await b.bond({ suretyCode: '211' }); await b.check();
+    await rules(b, ['CLIENT', 'POWER', 'BOND']);
+    expect((await told(b)).map((w) => w.code)).toEqual(['POWER_LIMITED', 'BOND_SURETY_DIFFERS', 'IMPORTER_CHECK_DIFFERS']);
+    expect(await b.sendIsf((await b.isf({ importerNumber: '99-1234567' })).id, { acknowledgeWarnings: true })).toMatchObject({ status: 422 });
+  });
+
+  it('never stops a deletion', async () => {
+    const b = await broker();
+    await rules(b, ['POWER']);
+    const isf = await b.isf({ status: 'accepted', cbpState: 'ON_FILE', cbpTransactionId: 'S7P-26122700002', isfFilerCode: 'S7P' });
+    expect((await api.call(b.userId, 'POST', `/isf/${isf.id}/cancel`, {})).status).toBeLessThan(300);
+  });
+
+  it('is for an admin to set, for this broker only, and the change is kept', async () => {
+    const [b, other] = [await broker(), await broker()];
+    await rules(b, ['POWER', 'BOND', 'POWER']); await rules(b, ['BOND', 'POWER']);
+    expect(await prisma.auditLog.findMany({ where: { orgId: b.orgId, action: 'organization.send_stops_changed' } })).toMatchObject([{ userId: b.userId, oldValue: { stops: [] }, newValue: { stops: ['BOND', 'POWER'] } }]);
+    expect((await api.call(other.userId, 'GET', '/clients/send-rules')).body).toEqual({ stops: [] });
+    expect((await rules(b, ['ANYTHING'])).status).toBe(422);
+    await prisma.user.update({ where: { id: b.userId }, data: { role: 'operator' } });
+    expect((await rules(b, [])).status).toBe(403);
+    expect((await api.call(b.userId, 'GET', '/clients/send-rules')).body).toEqual({ stops: ['BOND', 'POWER'] });
   });
 });

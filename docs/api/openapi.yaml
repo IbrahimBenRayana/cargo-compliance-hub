@@ -247,7 +247,9 @@ paths:
         attorney and the continuous bond of the client with this importer number.
         When something is missing or has ended, the call returns 409
         CBP_WARNINGS_UNACKNOWLEDGED with the `warnings` and sends nothing; repeat
-        it with `acknowledgeWarnings: true` to send anyway.
+        it with `acknowledgeWarnings: true` to send anyway. If your company chose
+        to stop such filings, the call returns 422 STOPPED_BY_CLIENT_FILE instead,
+        and acknowledging does not help.
       parameters:
         - name: id
           in: path
@@ -372,7 +374,8 @@ paths:
         CBP_WARNINGS_UNACKNOWLEDGED with the warnings and sends nothing; repeat
         it with `acknowledgeWarnings: true` to send anyway. If you keep client
         files in the app, a missing or ended power of attorney or bond of the
-        client with this importer number is answered in the same way.
+        client with this importer number is answered in the same way, or with 422
+        STOPPED_BY_CLIENT_FILE if your company chose to stop such filings.
 
 
         When another entry for the same bill is already with CBP, the call
