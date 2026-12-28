@@ -1,0 +1,105 @@
+/** Choosing a client in the two wizards: what lands in the form, and what is saved. */
+import { beforeEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+
+vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'operator', features: { clientFiles: true } } }) }));
+vi.mock('@/components/wizard/SameBillNotice', () => ({ SameBillNotice: () => null }));
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+Element.prototype.scrollIntoView = () => {};
+import ShipmentWizard from '../ShipmentWizard';
+import ABIDocumentWizard from '../ABIDocumentWizard';
+
+const client = {
+  id: 'c1', version: 1, name: 'Acme Imports, Inc.', legalForm: 'CORPORATION', address1: '1 Main St', address2: null, city: 'Reno', state: 'NV', postalCode: '89501', country: 'US', paymentType: '7',
+  numbers: [{ id: 'n1', number: '12-3456789', numberType: 'EI', nameOnFile: null, isMain: true }], contacts: [], archivedAt: null,
+};
+const bond = { id: 'b1', numberId: 'n1', type: 'CONTINUOUS', activity: '1', suretyCode: '036', status: 'active', files: [] };
+let filing: Record<string, unknown>;
+let entry: Record<string, unknown>;
+const saves: Array<Record<string, any>> = [];
+const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+
+beforeEach(() => {
+  saves.length = 0;
+  filing = { id: 'f1', version: 1, filingType: 'ISF-10', status: 'draft', cbpState: 'NOT_ON_FILE', masterBol: 'MAEU1', houseBol: 'HLCU1' };
+  entry = { id: 'e1', version: 1, status: 'DRAFT', cbpState: 'NOT_ON_FILE', updatedAt: '2026-12-01T10:00:00.000Z', payload: { entryType: '01' } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = String(url).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+    if (init.method === 'PATCH') {
+      const body = JSON.parse(init.body as string);
+      saves.push(body);
+      return answer(path.includes('abi-documents') ? { data: { ...entry, version: 2 } } : { ...filing, version: 2 });
+    }
+    if (path.endsWith('/clients/search')) return answer({ data: [{ id: 'c1', name: client.name, number: '12-3456789' }], counts: { active: 1, archived: 0 }, pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 } });
+    if (path.endsWith('/clients/c1')) return answer({ client });
+    if (path.endsWith('/clients/c1/bonds')) return answer({ bonds: [bond] });
+    if (path.endsWith('/abi-documents/e1')) return answer({ data: entry });
+    if (path.endsWith('/filings/f1')) return answer(filing);
+    return answer({});
+  }));
+});
+
+const open = (path: string) => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <Routes>
+        <Route path="/shipments/:id/edit" element={<ShipmentWizard />} />
+        <Route path="/abi-documents/:id/edit" element={<ABIDocumentWizard />} />
+      </Routes>
+    </MemoryRouter>
+  </QueryClientProvider>,
+);
+const choose = async () => {
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Client' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Acme/ }));
+};
+const saved = async () => { await waitFor(() => expect(saves.length).toBeGreaterThan(0), { timeout: 4000 }); return saves.at(-1)!; };
+
+it('on an ISF: fills importer and consignee, saves the client, and Remove clears only the client', async () => {
+  open('/shipments/f1/edit?step=1');
+  await choose();
+  await waitFor(() => expect(screen.getAllByDisplayValue('12-3456789')).toHaveLength(2));
+  expect(await saved()).toMatchObject({ clientId: 'c1', importerName: 'Acme Imports, Inc', importerNumber: '12-3456789', consigneeAddress: { address1: '1 Main St', state: 'NV', zip: '89501' } });
+  saves.length = 0;
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  expect(await saved()).toMatchObject({ clientId: null, importerNumber: '12-3456789' });
+});
+
+it('on an ISF-5: fills the filer', async () => {
+  Object.assign(filing, { filingType: 'ISF-5', isf5Data: { bookingPartyName: 'Booker Co' } });
+  open('/shipments/f1/edit?step=1');
+  await screen.findByDisplayValue('Booker Co');
+  await choose();
+  expect(await saved()).toMatchObject({ clientId: 'c1', isf5Data: { ISFFilerName: 'Acme Imports, Inc', ISFFilerNumber: '12-3456789', bookingPartyName: 'Booker Co' } });
+});
+
+it('is not offered while amending an ISF CBP holds', async () => {
+  Object.assign(filing, { status: 'accepted', cbpState: 'ON_FILE', isfFilerCode: 'S7P', importerNumber: '12-3456789', clientId: 'c1' });
+  open('/shipments/f1/edit?amend=1&step=1');
+  await screen.findByDisplayValue('12-3456789');
+  expect(screen.getByRole('heading', { name: 'Amend ISF' })).toBeTruthy();
+  expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull();
+});
+
+it('on an entry: fills importer, bond, payment type and consignee, and saves the client beside the data', async () => {
+  open('/abi-documents/e1/edit?step=importer');
+  await choose();
+  await waitFor(() => expect(screen.getAllByDisplayValue('12-3456789').length).toBeGreaterThan(0));
+  const body = await saved();
+  expect(body.clientId).toBe('c1');
+  expect(body.payload).toEqual({
+    ior: { number: '12-3456789', name: 'Acme Imports, Inc' }, bond: { type: '8', taxId: '12-3456789', suretyCode: '036' }, payment: { typeCode: 7 },
+    entryConsignee: { name: 'Acme Imports, Inc', taxId: '12-3456789', address: '1 Main St', city: 'Reno', state: 'NV', postalCode: '89501', country: 'US' },
+  });
+  saves.length = 0;
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  expect(await saved()).toMatchObject({ clientId: null, payload: {} });
+});
+
+it('an entry shows the client it was saved with', async () => {
+  entry.clientId = 'c1';
+  open('/abi-documents/e1/edit?step=importer');
+  expect(await screen.findByText('Acme Imports, Inc.')).toBeTruthy();
+});

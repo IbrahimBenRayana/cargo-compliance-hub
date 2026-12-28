@@ -111,7 +111,7 @@ describe('the check before a send', () => {
     expect(await b.call('POST', `/isf/${isf.id}/amend`, { importerNumber: OTHER })).toMatchObject({ status: 202 });
     // What CBP's yes writes onto the filing.
     expect(isfEditsToRow({ importerNumber: OTHER }, isf)).toMatchObject({ clientId: null });
-    expect(isfEditsToRow({ vesselName: 'X' }, isf)).not.toHaveProperty('clientId');
+    expect(isfEditsToRow({ vesselName: 'X', importerNumber: ACME }, isf)).not.toHaveProperty('clientId');
   });
 });
 

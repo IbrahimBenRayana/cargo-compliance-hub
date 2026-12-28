@@ -23,7 +23,7 @@ export interface IsfLifecycleState {
 
 /** Validated fields from an amendment, as the API received them (and pendingChanges stores them). */
 export type IsfEdits = Record<string, unknown>;
-type IsfDates = { estimatedDeparture: Date | null; estimatedLading: Date | null };
+type Amended = { estimatedDeparture: Date | null; estimatedLading: Date | null; importerNumber?: string | null };
 
 const ISF_DATES = ['estimatedDeparture', 'estimatedArrival', 'estimatedLading'];
 
@@ -37,7 +37,7 @@ export function invalidIsfDates(edits: IsfEdits): string[] {
 }
 
 /** An amendment's edits as filing columns: dates parsed, the deadline moved with them. */
-export function isfEditsToRow(edits: IsfEdits, filing: IsfDates): Record<string, unknown> {
+export function isfEditsToRow(edits: IsfEdits, filing: Amended): Record<string, unknown> {
   const row: Record<string, unknown> = { ...edits };
   for (const key of ISF_DATES) {
     if (edits[key]) row[key] = new Date(edits[key] as string);
@@ -45,7 +45,7 @@ export function isfEditsToRow(edits: IsfEdits, filing: IsfDates): Record<string,
   }
   if (row.isf5Data === null) delete row.isf5Data;
   // Another importer: the client chosen for the first one no longer says whose it is.
-  if (edits.importerNumber !== undefined) row.clientId = null;
+  if (edits.importerNumber !== undefined && edits.importerNumber !== filing.importerNumber) row.clientId = null;
   const deadline = isfFilingDeadline(
     (edits.estimatedDeparture as string | undefined) || filing.estimatedDeparture,
     (edits.estimatedLading as string | undefined) || filing.estimatedLading,

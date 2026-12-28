@@ -42,6 +42,7 @@ import { toast } from 'sonner';
 import { StepProgress } from '@/components/wizard/StepProgress';
 
 import { abiDocumentsApi } from '@/api/client';
+import { draftOfEntry } from '@/lib/entryDraft';
 import type {
   ABIDocumentDraft,
   AbiDocument,
@@ -168,7 +169,7 @@ export default function ABIDocumentWizard() {
   const hydratedRef = useRef(false);
   useEffect(() => {
     if (doc && !hydratedRef.current) {
-      setDraft(doc.payload ?? { entryType: '01' });
+      setDraft(doc.payload ? draftOfEntry(doc) : { entryType: '01' });
       openedRecord(doc);
       hydratedRef.current = true;
     }
@@ -239,7 +240,7 @@ export default function ABIDocumentWizard() {
               creatingRef.current = false;
               setDocId(newId);
               if (res.data.payload) {
-                const saved = res.data.payload as ABIDocumentDraft;
+                const saved = draftOfEntry(res.data);
                 // An earlier draft can come back: its entry type stands unless the filer just changed it.
                 setDraft((prev) => mergeDraft(saved, prev.entryType === next.entryType ? { ...prev, entryType: saved.entryType ?? prev.entryType } : prev));
               }

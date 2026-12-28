@@ -5,6 +5,8 @@ import { billTypeOf } from '@/lib/isfBillType';
 import { partyFieldErrors, perHblPartyKeys, tradePartyErrors } from '@/lib/isfTradeParties';
 import { CONTAINER_TYPES, toCommodityForms, toContainerForms, isImporterIdentifier, manufacturerLineErrors, withManufacturers } from '@/lib/isfForm';
 import { QUANTITY_UOMS, WEIGHT_UOMS } from '@/lib/isfUnits';
+import { ClientPicker } from '@/components/clients/ClientPicker';
+import { fillIsf, fillIsf5 } from '@/lib/clientFill';
 import { CLEARABLE_FIELDS, isfAmendment, type IsfAmendment } from '@/lib/isfAmendment';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useFiling, useCreateFiling, useCreateConsolidation, useUpdateFiling, useFilingAutosave, useAmendFiling } from '@/hooks/useFilings';
@@ -165,6 +167,9 @@ interface ISFFormState {
   /** Who files this ISF: '' = org default, SIGMA = MyCargoLens under S7P, CLIENT = own code. */
   isfFilerMode: '' | 'SIGMA' | 'CLIENT';
 
+  /** The client chosen for it: kept beside the filing, never sent to CBP. */
+  clientId: string | null;
+
   // IOR & Filer
   importerName: string;
   importerNumber: string;
@@ -245,6 +250,7 @@ const initialForm = (): ISFFormState => ({
   billType: 'HOUSE',
   houseBillScac: '',
   isfFilerMode: '',
+  clientId: null,
   importerName: '',
   importerNumber: '',
   consigneeName: '',
@@ -304,6 +310,7 @@ function formFromFiling(filing: Filing): ISFFormState {
     billType: billTypeOf(filing),
     houseBillScac: filing.houseBillScac || '',
     isfFilerMode: filing.isfFilerMode || '',
+    clientId: filing.clientId ?? null,
     importerName: filing.importerName || '',
     importerNumber: filing.importerNumber || '',
     consigneeName: filing.consigneeName || '',
@@ -725,6 +732,7 @@ export default function ShipmentWizard() {
       billType: 'HOUSE',
       houseBillScac: sourceFiling.houseBillScac || '',
       isfFilerMode: sourceFiling.isfFilerMode || '',
+      clientId: sourceFiling.clientId ?? null,
       importerName: sourceFiling.importerName || '',
       importerNumber: sourceFiling.importerNumber || '',
       consigneeName: sourceFiling.consigneeName || '',
@@ -1143,6 +1151,7 @@ export default function ShipmentWizard() {
       bondSuretyCode: form.bondType === 'single' ? form.bondSuretyCode.trim().toUpperCase() || undefined : undefined,
       bondReferenceNumber: form.bondType === 'single' ? form.bondReferenceNumber.trim() || undefined : undefined,
       isfFilerMode: form.isfFilerMode || null,
+      clientId: form.clientId ?? undefined,
       importerName: form.importerName || undefined,
       importerNumber: form.importerNumber || undefined,
       consigneeName: form.consigneeName || undefined,
@@ -1619,6 +1628,26 @@ export default function ShipmentWizard() {
     </div>
   );
 
+  // An amendment keeps its client: one that names another importer goes by that number.
+  const clientPicker = !amending && (
+    <ClientPicker
+      clientId={form.clientId}
+      number={form.filingType === 'ISF-5' ? form.isf5.ISFFilerNumber : form.importerNumber}
+      onChoose={(file, before, numberId) => {
+        if (!file) return setForm((p) => ({ ...p, clientId: null }));
+        const clientId = file.client.id;
+        if (form.filingType === 'ISF-5') {
+          const { isf5, report } = fillIsf5(form.isf5, { file, before, numberId });
+          setForm((p) => ({ ...p, clientId, isf5 }));
+          return report;
+        }
+        const { form: next, report } = fillIsf(form, { file, before, numberId });
+        setForm({ ...next, clientId });
+        return report;
+      }}
+    />
+  );
+
   const renderImporterConsignee = () => {
     const isConsolidation = !isEdit && form.additionalHouseBills.length > 0;
     const isLcl = isConsolidation && form.consolidationMode === 'lcl';
@@ -1636,6 +1665,7 @@ export default function ShipmentWizard() {
           </p>
         </div>
       )}
+      {clientPicker}
       <Card className={FLAT}>
         <CardHeader className="px-0 pb-3 pt-5">
           <div className="flex items-center gap-2">
@@ -2285,6 +2315,7 @@ export default function ShipmentWizard() {
   // ─── ISF-5: Filer & Booking Party Step ─────
   const renderISF5FilerBookingParty = () => (
     <div className="space-y-6">
+      {clientPicker}
       {/* ISF Filer (carrier/NVOCC) */}
       <Card className={FLAT}>
         <CardHeader className="px-0 pb-3 pt-5">

@@ -2,6 +2,7 @@
  * API Client — Typed fetch wrapper with auto-refresh JWT tokens
  */
 
+import { besideThePayload } from '@/lib/entryDraft';
 import { shownAs, type Opened } from '@/lib/openRecord';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
@@ -2368,7 +2369,8 @@ type _DeepPartial<T> =
       ? { [K in keyof T]?: _DeepPartial<T[K]> }
       : T;
 
-export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody>;
+/** With the chosen client while it is being edited (src/lib/entryDraft). */
+export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody> & { clientId?: string | null };
 
 /**
  * AbiDocument — the row returned by the server for an ABI filing.
@@ -2421,6 +2423,8 @@ export interface AbiDocument {
   lastError: string | null;
   pollAttempts: number;
 
+  /** The client a person chose for it. */
+  clientId?: string | null;
   filingId: string | null;
   manifestQueryId: string | null;
 
@@ -2691,14 +2695,14 @@ export const abiDocumentsApi = {
   }) {
     return apiFetch<AbiDocumentEnvelope>('/api/v1/abi-documents', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify(besideThePayload(body)),
     });
   },
 
   update(id: string, body: { payload: ABIDocumentDraft; version?: number; editor?: string }) {
     return apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify(body),
+      body: JSON.stringify(besideThePayload(body)),
     });
   },
 

@@ -1,3 +1,4 @@
+import { besideThePayload } from '@/lib/entryDraft';
 import { optimisticSave } from '@/lib/optimisticSave';
 import { saveRecord, shownAs } from '@/lib/openRecord';
 import { useEffect, useRef } from 'react';
@@ -80,7 +81,7 @@ export function useUpdateAbiDocument() {
     }) => saveRecord(id, (opened) => abiDocumentsApi.update(id, { payload, ...opened }), (saved) => saved?.data?.version),
     ...optimisticSave<{ id: string; payload: ABIDocumentDraft }, AbiDocumentEnvelope, AbiDocumentEnvelope>(queryClient, {
       key: ({ id }) => ['abi-documents', id],
-      edit: (old, { payload }) => ({ ...old, data: { ...old.data, payload: { ...old.data.payload, ...payload }, updatedAt: new Date().toISOString() } }),
+      edit: (old, { payload }) => ({ ...old, data: { ...old.data, ...besideThePayload({ payload: { ...old.data.payload, ...payload } }), updatedAt: new Date().toISOString() } }),
       saved: (old, saved) => ({ ...old, data: { ...old.data, ...saved?.data } }),
     }),
   });
