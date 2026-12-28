@@ -33,7 +33,8 @@ import { invalidateAddCvdCache } from './compliance/addCvd.js';
 import { CRON, ABI_SENDING_TIMEOUT_MS } from '../config/schedules.js';
 import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
-import { AT_CUSTOMSCITY } from './customsCityClaim.js';
+import { AT_CUSTOMSCITY, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
+import { earlierSendUnknown } from './cbp/sameBill.js';
 import { checkNewFiles } from './documents/fileCheck.js';
 import { remindOfPowers } from './clients/powerReminders.js';
 import { sweepExtractions } from './docExtraction/store.js';
@@ -438,13 +439,14 @@ export async function reapStuckAbiDocuments(): Promise<void> {
     const cutoff = new Date(Date.now() - ABI_SENDING_TIMEOUT_MS);
     // An ISF CustomsCity was sent when the server stopped: free it again.
     // A native send has another marker, and waits for CBP however long that takes.
-    await prisma.filing.updateMany({
-      where: { pendingAction: AT_CUSTOMSCITY, updatedAt: { lt: cutoff } },
-      data: { pendingAction: null },
-    });
+    const left = { pendingAction: AT_CUSTOMSCITY, updatedAt: { lt: cutoff } };
+    for (const isf of await prisma.filing.findMany({ where: left, select: { id: true, orgId: true, houseBol: true, masterBol: true } })) {
+      const { count } = await prisma.filing.updateMany({ where: { ...left, id: isf.id }, data: { pendingAction: null } });
+      if (count > 0 && await earlierSendUnknown(prisma, 'filing', isf.id)) await tellResultUnknown('ISF', isf, `bill ${isf.houseBol || isf.masterBol}`);
+    }
     const stuck = await prisma.abiDocument.findMany({
       where: { status: 'SENDING', sentAt: { lt: cutoff }, lastTransmissionId: null },
-      select: { id: true, orgId: true, ccDocumentId: true, sentAt: true },
+      select: { id: true, orgId: true, entryNumber: true },
     });
     if (stuck.length === 0) return;
 
@@ -456,18 +458,20 @@ export async function reapStuckAbiDocuments(): Promise<void> {
       // is to keep the reaper simple and let the user (or the next /send
       // call) drive the retry. Anything more interesting (auto-promote
       // to SENT when CC has an entry number) can layer on later.
+      const unknown = await earlierSendUnknown(prisma, 'abi_document', doc.id);
       const claimed = await prisma.abiDocument.updateMany({
         where: { id: doc.id, status: 'SENDING', sentAt: { lt: cutoff } },
         data: {
           status: 'DRAFT',
           // sentAt stays: CustomsCity may have it, so it must not be deleted.
-          lastError: 'Send timed out — automatic rollback by reaper. Please retry.',
+          lastError: unknown ? UNKNOWN_RESULT : 'The send was interrupted. Check in CustomsCity that it did not go out before you send it again.',
         },
       });
       if (claimed.count === 0) {
         // Another path raced us and resolved the doc — fine, skip.
         continue;
       }
+      if (unknown) await tellResultUnknown('entry', doc, doc.entryNumber ?? doc.id);
       logger.info({ docId: doc.id, orgId: doc.orgId }, '[Jobs:AbiReaper] Rolled SENDING back to DRAFT');
     }
   } catch (err: any) {

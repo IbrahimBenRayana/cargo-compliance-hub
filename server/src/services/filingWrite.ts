@@ -7,9 +7,9 @@
  * outcome the caller maps to its response).
  */
 import type { Acknowledged } from './clients/readiness.js';
-import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from './customsCityClaim.js';
+import { answered, certain, claimIsf, leftUnknown, onItsWay, keepReason, releaseIsf, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
 import { isStale, STALE_SEND } from './editRecord.js';
-import { isfBills } from './cbp/sameBill.js';
+import { earlierSendRefusal, earlierSendUnknown, isfBills, typedReason } from './cbp/sameBill.js';
 import { loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { transmitIsfNative } from './cbp/nativeIsf.js';
 import { isfFilingDeadline } from './isfDeadline.js';
@@ -21,7 +21,7 @@ import { validateFiling, isValidTransition, getAllowedTransitions } from './vali
 import { recordScoreSnapshot, triggerForStatus } from './compliance/scoreSnapshot.js';
 import { translateValidationErrors } from './errorTranslator.js';
 import { writeAuditLog } from './auditLog.js';
-import { notifyFilingSubmitted, notifyFilingRejected, notifyApiError } from './notifications.js';
+import { notifyFilingSubmitted, notifyFilingRejected } from './notifications.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { CAPABILITIES } from '../config/plans.js';
 import type { CreateFilingInput } from '../schemas/filing.js';
@@ -167,6 +167,12 @@ export async function submitFilingToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   const cbpConfig = await loadOrgCbpConfig(orgId);
   if ((cbpConfig?.gateway ?? 'NATIVE') === 'NATIVE') {
+    // From before the organization left CustomsCity.
+    if (await earlierSendUnknown(prisma, 'filing', filing.id)) {
+      const reason = typedReason(params.duplicateReason);
+      if (!reason) return earlierSendRefusal('ISF');
+      await keepReason(prisma, 'filing', filing, userId, reason, [], true);
+    }
     const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, acknowledgeWarnings: params.acknowledgeWarnings, checkedVersion: filing.version });
     if (native.httpStatus >= 300) return native;
     // CBP has it: failing to read our copy back must not look like a failed send.
@@ -184,7 +190,7 @@ export async function submitFilingToCBP(params: {
   const ccPayload = mapFilingToCCPayload(filing);
   const bills = isfBills(filing);
   let log = { id: '' };
-  const refused = await claimIsf(filing, { userId, bills, duplicateReason: params.duplicateReason }, async (tx) => {
+  const refused = await claimIsf(filing, { userId, bills, duplicateReason: params.duplicateReason, asNew: true }, async (tx) => {
     log = await tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents', ...onItsWay(bills, ccPayload) } });
   });
   if (refused) return refused;
@@ -322,7 +328,7 @@ export async function submitFilingToCBP(params: {
     };
   } catch (err: any) {
     await leftUnknown(log.id, err.message);
-    notifyApiError(orgId, userId, `Failed to submit filing: ${err.message}`);
+    void tellResultUnknown('ISF', filing, `bill ${filing.houseBol || filing.masterBol}`);
     return {
       httpStatus: 502,
       body: { error: UNKNOWN_RESULT, message: err.message },

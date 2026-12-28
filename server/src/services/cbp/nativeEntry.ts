@@ -401,6 +401,8 @@ export async function transmitEntryNative(opts: {
           // row would record as CBP's version something CBP never received.
           where: {
             id: doc.id, pendingAction: null, status: doc.status,
+            // The client's file is what the warnings were about.
+            clientId: doc.clientId,
             // What `prior` restores must still be what the entry says.
             lastTransmissionId: doc.lastTransmissionId, entrySummaryStatus: doc.entrySummaryStatus, cargoReleaseStatus: doc.cargoReleaseStatus, releaseAnswerId: doc.releaseAnswerId, lastError: doc.lastError,
             payload: { equals: doc.payload as Prisma.InputJsonValue },

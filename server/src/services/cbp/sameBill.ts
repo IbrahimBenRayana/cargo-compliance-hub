@@ -132,6 +132,30 @@ async function liveEntries(tx: Prisma.TransactionClient, self: { id: string; org
   return rows.map(({ now, accepted, sent, live, ...r }) => ({ ...r, bills: [...(live ? [...entryBills(now), ...entryBills(accepted)] : []), ...(sent ?? []).flat()] }));
 }
 
+/** Where CustomsCity passes a record on to CBP. It keeps an entry until it is told to send it; an ISF-5 leaves at once. */
+const PASSED_ON = { filing: ['/api/documents', '/api/send', '/api/send (amendment)'], abi_document: ['/api/abi/send'] };
+
+/** Whether an earlier CustomsCity send of this same record may have reached CBP, and nothing certain was heard since. */
+export async function earlierSendUnknown(tx: Prisma.TransactionClient, kind: Kind, id: string): Promise<boolean> {
+  const about = { method: 'POST', ...(kind === 'filing' ? { filingId: id } : { correlationId: id }) };
+  const broke = await tx.submissionLog.findFirst({ where: { ...about, url: { in: PASSED_ON[kind] }, OR: BROKE_OFF.OR }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+  if (!broke) return false;
+  // A later one that was taken settles it. A later refusal does not.
+  return !(await tx.submissionLog.findFirst({
+    where: { ...about, url: { in: ['/api/send', '/api/send (amendment)', CANCELLATION_TAKEN.url, '/api/abi/send'] }, responseStatus: { lt: 400 }, errorMessage: null, createdAt: { gt: broke.createdAt } }, select: { id: true },
+  }));
+}
+
+export function earlierSendRefusal(what: 'ISF' | 'entry', others: SameBill[] = []) {
+  return {
+    httpStatus: 409,
+    body: {
+      error: `Not sent. We got no clear answer to an earlier send of this ${what}, so CBP may have it already. Find out first. To send it anyway, say what you found.`,
+      code: 'EARLIER_SEND_UNKNOWN', matches: others.slice(0, 5), total: others.length,
+    },
+  };
+}
+
 /** A change is asked only about a bill the record was not already on. */
 export const newBills = (now: Bill[], before: Bill[]): Bill[] => now.filter((b) => !before.some((old) => isSameBill(b, old)));
 

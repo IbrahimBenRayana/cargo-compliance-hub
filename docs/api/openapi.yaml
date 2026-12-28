@@ -243,6 +243,12 @@ paths:
         `duplicateReason` to send this one as well.
 
 
+        When an earlier send of this same ISF got no clear answer, so that CBP may
+        have it already, the call returns 409 EARLIER_SEND_UNKNOWN and sends
+        nothing. Find out first; repeat it with a `duplicateReason` that says what
+        you found to send it anyway.
+
+
         If you keep client files in the app, they are checked first: the power of
         attorney and the continuous bond of the client with this importer number.
         When something is missing or has ended, the call returns 409
@@ -381,6 +387,12 @@ paths:
         When another entry for the same bill is already with CBP, the call
         returns 409 SAME_BILL_LIVE with the `matches` and sends nothing; repeat
         it with a `duplicateReason` to send this one as well.
+
+
+        When an earlier send of this same entry got no clear answer, so that CBP may
+        have it already, the call returns 409 EARLIER_SEND_UNKNOWN and sends
+        nothing. Find out first; repeat it with a `duplicateReason` that says what
+        you found to send it anyway.
 
 
         What CBP needs that a send now checks. Each of these returns 422

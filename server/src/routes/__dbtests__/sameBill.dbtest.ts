@@ -1,10 +1,12 @@
 /** One bill, one live ISF and one live entry: a second one goes to CBP only with a typed reason. */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serve } from '../../__dbtests__/http.js';
 import { makeEntry, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
 import { prisma } from '../../config/database.js';
 import { CAPABILITIES } from '../../config/plans.js';
 import * as entitlements from '../../services/entitlements.js';
+import { reapStuckAbiDocuments } from '../../services/backgroundJobs.js';
+import { earlierSendUnknown } from '../../services/cbp/sameBill.js';
 import { abiGateway } from '../../services/abi/gateway.js';
 import { cbpTransport } from '../../services/cbp/transport.js';
 import abiDocuments from '../abiDocuments.js';
@@ -193,6 +195,81 @@ describe('through CustomsCity', () => {
       .toMatchObject({ userId: b.userId, newValue: { sameBill: { reason: REASON, others: [first.id] } } });
   });
 
+  describe('the same one again, after a send that got no clear answer', () => {
+    const EARLIER = { status: 409, body: { code: 'EARLIER_SEND_UNKNOWN', matches: [] } };
+    const FOUND = 'Checked in ACE, CBP does not have it';
+    beforeEach(() => { Object.values(gateway()).forEach((call) => call.mockClear()); });
+
+    it.each(kinds)('%s: is asked about until somebody says what they found, and people are told', async (kind) => {
+      const K = KINDS[kind]; const b = await customsCity(); const cc = gateway(); const send = cc[kind === 'isf' ? 'isfSend' : 'entrySend'];
+      const { id } = await K.make(b, straight());
+      send.mockRejectedValueOnce(new Error('timed out'));
+      expect(await K.send(b, id)).toMatchObject({ status: 502, body: { error: expect.stringContaining('may have reached CBP') } });
+      await vi.waitFor(async () => expect(await prisma.notification.count({ where: { orgId: b.orgId, type: 'cbp_no_answer', linkUrl: { contains: id } } })).toBe(1));
+      expect(await K.send(b, id)).toMatchObject(EARLIER);
+      expect(send).toHaveBeenCalledTimes(1);
+
+      expect((await K.send(b, id, { duplicateReason: FOUND })).status).toBe(200);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(await prisma.auditLog.findFirst({ where: { entityId: id, action: { endsWith: 'same_bill_sent' } } })).toMatchObject({ newValue: { sameBill: { reason: FOUND, others: [], earlierSendUnknown: true } } });
+    });
+
+    it.each(kinds)('%s: is asked about after the server stopped in the middle, and people are told', async (kind) => {
+      const b = await customsCity(); const cc = gateway(); const K = KINDS[kind];
+      const { id } = await K.make(b, straight(), kind === 'isf' ? { pendingAction: 'CC' } : { status: 'SENDING', sentAt: new Date(Date.now() - 3_600_000) });
+      await prisma.submissionLog.create({ data: { orgId: b.orgId, userId: b.userId, method: 'POST', ...(kind === 'isf' ? { filingId: id, url: '/api/send' } : { correlationId: id, url: '/api/abi/send' }) } });
+      await prisma.$executeRaw`UPDATE filings SET updated_at = now() - interval '1 hour' WHERE id = ${id}::uuid`;
+      await reapStuckAbiDocuments();
+      expect(await prisma.notification.count({ where: { orgId: b.orgId, type: 'cbp_no_answer', linkUrl: { contains: id } } })).toBe(1);
+      expect(await K.send(b, id)).toMatchObject(EARLIER);
+      expect(cc[kind]).not.toHaveBeenCalled();
+    });
+
+    it.each(kinds)('%s: also when the organization no longer sends through CustomsCity', async (kind) => {
+      const K = KINDS[kind]; const b = await customsCity(); const cc = gateway();
+      const { id } = await K.make(b, straight());
+      cc[kind === 'isf' ? 'isfSend' : 'entrySend'].mockRejectedValueOnce(new Error('timed out'));
+      await K.send(b, id);
+      await prisma.orgCbpConfig.update({ where: { orgId: b.orgId }, data: { gateway: 'NATIVE' } });
+      expect(await K.send(b, id)).toMatchObject(EARLIER);
+      expect(await K.send(b, id, { duplicateReason: FOUND })).toMatchObject({ status: 200 });
+    });
+
+    it('several at once: the ISF is not sent again, and the screen learns what to ask', async () => {
+      const b = await customsCity(); const cc = gateway(); const isf = await KINDS.isf.make(b, straight());
+      cc.isfSend.mockRejectedValueOnce(new Error('timed out'));
+      await KINDS.isf.send(b, isf.id);
+      const { body } = await api.call(b.userId, 'POST', '/isf/bulk-submit', { filingIds: [isf.id] });
+      expect(body).toMatchObject({ results: [{ success: false, sameBill: { earlier: true } }] });
+      expect(cc.isfSend).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(kinds)('%s: not after a clear no, nor when a later send was taken', async (kind) => {
+      const K = KINDS[kind]; const b = await customsCity(); const cc = gateway(); const send = cc[kind === 'isf' ? 'isfSend' : 'entrySend'];
+      const { id } = await K.make(b, straight());
+      send.mockResolvedValueOnce({ status: 422, data: {}, latencyMs: 1 } as never);
+      expect((await K.send(b, id)).status).toBeGreaterThanOrEqual(400);
+      expect(await prisma.notification.count({ where: { orgId: b.orgId, type: 'cbp_no_answer' } })).toBe(0);
+      expect((await K.send(b, id)).status).toBe(200);
+
+      const log = { orgId: b.orgId, userId: b.userId, method: 'POST', ...(kind === 'isf' ? { filingId: id, url: '/api/send' } : { correlationId: id, url: '/api/abi/send' }) };
+      const about = () => earlierSendUnknown(prisma, kind === 'isf' ? 'filing' : 'abi_document', id);
+      await prisma.submissionLog.create({ data: { ...log, errorMessage: 'timed out' } });
+      expect(await about()).toBe(true);
+      await prisma.submissionLog.create({ data: { ...log, responseStatus: 422 } });
+      expect(await about()).toBe(true); // this one was refused; the earlier one may still be there
+      await prisma.submissionLog.create({ data: { ...log, responseStatus: 200 } });
+      expect(await about()).toBe(false);
+    });
+
+    it('entry: CustomsCity only keeps it before that, so a creation that broke off is no question', async () => {
+      const b = await customsCity(); const cc = gateway(); const { id } = await KINDS.entry.make(b, straight());
+      cc.entry.mockRejectedValueOnce(new Error('timed out'));
+      expect((await KINDS.entry.send(b, id)).status).toBe(502);
+      expect((await KINDS.entry.send(b, id)).status).toBe(200);
+    });
+  });
+
   it('an amendment is asked about a new bill, refused from an old version, and holds the ISF', async () => {
     const b = await customsCity(); const cc = gateway(); const taken = straight();
     await KINDS.isf.onFile((await KINDS.isf.make(b, taken)).id);
@@ -263,7 +340,7 @@ describe('through CustomsCity', () => {
       expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
       // Nor when it is then cancelled for that other bill, or goes out for it.
       if (kind === 'isf') expect((await api.call(b.userId, 'POST', `/isf/${first.id}/cancel`, {})).status).toBe(200);
-      else expect((await K.send(b, first.id)).status).toBe(200);
+      else expect((await K.send(b, first.id, { duplicateReason: REASON })).status).toBe(200);
       expect(await K.send(b, second.id)).toMatchObject(refused(first.id));
       if (kind === 'entry') await prisma.abiDocument.update({ where: { id: first.id }, data: { status: 'CANCELLED' } });
       expect(await K.send(b, second.id)).toMatchObject(refused(first.id));

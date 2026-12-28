@@ -27,6 +27,18 @@ describe('a second send for a bill', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('asks what was found when an earlier send of the same one got no clear answer', async () => {
+    fetched.mockResolvedValueOnce(answer(409, { error: 'Not sent.', code: 'EARLIER_SEND_UNKNOWN', total: 0, matches: [] })).mockResolvedValueOnce(answer(200, { filing: { id: 'f1' } }));
+    render(<SameBillDialog />);
+    const sent = filingsApi.submit('f1');
+    expect(await screen.findByText('CBP may already have this ISF')).toBeTruthy();
+    expect(screen.queryByRole('list')).toBeNull();
+    fireEvent.change(screen.getByLabelText('What you found'), { target: { value: 'Not in ACE' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
+    await sent;
+    expect(bodies()).toEqual([null, { duplicateReason: 'Not in ACE' }]);
+  });
+
   it('sends nothing more when the person decides not to', async () => {
     fetched.mockResolvedValueOnce(answer(409, live));
     render(<SameBillDialog />);

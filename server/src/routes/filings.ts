@@ -1415,7 +1415,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       issues?: Array<{ field: string; message: string }>;
       newStatus?: string;
       /** Another ISF for the bill was sent: the screen asks for the reason. */
-      sameBill?: { matches: unknown; total: unknown };
+      sameBill?: { matches: unknown; total: unknown; earlier?: boolean };
       /** What the client's file says against it: the screen asks whether to send anyway. */
       warnings?: unknown;
     }> = [];
@@ -1438,7 +1438,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'EARLIER_SEND_UNKNOWN' && { sameBill: { matches: body.matches, total: body.total, earlier: true } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

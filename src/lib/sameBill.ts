@@ -1,6 +1,7 @@
 /**
  * The server stops a second live ISF or entry for a bill and asks for a
- * reason (409 SAME_BILL_LIVE). This asks the person and sends again with it.
+ * reason (409 SAME_BILL_LIVE), and also before sending one again that CBP may
+ * have already (409 EARLIER_SEND_UNKNOWN). This asks the person and sends again with it.
  * The dialog is components/SameBillDialog, mounted once in App.
  */
 export interface SameBillMatch { id: string; status: string; createdAt: string; bill: string; entryNumber?: string | null }
@@ -8,6 +9,8 @@ export interface SameBillQuestion {
   kind: 'isf' | 'entry';
   matches: SameBillMatch[];
   total: number;
+  /** An earlier send of this same one got no clear answer. */
+  earlier?: boolean;
   /** The reason, or null when the person decides not to send. */
   answer: (reason: string | null) => void;
 }
@@ -18,7 +21,7 @@ export function onSameBillQuestion(show: typeof ask): () => void {
   return () => { if (ask === show) ask = null; };
 }
 
-type Refused = { matches?: SameBillMatch[]; total?: number };
+type Refused = { matches?: SameBillMatch[]; total?: number; earlier?: boolean };
 let line: Promise<unknown> = Promise.resolve();
 /** Several sends can be stopped at once: one question after the other. */
 export function inTurn<T>(question: () => Promise<T>): Promise<T> {
@@ -32,7 +35,7 @@ export function askSameBill(kind: SameBillQuestion['kind'], refused: Refused): P
   return inTurn(async () => {
     const show = ask;
     if (!show) return null;
-    const reason = await new Promise<string | null>((answer) => show({ kind, matches: refused.matches ?? [], total: refused.total ?? 0, answer }));
+    const reason = await new Promise<string | null>((answer) => show({ kind, matches: refused.matches ?? [], total: refused.total ?? 0, earlier: refused.earlier, answer }));
     show(null);
     return reason;
   });
@@ -43,7 +46,8 @@ export async function withSameBillReason<T>(kind: SameBillQuestion['kind'], send
     return await send();
   } catch (err) {
     const body = (err as { body?: Refused & { code?: string } })?.body;
-    const reason = body?.code === 'SAME_BILL_LIVE' ? await askSameBill(kind, body) : null;
+    const earlier = body?.code === 'EARLIER_SEND_UNKNOWN';
+    const reason = body && (earlier || body.code === 'SAME_BILL_LIVE') ? await askSameBill(kind, { ...body, earlier }) : null;
     if (reason === null) throw err;
     return send(reason);
   }
