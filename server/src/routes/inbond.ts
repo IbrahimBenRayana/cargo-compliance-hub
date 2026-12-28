@@ -30,6 +30,8 @@ import {
 } from '../abi-engine/index.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
+import { chosenClient } from '../schemas/filing.js';
+import { notOurs } from '../services/clients/clients.js';
 import { editRecord, isStale, STALE } from '../services/editRecord.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
@@ -105,6 +107,7 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
 const createSchema = z.object({
   entryType: z.enum(['61', '62', '63']),
   payload: z.record(z.string(), z.unknown()).default({}),
+  ...chosenClient,
 });
 
 // ─── POST / ───────────────────────────────────────────────
@@ -114,12 +117,19 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     return;
   }
+  const { clientId } = parsed.data;
+  const refused = await notOurs(prisma, req.user!.orgId, clientId);
+  if (refused) {
+    res.status(refused.status).json(refused.body);
+    return;
+  }
   const payload = { ...parsed.data.payload, entryType: parsed.data.entryType };
   const filing = await prisma.inbondFiling.create({
     data: {
       orgId: req.user!.orgId,
       createdById: req.user!.id,
       entryType: parsed.data.entryType,
+      clientId,
       payload: JSON.parse(JSON.stringify(payload)),
       ...denorm(payload),
     },
@@ -151,6 +161,7 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 const updateSchema = z.object({
   entryType: z.enum(['61', '62', '63']).optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
+  ...chosenClient,
 });
 
 // ─── PATCH /:id ───────────────────────────────────────────
@@ -172,6 +183,8 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     if (isStale(req.body, existing)) {
       return { status: 409, body: STALE };
     }
+    const refused = await notOurs(db, req.user!.orgId, parsed.data.clientId);
+    if (refused) return refused;
     const entryType = parsed.data.entryType ?? existing.entryType;
     if (!ENTRY_TYPES.has(entryType)) {
       return { status: 400, body: { error: 'Invalid entry type' } };
@@ -183,6 +196,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       where: { id: existing.id },
       data: {
         entryType,
+        clientId: parsed.data.clientId,
         payload: JSON.parse(JSON.stringify(payload)),
         // Any edit sends it back to draft until rebuilt.
         status: 'DRAFT',

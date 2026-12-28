@@ -867,6 +867,7 @@ model Client {
   suppliers    ClientSupplier[]
   filings      Filing[]
   entries      AbiDocument[]
+  inbonds      InbondFiling[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
@@ -1556,12 +1557,17 @@ model InbondFiling {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
+  /// The client a person chose; a 7512 names no importer.
+  clientId            String?   @map("client_id") @db.Uuid
+
   organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy    User          @relation("InbondCreator", fields: [createdById], references: [id])
+  client       Client?       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   events       InbondEvent[]
   history      InbondStatusHistory[]
 
   @@index([orgId])
+  @@index([clientId])
   @@map("inbond_filings")
 }
 

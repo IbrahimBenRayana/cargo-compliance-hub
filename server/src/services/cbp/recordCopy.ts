@@ -20,6 +20,7 @@ const OPTIONAL_LINKS: Record<string, Record<string, string>> = {
   filings: { client_id: 'clients' },
   abi_documents: { filing_id: 'filings', manifest_query_id: 'manifest_queries', client_id: 'clients' },
   manifest_queries: { filing_id: 'filings' },
+  inbond_filings: { client_id: 'clients' },
 };
 
 async function readRow(db: Prisma.TransactionClient, table: string, id: string): Promise<RecordRow[]> {

@@ -22,20 +22,23 @@ it('brings an entry back without the link to an ISF that is lost, and keeps a li
   }
 });
 
-it('brings an ISF and an entry back without a client that is lost, and with one that is not', async () => {
+it('brings an ISF, an entry and an in-bond back without a client that is lost, and with one that is not', async () => {
   const { org, user, filerCode } = await makeOrg();
   for (const lost of [true, false]) {
     const client = await prisma.client.create({ data: { orgId: org.id, name: 'Acme Imports' } });
     const isf = await makeIsf(org.id, user.id, { clientId: client.id });
     const entry = await makeEntry(org.id, user.id, filerCode, { clientId: client.id });
-    const copies = throughJson([await readRecord('filing', isf.id), await readRecord('abi_document', entry.id)]);
+    const inbond = await makeInbond(org.id, user.id, { clientId: client.id });
+    const copies = throughJson([await readRecord('filing', isf.id), await readRecord('abi_document', entry.id), await readRecord('inbond_filing', inbond.id)]);
     await prisma.filing.delete({ where: { id: isf.id } });
     await prisma.abiDocument.delete({ where: { id: entry.id } });
+    await prisma.inbondFiling.delete({ where: { id: inbond.id } });
     if (lost) await prisma.client.delete({ where: { id: client.id } });
     for (const copy of copies) await writeRecord(prisma, copy);
     const clientId = lost ? null : client.id;
     expect(await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } })).toMatchObject({ clientId });
     expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({ clientId });
+    expect(await prisma.inbondFiling.findUniqueOrThrow({ where: { id: inbond.id } })).toMatchObject({ clientId });
   }
 });
 
