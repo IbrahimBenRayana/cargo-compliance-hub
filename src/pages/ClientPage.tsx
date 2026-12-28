@@ -3,6 +3,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import { AlertTriangle } from '@/components/icons';
 import { ClientForm } from '@/components/clients/ClientForm';
 import { ClientPowers } from '@/components/clients/ClientPowers';
+import { ImporterChecks } from '@/components/clients/ImporterChecks';
 import { PageLoading } from '@/components/PageLoading';
 import { Button } from '@/components/ui/button';
 import { useCurrentUser } from '@/hooks/useAuth';
@@ -27,6 +28,7 @@ export default function ClientPage() {
         <ClientForm key={id} client={client.data} canEdit={canEdit} userId={user.id} reload={async () => (await client.refetch({ throwOnError: true })).data} />
         {/* Below the long form, so a reminder links straight to it. */}
         <ClientPowers key={`${id}-powers`} client={client.data} role={user.role} goTo={hash === '#powers' ? key : undefined} />
+        <ImporterChecks key={`${id}-checks`} client={client.data} user={user} />
       </div>
     );
   }

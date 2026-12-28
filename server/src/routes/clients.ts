@@ -15,6 +15,7 @@ import { authMiddleware, requireRole, type AuthRequest } from '../middleware/aut
 import { clientSchema, createClient, getClient, searchClients, searchSchema, setArchived, updateClient, type Answer } from '../services/clients/clients.js';
 import type { clientRecords } from '../services/clients/clientRecords.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
+import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
 import { powers, powerSchema, revokePower, revokeSchema } from '../services/clients/powers.js';
 import { uploadsDir } from '../services/docExtraction/store.js';
 import { seesRollout } from '../services/rollout.js';
@@ -176,5 +177,7 @@ router.post('/:id/powers/:powerId/revoke', isAdmin, async (req: AuthRequest, res
   const input = parse(revokeSchema, req, res);
   if (input) send(res, await revokePower(req.user!, String(req.params.id), String(req.params.powerId), input));
 });
+
+recordRoutes('checks', 'check', checkSchema, importerChecks, 'Check');
 
 export default router;

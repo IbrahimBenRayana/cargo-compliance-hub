@@ -48,6 +48,7 @@ model Organization {
   clients             Client[]
   clientNumbers       ClientImporterNumber[]
   clientPowers        ClientPowerOfAttorney[]
+  clientChecks        ClientImporterCheck[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -139,6 +140,7 @@ model User {
   storedDocuments         Document[]               @relation("StoredDocumentUploader")
   clientsCreated          Client[]
   clientPowersCreated     ClientPowerOfAttorney[]
+  clientChecksCreated     ClientImporterCheck[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -794,7 +796,7 @@ model Document {
   @@map("documents")
 }
 
-/// entityType: filing | power_of_attorney.
+/// entityType: filing | power_of_attorney | importer_check.
 model DocumentLink {
   documentId String   @map("document_id") @db.Uuid
   entityType String   @map("entity_type") @db.VarChar(30)
@@ -849,6 +851,7 @@ model Client {
   numbers      ClientImporterNumber[]
   contacts     ClientContact[]
   powers       ClientPowerOfAttorney[]
+  checks       ClientImporterCheck[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
@@ -924,6 +927,41 @@ model ClientPowerOfAttorney {
   @@index([clientId])
   @@index([orgId])
   @@map("client_powers_of_attorney")
+}
+
+/// What a broker looked at, and found, when it checked whether a client is a
+/// U.S. importer of record. A later check is a new row.
+model ClientImporterCheck {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  clientId     String    @map("client_id") @db.Uuid
+  checkedOn    DateTime  @map("checked_on") @db.Date
+  checkedBy    String    @map("checked_by") @db.VarChar(255)
+  /// QUALIFIES | NOT_PROVEN
+  result       String    @db.VarChar(10)
+  /// How it qualifies: INDIVIDUAL | OWNERSHIP | PROPERTY. Null unless it does.
+  basis        String?   @db.VarChar(10)
+  /// Codes: RECORDS in services/clients/importerChecks.ts.
+  records      String[]  @db.VarChar(12)
+  otherRecords String?   @map("other_records") @db.VarChar(500)
+  note         String?   @db.VarChar(2000)
+  /// When the broker wants to look again. No rule sets this date.
+  nextCheckOn  DateTime? @map("next_check_on") @db.Date
+  version      Int       @default(1)
+  lastEditor   String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@map("client_importer_checks")
 }
 
 // ─── Billing ─────────────────────────────────────────────

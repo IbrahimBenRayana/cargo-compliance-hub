@@ -78,6 +78,28 @@ export interface PowerOfAttorney {
 }
 export type PowerInput = Pick<PowerOfAttorney, 'kind' | 'scope' | 'signerName' | 'signerTitle' | 'signedOn' | 'expiresOn'>;
 
+export type ImporterRecord = 'IDENTITY' | 'FORMATION' | 'OWNERSHIP' | 'FINANCIAL' | 'BANK' | 'PROPERTY' | 'ADDRESS' | 'PURCHASES' | 'OTHER';
+/** Whether the client is a U.S. importer of record, as the broker found it on one day. */
+export interface ImporterCheck {
+  id: string;
+  version: number;
+  checkedOn: string;
+  checkedBy: string;
+  result: 'QUALIFIES' | 'NOT_PROVEN';
+  basis: 'INDIVIDUAL' | 'OWNERSHIP' | 'PROPERTY' | null;
+  /** What they looked at. */
+  records: ImporterRecord[];
+  otherRecords: string | null;
+  note: string | null;
+  nextCheckOn: string | null;
+  /** Five years from the check. */
+  keepUntil: string;
+  /** due: it qualified, and the day to look again has come. */
+  status: 'qualifies' | 'due' | 'not_proven';
+  files: RecordFile[];
+}
+export type ImporterCheckInput = Omit<ImporterCheck, 'id' | 'version' | 'keepUntil' | 'status' | 'files'>;
+
 /** An importer on past filings that has no client yet. */
 export interface PastImporter {
   /** One of its filings: what a pick names it by. */
