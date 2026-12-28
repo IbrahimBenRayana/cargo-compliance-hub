@@ -106,6 +106,8 @@ const envSchema = z.object({
   CHAT_ANON_DAILY_CAP:   z.coerce.number().int().positive().default(30),
   // Where marketing-surface escalations are emailed (reuses the ACS sender).
   CHAT_SUPPORT_EMAIL:    z.string().default('support@mycargolens.com'),
+  // 'false' keeps alerts about unanswered or interrupted sends to CBP with staff (services/cbp/unanswered.ts).
+  CBP_ALERT_CUSTOMERS:   z.enum(['true', 'false']).default('true'),
   // Marketing leads (routes/contact.ts, services/leads.ts). Every contact-form
   // and /book-a-demo submission is stored in `leads` first, then the team is
   // emailed. LEADS_NOTIFY_TO: comma-separated recipients for sales leads
@@ -155,9 +157,21 @@ const envSchema = z.object({
   DOC_LIMIT_GLOBAL_MONTHLY: z.coerce.number().int().positive().default(600),
   // Days an extraction that was never applied to a filing is kept, with its files.
   DOC_RETENTION_DAYS:       z.coerce.number().int().positive().default(7),
+  // Client records: off = the routes answer 404 and the menu has no Clients page,
+  // staff = platform admins, all = everyone. Rolling back is setting this to off.
+  CLIENT_FILES: z.enum(['off', 'staff', 'all']).default('off'),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,
+  // Copies of CBP messages and entry numbers outside this server
+  // (services/offsiteCopy.ts). Blank = on in production, off elsewhere.
+  // Switched off in a hurry, so off, false, no and 0 all work; anything else is on.
+  OFFSITE_COPY: z.string().trim().toLowerCase().default('')
+    .transform((v): 'on' | 'off' | undefined => (v === '' ? undefined : ['off', 'false', 'no', '0'].includes(v) ? 'off' : 'on')),
+  OFFSITE_COPY_URL: z.string().trim().default(''),
+  OFFSITE_COPY_TOKEN: z.string().trim().default(''),
+  OFFSITE_COPY_PREFIX: z.string().trim().default(''),
+  OFFSITE_COPY_PUBLIC_KEY: z.string().trim().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);

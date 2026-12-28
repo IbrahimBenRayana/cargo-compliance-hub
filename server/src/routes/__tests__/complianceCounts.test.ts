@@ -114,6 +114,12 @@ describe('rejected entries', () => {
     answer({ cbpState: 'ON_FILE', cargoReleaseStatus: 'REJECTED' });
     expect((await get('/action-queue')).actionQueue[0].title).toMatch(/^Cargo release rejected/);
   });
+  it('says when CBP rejected the entry after accepting it, also when it had rejected the release', async () => {
+    answer({ cbpState: 'ON_FILE', entrySummaryStatus: 'REJECTED', cargoReleaseStatus: 'REJECTED' });
+    const [card] = (await get('/action-queue')).actionQueue;
+    expect(card.title).toMatch(/^Entry rejected by CBP/);
+    expect(card.context).toContain('accepted this entry and rejected it since');
+  });
 });
 
 describe('score', () => {

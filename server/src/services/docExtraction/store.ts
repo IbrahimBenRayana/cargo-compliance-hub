@@ -72,22 +72,32 @@ export async function createExtraction(input: {
 }
 
 /** The extraction, if it belongs to this organization. */
-export function getExtraction(id: string, orgId: string): Promise<StoredExtraction | null> {
-  return prisma.documentExtraction.findFirst({ where: { id, orgId }, include: WITH_DOCUMENTS });
+export async function getExtraction(id: string, orgId: string): Promise<StoredExtraction | null> {
+  const row = await prisma.documentExtraction.findFirst({ where: { id, orgId }, include: WITH_DOCUMENTS });
+  return row && (await withoutDeleted([row]))[0];
+}
+
+/** Leaves out the files whose document was deleted from the filing. What was read from them is in the filing by now, and stays. */
+async function withoutDeleted(rows: StoredExtraction[]): Promise<StoredExtraction[]> {
+  const ids = rows.flatMap((r) => r.documents.flatMap((d) => d.filingDocumentId ?? []));
+  if (ids.length === 0) return rows;
+  const deleted = await prisma.filingDocument.findMany({ where: { id: { in: ids }, deletedAt: { not: null } }, select: { id: true } });
+  const gone = new Set(deleted.map((d) => d.id));
+  return rows.map((r) => ({ ...r, documents: r.documents.filter((d) => !d.filingDocumentId || !gone.has(d.filingDocumentId)) }));
 }
 
 /**
  * Reviews that can be opened again, newest first. For a filing: that filing's
  * runs. Otherwise: the caller's own runs that were never applied to anything.
  */
-export function listExtractions(who: { orgId: string; userId: string }, filingId?: string): Promise<StoredExtraction[]> {
+export async function listExtractions(who: { orgId: string; userId: string }, filingId?: string): Promise<StoredExtraction[]> {
   const open = { in: ['queued', 'reading', 'ready'] };
-  return prisma.documentExtraction.findMany({
+  return withoutDeleted(await prisma.documentExtraction.findMany({
     where: filingId
       ? { orgId: who.orgId, filingId, status: open }
       : { orgId: who.orgId, userId: who.userId, filingId: null, appliedAt: null, status: open },
     include: WITH_DOCUMENTS, orderBy: { createdAt: 'desc' }, take: 3,
-  });
+  }));
 }
 
 // ─── Reading, in the background ───────────────────────────

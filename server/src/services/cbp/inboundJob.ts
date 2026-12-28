@@ -5,8 +5,10 @@
  * responses", an inline query waiting for its reply) join a single run, so
  * the queue is never read twice at once.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
+import logger from '../../config/logger.js';
 import { cbpTransport, cbpAirTransport, cbpTrafficConfig } from './transport.js';
 import { pullInbound, type InboundEnvironment, type PullResult } from './inbound.js';
 import { dispatchPending, type DispatchResult, type InboundHandler } from './dispatcher.js';
@@ -53,8 +55,25 @@ async function processAir(environment: InboundEnvironment): Promise<InboundRun['
   } catch (err) {
     out.error = err instanceof Error ? err.message : String(err);
   }
-  out.dispatch = await dispatchPending({ environment, handlers: [airAmsHandler], scope: 'air' });
+  out.dispatch = await dispatchAir(environment);
   return out;
+}
+
+function dispatchAir(environment: InboundEnvironment): Promise<DispatchResult> {
+  const waiting = new Set<string>();
+  return dispatchPending({ environment, handlers: [(row) => airAmsHandler(row, waiting)], scope: 'air' });
+}
+
+/** Handles what is stored, without reading the queue: after a restore (settleRestore.ts). */
+export async function dispatchStored(environment: InboundEnvironment): Promise<void> {
+  await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
+  await dispatchAir(environment);
+}
+
+/** Whether everything CBP had answered was read: only then does silence mean CBP has not answered. */
+export function answersRead(run: InboundRun | null): { abi: boolean; air: boolean } {
+  const emptied = (pull?: PullResult) => !!pull && pull.emptied && pull.unreadable === 0;
+  return { abi: emptied(run?.pull), air: emptied(run?.air?.pull) };
 }
 
 let running: Promise<InboundRun> | null = null;
@@ -63,9 +82,19 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
   if (running) return running;
   const environment = inboundEnvironment();
   running = (async () => {
-    const pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 });
-    const dispatch = await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
-    const air = await processAir(environment);
+    // What is stored is handled even while the queue cannot be read; whoever called still hears that it could not.
+    const handleStored = async () => ({
+      dispatch: await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' }),
+      air: await processAir(environment),
+    });
+    let pull: PullResult;
+    try {
+      pull = await pullInbound({ transport: cbpTransport, environment, timeoutMs: opts?.timeoutMs ?? 0 });
+    } catch (err) {
+      await handleStored().catch((alsoErr) => logger.error({ err: alsoErr, environment }, '[CBP] Could not handle stored messages either'));
+      throw err;
+    }
+    const { dispatch, air } = await handleStored();
     return air ? { pull, dispatch, air } : { pull, dispatch };
   })().finally(() => {
     running = null;
@@ -86,7 +115,7 @@ export async function awaitInbound(opts: {
   const deadline = Date.now() + opts.timeoutMs;
   const environment = inboundEnvironment();
   for (;;) {
-    await processInbound({ timeoutMs: Math.min(2000, Math.max(0, deadline - Date.now())) });
+    const { pull } = await processInbound({ timeoutMs: Math.min(2000, Math.max(0, deadline - Date.now())) });
     const rows = await prisma.cbpInboundMessage.findMany({
       where: { environment, receivedAt: { gte: opts.since } },
       orderBy: { receivedAt: 'asc' },
@@ -96,5 +125,7 @@ export async function awaitInbound(opts: {
     if (found || Date.now() >= deadline) {
       return { found, batches: rows.map((r) => r.rawText.split('\n')) };
     }
+    // A message left on the queue makes the next look return at once.
+    if (pull.received > pull.acked) await sleep(1000);
   }
 }

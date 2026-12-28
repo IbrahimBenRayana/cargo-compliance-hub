@@ -15,6 +15,7 @@ const { prisma, stripe, entitlements } = vi.hoisted(() => ({
     abiDocument: { findUnique: vi.fn() },
     shipmentCharge: { update: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
     subscription: { update: vi.fn(), updateMany: vi.fn() },
+    offsiteCopyState: { findUnique: vi.fn(async () => null) },
   },
   stripe: { chargeSavedCard: vi.fn(), stripeConfigured: vi.fn(() => true) },
   entitlements: { getOrgEntitlements: vi.fn() },
@@ -112,6 +113,19 @@ describe('one linked entry per ISF (G3)', () => {
   it('the insert relies on every unique index (anchor + linked slot)', async () => {
     await billShipment({ filingId: 'f1' }, 'o1');
     expect(rawCall(0).sql).toMatch(/ON CONFLICT DO NOTHING/);
+  });
+});
+
+describe('whether the shipment is dealt with', () => {
+  it('is not when its charge could not be recorded, so it is billed again later', async () => {
+    prisma.$queryRaw.mockRejectedValueOnce(new Error('database gone'));
+    expect(await billShipment({ filingId: 'f1' }, 'o1')).toBe(false);
+  });
+
+  it('is once the charge is recorded, or was before', async () => {
+    expect(await billShipment({ filingId: 'f1' }, 'o1')).toBe(true);
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+    expect(await billShipment({ filingId: 'f1' }, 'o1')).toBe(true);
   });
 });
 

@@ -5,7 +5,9 @@
  * isfLifecycle), CBP's transaction number, rejection detail in CBP's own
  * words, history, notification + webhook, and billing. Exactly once: the
  * update claims the filing only while that transaction is still pending, so
- * a duplicate, late or stale response changes nothing and fires nothing.
+ * a duplicate, late or stale response changes nothing and fires nothing. The
+ * notices and the fact that it has to be billed are stored in that same
+ * transaction, so a crash cannot lose them; stuckSends.ts bills what is left.
  * Only the first accepted ADD bills the shipment. A replace's edits reach the
  * filing only here, on acceptance; rejected ones move to rejectedChanges.
  */
@@ -45,7 +47,7 @@ export async function applyIsfVerdict(opts: {
     ? { ...isfEditsToRow(edits, filing), pendingChanges: Prisma.DbNull, rejectedChanges: Prisma.DbNull }
     : { pendingChanges: Prisma.DbNull, rejectedChanges: edits as Prisma.InputJsonValue };
 
-  const committed = await prisma.$transaction(async (tx) => {
+  const announce = await prisma.$transaction(async (tx) => {
     const claimed = await tx.filing.updateMany({
       where: { id: filing.id, pendingAction: action, lastTransmissionId: opts.transmissionId },
       data: {
@@ -64,7 +66,7 @@ export async function applyIsfVerdict(opts: {
         ...(action === 'DELETE' && accepted && { cancelledAt: now }),
       },
     });
-    if (claimed.count === 0) return false;
+    if (claimed.count === 0) return null;
     await tx.filingStatusHistory.create({
       data: {
         filingId: filing.id,
@@ -76,22 +78,31 @@ export async function applyIsfVerdict(opts: {
         changedById: filing.createdById,
       },
     });
-    return true;
-  });
-  if (!committed) return;
-
-  await recordScoreSnapshot(filing.id, triggerForStatus(next.status));
-  const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
-  if (accepted && action === 'DELETE') {
-    await notifyFilingDeletedAtCbp(filing.orgId, filing.id, filing);
-  } else if (accepted) {
-    await notifyFilingAccepted(filing.orgId, filing.id, bol);
-    if (action === 'ADD') await billShipmentForFiling(filing.id, filing.orgId);
-  } else {
+    const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
+    if (accepted) {
+      if (action === 'ADD') await tx.cbpTransmission.updateMany({ where: { id: opts.transmissionId }, data: { acceptanceOwed: true } });
+      return action === 'DELETE'
+        ? notifyFilingDeletedAtCbp(filing.orgId, filing.id, filing, tx)
+        : notifyFilingAccepted(filing.orgId, filing.id, bol, tx);
+    }
     const reason = summary.conditions.map((c) => c.narrative).join('; ') || summary.narrative;
     // A rejected replace or delete leaves the filing accepted, so it never
     // shows up as a rejection; the notification has to carry it.
-    if (action === 'ADD') await notifyFilingRejected(filing.orgId, filing.id, bol, reason);
-    else await notifyFilingChangeRejected(filing.orgId, filing.id, bol, action as 'REPLACE' | 'DELETE', reason);
-  }
+    return action === 'ADD'
+      ? notifyFilingRejected(filing.orgId, filing.id, bol, reason, tx)
+      : notifyFilingChangeRejected(filing.orgId, filing.id, bol, action as 'REPLACE' | 'DELETE', reason, tx);
+  });
+  if (!announce) return;
+
+  announce();
+  await recordScoreSnapshot(filing.id, triggerForStatus(next.status));
+  if (action === 'ADD' && accepted) await billOwedIsf(filing.id);
+}
+
+/** Bill an accepted ISF. Safe to repeat: a shipment is charged once, at the database. */
+export async function billOwedIsf(filingId: string): Promise<void> {
+  const filing = await prisma.filing.findUnique({ where: { id: filingId }, select: { orgId: true } });
+  // Not recorded: it stays owed, and the sweeper calls again.
+  if (filing && (await billShipmentForFiling(filingId, filing.orgId)) === false) return;
+  await prisma.cbpTransmission.updateMany({ where: { entityType: 'filing', entityId: filingId, acceptanceOwed: true }, data: { acceptanceOwed: false } });
 }

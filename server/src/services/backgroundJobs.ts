@@ -33,10 +33,16 @@ import { invalidateAddCvdCache } from './compliance/addCvd.js';
 import { CRON, ABI_SENDING_TIMEOUT_MS } from '../config/schedules.js';
 import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
+import { AT_CUSTOMSCITY, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
+import { earlierSendUnknown } from './cbp/sameBill.js';
+import { checkNewFiles } from './documents/fileCheck.js';
+import { remindOfPowers } from './clients/powerReminders.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
-import { processInbound } from './cbp/inboundJob.js';
+import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
+import { alertFailingMessages, alertUnmatchedMessages, alertUnreadableMessages } from './cbp/failingMessages.js';
 import { flagUnansweredTransmissions } from './cbp/unanswered.js';
+import { sweepStuckSends } from './cbp/stuckSends.js';
 import { retryLeadNotifications } from './leads.js';
 
 // ─── Job State ─────────────────────────────────────────────
@@ -426,14 +432,21 @@ async function checkStaleFilings(): Promise<void> {
 // user can retry. The 15-minute threshold is comfortably larger than
 // any legitimate CC round-trip (typical 2-3s, p99 well under a minute).
 let isAbiReaperRunning = false;
-async function reapStuckAbiDocuments(): Promise<void> {
+export async function reapStuckAbiDocuments(): Promise<void> {
   if (isAbiReaperRunning) return; // re-entrant guard
   isAbiReaperRunning = true;
   try {
     const cutoff = new Date(Date.now() - ABI_SENDING_TIMEOUT_MS);
+    // An ISF CustomsCity was sent when the server stopped: free it again.
+    // A native send has another marker, and waits for CBP however long that takes.
+    const left = { pendingAction: AT_CUSTOMSCITY, updatedAt: { lt: cutoff } };
+    for (const isf of await prisma.filing.findMany({ where: left, select: { id: true, orgId: true, houseBol: true, masterBol: true } })) {
+      const { count } = await prisma.filing.updateMany({ where: { ...left, id: isf.id }, data: { pendingAction: null } });
+      if (count > 0 && await earlierSendUnknown(prisma, 'filing', isf.id)) await tellResultUnknown('ISF', isf, `bill ${isf.houseBol || isf.masterBol}`);
+    }
     const stuck = await prisma.abiDocument.findMany({
       where: { status: 'SENDING', sentAt: { lt: cutoff }, lastTransmissionId: null },
-      select: { id: true, orgId: true, ccDocumentId: true, sentAt: true },
+      select: { id: true, orgId: true, entryNumber: true },
     });
     if (stuck.length === 0) return;
 
@@ -445,18 +458,20 @@ async function reapStuckAbiDocuments(): Promise<void> {
       // is to keep the reaper simple and let the user (or the next /send
       // call) drive the retry. Anything more interesting (auto-promote
       // to SENT when CC has an entry number) can layer on later.
+      const unknown = await earlierSendUnknown(prisma, 'abi_document', doc.id);
       const claimed = await prisma.abiDocument.updateMany({
         where: { id: doc.id, status: 'SENDING', sentAt: { lt: cutoff } },
         data: {
           status: 'DRAFT',
-          sentAt: null,
-          lastError: 'Send timed out — automatic rollback by reaper. Please retry.',
+          // sentAt stays: CustomsCity may have it, so it must not be deleted.
+          lastError: unknown ? UNKNOWN_RESULT : 'The send was interrupted. Check in CustomsCity that it did not go out before you send it again.',
         },
       });
       if (claimed.count === 0) {
         // Another path raced us and resolved the doc — fine, skip.
         continue;
       }
+      if (unknown) await tellResultUnknown('entry', doc, doc.entryNumber ?? doc.id);
       logger.info({ docId: doc.id, orgId: doc.orgId }, '[Jobs:AbiReaper] Rolled SENDING back to DRAFT');
     }
   } catch (err: any) {
@@ -474,10 +489,14 @@ let staleCheckTask: ScheduledTask | null = null;
 let deliveryDrainTask: ScheduledTask | null = null;
 let addCvdSyncTask: ScheduledTask | null = null;
 let abiReaperTask: ScheduledTask | null = null;
+let documentFileCheckTask: ScheduledTask | null = null;
+let powerRemindersTask: ScheduledTask | null = null;
 let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
 let cbpNoAnswerTask: ScheduledTask | null = null;
+let cbpBadMessagesTask: ScheduledTask | null = null;
+let cbpStuckSendsTask: ScheduledTask | null = null;
 let chargeRetryTask: ScheduledTask | null = null;
 let leadNotifyRetryTask: ScheduledTask | null = null;
 
@@ -551,6 +570,19 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] ABI document reaper scheduled — every 5 minutes (UTC)');
 
+  // Checksums of new uploads, and whether each file is really there.
+  documentFileCheckTask = cron.schedule(CRON.DOCUMENT_FILE_CHECK, () => {
+    withAdvisoryLock('jobs:document-file-check', tracked('document-file-check', async () => { await checkNewFiles(); }))
+      .catch(err => logger.error({ err }, '[Jobs:DocumentFileCheck] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] Document file check scheduled — every 5 minutes (UTC)');
+
+  powerRemindersTask = cron.schedule(CRON.POWER_REMINDERS, () => {
+    withAdvisoryLock('jobs:power-reminders', tracked('power-reminders', async () => { await remindOfPowers(); }))
+      .catch(err => logger.error({ err }, '[Jobs:PowerReminders] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] Power of attorney reminders scheduled — daily at 12:00 UTC');
+
   // Document extraction housekeeping. With the feature off there is nothing to
   // sweep, so the job is not scheduled at all.
   if (env.DOC_EXTRACTION !== 'off') {
@@ -570,6 +602,14 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] ABI status sweep scheduled — every 5 minutes at :02 offset (UTC)');
 
+  // Sends interrupted by a crash: undo what never left, mark the rest unknown.
+  // It never talks to CBP, so it runs whatever the transport is.
+  cbpStuckSendsTask = cron.schedule(CRON.CBP_STUCK_SENDS, () => {
+    withAdvisoryLock('jobs:cbp-stuck-sends', tracked('cbp-stuck-sends', async () => { await sweepStuckSends(); }))
+      .catch(err => logger.error({ err }, '[Jobs:CbpStuckSends] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] CBP interrupted-send check scheduled — every minute (UTC)');
+
   // Native CBP inbound (go-live D1): the one consumer of the MQ response
   // queue. Only where the live transport is configured; the mock loopback is
   // pulled on demand by the cert console.
@@ -587,11 +627,22 @@ export function startBackgroundJobs(): void {
     // Transmissions CBP never answered: tell the org and operations (BUG-022).
     cbpNoAnswerTask = cron.schedule(CRON.CBP_NO_ANSWER, () => {
       withAdvisoryLock('jobs:cbp-no-answer', tracked('cbp-no-answer', async () => {
-        const flagged = await flagUnansweredTransmissions();
+        // Read CBP's answers first, or a backlog would look like silence.
+        const run = await processInbound().catch(() => null);
+        const flagged = await flagUnansweredTransmissions(answersRead(run));
         if (flagged > 0) logger.warn({ flagged }, '[Jobs:CbpNoAnswer] Flagged unanswered CBP transmissions');
       })).catch(err => logger.error({ err }, '[Jobs:CbpNoAnswer] Unhandled'));
     }, cronOpts);
-    logger.info('[Jobs] CBP no-answer check scheduled — every 5 minutes (UTC)');
+    logger.info('[Jobs] CBP no-answer check scheduled — every minute (UTC)');
+
+    // On its own: a mail server that hangs must not hold up the alerts above.
+    cbpBadMessagesTask = cron.schedule(CRON.CBP_NO_ANSWER, () => {
+      withAdvisoryLock('jobs:cbp-bad-messages', tracked('cbp-bad-messages', async () => {
+        for (const alert of [alertFailingMessages, alertUnmatchedMessages, alertUnreadableMessages]) {
+          await alert(inboundEnvironment()).catch(err => logger.error({ err }, '[Jobs:CbpBadMessages] Could not tell staff about CBP messages we cannot use; will retry'));
+        }
+      })).catch(err => logger.error({ err }, '[Jobs:CbpBadMessages] Unhandled'));
+    }, cronOpts);
   }
 
   chargeRetryTask = cron.schedule(CRON.CHARGE_RETRY, () => {
@@ -621,10 +672,14 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask?.stop();
   addCvdSyncTask?.stop();
   abiReaperTask?.stop();
+  documentFileCheckTask?.stop();
+  powerRemindersTask?.stop();
   docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
   cbpNoAnswerTask?.stop();
+  cbpBadMessagesTask?.stop();
+  cbpStuckSendsTask?.stop();
   chargeRetryTask?.stop();
   leadNotifyRetryTask?.stop();
   statusPollTask = null;
@@ -633,9 +688,12 @@ export function stopBackgroundJobs(): void {
   deliveryDrainTask = null;
   addCvdSyncTask = null;
   abiReaperTask = null;
+  documentFileCheckTask = null;
+  powerRemindersTask = null;
   docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;
+  cbpBadMessagesTask = null;
   chargeRetryTask = null;
   leadNotifyRetryTask = null;
 }

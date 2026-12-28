@@ -136,15 +136,15 @@ export default function ShipmentsList() {
   const [asking, setAsking] = useState(false);
   const askToSend = (toSend: Filing[]) => { setToConfirm(toSend); setAsking(true); };
   const sendConfirmed = async () => {
-    if (toConfirm.length === 1) await handleSubmitFiling(toConfirm[0].id);
-    else await handleBulkSubmit(toConfirm.map((f) => f.id));
+    if (toConfirm.length === 1) await handleSubmitFiling(toConfirm[0]);
+    else await handleBulkSubmit(toConfirm);
     setAsking(false);
   };
 
-  const handleSubmitFiling = async (id: string) => {
-    setSubmittingId(id);
+  const handleSubmitFiling = async (filing: Filing) => {
+    setSubmittingId(filing.id);
     try {
-      await submitFiling.mutateAsync(id);
+      await submitFiling.mutateAsync(filing);
       toast.success('Filing submitted to CBP successfully!');
     } catch (err: any) {
       const body = err.body || err;
@@ -178,9 +178,9 @@ export default function ShipmentsList() {
     }
   };
 
-  const handleBulkSubmit = async (ids: string[]) => {
+  const handleBulkSubmit = async (toSend: Filing[]) => {
     try {
-      const result = await bulkSubmit.mutateAsync(ids);
+      const result = await bulkSubmit.mutateAsync(toSend);
       setSelectedIds(new Set());
       if (result.submitted > 0) {
         toast.success(`${result.submitted} filing(s) submitted successfully`);
@@ -199,7 +199,10 @@ export default function ShipmentsList() {
     try {
       const result = await bulkDelete.mutateAsync(selectedDraftIds);
       setSelectedIds(new Set());
-      toast.success(`${result.deleted} draft filing(s) deleted`);
+      if (result.deleted > 0) toast.success(`${result.deleted} draft filing(s) deleted`);
+      if (result.wereSent) toast.info(`${result.wereSent} kept for your records: sent to CBP before, or used for an entry that was.`);
+      const left = result.requested - result.deleted - (result.wereSent ?? 0);
+      if (left > 0) toast.error(`${left} not deleted. Reload the page to see what changed.`);
     } catch (err: any) {
       toast.error('Bulk delete failed');
     }

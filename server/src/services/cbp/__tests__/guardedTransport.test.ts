@@ -34,9 +34,9 @@ class FakeBridgeTransport implements AbiTransport {
   }
   browses = 0;
   acks: string[][] = [];
-  async browse(): Promise<{ msgId: string; lines: string[] }[]> {
+  async browse() {
     this.browses++;
-    return [];
+    return { messages: [], emptied: true };
   }
   async ack(ids: string[]): Promise<{ acked: string[]; missing: string[] }> {
     this.acks.push(ids);

@@ -17,6 +17,7 @@ import {
 } from '@/components/icons';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
+import { InbondClient } from '@/components/inbond/InbondClient';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1017,6 +1018,8 @@ export default function InbondDetailPage() {
           </span>
         </div>
       )}
+
+      <InbondClient id={filing.id} clientId={filing.clientId} />
 
       {/* Summary grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

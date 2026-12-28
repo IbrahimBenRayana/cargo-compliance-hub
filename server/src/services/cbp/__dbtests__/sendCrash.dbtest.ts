@@ -1,0 +1,317 @@
+/** What a filing says after its send is interrupted at each step. */
+import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
+import { prisma } from '../../../config/database.js';
+import { makeEntry, makeIsf, makeOrg } from '../../../__dbtests__/fixtures.js';
+import { transmitIsfNative } from '../nativeIsf.js';
+import { transmitEntryNative } from '../nativeEntry.js';
+import { cbpTransport } from '../transport.js';
+import { CbpTransportUnavailableError } from '../guardedTransport.js';
+import { STUCK_AFTER_MS, sweepStuckSends } from '../stuckSends.js';
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_refuse_insert ON cbp_transmissions');
+});
+afterAll(() => prisma.$disconnect());
+
+/** The database stops accepting transmission rows, as if it went away at that moment. */
+async function transmissionRowCannotBeWritten() {
+  await prisma.$executeRawUnsafe(
+    `CREATE OR REPLACE FUNCTION test_refuse_insert() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'database went away'; END; $$ LANGUAGE plpgsql`,
+  );
+  await prisma.$executeRawUnsafe('CREATE TRIGGER test_refuse_insert BEFORE INSERT ON cbp_transmissions FOR EACH ROW EXECUTE FUNCTION test_refuse_insert()');
+}
+
+describe('a normal send', () => {
+  it('records the ISF as sent, with its transmission', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const out = await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    expect(out).toMatchObject({ httpStatus: 202, body: { outcome: 'SENT' } });
+    const after = await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } });
+    expect(after).toMatchObject({ status: 'submitted', pendingAction: 'ADD' });
+    expect(await prisma.cbpTransmission.findUnique({ where: { id: after.lastTransmissionId! } })).toMatchObject({ status: 'SENT', entityId: isf.id });
+  });
+
+  it('records the entry as sent, with its transmission', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    const out = await transmitEntryNative({ docId: entry.id, orgId: org.id, userId: user.id, action: 'ADD', acknowledgeWarnings: true });
+    expect(out).toMatchObject({ httpStatus: 202, body: { outcome: 'SENT' } });
+    const after = await prisma.abiDocument.findUniqueOrThrow({ where: { id: entry.id } });
+    expect(after).toMatchObject({ status: 'SENT', pendingAction: 'ADD' });
+    expect(await prisma.cbpTransmission.findUnique({ where: { id: after.lastTransmissionId! } })).toMatchObject({ status: 'SENT', entityId: entry.id });
+  });
+});
+
+describe('the transmission row cannot be written', () => {
+  it('leaves the ISF a draft, not "submitted" with nothing sent', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const send = vi.spyOn(cbpTransport, 'send');
+    await transmissionRowCannotBeWritten();
+    await expect(transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' })).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } })).toMatchObject({ status: 'draft', pendingAction: null, lastTransmissionId: null });
+  });
+
+  it('leaves the entry a draft, not "sent" with nothing sent', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    const send = vi.spyOn(cbpTransport, 'send');
+    await transmissionRowCannotBeWritten();
+    await expect(transmitEntryNative({ docId: entry.id, orgId: org.id, userId: user.id, action: 'ADD', acknowledgeWarnings: true })).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(await prisma.abiDocument.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({ status: 'DRAFT', pendingAction: null, lastTransmissionId: null });
+  });
+});
+
+const later = () => new Date(Date.now() + STUCK_AFTER_MS + 1000);
+const isfNow = (id: string) => prisma.filing.findUniqueOrThrow({ where: { id } });
+const entryNow = (id: string) => prisma.abiDocument.findUniqueOrThrow({ where: { id } });
+const rowsFor = (entityId: string) => prisma.cbpTransmission.findMany({ where: { entityId } });
+/** The process dies here: this promise never settles, so nothing after it runs. */
+const dies = () => new Promise<never>(() => {});
+const until = (check: () => Promise<boolean>) => vi.waitFor(async () => expect(await check()).toBe(true), { timeout: 5000 });
+
+describe('the server dies before the send begins', () => {
+  /** Hold the "send has begun" write, as a crash between the two steps would. */
+  const dieBeforeStart = () =>
+    vi.spyOn(prisma.cbpTransmission, 'updateMany').mockImplementationOnce((() => dies()) as never);
+
+  it('puts the ISF back and lets it be sent once more', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const send = vi.spyOn(cbpTransport, 'send');
+    dieBeforeStart();
+    void transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    await until(async () => (await rowsFor(isf.id)).length === 1);
+    vi.mocked(prisma.cbpTransmission.updateMany).mockRestore();
+
+    await sweepStuckSends();
+    expect(await isfNow(isf.id), 'a live send is left alone').toMatchObject({ status: 'submitted' });
+
+    await sweepStuckSends(later());
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'draft', pendingAction: null, lastTransmissionId: null });
+    expect((await rowsFor(isf.id))[0].status).toBe('FAILED');
+
+    const again = await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    expect(again.httpStatus).toBe(202);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts an amended entry back on its accepted version, still answering to the earlier send', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    const args = { docId: entry.id, orgId: org.id, userId: user.id, acknowledgeWarnings: true };
+    await transmitEntryNative({ ...args, action: 'ADD' });
+    const first = (await entryNow(entry.id)).lastTransmissionId;
+    const onFile = { status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' };
+    await prisma.abiDocument.update({ where: { id: entry.id }, data: onFile });
+
+    dieBeforeStart();
+    void transmitEntryNative({ ...args, action: 'REPLACE' });
+    await until(async () => (await rowsFor(entry.id)).length === 2);
+    vi.mocked(prisma.cbpTransmission.updateMany).mockRestore();
+    await sweepStuckSends(later());
+    expect(await entryNow(entry.id)).toMatchObject({ ...onFile, lastTransmissionId: first });
+  });
+});
+
+describe('the server dies after the send begins', () => {
+  it('calls the outcome unknown and keeps the ISF waiting: CBP may have it', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    vi.spyOn(cbpTransport, 'send').mockImplementation(dies);
+    void transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    await until(async () => Boolean((await rowsFor(isf.id))[0]?.sendStartedAt));
+    await sweepStuckSends(later());
+    expect((await rowsFor(isf.id))[0].status).toBe('UNKNOWN');
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'submitted', pendingAction: 'ADD' });
+    expect((await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' })).httpStatus).toBe(409);
+  });
+
+  it('never assumes a row from an earlier version was not sent', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    await prisma.filing.update({ where: { id: isf.id }, data: { lastTransmissionId: id } });
+    await prisma.cbpTransmission.create({
+      data: { id, orgId: org.id, environment: 'MOCK', application: 'SF', entityType: 'filing', entityId: isf.id, filerCode: 'S7P', userDataTag: 'MCL0F8FAD5BD9CB469FA1', wireText: 'X' },
+    });
+    await sweepStuckSends(later());
+    expect(await prisma.cbpTransmission.findUnique({ where: { id } })).toMatchObject({ status: 'UNKNOWN' });
+    expect(await isfNow(isf.id)).toMatchObject({ pendingAction: 'ADD' });
+  });
+});
+
+describe('races', () => {
+  it('a sender that was swept can no longer send', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const send = vi.spyOn(cbpTransport, 'send');
+    const real = prisma.cbpTransmission.updateMany.bind(prisma.cbpTransmission);
+    // The sweeper gets in exactly between the claim and the start of the send.
+    vi.spyOn(prisma.cbpTransmission, 'updateMany').mockImplementationOnce((async (args: never) => {
+      await sweepStuckSends(later());
+      return real(args);
+    }) as never);
+    const out = await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    expect(out.httpStatus).toBe(502);
+    expect(send).not.toHaveBeenCalled();
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'draft', pendingAction: null });
+  });
+
+  it('ten submits at once send one ISF', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const send = vi.spyOn(cbpTransport, 'send');
+    const outs = await Promise.all(Array.from({ length: 10 }, () => transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' })));
+    expect(outs.filter((o) => o.httpStatus === 202)).toHaveLength(1);
+    expect(outs.filter((o) => o.httpStatus === 409)).toHaveLength(9);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await rowsFor(isf.id)).toHaveLength(1);
+  });
+
+  it('two sweepers settle a row once', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    vi.spyOn(prisma.cbpTransmission, 'updateMany').mockImplementationOnce((() => dies()) as never);
+    void transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    await until(async () => (await rowsFor(isf.id)).length === 1);
+    vi.mocked(prisma.cbpTransmission.updateMany).mockRestore();
+    const [a, b] = await Promise.all([sweepStuckSends(later()), sweepStuckSends(later())]);
+    expect(a.returned + b.returned).toBe(1);
+  });
+});
+
+describe('the bridge refuses', () => {
+  it('puts the ISF back in the same step as the failure', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    vi.spyOn(cbpTransport, 'send').mockRejectedValue(new CbpTransportUnavailableError('down'));
+    const out = await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    expect(out.httpStatus).toBe(502);
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'draft', pendingAction: null, lastTransmissionId: null });
+    expect((await rowsFor(isf.id))[0]).toMatchObject({ status: 'FAILED', lastError: 'down' });
+  });
+});
+
+describe('the evidence', () => {
+  it('sends exactly the wire it stored, and freezes how the send began', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    const send = vi.spyOn(cbpTransport, 'send');
+    await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    const row = (await rowsFor(isf.id))[0];
+    expect(send.mock.calls[0][0].join('\n')).toBe(row.wireText);
+    await expect(prisma.cbpTransmission.update({ where: { id: row.id }, data: { sendStartedAt: new Date() } })).rejects.toThrow(/write-once/);
+    await expect(prisma.cbpTransmission.update({ where: { id: row.id }, data: { priorState: {} } })).rejects.toThrow(/write-once/);
+  });
+});
+
+const refusal = () => new CbpTransportUnavailableError('down');
+
+describe('a send that never left puts the record back exactly', () => {
+  it('a resent rejected ISF keeps CBP\'s reasons', async () => {
+    const { org, user } = await makeOrg();
+    const was = { status: 'rejected', submittedAt: new Date('2026-12-01'), rejectedAt: new Date('2026-12-02'), rejectionReason: 'CBP SAYS NO' };
+    const isf = await makeIsf(org.id, user.id, was);
+    vi.spyOn(cbpTransport, 'send').mockRejectedValue(refusal());
+    await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+    expect(await isfNow(isf.id)).toMatchObject({ ...was, pendingAction: null });
+  });
+
+  it('a resent rejected entry keeps CBP\'s reasons', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const was = { status: 'REJECTED', entrySummaryStatus: 'REJECTED', lastError: '{"summary":"CBP SAYS NO"}' };
+    const entry = await makeEntry(org.id, user.id, filerCode, was);
+    vi.spyOn(cbpTransport, 'send').mockRejectedValue(refusal());
+    await transmitEntryNative({ docId: entry.id, orgId: org.id, userId: user.id, action: 'ADD', acknowledgeWarnings: true });
+    expect(await entryNow(entry.id)).toMatchObject({ ...was, pendingAction: null });
+  });
+});
+
+describe('the database fails around the send', () => {
+  const submit = async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    return { isf, run: () => transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' }) };
+  };
+  /** Refuse the send, and make the next `times` attempts to undo it fail as `how` says. */
+  const refuseAndBreakUndo = (times: number, how: 'before' | 'after commit') => {
+    const real = prisma.$transaction.bind(prisma) as (fn: never) => Promise<unknown>;
+    let broken = 0;
+    vi.spyOn(cbpTransport, 'send').mockImplementation(async () => {
+      vi.spyOn(prisma, '$transaction').mockImplementation((async (fn: never) => {
+        if (broken >= times) return real(fn);
+        broken++;
+        if (how === 'after commit') await real(fn);
+        throw new Error('connection lost');
+      }) as never);
+      throw refusal();
+    });
+    return () => broken;
+  };
+
+  it.each(['before', 'after commit'] as const)('puts the ISF back when one attempt fails %s', async (how) => {
+    const { isf, run } = await submit();
+    const broken = refuseAndBreakUndo(1, how);
+    expect((await run()).httpStatus).toBe(502);
+    expect(broken()).toBe(1);
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'draft', pendingAction: null });
+    expect((await rowsFor(isf.id))[0].status).toBe('FAILED');
+  });
+
+  it('puts the ISF back later when the database stays away: we know nothing left', async () => {
+    const { isf, run } = await submit();
+    refuseAndBreakUndo(3, 'before');
+    expect((await run()).httpStatus).toBe(502);
+    expect(await isfNow(isf.id)).toMatchObject({ pendingAction: 'ADD' });
+    await sweepStuckSends(later());
+    expect(await isfNow(isf.id)).toMatchObject({ status: 'draft', pendingAction: null });
+    expect((await rowsFor(isf.id))[0].status).toBe('FAILED');
+  });
+
+  it('reports a sent ISF as sent even if we cannot write that down, and never sends it again', async () => {
+    const { isf, run } = await submit();
+    const send = vi.spyOn(cbpTransport, 'send').mockImplementation(async () => {
+      vi.spyOn(prisma.cbpTransmission, 'updateMany').mockRejectedValue(new Error('connection lost'));
+      return { messageId: 'm1' };
+    });
+    expect((await run()).httpStatus).toBe(202);
+    vi.mocked(prisma.cbpTransmission.updateMany).mockRestore();
+    await sweepStuckSends(later());
+    expect((await rowsFor(isf.id))[0].status).toBe('UNKNOWN');
+    expect((await run()).httpStatus).toBe(409);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('a send CBP received is still reported as sent when the history cannot be written', async () => {
+    const { org, user } = await makeOrg();
+    const isf = await makeIsf(org.id, user.id);
+    vi.spyOn(prisma.filingStatusHistory, 'create').mockRejectedValue(new Error('connection lost'));
+    expect((await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' })).httpStatus).toBe(202);
+  });
+});
+
+it('a send we know never left is not called unknown while it cannot be put back yet', async () => {
+  const { org, user } = await makeOrg();
+  const isf = await makeIsf(org.id, user.id);
+  const real = prisma.$transaction.bind(prisma) as (fn: never) => Promise<unknown>;
+  vi.spyOn(cbpTransport, 'send').mockRejectedValue(new CbpTransportUnavailableError('down'));
+  let first = true;
+  vi.spyOn(prisma, '$transaction').mockImplementation((async (fn: never) => {
+    if (!first) throw new Error('database went away');
+    first = false;
+    return real(fn);
+  }) as never);
+  await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+  await sweepStuckSends(later());
+  const { lastTransmissionId } = await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } });
+  expect((await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: lastTransmissionId! } })).status).toBe('QUEUED');
+  vi.restoreAllMocks();
+  await sweepStuckSends(later());
+  expect(await prisma.filing.findUniqueOrThrow({ where: { id: isf.id } })).toMatchObject({ status: 'draft', pendingAction: null });
+});

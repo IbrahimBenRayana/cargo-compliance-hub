@@ -392,7 +392,7 @@ describe('parseUcNotification', () => {
       telephoneExtension: '1234',
       actionIdentificationNumber: '12345676',
     });
-    expect(n.remarks).toBe('CLASSIFICATION INCORRECT ON LINE 001;SEE HTS 8507600020');
+    expect(n.remarks).toBe('CLASSIFICATION INCORRECT ON LINE 001; SEE HTS 8507600020');
   });
 
   it('parses disposition 8 — PSC presented by another filer (ownership change, E1 Note 1)', () => {

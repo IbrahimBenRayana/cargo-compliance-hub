@@ -61,6 +61,10 @@ function getTransporter(): nodemailer.Transporter | null {
       user: env.EMAIL_USER,
       pass: env.EMAIL_PASS,
     },
+    // Without these a server that hangs is waited for up to ten minutes.
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 60_000,
     tls: {
       ciphers: 'SSLv3',
       rejectUnauthorized: true,
@@ -974,7 +978,7 @@ function renderDeadlineWarning(n: RenderableNotification): RenderedEmail {
   return { subject: `${urgencyLabel}: ISF deadline in ${hours}h — ${bol}`, html: wrapTemplate(body, `ISF deadline in ${hours} hours for ${bol}.`) };
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 

@@ -17,8 +17,11 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
+import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
+import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
+import type { Prisma } from '@prisma/client';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import {
   buildInbond,
@@ -28,6 +31,10 @@ import {
 } from '../abi-engine/index.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
+import { chosenClient } from '../schemas/filing.js';
+import { notOurs } from '../services/clients/clients.js';
+import { editRecord, isStale, STALE } from '../services/editRecord.js';
+import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
@@ -101,6 +108,7 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
 const createSchema = z.object({
   entryType: z.enum(['61', '62', '63']),
   payload: z.record(z.string(), z.unknown()).default({}),
+  ...chosenClient,
 });
 
 // ─── POST / ───────────────────────────────────────────────
@@ -110,12 +118,19 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     return;
   }
+  const { clientId } = parsed.data;
+  const refused = await notOurs(prisma, req.user!.orgId, clientId);
+  if (refused) {
+    res.status(refused.status).json(refused.body);
+    return;
+  }
   const payload = { ...parsed.data.payload, entryType: parsed.data.entryType };
   const filing = await prisma.inbondFiling.create({
     data: {
       orgId: req.user!.orgId,
       createdById: req.user!.id,
       entryType: parsed.data.entryType,
+      clientId,
       payload: JSON.parse(JSON.stringify(payload)),
       ...denorm(payload),
     },
@@ -147,6 +162,7 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 const updateSchema = z.object({
   entryType: z.enum(['61', '62', '63']).optional(),
   payload: z.record(z.string(), z.unknown()).optional(),
+  ...chosenClient,
 });
 
 // ─── PATCH /:id ───────────────────────────────────────────
@@ -156,59 +172,82 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     return;
   }
-  const existing = await prisma.inbondFiling.findFirst({
-    where: { id: String(req.params.id), orgId: req.user!.orgId },
+  const where = { id: String(req.params.id), orgId: req.user!.orgId };
+  const saved = await editRecord('inbond_filings', where.id, where.orgId, req.body, async (db) => {
+    const existing = await db.inbondFiling.findFirst({ where });
+    if (!existing) {
+      return { status: 404, body: { error: 'In-bond filing not found' } };
+    }
+    if (!EDITABLE_STATUSES.has(existing.status)) {
+      return { status: 409, body: { error: `A filing in status ${existing.status} can no longer be edited` } };
+    }
+    if (isStale(req.body, existing)) {
+      return { status: 409, body: STALE };
+    }
+    const refused = await notOurs(db, req.user!.orgId, parsed.data.clientId);
+    if (refused) return refused;
+    const entryType = parsed.data.entryType ?? existing.entryType;
+    if (!ENTRY_TYPES.has(entryType)) {
+      return { status: 400, body: { error: 'Invalid entry type' } };
+    }
+    const payload = parsed.data.payload
+      ? { ...parsed.data.payload, entryType }
+      : { ...(existing.payload as Record<string, unknown>), entryType };
+    const filing = await db.inbondFiling.update({
+      where: { id: existing.id },
+      data: {
+        entryType,
+        clientId: parsed.data.clientId,
+        payload: JSON.parse(JSON.stringify(payload)),
+        // Any edit sends it back to draft until rebuilt.
+        status: 'DRAFT',
+        wireText: null,
+        ...denorm(payload),
+      },
+    });
+    await clientSet(db, req, existing, filing);
+    return { status: 200, body: { filing } };
   });
-  if (!existing) {
-    res.status(404).json({ error: 'In-bond filing not found' });
-    return;
-  }
-  if (!EDITABLE_STATUSES.has(existing.status)) {
-    res.status(409).json({ error: `A filing in status ${existing.status} can no longer be edited` });
-    return;
-  }
-  const entryType = parsed.data.entryType ?? existing.entryType;
-  if (!ENTRY_TYPES.has(entryType)) {
-    res.status(400).json({ error: 'Invalid entry type' });
-    return;
-  }
-  const payload = parsed.data.payload
-    ? { ...parsed.data.payload, entryType }
-    : { ...(existing.payload as Record<string, unknown>), entryType };
-  const filing = await prisma.inbondFiling.update({
-    where: { id: existing.id },
-    data: {
-      entryType,
-      payload: JSON.parse(JSON.stringify(payload)),
-      // Any edit sends it back to draft until rebuilt.
-      status: 'DRAFT',
-      wireText: null,
-      ...denorm(payload),
-    },
+  res.status(saved.status).json(saved.body);
+});
+
+/** Whose it is stands on no form: the history of changes says who chose it. */
+async function clientSet(db: Prisma.TransactionClient, req: AuthRequest, before: { clientId: string | null }, { id, clientId }: { id: string; clientId: string | null }) {
+  if (clientId === before.clientId) return;
+  const { ipAddress, userAgent } = getRequestMeta(req);
+  await db.auditLog.create({
+    data: { orgId: req.user!.orgId, userId: req.user!.id, action: 'inbond.client_set', entityType: 'inbond_filing', entityId: id, oldValue: { clientId: before.clientId }, newValue: { clientId }, ipAddress, userAgent },
   });
-  res.json({ filing });
+}
+
+// ─── PUT /:id/client ──────────────────────────────────────
+// Also after it was sent: CBP does not get it, so what was built stays as it is.
+router.put('/:id/client', async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = z.object({ clientId: z.string().uuid().nullable(), editor: z.string().optional() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    return;
+  }
+  const where = { id: String(req.params.id), orgId: req.user!.orgId };
+  const saved = await editRecord('inbond_filings', where.id, where.orgId, req.body, async (db) => {
+    const existing = await db.inbondFiling.findFirst({ where });
+    if (!existing) return { status: 404, body: { error: 'In-bond filing not found' } };
+    const refused = await notOurs(db, where.orgId, parsed.data.clientId);
+    if (refused) return refused;
+    const filing = await db.inbondFiling.update({ where: { id: existing.id }, data: { clientId: parsed.data.clientId } });
+    await clientSet(db, req, existing, filing);
+    return { status: 200, body: { filing } };
+  });
+  res.status(saved.status).json(saved.body);
 });
 
 // ─── DELETE /:id ──────────────────────────────────────────
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const existing = await prisma.inbondFiling.findFirst({
-    where: { id: String(req.params.id), orgId: req.user!.orgId },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'In-bond filing not found' });
-    return;
-  }
-  if (!EDITABLE_STATUSES.has(existing.status)) {
-    res.status(409).json({ error: `A filing in status ${existing.status} cannot be deleted` });
-    return;
-  }
-  await prisma.inbondFiling.delete({ where: { id: existing.id } });
-  await writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'inbond.deleted', entityType: 'inbond_filing', entityId: existing.id,
-    ...getRequestMeta(req),
-  });
-  res.json({ success: true });
+  const outcome = await deleteDraft('inbond_filing', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  if (outcome === 'not_found') res.status(404).json({ error: 'In-bond filing not found' });
+  else if (outcome === 'not_a_draft') res.status(409).json({ error: 'Only a draft in-bond can be deleted.' });
+  else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else res.json({ success: true });
 });
 
 // ─── POST /:id/build ──────────────────────────────────────
@@ -242,10 +281,16 @@ router.post('/:id/build', async (req: AuthRequest, res: Response): Promise<void>
       input.bills = asSent.bills;
     }
     const lines = buildInbond(input);
-    const filing = await prisma.inbondFiling.update({
-      where: { id: existing.id },
+    // Only what was built is ready: an edit or a send meanwhile wins.
+    const { count } = await prisma.inbondFiling.updateMany({
+      where: { id: existing.id, version: existing.version, status: existing.status, pendingAction: null },
       data: { status: 'READY', wireText: lines.join('\n'), ...denorm(existing.payload as Record<string, unknown>) },
     });
+    if (count === 0) {
+      res.status(409).json(STALE);
+      return;
+    }
+    const filing = await prisma.inbondFiling.findUnique({ where: { id: existing.id } });
     res.json({ filing, wireLines: lines });
   } catch (err) {
     const issues = issuesFrom(err);
@@ -346,21 +391,21 @@ async function audit(req: AuthRequest, action: string, status: number) {
 }
 
 // ─── POST /:id/transmit ── send the in-bond (QP add) ──────
-router.post('/:id/transmit', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondAdd(caller(req));
   await audit(req, 'inbond.transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 
 // ─── POST /:id/cancel ── QP delete; CANCELLED only when CBP accepts ──
-router.post('/:id/cancel', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/cancel', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondDelete(caller(req));
   await audit(req, 'inbond.cancel_transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 
 // ─── POST /:id/events/:eventId/transmit ── send a recorded event (WP) ──
-router.post('/:id/events/:eventId/transmit', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/:id/events/:eventId/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondEvent({ ...caller(req), eventId: String(req.params.eventId) });
   await audit(req, 'inbond.event_transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);

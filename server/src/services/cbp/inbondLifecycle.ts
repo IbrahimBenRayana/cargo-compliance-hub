@@ -113,10 +113,3 @@ export function inbondStateOnVerdict(
       return s; // nothing in flight: a duplicate or late response changes nothing
   }
 }
-
-/** The action provably never reached CBP (transmission FAILED): undo the start. */
-export function inbondStateOnSendFailed(s: InbondLifecycleState): InbondLifecycleState {
-  if (s.pendingAction === 'ADD') return { status: 'READY', cbpState: s.cbpState, pendingAction: null };
-  if (s.pendingAction) return { status: s.status, cbpState: s.cbpState, pendingAction: null };
-  return s;
-}

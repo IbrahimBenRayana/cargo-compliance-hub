@@ -193,9 +193,10 @@ async function createNativeQuery(
 
   // FAILED means it provably never left; UNKNOWN may still be answered.
   let lastError: string | undefined;
+  let message: string | undefined;
   try {
     const sent = await startNativeManifestQuery({ queryId: query.id, orgId: query.orgId, bolNumber: query.bolNumber, request });
-    if (sent.status === 'FAILED') lastError = sent.lastError ?? 'send failed';
+    if (sent.status === 'FAILED') { lastError = sent.lastError ?? 'send failed'; message = sent.message; }
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
   }
@@ -203,9 +204,9 @@ async function createNativeQuery(
     logger.error({ queryId: query.id, lastError }, 'Native manifest query could not be sent');
     await prisma.manifestQuery.update({
       where: { id: query.id },
-      data: { status: 'failed', errorMessage: 'The query could not be sent to CBP. Nothing was transmitted.' },
+      data: { status: 'failed', errorMessage: message ?? 'The query could not be sent to CBP. Nothing was transmitted.' },
     });
-    res.status(502).json({ error: 'The query could not be sent to CBP. Nothing was transmitted; you can try again.' });
+    res.status(502).json({ error: message ?? 'The query could not be sent to CBP. Nothing was transmitted; you can try again.' });
     return;
   }
 

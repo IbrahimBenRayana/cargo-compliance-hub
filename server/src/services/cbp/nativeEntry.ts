@@ -11,13 +11,14 @@
  *      manufacturer entities CBP requires (live SX 11035/11037/11038/11208),
  *      all from real data
  *   4. the engine's CATAIR validator must pass; issues -> 422 with fields
- *   5. atomic claim that carries the new transmission id, so only a response
- *      to this send can settle it, then transmitNative (row first; FAILED
- *      rolls back to the previous transmission, UNKNOWN stays awaiting CBP);
- *      CBP's AX/SX settle it (entryVerdicts)
+ *   5. transmitNative claims the entry and stores the transmission row in one
+ *      transaction, so only a response to this send can settle it, then sends
+ *      (FAILED has already put the entry back as it was, UNKNOWN stays
+ *      awaiting CBP); CBP's AX/SX settle it (entryVerdicts)
  */
+import { earlierSendRefusal, earlierSendUnknown, entryBills, newBills, othersOnBill, sameBillRefusal, typedReason, type SameBill } from './sameBill.js';
 import { wireText } from '../../abi-engine/payload/wireText.js';
-import { randomUUID } from 'node:crypto';
+import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
@@ -35,17 +36,17 @@ import { buildEntrySummary, type AeCargoEntity } from '../../abi-engine/ae/build
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
 import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
-import { writeAuditLog } from '../auditLog.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
-import { applyStoredRelease } from './entryVerdicts.js';
+import { heldTransmissionId } from './entryVerdicts.js';
 import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
-import { transmitNative } from './nativeTransmit.js';
+import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
 import { requireCbpSender } from './sender.js';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
 import { usIorUnattested } from '../abi/iorAttestation.js';
+import { allSeen, clientWarnings, stopped, warningsRefusal, type Acknowledged, type ClientWarning } from '../clients/readiness.js';
 import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
@@ -127,7 +128,7 @@ type BuildOutcome =
       releaseRequested: boolean;
       conversions: CurrencyConversion[];
       /** Predictions of CBP's answer (services/cbp/ctpatRules.ts): sending needs an explicit "send anyway". */
-      warnings: CbpSendWarning[];
+      warnings: Array<CbpSendWarning | ClientWarning>;
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -183,6 +184,8 @@ export async function buildNativeEntry(opts: {
   action: EntryAction;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). API callers declare by sending. */
   requireUsAttestation?: boolean;
+  /** Leave out what the client's file says. */
+  withoutClientFile?: boolean;
 }): Promise<BuildOutcome> {
   const doc = await prisma.abiDocument.findFirst({ where: { id: opts.docId, orgId: opts.orgId } });
   if (!doc) return { ok: false, httpStatus: 404, body: { error: 'Entry not found' } };
@@ -318,7 +321,17 @@ export async function buildNativeEntry(opts: {
     throw err;
   }
 
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings };
+  const { ior, bond } = body;
+  const aboutClient = opts.withoutClientFile ? [] : await clientWarnings(opts, {
+    clientId: doc.clientId,
+    importerNumber: ior.number,
+    ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
+    ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
+    declaredUs: ior.usImporterOfRecord === true && iorDeclarationRequired(cbpTrafficConfig.environment),
+  });
+  const stop = stopped(aboutClient);
+  if (stop) return { ok: false, ...stop };
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings: [...warnings, ...aboutClient] };
 }
 
 export async function transmitEntryNative(opts: {
@@ -326,29 +339,29 @@ export async function transmitEntryNative(opts: {
   orgId: string;
   userId: string;
   action: EntryAction;
-  /** The user saw the warnings and chose to send anyway (audit-logged). */
-  acknowledgeWarnings?: boolean;
+  /** The user saw the warnings and chose to send anyway (kept in the audit log). */
+  acknowledgeWarnings?: Acknowledged;
+  /** The API key that asked for it, when it was not a person in the app. */
+  apiKeyId?: string;
   requireUsAttestation?: boolean;
+  /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
+  /** The version the caller checked: only that one goes. */
+  checkedVersion?: number;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };
   }
   const built = await buildNativeEntry(opts);
   if (!built.ok) return { httpStatus: built.httpStatus, body: built.body };
-  if (built.warnings.length > 0 && !opts.acknowledgeWarnings) {
+  if (!allSeen(built.warnings, opts.acknowledgeWarnings)) {
     return {
       httpStatus: 409,
-      body: { error: 'Check these warnings before sending. Send anyway only if you are sure.', code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: built.warnings },
+      body: warningsRefusal(built.warnings),
     };
   }
-  if (built.warnings.length > 0) {
-    writeAuditLog({
-      orgId: opts.orgId, userId: opts.userId,
-      action: 'entry.send_anyway', entityType: 'abi_document', entityId: opts.docId,
-      newValue: { action: opts.action, warnings: built.warnings.map((w) => w.code) },
-    });
-  }
   const { doc, body, lines, districtPort, releaseRequested, conversions } = built;
+  if (opts.checkedVersion !== undefined && opts.checkedVersion !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
   const filer = { filerCode: built.filerCode };
 
   const sender = requireCbpSender();
@@ -357,27 +370,18 @@ export async function transmitEntryNative(opts: {
   // S7P is set up at our own site port; a client's code at the ports it files in.
   const processingPort = filer.filerCode === SIGMA_FILER_CODE ? sender.siteCode : districtPort;
   const started = entryStateOnStart(doc, opts.action);
-  const transmissionId = randomUUID();
-  const claimed = await prisma.abiDocument.updateMany({
-    // payload: an edit landing after the build must not go out unsent, or the
-    // row would record as CBP's version something CBP never received.
-    where: { id: doc.id, pendingAction: null, status: doc.status, payload: { equals: doc.payload as Prisma.InputJsonValue } },
-    data: {
-      status: started.status,
-      pendingAction: started.pendingAction,
-      entrySummaryStatus: started.entrySummaryStatus,
-      cargoReleaseStatus: started.cargoReleaseStatus,
-      ...(opts.action !== 'DELETE' && { releaseRequested }),
-      lastTransmissionId: transmissionId,
-      lastError: null,
-    },
-  });
-  if (claimed.count === 0) {
-    return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };
-  }
-
+  const held = (doc.acceptedVersion as { payload?: unknown } | null)?.payload;
+  const bills = opts.action === 'ADD' ? entryBills(doc.payload) : opts.action === 'REPLACE' && held ? newBills(entryBills(doc.payload), entryBills(held)) : [];
+  const reason = typedReason(opts.duplicateReason);
+  let others: SameBill[] = [];
+  /** From before the organization left CustomsCity. */
+  let again = false;
+  const details: Record<string, unknown> = {
+    releaseRequested, currencyConversions: conversions,
+    ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
+    ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
+  };
   const result = await transmitNative({
-    id: transmissionId,
     transport: cbpTransport,
     orgId: opts.orgId,
     environment: cbpTrafficConfig.transport === 'mock' ? 'MOCK' : cbpTrafficConfig.environment === 'PROD' ? 'PROD' : 'CERT',
@@ -389,41 +393,75 @@ export async function transmitEntryNative(opts: {
     entryNumber: String(body.entryNumber).replace(/-/g, '').toUpperCase(),
     buildWire: (userDataTag) =>
       buildBatch({ sender, appId: 'AE', blocks: [{ port: processingPort, filerCode: filer.filerCode, userData: userDataTag, transactionLines: lines }] }),
-  });
-
-  if (result.status === 'FAILED') {
-    await prisma.abiDocument.update({
-      where: { id: doc.id },
-      data: {
+    claim: {
+      take: async (tx, transmissionId) => {
+        others = await othersOnBill(tx, 'abi_document', doc, bills);
+        again = opts.action === 'ADD' && await earlierSendUnknown(tx, 'abi_document', doc.id);
+        if ((others.length > 0 || again) && !reason) return false;
+        if (others.length > 0 || again) details.sameBill = { reason, others: others.map((o) => o.id), ...(again && { earlierSendUnknown: true }) };
+        const claimed = await tx.abiDocument.updateMany({
+          // payload: an edit landing after the build must not go out unsent, or the
+          // row would record as CBP's version something CBP never received.
+          where: {
+            id: doc.id, pendingAction: null, status: doc.status,
+            // The client's file is what the warnings were about.
+            clientId: doc.clientId,
+            // What `prior` restores must still be what the entry says.
+            lastTransmissionId: doc.lastTransmissionId, entrySummaryStatus: doc.entrySummaryStatus, cargoReleaseStatus: doc.cargoReleaseStatus, releaseAnswerId: doc.releaseAnswerId, lastError: doc.lastError,
+            payload: { equals: doc.payload as Prisma.InputJsonValue },
+          },
+          data: {
+            status: started.status,
+            pendingAction: started.pendingAction,
+            entrySummaryStatus: started.entrySummaryStatus,
+            cargoReleaseStatus: started.cargoReleaseStatus,
+            ...(opts.action !== 'DELETE' && { releaseRequested }),
+            lastTransmissionId: transmissionId,
+            lastError: null,
+          },
+        });
+        return claimed.count === 1;
+      },
+      ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),
+      prior: {
+        kind: 'abi_document',
         status: doc.status,
-        pendingAction: null,
+        lastTransmissionId: doc.lastTransmissionId,
+        heldTransmissionId: await heldTransmissionId(doc),
         entrySummaryStatus: doc.entrySummaryStatus,
         cargoReleaseStatus: doc.cargoReleaseStatus,
+        releaseAnswerId: doc.releaseAnswerId,
         releaseRequested: doc.releaseRequested,
-        // CBP never saw this one; its responses still belong to the previous.
-        lastTransmissionId: doc.lastTransmissionId,
-        lastError: result.lastError ?? 'Not sent',
+        lastError: doc.lastError,
       },
-    });
-    // The rollback wrote back what was read before the claim; a release that
-    // landed for the summary CBP holds during the send still counts.
-    if (doc.lastTransmissionId) await applyStoredRelease(doc.id, doc.lastTransmissionId);
-    return { httpStatus: 502, body: { error: 'The entry could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
+      audit: {
+        userId: opts.userId,
+        action: `entry.native_${opts.action.toLowerCase()}`,
+        details,
+      },
+    },
+  });
+
+  if (result.status === 'NOT_CLAIMED') {
+    if (again && !reason) return earlierSendRefusal('entry', others);
+    if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
+    const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
+    if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
+    return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };
   }
 
-  await prisma.abiDocument.update({ where: { id: doc.id }, data: { sentAt: new Date() } });
+  if (result.status === 'FAILED') {
+    return { httpStatus: 502, body: { error: result.message ?? 'The entry could not be sent to CBP. Nothing was transmitted; you can try again.', detail: result.lastError } };
+  }
+
+  await afterSend(result.id, () => prisma.abiDocument.update({ where: { id: doc.id }, data: { sentAt: new Date() } }));
   if (result.status === 'UNKNOWN') {
     // CBP may already have answered; its reason outranks our send error.
-    await prisma.abiDocument.updateMany({
-      where: { id: doc.id, lastTransmissionId: transmissionId, pendingAction: started.pendingAction },
+    await afterSend(result.id, () => prisma.abiDocument.updateMany({
+      where: { id: doc.id, lastTransmissionId: result.id, pendingAction: started.pendingAction, lastError: null },
       data: { lastError: result.lastError },
-    });
+    }));
   }
-  writeAuditLog({
-    orgId: opts.orgId, userId: opts.userId,
-    action: `entry.native_${opts.action.toLowerCase()}`, entityType: 'abi_document', entityId: doc.id,
-    newValue: { transmissionId: result.id, outcome: result.status, filerCode: filer.filerCode, releaseRequested, currencyConversions: conversions },
-  });
   return {
     httpStatus: 202,
     body: { transmissionId: result.id, outcome: result.status, filerCode: filer.filerCode, status: started.status, pendingAction: started.pendingAction, releaseRequested },

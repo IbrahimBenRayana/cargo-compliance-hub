@@ -1,5 +1,7 @@
+import { acknowledged } from '../services/clients/readiness.js';
+import { notOurs } from '../services/clients/clients.js';
 import { Router, type Response } from 'express';
-import { isOverdue } from '../services/cbp/unanswered.js';
+import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
 import { ch99Semantics } from '../abi-engine/duty/rateExpression.js';
@@ -33,6 +35,8 @@ import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEdit
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
+import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import logger from '../config/logger.js';
 import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js';
 import { estimateDutyForBody } from '../services/dutyEstimate.js';
@@ -93,6 +97,11 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = saveABIDocumentSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
+    return;
+  }
+  const wrong = await notOurs(prisma, req.user!.orgId, parsed.data.clientId);
+  if (wrong) {
+    res.status(wrong.status).json(wrong.body);
     return;
   }
   const outcome = await createAbiDocumentForOrg({
@@ -253,75 +262,59 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 // ── PATCH /:id — Update DRAFT ──────────────────────────
 
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-
-  const existing = await prisma.abiDocument.findFirst({
-    where: { id, orgId: req.user!.orgId },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'ABI document not found' });
-    return;
-  }
-  if (!isEntryEditable(existing)) {
-    res.status(400).json({ error: notEditableReason(existing) });
-    return;
-  }
-
+  const id = String(req.params.id);
+  const { orgId } = req.user!;
   const parsed = updateABIDocumentSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: draftSaveMessage(parsed.error), details: parsed.error.flatten() });
-    return;
-  }
-
-  const unstamped = mergePayload(existing.payload, parsed.data.payload);
-  const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
-  const denorm = extractDenormFromPayload(merged);
-
-  let updated;
+  let entryNumber: string | undefined;
   try {
-    updated = await prisma.abiDocument.update({
-      where: { id: existing.id },
-      data: {
-        payload: merged,
-        ...denorm,
-      },
+    const saved = await editRecord('abi_documents', id, orgId, req.body, async (db) => {
+      const existing = await db.abiDocument.findFirst({ where: { id, orgId } });
+      if (!existing) {
+        return { status: 404, body: { error: 'ABI document not found' } };
+      }
+      if (!isEntryEditable(existing)) {
+        return { status: 400, body: { error: notEditableReason(existing) } };
+      }
+      if (!parsed.success) {
+        return { status: 400, body: { error: draftSaveMessage(parsed.error), details: parsed.error.flatten() } };
+      }
+      if (isStale(req.body, existing)) {
+        return { status: 409, body: STALE };
+      }
+      const wrong = await notOurs(db, orgId, parsed.data.clientId);
+      if (wrong) return { status: wrong.status, body: wrong.body };
+      const unstamped = mergePayload(existing.payload, parsed.data.payload);
+      const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
+      entryNumber = merged.entryNumber;
+      return { doc: await db.abiDocument.update({ where: { id }, data: { payload: merged, clientId: parsed.data.clientId, ...extractDenormFromPayload(merged) } }) };
     });
+    if (!saved.doc) {
+      res.status(saved.status).json(saved.body);
+      return;
+    }
+    // Saved importers: remember a completed declaration for the next entry.
+    rememberImporter(orgId, (saved.doc.payload as { ior?: never }).ior, req.user!).catch((err) =>
+      logger.warn({ err, docId: id }, '[AbiDocuments] saving the importer profile failed')
+    );
+    res.json({ data: saved.doc });
   } catch (err) {
     // The only unique column a save writes is the entry number.
     if ((err as { code?: string }).code !== 'P2002') throw err;
     res.status(409).json({
-      error: `Not saved. Entry number ${merged.entryNumber} is already on another entry.`,
+      error: `Not saved. Entry number ${entryNumber} is already on another entry.`,
       code: 'ENTRY_NUMBER_TAKEN',
     });
-    return;
   }
-  // Saved importers: remember a completed declaration for the next entry.
-  rememberImporter(req.user!.orgId, merged.ior, req.user!).catch((err) =>
-    logger.warn({ err, docId: existing.id }, '[AbiDocuments] saving the importer profile failed')
-  );
-
-  res.json({ data: updated });
 });
 
-// ── DELETE /:id — Hard delete DRAFT ────────────────────
+// ── DELETE /:id — a draft that was never sent ────────────────────
 
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-
-  const existing = await prisma.abiDocument.findFirst({
-    where: { id, orgId: req.user!.orgId },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'ABI document not found' });
-    return;
-  }
-  if (existing.status !== 'DRAFT') {
-    res.status(400).json({ error: `Cannot delete document in status ${existing.status}` });
-    return;
-  }
-
-  await prisma.abiDocument.delete({ where: { id: existing.id } });
-  res.status(204).end();
+  const outcome = await deleteDraft('abi_document', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  if (outcome === 'not_found') res.status(404).json({ error: 'ABI document not found' });
+  else if (outcome === 'not_a_draft') res.status(400).json({ error: 'Only a draft can be deleted.' });
+  else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else res.status(204).end();
 });
 
 // ── POST /:id/send — Transmit to CC ────────────────────
@@ -348,7 +341,7 @@ router.post('/draw-entry-number', async (req: AuthRequest, res: Response): Promi
     res.json({ data: drawn });
   } catch (err) {
     if (err instanceof EntryNumberDrawError) {
-      res.status(409).json({ error: err.message, code: err.code });
+      res.status(err.code === 'not_copied' ? 503 : 409).json({ error: err.message, code: err.code });
       return;
     }
     logger.error({ err }, '[AbiDocuments] entry number draw failed');
@@ -465,21 +458,26 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
   }
 
   // Append valid items to the target invoice inside the stored payload.
-  const payload: any = doc.payload ?? {};
-  const manifest = Array.isArray(payload.manifest) && payload.manifest[0] ? payload.manifest[0] : null;
-  const invoice = manifest?.invoices?.[invoiceIndex];
-  if (!invoice) {
-    res.status(400).json({
-      error: `Invoice ${invoiceIndex + 1} does not exist on this draft yet — add the invoice header in the wizard first.`,
-    });
+  const saved = await editRecord('abi_documents', doc.id, doc.orgId, req.body, async (db) => {
+    const now = await db.abiDocument.findFirst({ where: { id: doc.id, status: 'DRAFT' } });
+    if (!now) {
+      return { status: 409, body: { error: 'This entry is not a draft any more, so no lines were imported.' } };
+    }
+    const payload: any = now.payload ?? {};
+    const manifest = Array.isArray(payload.manifest) && payload.manifest[0] ? payload.manifest[0] : null;
+    const invoice = manifest?.invoices?.[invoiceIndex];
+    if (!invoice) {
+      return { status: 400, body: {
+        error: `Invoice ${invoiceIndex + 1} does not exist on this draft yet — add the invoice header in the wizard first.`,
+      } };
+    }
+    invoice.items = [...(Array.isArray(invoice.items) ? invoice.items : []), ...result.items];
+    return { doc: await db.abiDocument.update({ where: { id: doc.id }, data: { payload, ...extractDenormFromPayload(payload) } }) };
+  });
+  if (!saved.doc) {
+    res.status(saved.status).json(saved.body);
     return;
   }
-  invoice.items = [...(Array.isArray(invoice.items) ? invoice.items : []), ...result.items];
-
-  const updated = await prisma.abiDocument.update({
-    where: { id: doc.id },
-    data: { payload, ...extractDenormFromPayload(payload) },
-  });
 
   await writeAuditLog({
     orgId: req.user!.orgId,
@@ -497,7 +495,7 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
       imported: result.items.length,
       totalRows: result.totalRows,
       errors: result.errors,
-      doc: updated,
+      doc: saved.doc,
     },
   });
 });
@@ -544,7 +542,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
     };
 
     const buffer = await renderEntry7501Pdf({
-      doc: { id: doc.id, status: doc.status, entryNumber: doc.entryNumber, sentAt: doc.sentAt },
+      doc: { id: doc.id, status: doc.status, onFileUncertain: doc.onFileUncertain, entryNumber: doc.entryNumber, sentAt: doc.sentAt },
       body: pdfBody,
       estimate,
       rateText,
@@ -578,9 +576,13 @@ router.post('/:id/preflight', async (req: AuthRequest, res: Response): Promise<v
     userId: req.user!.id,
     action: doc.cbpState === 'ON_FILE' ? 'REPLACE' : 'ADD',
     requireUsAttestation: true,
+    // CustomsCity sends do not ask about the client's file.
+    withoutClientFile: (await loadOrgCbpConfig(req.user!.orgId))?.gateway === 'CC',
   });
   if (!built.ok) {
-    res.json({ ready: false, ...built.body });
+    // Nobody tried to send it here.
+    const { error } = built.body as { error?: string };
+    res.json({ ready: false, ...built.body, ...(error && { error: error.replace(/^Not sent\. /, '') }) });
     return;
   }
   res.json({ ready: true, filerCode: built.filerCode, releaseRequested: built.releaseRequested, conversions: built.conversions, warnings: built.warnings });
@@ -593,7 +595,9 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     orgId: req.user!.orgId,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
-    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
+    duplicateReason: req.body?.duplicateReason,
+    opened: req.body,
     requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -609,9 +613,15 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
     res.status(400).json({ error: "action must be 'REPLACE' or 'DELETE'" });
     return;
   }
+  const doc = await prisma.abiDocument.findFirst({ where: { id: String(req.params.id), orgId: req.user!.orgId }, select: { version: true, lastEditor: true } });
+  if (doc && isStale(req.body, doc)) {
+    res.status(409).json(STALE_SEND);
+    return;
+  }
   const outcome = await transmitEntryNative({
-    docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action,
-    acknowledgeWarnings: req.body?.acknowledgeWarnings === true,
+    docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, action, checkedVersion: doc?.version,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
+    duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -629,7 +639,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     where: { id: String(req.params.id), orgId: req.user!.orgId },
     select: {
       id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true,
-      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true,
+      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, onFileUncertain: true,
     },
   });
   if (!entry) {
@@ -642,12 +652,12 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, environment: true, application: true, action: true, filerCode: true, status: true,
       sentAt: true, respondedAt: true, createdAt: true, lastError: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
+      inbound: { orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   // A cancelled entry is no longer waiting for an answer.
   const live = entry.status !== 'CANCELLED';
-  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t) })) });
+  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t), answeredAfterAll: answeredAfterAll(t) })) });
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────

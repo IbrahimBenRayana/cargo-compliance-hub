@@ -6,10 +6,15 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({
-  prisma: { cbpTransmission: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() } },
-}));
+const { prisma } = vi.hoisted(() => {
+  const prisma = {
+    $transaction: (run: (tx: unknown) => Promise<unknown>) => run(prisma),
+    cbpTransmission: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
+  };
+  return { prisma };
+});
 vi.mock('../../../config/database.js', () => ({ prisma }));
+vi.mock('../entryVerdicts.js', () => ({}));
 
 import { transmitNative, correlationTag } from '../nativeTransmit.js';
 import { CbpEnvironmentMismatchError } from '../guardedTransport.js';
@@ -25,6 +30,7 @@ beforeEach(() => {
   prisma.cbpTransmission.create.mockImplementation(async ({ data }: any) => ({ id: data.id, ...data }));
   prisma.cbpTransmission.update.mockImplementation(async ({ data }: any) => data);
   prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 1 });
+  prisma.cbpTransmission.findUniqueOrThrow.mockResolvedValue({ entityId: 'f1', priorState: null, undoFollowUp: null });
 });
 
 describe('correlationTag', () => {
@@ -46,31 +52,24 @@ describe('transmitNative', () => {
     expect(created.wireText).toContain(created.userDataTag);
     expect(created.status).toBe('QUEUED');
     expect(prisma.cbpTransmission.updateMany).toHaveBeenLastCalledWith({
-      where: { id: created.id, status: 'QUEUED' },
+      where: { id: created.id, status: { in: ['QUEUED', 'UNKNOWN'] } },
       data: expect.objectContaining({ status: 'SENT', mqMessageId: 'm1' }),
     });
     expect(out.status).toBe('SENT');
   });
 
-  it('uses the id the caller claimed the filing with', async () => {
-    const transport = { send: vi.fn(async () => ({ messageId: 'm1' })) };
-    const out = await transmitNative({ ...base, id: '0f8fad5b-d9cb-469f-a165-70867728950e', transport });
-    expect(out.id).toBe('0f8fad5b-d9cb-469f-a165-70867728950e');
-    expect(prisma.cbpTransmission.create.mock.calls[0][0].data.id).toBe('0f8fad5b-d9cb-469f-a165-70867728950e');
-  });
-
   it('keeps an answer that landed during the send, and still records the MsgId', async () => {
-    prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 0 });
+    prisma.cbpTransmission.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 }); // begun, then answered
     const transport = { send: vi.fn(async () => ({ messageId: 'm1' })) };
     await transmitNative({ ...base, transport });
     expect(prisma.cbpTransmission.update.mock.calls[0][0].data).toEqual({ mqMessageId: 'm1', sentAt: expect.any(Date) });
   });
 
   it('keeps an answer that landed before an unknown outcome', async () => {
-    prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 0 });
+    prisma.cbpTransmission.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 }); // begun, then answered
     const transport = { send: vi.fn(async () => { throw new Error('MQRC 2009 connection broken'); }) };
     await transmitNative({ ...base, transport });
-    expect(prisma.cbpTransmission.updateMany.mock.calls[0][0].where.status).toBe('QUEUED');
+    expect(prisma.cbpTransmission.updateMany.mock.calls[1][0].where.status).toBe('QUEUED');
     expect(prisma.cbpTransmission.update).not.toHaveBeenCalled();
   });
 

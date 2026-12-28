@@ -4,6 +4,7 @@
  * each is named as CBP answered it. Nothing here says cleared or released.
  */
 import type { AbiDocument } from '@/api/client';
+import { summaryEndedByCbp } from '@/lib/entryLifecycle';
 import { cbpSystemFailed, replacementRejected } from './cbpErrors';
 import { stamp, type Summary } from '@/components/shipment-detail/summary';
 
@@ -35,6 +36,10 @@ export function summarizeEntry(doc: AbiDocument): Summary {
       return { tone: 'done', title: 'CBP accepted this entry.', detail: join(on(doc.respondedAt, 'Accepted'), answered, pending) };
     }
     case 'REJECTED':
+      // CBP rejected a summary it had accepted (server: cbp/entryVerdicts.ts).
+      if (doc.cbpState === 'ON_FILE' && doc.entrySummaryStatus === 'REJECTED') {
+        return { tone: 'urgent', title: 'CBP rejected this entry after accepting it.', detail: "You have 2 working days to respond. CBP's message is in the CBP activity below. Correct the entry and send a replacement." };
+      }
       if (doc.cbpState === 'ON_FILE' && doc.cargoReleaseStatus === 'REJECTED') {
         return { tone: 'urgent', title: 'CBP rejected the cargo release request.', detail: 'CBP accepted the entry summary. The reasons are below. Correct the entry and send a replacement.' };
       }
@@ -49,6 +54,12 @@ export function summarizeEntry(doc: AbiDocument): Summary {
         return {
           tone: 'urgent', title: 'CBP cancelled this entry.',
           detail: join(reason ? `CBP's reason: ${reason}.` : null, 'It cannot be changed. File a new entry if the goods still need one.'),
+        };
+      }
+      if (doc.cbpState !== 'DELETED' && summaryEndedByCbp(doc)) {
+        return {
+          tone: 'urgent', title: `CBP ${doc.entrySummaryStatus === 'INACTIVATED' ? 'inactivated' : 'cancelled'} this entry.`,
+          detail: 'CBP does this when the filer asks for it. If you did not, contact CBP. The entry cannot be changed. File a new entry if the goods still need one.',
         };
       }
       return { tone: 'calm', title: 'This entry was cancelled.', detail: null };

@@ -10,6 +10,7 @@
  * A delete is a CBP transaction; it is only "cancelled" once CBP accepts it.
  * One action at a time: nothing starts while another is pending.
  */
+import { sameImporter } from '../clients/clients.js';
 import { isfFilingDeadline } from '../isfDeadline.js';
 
 export type IsfCbpState = 'NOT_ON_FILE' | 'ON_FILE' | 'DELETED';
@@ -23,7 +24,7 @@ export interface IsfLifecycleState {
 
 /** Validated fields from an amendment, as the API received them (and pendingChanges stores them). */
 export type IsfEdits = Record<string, unknown>;
-type IsfDates = { estimatedDeparture: Date | null; estimatedLading: Date | null };
+type Amended = { estimatedDeparture: Date | null; estimatedLading: Date | null; importerNumber?: string | null };
 
 const ISF_DATES = ['estimatedDeparture', 'estimatedArrival', 'estimatedLading'];
 
@@ -37,13 +38,15 @@ export function invalidIsfDates(edits: IsfEdits): string[] {
 }
 
 /** An amendment's edits as filing columns: dates parsed, the deadline moved with them. */
-export function isfEditsToRow(edits: IsfEdits, filing: IsfDates): Record<string, unknown> {
+export function isfEditsToRow(edits: IsfEdits, filing: Amended): Record<string, unknown> {
   const row: Record<string, unknown> = { ...edits };
   for (const key of ISF_DATES) {
     if (edits[key]) row[key] = new Date(edits[key] as string);
     else delete row[key];
   }
   if (row.isf5Data === null) delete row.isf5Data;
+  // Another importer: the client chosen for the first one no longer says whose it is.
+  if (edits.importerNumber !== undefined && !sameImporter(edits.importerNumber as string, filing.importerNumber)) row.clientId = null;
   const deadline = isfFilingDeadline(
     (edits.estimatedDeparture as string | undefined) || filing.estimatedDeparture,
     (edits.estimatedLading as string | undefined) || filing.estimatedLading,
@@ -87,11 +90,4 @@ export function isfStateOnVerdict(s: IsfLifecycleState, verdict: 'ACCEPTED' | 'R
     default:
       return s; // nothing in flight: a duplicate or late response changes nothing
   }
-}
-
-/** The action provably never reached CBP (transmission FAILED): undo the start. */
-export function isfStateOnSendFailed(s: IsfLifecycleState): IsfLifecycleState {
-  if (s.pendingAction === 'ADD') return { status: 'draft', cbpState: 'NOT_ON_FILE', pendingAction: null };
-  if (s.pendingAction === 'REPLACE' || s.pendingAction === 'DELETE') return { status: 'accepted', cbpState: 'ON_FILE', pendingAction: null };
-  return s;
 }

@@ -5,7 +5,7 @@
  * accepted version on file; a delete is a CBP transaction, not a local flag.
  */
 import { describe, it, expect } from 'vitest';
-import { canStartIsfAction, isfStateOnStart, isfStateOnVerdict, isfStateOnSendFailed, isfEditsToRow, invalidIsfDates } from '../isfLifecycle.js';
+import { canStartIsfAction, isfStateOnStart, isfStateOnVerdict, isfEditsToRow, invalidIsfDates } from '../isfLifecycle.js';
 
 const draft = { status: 'draft', cbpState: 'NOT_ON_FILE', pendingAction: null };
 const onFile = { status: 'accepted', cbpState: 'ON_FILE', pendingAction: null };
@@ -69,13 +69,6 @@ describe('isfStateOnVerdict', () => {
 
   it('ignores a verdict when nothing is pending (duplicate response)', () => {
     expect(isfStateOnVerdict(onFile, 'REJECTED')).toEqual(onFile);
-  });
-});
-
-describe('isfStateOnSendFailed', () => {
-  it('rolls back an action that provably never left', () => {
-    expect(isfStateOnSendFailed(isfStateOnStart(draft, 'ADD'))).toEqual(draft);
-    expect(isfStateOnSendFailed(isfStateOnStart(onFile, 'REPLACE'))).toEqual(onFile);
   });
 });
 

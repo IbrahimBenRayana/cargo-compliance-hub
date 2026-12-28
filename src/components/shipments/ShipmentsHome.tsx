@@ -94,12 +94,12 @@ export default function ShipmentsHome() {
     });
   const sendConfirmed = async () => {
     if (toConfirm.length === 1) await send(toConfirm[0]);
-    else await sendMany(toConfirm.map((f) => f.id));
+    else await sendMany(toConfirm);
     setAsking(false);
   };
-  const sendMany = async (ids: string[]) => {
+  const sendMany = async (filings: Filing[]) => {
     try {
-      const r = await bulkSubmit.mutateAsync(ids);
+      const r = await bulkSubmit.mutateAsync(filings);
       setSelected(new Set());
       if (r.submitted > 0) toast.success(`${r.submitted} sent to CBP.`);
       if (r.failed > 0) toast.error(`${r.failed} not sent:\n${unsentLines(r.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
@@ -111,7 +111,10 @@ export default function ShipmentsHome() {
     try {
       const r = await bulkDelete.mutateAsync(draftIds);
       setSelected(new Set());
-      toast.success(`${r.deleted} ${r.deleted === 1 ? 'draft' : 'drafts'} deleted.`);
+      if (r.deleted > 0) toast.success(`${r.deleted} ${r.deleted === 1 ? 'draft' : 'drafts'} deleted.`);
+      if (r.wereSent) toast.info(`${r.wereSent} kept for your records: sent to CBP before, or used for an entry that was.`);
+      const left = r.requested - r.deleted - (r.wereSent ?? 0);
+      if (left > 0) toast.error(`${left} not deleted. Reload the page to see what changed.`);
     } catch {
       toast.error('The drafts were not deleted.');
     }

@@ -18,7 +18,7 @@ const { prisma, notifications } = vi.hoisted(() => ({
   notifications: { notify: vi.fn() },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
-vi.mock('../../notifications.js', () => notifications);
+vi.mock('../../notifications.js', () => ({ notifyIn: async (_db: unknown, event: unknown) => { notifications.notify(event); return () => {}; } }));
 
 import { applyInbondVerdict, applyInbondStatusNotification } from '../inbondVerdicts.js';
 

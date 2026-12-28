@@ -5,7 +5,8 @@ import { CheckCircle2, XCircle, Clock, Loader2, Send, AlertTriangle, Info } from
 import { TINT, type Tone } from '@/components/dashboard/tones';
 import { abiDocumentsApi, filingsApi } from '@/api/client';
 import type { ABIDocumentDraft, CbpConditionView, CbpResponseSummary, CbpTransmissionView, EntryCbpActivity, FilingCbpActivity } from '@/api/client';
-import { explainCondition } from '@/components/entries/cbpErrors';
+import { explainCondition, replacementRejected } from '@/components/entries/cbpErrors';
+import { summaryEndedByCbp } from '@/lib/entryLifecycle';
 import { cn } from '@/lib/utils';
 
 /**
@@ -24,6 +25,7 @@ const STATUS_LOOK: Record<string, { icon: typeof Send; tone: Tone }> = {
   REJECTED: { icon: XCircle, tone: 'urgent' },
   FAILED: { icon: XCircle, tone: 'urgent' },
   UNKNOWN: { icon: AlertTriangle, tone: 'soon' },
+  NOT_RECEIVED: { icon: XCircle, tone: 'calm' },
   SENT: { icon: Clock, tone: 'info' },
   CONDITIONAL: { icon: Info, tone: 'info' },
   QUEUED: { icon: Send, tone: 'calm' },
@@ -37,6 +39,7 @@ const STATUS_TEXT: Record<string, string> = {
   CONDITIONAL: 'CBP responded',
   FAILED: 'Not sent',
   UNKNOWN: 'Outcome unknown, waiting for CBP',
+  NOT_RECEIVED: 'CBP did not receive this',
 };
 
 const PILL = 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium';
@@ -46,6 +49,8 @@ type StatusNotice = { code: string; date: string; time: string };
 interface DatedCondition { c: CbpConditionView; when: string; iso: string }
 
 const DAY = 86_400_000;
+/** What CBP writes on its own, about something else than the error at the top of the page. */
+const NOTICES = ['cargo-release-status', 'entry-summary-status'];
 
 /** CBP's answers newest first: a notice by the date CBP put on it, anything else by when it reached us. */
 function datedConditions(t: CbpTransmissionView): DatedCondition[] {
@@ -111,7 +116,10 @@ function Condition({ row, entry, payload, brief }: {
   );
 }
 
-/** What became of a message: CBP's answer, or its later cancellation of the entry. */
+/** What CBP can do to a summary it accepted, by the code of its notice; an end is final (server: cbp/entryVerdicts.ts). */
+const UNDONE: Record<string, string> = { 4: 'rejected', 5: 'inactivated', 6: 'cancelled' };
+
+/** What became of a message: CBP's answer, or what CBP did to the entry later. */
 function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: boolean): { text: string; look: { icon: typeof Send; tone: Tone } } {
   const look = STATUS_LOOK[t.status] ?? STATUS_LOOK.QUEUED;
   const unanswered = t.status === 'SENT' || t.status === 'UNKNOWN';
@@ -119,6 +127,11 @@ function outcomeOf(t: CbpTransmissionView, closed: boolean, cancelledByCbp: bool
   if (noticed || (cancelledByCbp && unanswered)) {
     return { text: t.status === 'ACCEPTED' ? 'Accepted, then cancelled by CBP' : 'Cancelled by CBP', look: STATUS_LOOK.REJECTED };
   }
+  const acceptedAt = t.status === 'ACCEPTED' && t.inbound.find((m) => m.parsed?.application === 'AX' && m.parsed.verdict === 'ACCEPTED')?.receivedAt;
+  const since = acceptedAt ? t.inbound.filter((m) => m.parsed?.application === 'UC' && m.receivedAt >= acceptedAt).flatMap((m) => m.parsed!.conditions) : [];
+  const undone = [6, 5, 4].filter((code) => since.some((c) => c.code === String(code))).map((code) => UNDONE[code])[0];
+  if (undone) return { text: `Accepted, then ${undone} by CBP`, look: STATUS_LOOK.REJECTED };
+  if (t.answeredAfterAll) return { text: 'Not received, but CBP wrote about it. Do not send again yet', look: STATUS_LOOK.UNKNOWN };
   if (closed && unanswered) return { text: 'Sent, not answered', look };
   return { text: STATUS_TEXT[t.status] ?? t.status, look };
 }
@@ -171,6 +184,8 @@ function CbpActivityCard({
       <ol className="mt-4">
         {transmissions.map((t, i) => {
           const conditions = datedConditions(t);
+          // CBP answers an entry twice: for its release (SX) and for the summary.
+          const released = !isf && t.inbound.some((m) => m.parsed?.application === 'SX');
           const { text, look: { icon: Icon, tone } } = outcomeOf(t, closed, cancelledByCbp);
           const last = i === transmissions.length - 1;
           return (
@@ -191,9 +206,11 @@ function CbpActivityCard({
                 {t.lastError && t.status !== 'SENT' && <p className="mt-2 text-[12.5px] text-urgent">{t.lastError}</p>}
                 {t.overdue && (
                   <div role="alert" className="mt-2 rounded-lg bg-soon-tint p-3 text-[12.5px] text-foreground">
-                    <p className="font-semibold text-soon">No answer from CBP yet.</p>
+                    <p className="font-semibold text-soon">{released ? 'No answer from CBP about the entry summary yet.' : 'No answer from CBP yet.'}</p>
                     <p className="mt-0.5">
-                      If you file under your own filer code, check with your CBP client representative that our queue is approved for filer code {t.filerCode}.
+                      {released
+                        ? 'CBP answered the cargo release, so it has this entry. Do not send it again.'
+                        : `If you file under your own filer code, check with your CBP client representative that our queue is approved for filer code ${t.filerCode}.`}{' '}
                       MyCargoLens support has been alerted.{isf && ' Watch your ISF deadline.'}
                     </p>
                   </div>
@@ -201,7 +218,7 @@ function CbpActivityCard({
                 {conditions.length > 0 && (
                   <ul className="mt-3 space-y-2">
                     {conditions.map((row, k) => (
-                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && row.c.source !== 'cargo-release-status'} />
+                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && !NOTICES.includes(row.c.source ?? '')} />
                     ))}
                   </ul>
                 )}
@@ -283,12 +300,14 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
       transmissions={data.transmissions}
       pending={!!entry.pendingAction}
       closed={entry.status === 'CANCELLED'}
-      cancelledByCbp={entry.status === 'CANCELLED' && entry.cargoReleaseStatus === 'CANCELLED'}
+      cancelledByCbp={entry.status === 'CANCELLED' && (entry.cargoReleaseStatus === 'CANCELLED' || summaryEndedByCbp(entry))}
       payload={payload}
       explainedAbove={explainedAbove}
       badges={
         <>
-          {entry.entrySummaryStatus && (
+          {replacementRejected(entry) ? (
+            <span className={cn(PILL, 'bg-muted text-foreground')}>Summary may be deleted</span>
+          ) : entry.entrySummaryStatus && (
             <span className={cn(PILL, 'bg-muted text-foreground')}>Summary {PART_TEXT[entry.entrySummaryStatus] ?? entry.entrySummaryStatus.toLowerCase()}</span>
           )}
           {entry.releaseRequested && entry.cargoReleaseStatus && (

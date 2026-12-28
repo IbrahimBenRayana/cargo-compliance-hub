@@ -12,10 +12,35 @@
  * and optional MQIPT_BRIDGE_TOKEN (shared-secret header, defense in depth
  * on top of network isolation).
  */
-import type { AbiTransport, BrowsedMessage, SendReceipt, TransportHealth } from './contract.js';
+import type { AbiTransport, BrowsedMessage, BrowseResult, SendReceipt, TransportHealth } from './contract.js';
 
-/** Error prefix for a bridge refusal made before any MQ call (provably not sent). */
+/** Error prefix for a send that provably never left: refused by the bridge or by the queue manager. */
 export const BRIDGE_REFUSED = 'mq-bridge refused before sending';
+
+/** How far a failed bridge call got (server/mq-bridge/app.js); older bridges do not say. */
+type FailedPhase = 'request' | 'connect' | 'open' | 'put';
+const MQCC_FAILED = 2;
+/**
+ * Put failures that mean the queue did not take the message. Every other one
+ * stays unconfirmed: for 2009 (connection broken) IBM says the call may have
+ * completed. Sources: ibm.com/docs/en/ibm-mq/9.4.x, "RC2051" and "RC2053",
+ * and the MQPUT usage notes ("diagnosed synchronously") for 2030 and 2031.
+ */
+const PUT_NOT_TAKEN = new Set([
+  2030, // MQRC_MSG_TOO_BIG_FOR_Q
+  2031, // MQRC_MSG_TOO_BIG_FOR_Q_MGR
+  2051, // MQRC_PUT_INHIBITED
+  2053, // MQRC_Q_FULL
+]);
+
+/** Only what the bridge says itself: a bare HTTP error proves nothing about a send. */
+function neverLeft(failure: Record<string, unknown>): boolean {
+  // The bridge refused the channel before touching MQ.
+  if (failure.code === 'CHANNEL_NOT_CONFIGURED' || failure.code === 'UNKNOWN_CHANNEL') return true;
+  const phase = failure.phase as FailedPhase | undefined;
+  if (phase === 'request' || phase === 'connect' || phase === 'open') return true;
+  return phase === 'put' && failure.completionCode === MQCC_FAILED && PUT_NOT_TAKEN.has(failure.reasonCode as number);
+}
 
 export interface MqiptConfig {
   /** Base URL of the mq-bridge sidecar (internal network only). */
@@ -76,13 +101,8 @@ export class MqiptTransport implements AbiTransport {
     }
     const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
-      // The bridge refused the channel before touching MQ: nothing was sent.
-      if (payload.code === 'CHANNEL_NOT_CONFIGURED' || payload.code === 'UNKNOWN_CHANNEL') {
-        throw new Error(`${BRIDGE_REFUSED}: ${typeof payload.error === 'string' ? payload.error : payload.code}`);
-      }
-      throw new Error(
-        typeof payload.error === 'string' ? payload.error : `mq-bridge ${path} failed with HTTP ${res.status}`
-      );
+      const detail = typeof payload.error === 'string' ? payload.error : `mq-bridge ${path} failed with HTTP ${res.status}`;
+      throw new Error(path === '/send' && neverLeft(payload) ? `${BRIDGE_REFUSED}: ${detail}` : detail);
     }
     return payload as T;
   }
@@ -103,13 +123,14 @@ export class MqiptTransport implements AbiTransport {
     return result.batches;
   }
 
-  async browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowsedMessage[]> {
-    const result = await this.call<{ messages: BrowsedMessage[] }>('POST', '/browse', {
+  async browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowseResult> {
+    const result = await this.call<{ messages: BrowsedMessage[]; unreadable?: Array<{ msgId: string; raw?: string; reasonCode: number; ccsid?: number }>; emptied?: boolean }>('POST', '/browse', {
       ...this.channelBody,
       timeoutMs: opts?.timeoutMs,
       max: opts?.max,
     }, (opts?.timeoutMs ?? 0) + 30_000);
-    return result.messages;
+    const unreadable = (result.unreadable ?? []).map(({ msgId, raw, ...why }) => ({ msgId, lines: [], raw, unreadable: why }));
+    return { messages: [...result.messages, ...unreadable], emptied: result.emptied === true };
   }
 
   async ack(msgIds: string[]): Promise<{ acked: string[]; missing: string[] }> {

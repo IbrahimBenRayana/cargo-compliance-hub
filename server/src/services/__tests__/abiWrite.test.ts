@@ -12,8 +12,9 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
       findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(),
       update: vi.fn(), updateMany: vi.fn(),
     },
-    submissionLog: { create: vi.fn() },
+    submissionLog: { create: vi.fn(), update: vi.fn() },
     orgCbpConfig: { findUnique: vi.fn() },
+    $transaction: vi.fn(),
   },
   abiGateway: { createABIDocument: vi.fn(), sendABIDocument: vi.fn(), deleteABIDocument: vi.fn() },
   mapper: {
@@ -36,6 +37,7 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
 }));
 
 vi.mock('../../config/database.js', () => ({ prisma }));
+vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
 const { nativeEntry } = vi.hoisted(() => ({ nativeEntry: { transmitEntryNative: vi.fn() } }));
 vi.mock('../cbp/nativeEntry.js', () => nativeEntry);
 vi.mock('../abi/gateway.js', () => ({ abiGateway }));
@@ -78,12 +80,13 @@ describe('File entry opened again for the same ISF', () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) => work(prisma));
   prisma.abiDocument.findFirst.mockResolvedValue(DRAFT);
   prisma.abiDocument.updateMany.mockResolvedValue({ count: 1 });
   prisma.abiDocument.findUniqueOrThrow.mockResolvedValue(DRAFT);
   prisma.abiDocument.findUnique.mockResolvedValue(DRAFT);
   prisma.abiDocument.update.mockImplementation(({ data }: any) => Promise.resolve({ ...DRAFT, ...data }));
-  prisma.submissionLog.create.mockResolvedValue({});
+  prisma.submissionLog.create.mockResolvedValue({ id: 'log1' });
   prisma.orgCbpConfig.findUnique.mockResolvedValue(APPROVED_CBP);
   schema.abiDocumentBodySchema.safeParse.mockReturnValue({ success: true });
   mapper.extractDenormFromPayload.mockReturnValue({ mbolNumber: 'MBOL1', entryNumber: 'ENT1', entryType: '01', modeOfTransport: '40' });

@@ -13,7 +13,7 @@ vi.mock('../../../config/database.js', () => ({ prisma }));
 
 import { dispatchPending } from '../dispatcher.js';
 
-const row = (id: string) => ({ id, environment: 'CERT', application: 'SN', userDataTag: 'SCENARIO 090', rawText: 'A\nZ' });
+const row = (id: string) => ({ id, environment: 'CERT', application: 'SN', userDataTag: 'SCENARIO 090', rawText: 'A\nZ', receivedAt: new Date(), failingSince: null });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -22,7 +22,7 @@ beforeEach(() => {
 
 describe('dispatchPending', () => {
   it('records the first handler that claims a row', async () => {
-    prisma.cbpInboundMessage.findMany.mockResolvedValue([row('r1')]);
+    prisma.cbpInboundMessage.findMany.mockResolvedValueOnce([row('r1')]).mockResolvedValueOnce([]);
     const skip = vi.fn(async () => null);
     const claim = vi.fn(async () => ({ entityType: 'cert_transmission', entityId: 'c1' }));
     const out = await dispatchPending({ environment: 'CERT', handlers: [skip, claim] });
@@ -35,14 +35,14 @@ describe('dispatchPending', () => {
   });
 
   it('keeps an unclaimed row as unmatched', async () => {
-    prisma.cbpInboundMessage.findMany.mockResolvedValue([row('r1')]);
+    prisma.cbpInboundMessage.findMany.mockResolvedValueOnce([row('r1')]).mockResolvedValueOnce([]);
     const out = await dispatchPending({ environment: 'CERT', handlers: [async () => null] });
     expect(prisma.cbpInboundMessage.update.mock.calls[0][0].data).toMatchObject({ dispatchedAt: expect.any(Date), matchedEntityType: null });
     expect(out.unmatched).toBe(1);
   });
 
   it('leaves a row pending when a handler throws, recording the error', async () => {
-    prisma.cbpInboundMessage.findMany.mockResolvedValue([row('r1')]);
+    prisma.cbpInboundMessage.findMany.mockResolvedValueOnce([row('r1')]).mockResolvedValueOnce([]);
     const out = await dispatchPending({ environment: 'CERT', handlers: [async () => { throw new Error('db blip'); }] });
     const data = prisma.cbpInboundMessage.update.mock.calls[0][0].data;
     expect(data.parseError).toMatch('db blip');
@@ -50,12 +50,9 @@ describe('dispatchPending', () => {
     expect(out.failed).toBe(1);
   });
 
-  it('only reads undispatched rows of this environment, oldest first', async () => {
+  it('only reads undispatched rows of this environment', async () => {
     prisma.cbpInboundMessage.findMany.mockResolvedValue([]);
     await dispatchPending({ environment: 'PROD', handlers: [] });
-    expect(prisma.cbpInboundMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { environment: 'PROD', dispatchedAt: null },
-      orderBy: { receivedAt: 'asc' },
-    }));
+    for (const [{ where }] of prisma.cbpInboundMessage.findMany.mock.calls) expect(where).toMatchObject({ environment: 'PROD', dispatchedAt: null });
   });
 });

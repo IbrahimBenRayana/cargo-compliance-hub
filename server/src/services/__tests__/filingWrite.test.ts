@@ -11,9 +11,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 // vi.mock factories run (vi.mock is lifted above normal const declarations).
 const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() => ({
   prisma: {
-    filing: { findFirst: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
-    submissionLog: { create: vi.fn() },
+    filing: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
+    submissionLog: { create: vi.fn(), update: vi.fn() },
     filingStatusHistory: { create: vi.fn() },
+    $transaction: vi.fn(),
   },
   abiGateway: { createDocument: vi.fn(), sendDocument: vi.fn() },
   validation: { validateFiling: vi.fn(), isValidTransition: vi.fn(), getAllowedTransitions: vi.fn(() => []) },
@@ -21,6 +22,7 @@ const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() 
   entitlements: { getOrgEntitlements: vi.fn() },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
+vi.mock('../cbp/sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
 vi.mock('../abi/gateway.js', () => ({ abiGateway }));
 vi.mock('../validation.js', () => validation);
 vi.mock('../shipmentBilling.js', () => billing);
@@ -29,7 +31,9 @@ vi.mock('../customscity.js', () => ({ mapFilingToCCPayload: vi.fn(() => ({})) })
 vi.mock('../compliance/scoreSnapshot.js', () => ({ recordScoreSnapshot: vi.fn(), triggerForStatus: vi.fn(() => 'accepted') }));
 vi.mock('../errorTranslator.js', () => ({ translateValidationErrors: vi.fn(() => []) }));
 vi.mock('../auditLog.js', () => ({ writeAuditLog: vi.fn() }));
-vi.mock('../notifications.js', () => ({ notifyFilingSubmitted: vi.fn(), notifyFilingRejected: vi.fn(), notifyApiError: vi.fn() }));
+vi.mock('../cbp/failingMessages.js', () => ({ tellStaff: vi.fn(async () => true) }));
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
+vi.mock('../notifications.js', () => ({ notify, notifyFilingSubmitted: vi.fn(), notifyFilingRejected: vi.fn(), notifyApiError: vi.fn() }));
 // Gateway selection: these tests cover the CustomsCity fallback unless a test says otherwise.
 const { cbpCfg, nativeIsf } = vi.hoisted(() => ({ cbpCfg: { loadOrgCbpConfig: vi.fn() }, nativeIsf: { transmitIsfNative: vi.fn() } }));
 vi.mock('../cbp/filerIdentity.js', () => cbpCfg);
@@ -43,11 +47,14 @@ const DRAFT = { id: 'f1', orgId: 'o1', status: 'draft', filingType: 'ISF-10', ma
 beforeEach(() => {
   cbpCfg.loadOrgCbpConfig.mockResolvedValue({ gateway: 'CC', filerCode: null, isfFilerModeDefault: 'SIGMA', serviceCenterApprovedAt: null });
   vi.clearAllMocks();
+  notify.mockResolvedValue(undefined);
   // Happy defaults — individual tests override.
   prisma.filing.findFirst.mockResolvedValue(DRAFT);
+  prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) => work(prisma));
+  prisma.filing.updateMany.mockResolvedValue({ count: 1 });
   prisma.filing.update.mockResolvedValue({ ...DRAFT, status: 'submitted' });
   prisma.filing.findUnique.mockResolvedValue({ ...DRAFT, status: 'rejected' });
-  prisma.submissionLog.create.mockResolvedValue({});
+  prisma.submissionLog.create.mockResolvedValue({ id: 'log1' });
   prisma.filingStatusHistory.create.mockResolvedValue({});
   validation.isValidTransition.mockReturnValue(true);
   validation.validateFiling.mockReturnValue({ valid: true, errors: [], score: 100 });
@@ -91,10 +98,10 @@ describe('submitFilingToCBP', () => {
     expect(billing.billShipmentForFiling).not.toHaveBeenCalled();
   });
 
-  it('400 when CC returns a hard error (status >= 400) — not billed', async () => {
-    abiGateway.createDocument.mockResolvedValue({ persisted: true, status: 500, data: { err: 1 }, latencyMs: 1 });
+  it.each([[403, 400], [500, 502]])('CC answers %i: %i, not billed', async (status, httpStatus) => {
+    abiGateway.createDocument.mockResolvedValue({ persisted: true, status, data: { err: 1 }, latencyMs: 1 });
     const out = await submitFilingToCBP(ARGS);
-    expect(out.httpStatus).toBe(400);
+    expect(out.httpStatus).toBe(httpStatus);
     expect(billing.billShipmentForFiling).not.toHaveBeenCalled();
   });
 
@@ -117,9 +124,11 @@ describe('submitFilingToCBP', () => {
 
   it('502 when the gateway throws — logs and does not bill', async () => {
     abiGateway.createDocument.mockRejectedValue(new Error('network down'));
+    notify.mockRejectedValue(new Error('database down')); // must not take the server down with it
     const out = await submitFilingToCBP(ARGS);
     expect(out.httpStatus).toBe(502);
     expect(billing.billShipmentForFiling).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalled());
   });
 
   it('native gateway: transmits through our engine instead of CustomsCity', async () => {

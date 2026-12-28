@@ -10,7 +10,7 @@ const { prisma, transmit, filer, cfg, envMock, airTransport } = vi.hoisted(() =>
     airHouseWaybill: { findFirst: vi.fn(), updateMany: vi.fn() },
     airWaybillEvent: { create: vi.fn() },
   },
-  transmit: { transmitNative: vi.fn() },
+  transmit: { transmitNative: vi.fn(), afterSend: async (_id: string, record: () => Promise<unknown>) => { await record(); } },
   filer: { loadOrgCbpConfig: vi.fn(), resolveAirAmsFiler: vi.fn() },
   cfg: { transport: 'mqipt', environment: 'CERT' },
   envMock: { AIR_AMS_NATIVE: 'staff', AIR_AMS_PROD_ENABLED: false, NODE_ENV: 'test' },
@@ -39,6 +39,11 @@ const DRAFT = {
 };
 const STAFF = { waybillId: 'w1', orgId: 'o1', userId: 'u1', isPlatformAdmin: true };
 
+/** The sender takes the bill inside its own transaction; this stands in for it. */
+const sendReturns = (result: Record<string, unknown>) =>
+  transmit.transmitNative.mockImplementation(async (input: any) =>
+    !input.claim || (await input.claim.take(prisma, 't1')) ? { id: 't1', userDataTag: 'X', ...result } : { id: 't1', userDataTag: 'X', status: 'NOT_CLAIMED' });
+
 beforeEach(() => {
   vi.clearAllMocks();
   cfg.transport = 'mqipt';
@@ -50,7 +55,7 @@ beforeEach(() => {
   prisma.airHouseWaybill.updateMany.mockResolvedValue({ count: 1 });
   filer.loadOrgCbpConfig.mockResolvedValue({ filerCode: 'ABC', serviceCenterApprovedAt: new Date(), airAmsOriginator: 'ABCDEFG' });
   filer.resolveAirAmsFiler.mockReturnValue({ ok: true, filerCode: 'ABC' });
-  transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT' });
+  sendReturns({ status: 'SENT' });
 });
 
 describe('switches', () => {
@@ -130,7 +135,9 @@ describe('send', () => {
   it('claims the bill, then sends a Type-B FRI on the air queue under the client\'s filer code', async () => {
     const out = await transmitAirHouse(STAFF, 'FRI');
     expect(out).toMatchObject({ httpStatus: 202, body: { transmissionId: 't1', transmissionStatus: 'SENT', action: 'FRI' } });
-    expect(prisma.airHouseWaybill.updateMany.mock.calls[0][0]).toEqual({ where: { id: 'w1', status: 'DRAFT' }, data: { status: 'SENDING' } });
+    expect(prisma.airHouseWaybill.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { id: 'w1', status: 'DRAFT' }, data: { status: 'SENDING', lastAction: 'FRI', lastTransmissionId: 't1' },
+    });
     const call = transmit.transmitNative.mock.calls[0][0];
     expect(call).toMatchObject({
       transport: airTransport, application: 'FRI', entityType: 'air_house_waybill', entityId: 'w1',
@@ -143,8 +150,7 @@ describe('send', () => {
     expect(wire[wire.length - 1]).toBe('\x03');
     expect(wire).toContain('999-12345675-ABC123456789');
     const settle = prisma.airHouseWaybill.updateMany.mock.calls[1][0];
-    expect(settle.where).toEqual({ id: 'w1', status: 'SENDING' });
-    expect(settle.data).toMatchObject({ status: 'SENT', lastAction: 'FRI', lastTransmissionId: 't1' });
+    expect(settle).toEqual({ where: { id: 'w1', status: 'SENDING', lastTransmissionId: 't1' }, data: { status: 'SENT' } });
     expect(prisma.airWaybillEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ waybillId: 'w1', kind: 'FRI', transmissionId: 't1' }) });
   });
 
@@ -160,28 +166,30 @@ describe('send', () => {
   it('does not send twice when a second click finds the bill already claimed', async () => {
     prisma.airHouseWaybill.updateMany.mockResolvedValueOnce({ count: 0 });
     expect((await transmitAirHouse(STAFF, 'FRI')).body).toMatchObject({ code: 'AIR_AMS_CONFLICT' });
-    expect(transmit.transmitNative).not.toHaveBeenCalled();
+    expect(prisma.airWaybillEvent.create).not.toHaveBeenCalled();
   });
 
-  it('rolls the bill back when the message provably never left', async () => {
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'X', status: 'FAILED', lastError: 'mq-bridge unreachable' });
+  it('hands over what to put back when the message provably never left', async () => {
+    sendReturns({ status: 'FAILED', lastError: 'mq-bridge unreachable' });
     const out = await transmitAirHouse(STAFF, 'FRI');
     expect(out.httpStatus).toBe(502);
-    expect(prisma.airHouseWaybill.updateMany.mock.calls[1][0]).toEqual({ where: { id: 'w1', status: 'SENDING' }, data: { status: 'DRAFT' } });
+    expect(transmit.transmitNative.mock.calls[0][0].claim.prior).toMatchObject({ kind: 'air_house_waybill', status: 'DRAFT' });
+    expect(prisma.airHouseWaybill.updateMany).toHaveBeenCalledTimes(1); // the claim; putting it back is the sender's
   });
 
-  it('answers cleanly, and rolls back, while CBP has not assigned the air queues', async () => {
-    transmit.transmitNative.mockResolvedValue({
-      id: 't1', userDataTag: 'X', status: 'FAILED',
+  it('answers cleanly while CBP has not assigned the air queues', async () => {
+    sendReturns({
+      status: 'FAILED',
       lastError: 'CBP transport is not healthy: mq-bridge refused before sending: air queues are not configured on this bridge',
     });
     const out = await transmitAirHouse(STAFF, 'FRI');
     expect(out).toMatchObject({ httpStatus: 503, body: { code: 'AIR_AMS_QUEUES_NOT_CONFIGURED' } });
-    expect(prisma.airHouseWaybill.updateMany.mock.calls[1][0]).toEqual({ where: { id: 'w1', status: 'SENDING' }, data: { status: 'DRAFT' } });
+    expect(transmit.transmitNative.mock.calls[0][0].claim.prior).toMatchObject({ kind: 'air_house_waybill', status: 'DRAFT' });
+    expect(prisma.airHouseWaybill.updateMany).toHaveBeenCalledTimes(1); // the claim; putting it back is the sender's
   });
 
   it('keeps an UNKNOWN send waiting on CBP rather than rolling it back', async () => {
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'X', status: 'UNKNOWN', lastError: 'timeout' });
+    sendReturns({ status: 'UNKNOWN', lastError: 'timeout' });
     const out = await transmitAirHouse(STAFF, 'FRI');
     expect(out).toMatchObject({ httpStatus: 202, body: { transmissionStatus: 'UNKNOWN' } });
     expect(prisma.airHouseWaybill.updateMany.mock.calls[1][0].data).toMatchObject({ status: 'SENT' });

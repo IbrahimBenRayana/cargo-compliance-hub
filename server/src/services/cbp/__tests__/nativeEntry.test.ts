@@ -3,8 +3,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   prisma: {
-    abiDocument: { findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
-    cbpInboundMessage: { findMany: vi.fn(async () => []) },
+    abiDocument: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    cbpInboundMessage: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn() },
     organization: { findUnique: vi.fn() },
     htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
@@ -16,10 +16,12 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
     toAeEntrySummaryInput: vi.fn(() => ({ districtPortOfEntry: '2704' })),
     validateEntrySummary: vi.fn((_input: unknown): unknown[] => []), buildEntrySummary: vi.fn((_input: any) => ['AE10']),
   },
-  transmit: { transmitNative: vi.fn() },
+  transmit: { transmitNative: vi.fn(), afterSend: async (_id: string, record: () => Promise<unknown>) => { await record(); } },
   gate: { iorDeclarationRequired: vi.fn((_env?: unknown, _at?: Date) => true) },
   cfg: { transport: 'mqipt', environment: 'CERT' },
 }));
+// Proven against a real database in routes/__dbtests__/sameBill.dbtest.ts.
+vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../filerIdentity.js', () => ({ ...filer, SIGMA_FILER_CODE: 'S7P' }));
 vi.mock('../../../abi-engine/payload/migrateV1.js', async (orig) => ({ ...(await orig<object>()), migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
@@ -52,6 +54,12 @@ const PAYLOAD = {
 const DOC = { id: 'd1', orgId: 'o1', status: 'DRAFT', entryType: '01', cbpState: 'NOT_ON_FILE', pendingAction: null, entrySummaryStatus: null, cargoReleaseStatus: null, releaseRequested: false, payload: PAYLOAD };
 const ARGS = { docId: 'd1', orgId: 'o1', userId: 'u1', action: 'ADD' as const };
 
+/** The sender takes the record inside its own transaction; this stands in for it. */
+const sendReturns = (result: Record<string, unknown>) =>
+  transmit.transmitNative.mockImplementation(async (input: any) =>
+    (await input.claim.take(prisma, 't1')) ? { id: 't1', userDataTag: 'MCLX', ...result } : { id: 't1', userDataTag: 'MCLX', status: 'NOT_CLAIMED' });
+const priorState = () => transmit.transmitNative.mock.calls[0][0].claim.prior;
+
 beforeEach(() => {
   vi.clearAllMocks();
   prisma.abiDocument.findFirst.mockResolvedValue(DOC);
@@ -61,7 +69,7 @@ beforeEach(() => {
   prisma.organization.findUnique.mockResolvedValue({ phone: '(202) 341-7574' });
   filer.checkEntryFiler.mockReturnValue({ ok: true, filerCode: 'ABC' });
   engine.validateEntrySummary.mockReturnValue([]);
-  transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT' });
+  sendReturns({ status: 'SENT' });
 });
 
 describe('transmitEntryNative', () => {
@@ -124,7 +132,7 @@ describe('transmitEntryNative', () => {
     vi.clearAllMocks();
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, payload: { ...PAYLOAD, ior: { ...PAYLOAD.ior, number: '261303-12345' } } });
     prisma.abiDocument.updateMany.mockResolvedValue({ count: 1 });
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'SENT' });
+    sendReturns({ status: 'SENT' });
     await transmitEntryNative(ARGS);
     expect(engine.buildEntrySummary.mock.calls[0][0].cargoEntities[1].identifier).toEqual({ qualifier: 'ANI', value: '261303-12345' });
   });
@@ -372,22 +380,30 @@ describe('transmitEntryNative', () => {
     expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
   });
 
-  it('rolls back when the send provably never left', async () => {
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'FAILED', lastError: 'refused' });
+  it('says so when the send provably never left, and hands over what to put back', async () => {
+    sendReturns({ status: 'FAILED', lastError: 'refused' });
     const out = await transmitEntryNative(ARGS);
-    expect(prisma.abiDocument.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'DRAFT', pendingAction: null }) }));
+    expect(priorState()).toMatchObject({ kind: 'abi_document', status: 'DRAFT', releaseRequested: false });
     expect(out.httpStatus).toBe(502);
   });
 
-  it('puts releaseRequested back when nothing reached CBP', async () => {
+  it('keeps the release request CBP holds, to put back when nothing reached CBP', async () => {
     prisma.abiDocument.findFirst.mockResolvedValue({ ...DOC, status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', releaseRequested: true });
-    transmit.transmitNative.mockResolvedValue({ id: 't1', userDataTag: 'MCLX', status: 'FAILED', lastError: 'refused' });
+    sendReturns({ status: 'FAILED', lastError: 'refused' });
     await transmitEntryNative({ ...ARGS, action: 'REPLACE' });
-    expect(prisma.abiDocument.update.mock.calls[0][0].data.releaseRequested).toBe(true);
+    expect(priorState().releaseRequested).toBe(true);
   });
 
   it('refuses to claim an entry edited after it was built, so CBP gets what the row holds', async () => {
     await transmitEntryNative(ARGS);
     expect(prisma.abiDocument.updateMany.mock.calls[0][0].where).toMatchObject({ payload: { equals: PAYLOAD } });
+  });
+
+  it('returns 409 when the entry was taken by another send, or edited meanwhile', async () => {
+    prisma.abiDocument.updateMany.mockResolvedValue({ count: 0 });
+    expect(await transmitEntryNative(ARGS)).toMatchObject({ httpStatus: 409, body: { code: 'ENTRY_ALREADY_PENDING' } });
+    prisma.abiDocument.findUnique.mockResolvedValue({ version: 9 });
+    expect(await transmitEntryNative(ARGS)).toMatchObject({ httpStatus: 409, body: { code: 'CHANGED_WHILE_SENDING' } });
+    prisma.abiDocument.findUnique.mockReset();
   });
 });

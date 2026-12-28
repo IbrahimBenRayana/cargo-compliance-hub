@@ -8,16 +8,57 @@
  * only source of the release verdict. Everything else that needs the filer
  * alerts once (deduped on entry, code and CBP's date and time). The notices
  * themselves stay on the entry's CBP record (the matched inbound row).
+ *
+ * The people of an entry are told about its entry summary status notices (UC)
+ * here too; summaryStatus.ts says about which ones, entryVerdicts what they
+ * change on the entry.
  */
+import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
-import { notify } from '../notifications.js';
+import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
+import { emitWebhook } from '../webhooks.js';
 import { cbpDate, formatCbpDate, type ResponseSummary, type StatusNotice } from './responses.js';
 
 const HOLD = new Set(['03', '04', '29', '33', '34', '90', '99']);
 const DOCUMENT = new Set(['84', '85', '96']);
 const REQUEST_REJECTED = new Set(['86', '87']);
 const PROBLEM = new Set(['71', '74', '75', '76', '79', '80', '81', '82', '89']);
+
+const hash = (words: string[]) => createHash('sha256').update(JSON.stringify(words)).digest('hex').slice(0, 16);
+
+/**
+ * Tells the entry's people what CBP did to its summary (UC), once, and the
+ * webhook when CBP rejected the version it holds. Throws when that cannot be
+ * stored, so the message is handled again.
+ */
+export async function applySummaryStatusNotice(opts: {
+  docId: string; messageId: string; summary: ResponseSummary; standing: { current: boolean; onFile: true | null } | null;
+}): Promise<void> {
+  const [n] = opts.summary.notices ?? [];
+  if (!n?.title) return;
+  const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
+  if (!doc) return;
+  const text = opts.summary.conditions[0].guidance ?? n.narrative;
+  const on = cbpDate(n.date);
+  // CBP sends a courtesy copy of some requests. Each rejection is its own: two versions can be rejected on one day.
+  const dedupeKey = `uc_${doc.id}_${n.code}_${n.date}_${hash([n.code === '4' ? opts.messageId : text])}`;
+  const told = await prisma.notification.findFirst({ where: { dedupeKey }, select: { id: true } });
+  await notifyOrThrow({
+    kind: 'entry_cbp_notice',
+    ...(n.code === 'C' && { severity: 'info' as const }), // the detention ended
+    audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
+    title: n.title,
+    message: `${text}${doc.mbolNumber ? ` Bill ${doc.mbolNumber}.` : ''}${on ? ` Dated ${formatCbpDate(on)}.` : ''}`,
+    linkUrl: `/abi-documents/${doc.id}`,
+    metadata: { entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
+    abiDocumentId: doc.id,
+    dedupeKey,
+  });
+  if (n.code === '4' && !told && opts.standing?.current) {
+    emitWebhook(doc.orgId, 'entry.rejected', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, onFile: opts.standing.onFile });
+  }
+}
 
 export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
   const notices = opts.summary.notices ?? [];
@@ -29,7 +70,10 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   const bill = doc.mbolNumber ? ` (bill ${doc.mbolNumber})` : '';
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
-  const alert = (n: StatusNotice, title: string, message: string) => notify({
+  /** CBP can send the same code twice in a minute, about different things. Only what people get to read counts. */
+  const wording = (n: StatusNotice) => hash([DOCUMENT.has(n.code) ? n.documentType ?? '' : '', n.code === '25' ? '' : n.narrative, REQUEST_REJECTED.has(n.code) ? opts.summary.reason ?? '' : '']);
+  // A notice that cannot be stored throws: the message is then handled again, and each notice is stored once.
+  const notice = (n: StatusNotice, title: string, message: string): NotifyEvent => ({
     kind: 'entry_cbp_notice',
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title,
@@ -37,25 +81,30 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
     linkUrl: `/abi-documents/${doc.id}`,
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
     abiDocumentId: doc.id,
-    dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}`,
+    dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}_${wording(n)}`,
   });
+  const alert = (n: StatusNotice, title: string, message: string) => notifyOrThrow(notice(n, title, message));
 
   for (const n of notices) {
     if (n.code === '23') {
       if (cancelled) continue;
       cancelled = true;
       const why = notices.filter((x) => x.code === '26' || x.code === '28').map((x) => x.narrative.toLowerCase());
-      await prisma.abiDocument.update({
-        where: { id: doc.id },
-        data: {
-          cargoReleaseStatus: 'CANCELLED',
-          status: 'CANCELLED',
-          pendingAction: null,
-          lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
-        },
+      // Together: a cancelled entry is not announced again, so its notice must not get lost.
+      const publish = await prisma.$transaction(async (tx) => {
+        await tx.abiDocument.update({
+          where: { id: doc.id },
+          data: {
+            cargoReleaseStatus: 'CANCELLED',
+            status: 'CANCELLED',
+            pendingAction: null,
+            lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
+          },
+        });
+        return notifyIn(tx, notice(n, `CBP cancelled entry ${ref}`,
+          `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`));
       });
-      await alert(n, `CBP cancelled entry ${ref}`,
-        `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`);
+      publish();
     } else if (n.code === '25') {
       if (cancelled) continue;
       const warned = cbpDate(n.date);

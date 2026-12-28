@@ -12,36 +12,113 @@
  * number, without changing its status; the filing-level verdict logic decides
  * what they mean.
  */
+import type { CbpTransmission } from '@prisma/client';
 import { prisma } from '../../config/database.js';
-import type { InboundHandler } from './dispatcher.js';
-import { summarizeResponse } from './responses.js';
+import type { InboundHandler, InboundRow } from './dispatcher.js';
+import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
+import { summarizeResponse, type ResponseSummary } from './responses.js';
+import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
-import { applyEntryVerdict } from './entryVerdicts.js';
-import { applyEntryStatusNotice } from './entryStatusNotices.js';
+import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
+import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
+
+/** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
+const store = (row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary) =>
+  prisma.cbpInboundMessage.update({
+    where: { id: row.id },
+    data: { matchedEntityType: 'abi_document', matchedEntityId: docId, transmissionId, parsed: JSON.parse(JSON.stringify(summary)) },
+  });
+
+/** Returns the transmission the release turned out to be about. */
+async function storeAndApplyRelease(row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary): Promise<string> {
+  await store(row, transmissionId, docId, summary);
+  return (await applyCargoRelease({ docId, messageId: row.id })) ?? transmissionId;
+}
+
+/**
+ * Our staff had found that CBP did not have this send (resolveSend.ts), and it
+ * answers after all. The message is filed under the send, not its record, and
+ * changes nothing; unanswered.ts alerts our staff.
+ */
+const answeredAfterAll = (transmissionId: string, summary: ResponseSummary) =>
+  ({ entityType: 'cbp_transmission', entityId: transmissionId, transmissionId, parsed: summary });
+
+const bare = (number: string | null | undefined) => number?.replace(/[^0-9A-Z]/gi, '') || null;
+/** Whether an answer names the filing we sent; null when it, or our record, has no number to tell by. */
+function namesOurs(tx: CbpTransmission, { keys }: ResponseSummary, lines: string[]): boolean | null {
+  const entry = bare(tx.entryNumber);
+  if (entry && keys.entryNumber !== undefined && !/^[A-Z0-9]{3}\d{8}$/i.test(bare(keys.entryNumber) ?? '')) {
+    // Not an entry number: CBP writes it in other columns than we read.
+    return new RegExp(`${entry.slice(0, 3)} *${entry.slice(3)}`).test(lines.join('\n')) || null;
+  }
+  const inbond = bare(keys.inbondNumber);
+  // An in-bond event can go out under another number than the in-bond itself has.
+  if (inbond && tx.wireText.includes(inbond)) return true;
+  const pairs = [[entry, bare(keys.entryNumber)], [bare(tx.isfTransactionNumber), bare(keys.isfTransactionNumber)], [bare(tx.inbondNumber), inbond]]
+    .filter(([ours, theirs]) => ours && theirs);
+  return pairs.length === 0 ? null : pairs.every(([ours, theirs]) => ours === theirs);
+}
+
+/** Our tag came back, so CBP has the send, whatever we thought of it and whatever the answer says. */
+async function cbpHasIt(tx: CbpTransmission): Promise<void> {
+  if (!['QUEUED', 'UNKNOWN', 'FAILED', 'NOT_RECEIVED'].includes(tx.status)) return;
+  const sent = { status: 'SENT', sentAt: tx.sentAt ?? tx.sendStartedAt ?? tx.createdAt, lastError: null };
+  await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['QUEUED', 'UNKNOWN'] } }, data: sent });
+  // Whoever sent it was told it failed, so it may go out twice: unanswered.ts warns our staff by this mark.
+  await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'FAILED' }, data: { ...sent, alertedFor: 'NOT_SENT' } });
+  await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'NOT_RECEIVED' }, data: { lastError: ANSWERED_AFTER_ALL } });
+}
+
+/**
+ * What CBP writes about an entry on its own. About a send we took for not
+ * received, a UC is told but changes nothing. Returns the transmission it is about.
+ */
+async function applyNotices(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<string> {
+  if (tx.entityType !== 'abi_document' || !tx.entityId) return tx.id;
+  // Cargo release status notices: holds, documents, CBP cancelling the entry.
+  if (summary.application === 'SO' && tx.status !== 'NOT_RECEIVED') await applyEntryStatusNotice({ docId: tx.entityId, summary });
+  if (summary.application !== 'UC') return tx.id;
+  // What CBP did to the entry summary since: documents it wants, a rejection, a detention.
+  const known = tx.status !== 'NOT_RECEIVED';
+  if (known) await store(row, tx.id, tx.entityId, summary);
+  const standing = known ? await applySummaryRevocation(tx.entityId, row.receivedAt ?? new Date()) : null;
+  await applySummaryStatusNotice({ docId: tx.entityId, messageId: row.id, summary, standing });
+  return standing?.about ?? tx.id;
+}
 
 export const taggedTransmissionHandler: InboundHandler = async (row) => {
   if (!row.userDataTag?.startsWith('MCL')) return null;
   const tx = await prisma.cbpTransmission.findUnique({ where: { userDataTag: row.userDataTag } });
   if (!tx) return null;
   const summary = summarizeResponse(row.application, row.lines);
+  // We send one filing under a tag. An answer that names another is not ours, and of several under it ours has to name it.
+  const ours = namesOurs(tx, summary, row.lines);
+  await cbpHasIt(tx);
+  if (ours === false || (ours === null && row.sharesTag)) return null;
+  const about = await applyNotices(row, tx, summary);
+  if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
+  // CBP answers an entry twice: AX for the summary, SX for its release. Only
+  // AX settles the send, or nobody would notice when that one never comes.
+  const releaseOnly = tx.application === 'AE' && tx.entityType === 'abi_document' && summary.application === 'SX';
   if (summary.verdict !== 'INFO') {
-    await prisma.cbpTransmission.update({
-      where: { id: tx.id },
+    const { count } = await prisma.cbpTransmission.updateMany({
+      where: { id: tx.id, status: { not: 'NOT_RECEIVED' } },
       data: {
-        status: summary.verdict,
-        respondedAt: new Date(),
+        ...(!releaseOnly && { status: summary.verdict, respondedAt: new Date() }),
         isfTransactionNumber: tx.isfTransactionNumber ?? summary.keys.isfTransactionNumber,
         entryNumber: tx.entryNumber ?? summary.keys.entryNumber,
         inbondNumber: tx.inbondNumber ?? summary.keys.inbondNumber,
       },
     });
+    if (count === 0) return answeredAfterAll(tx.id, summary); // marked so just now
     // The filing itself follows CBP's verdict (status, notify, webhook, billing).
     if (tx.entityType === 'filing' && tx.entityId) {
       await applyIsfVerdict({ filingId: tx.entityId, transmissionId: tx.id, filerCode: tx.filerCode, summary });
     }
     if (tx.entityType === 'abi_document' && tx.entityId) {
-      await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
+      if (summary.application === 'SX') await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
+      else await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary, receivedAt: row.receivedAt });
     }
     if ((tx.entityType === 'inbond_filing' || tx.entityType === 'inbond_event') && tx.entityId) {
       await applyInbondVerdict({ entityType: tx.entityType, entityId: tx.entityId, transmissionId: tx.id, summary });
@@ -50,7 +127,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
-    transmissionId: tx.id,
+    transmissionId: about,
     parsed: summary,
   };
 };
@@ -59,26 +136,19 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   const summary = summarizeResponse(row.application, row.lines);
   const { isfTransactionNumber, entryNumber } = summary.keys;
   if (!isfTransactionNumber && !entryNumber) return null;
-  const tx = await prisma.cbpTransmission.findFirst({
-    where: isfTransactionNumber
-      ? { isfTransactionNumber, environment: row.environment, status: { not: 'FAILED' } }
-      : { entryNumber, environment: row.environment, status: { not: 'FAILED' } },
-    orderBy: { createdAt: 'desc' },
-  });
+  const tx = await latestSend({ environment: row.environment, ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber }) });
   if (!tx) return null;
-  // A cargo release response (SX) may come without our tag: it settles the
-  // entry's release by entry number. Other unsolicited messages are recorded only.
+  const about = await applyNotices(row, tx, summary);
+  if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
+  // A cargo release response (SX) may come without our tag.
+  let transmissionId = about;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
-    await applyEntryVerdict({ docId: tx.entityId, transmissionId: tx.id, summary });
-  }
-  // Cargo release status notices (holds, documents, CBP cancelling the entry).
-  if (summary.application === 'SO' && tx.entityType === 'abi_document' && tx.entityId) {
-    await applyEntryStatusNotice({ docId: tx.entityId, summary });
+    transmissionId = await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
   }
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
-    transmissionId: tx.id,
+    transmissionId,
     parsed: summary,
   };
 };
@@ -94,11 +164,9 @@ export const inbondStatusHandler: InboundHandler = async (row) => {
   const summary = summarizeResponse(row.application, row.lines);
   const inbondNumber = summary.keys.inbondNumber;
   if (!inbondNumber) return null;
-  const tx = await prisma.cbpTransmission.findFirst({
-    where: { inbondNumber, environment: row.environment, status: { not: 'FAILED' }, entityType: { in: ['inbond_filing', 'inbond_event'] } },
-    orderBy: { createdAt: 'desc' },
-  });
+  const tx = await latestSend({ inbondNumber, environment: row.environment, entityType: { in: ['inbond_filing', 'inbond_event'] } });
   if (!tx?.entityId) return null;
+  if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   const filingId = tx.entityType === 'inbond_event'
     ? (await prisma.inbondEvent.findUnique({ where: { id: tx.entityId }, select: { filingId: true } }))?.filingId
     : tx.entityId;

@@ -7,13 +7,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
-  prisma: { cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() }, inbondEvent: { findUnique: vi.fn() } },
+  prisma: { cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, inbondEvent: { findUnique: vi.fn() } },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 const { summary, applyIsf } = vi.hoisted(() => ({ summary: vi.fn(), applyIsf: vi.fn() }));
 vi.mock('../responses.js', () => ({ summarizeResponse: summary }));
 vi.mock('../isfVerdicts.js', () => ({ applyIsfVerdict: applyIsf }));
-vi.mock('../entryVerdicts.js', () => ({ applyEntryVerdict: vi.fn() }));
+vi.mock('../entryVerdicts.js', () => ({ applyEntryVerdict: vi.fn(), applyCargoRelease: vi.fn() }));
 const { applyNotice } = vi.hoisted(() => ({ applyNotice: vi.fn() }));
 vi.mock('../entryStatusNotices.js', () => ({ applyEntryStatusNotice: applyNotice }));
 const { inbond } = vi.hoisted(() => ({ inbond: { applyInbondVerdict: vi.fn(), applyInbondStatusNotification: vi.fn() } }));
@@ -22,11 +22,11 @@ vi.mock('../inbondVerdicts.js', () => inbond);
 import { taggedTransmissionHandler, businessKeyHandler, inbondStatusHandler } from '../transmissionHandlers.js';
 
 const row = (tag: string | null, application = 'SN') => ({ id: 'r1', environment: 'PROD', application, userDataTag: tag, lines: ['A', 'Z'] });
-const TX = { id: 't1', entityType: 'filing', entityId: 'f1', status: 'SENT', isfTransactionNumber: null, entryNumber: null };
+const TX = { wireText: 'x', id: 't1', entityType: 'filing', entityId: 'f1', status: 'SENT', isfTransactionNumber: null, entryNumber: null };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  prisma.cbpTransmission.update.mockResolvedValue({});
+  prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 1 });
 });
 
 describe('taggedTransmissionHandler', () => {
@@ -35,8 +35,8 @@ describe('taggedTransmissionHandler', () => {
     summary.mockReturnValue({ verdict: 'ACCEPTED', conditions: [], keys: { isfTransactionNumber: 'S7P-1' } });
     const m = await taggedTransmissionHandler(row('MCLABC'));
     expect(prisma.cbpTransmission.findUnique).toHaveBeenCalledWith({ where: { userDataTag: 'MCLABC' } });
-    expect(prisma.cbpTransmission.update).toHaveBeenCalledWith({
-      where: { id: 't1' },
+    expect(prisma.cbpTransmission.updateMany).toHaveBeenCalledWith({
+      where: { id: 't1', status: { not: 'NOT_RECEIVED' } },
       data: expect.objectContaining({ status: 'ACCEPTED', isfTransactionNumber: 'S7P-1', respondedAt: expect.any(Date) }),
     });
     expect(m).toMatchObject({ entityType: 'filing', entityId: 'f1', transmissionId: 't1' });
@@ -48,11 +48,19 @@ describe('taggedTransmissionHandler', () => {
     expect(await taggedTransmissionHandler(row(null))).toBeNull();
   });
 
+  it('leaves the record alone when the send was marked not received while its answer was being handled', async () => {
+    prisma.cbpTransmission.findUnique.mockResolvedValue(TX);
+    prisma.cbpTransmission.updateMany.mockResolvedValue({ count: 0 });
+    summary.mockReturnValue({ verdict: 'ACCEPTED', conditions: [], keys: {} });
+    expect(await taggedTransmissionHandler(row('MCLABC'))).toMatchObject({ entityType: 'cbp_transmission', transmissionId: 't1' });
+    expect(applyIsf).not.toHaveBeenCalled();
+  });
+
   it('does not change status for an informational message', async () => {
     prisma.cbpTransmission.findUnique.mockResolvedValue(TX);
     summary.mockReturnValue({ verdict: 'INFO', conditions: [], keys: {} });
     await taggedTransmissionHandler(row('MCLABC'));
-    expect(prisma.cbpTransmission.update).not.toHaveBeenCalled();
+    expect(prisma.cbpTransmission.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -78,9 +86,9 @@ describe('businessKeyHandler', () => {
     prisma.cbpTransmission.findFirst.mockResolvedValue(TX);
     const m = await businessKeyHandler(row(null, 'SA'));
     expect(prisma.cbpTransmission.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { isfTransactionNumber: 'S7P-1', environment: 'PROD', status: { not: 'FAILED' } },
+      where: { isfTransactionNumber: 'S7P-1', environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } },
     }));
-    expect(prisma.cbpTransmission.update).not.toHaveBeenCalled();
+    expect(prisma.cbpTransmission.updateMany).not.toHaveBeenCalled();
     expect(m).toMatchObject({ entityType: 'filing', entityId: 'f1', transmissionId: 't1' });
   });
 
@@ -88,7 +96,16 @@ describe('businessKeyHandler', () => {
     summary.mockReturnValue({ application: 'SX', verdict: 'ACCEPTED', conditions: [], keys: { entryNumber: 'ABC12345676' } });
     prisma.cbpTransmission.findFirst.mockResolvedValue(null);
     await businessKeyHandler(row(null, 'SX'));
-    expect(prisma.cbpTransmission.findFirst.mock.calls[0][0].where).toEqual({ entryNumber: 'ABC12345676', environment: 'PROD', status: { not: 'FAILED' } });
+    const looked = prisma.cbpTransmission.findFirst.mock.calls.map(([q]) => q.where);
+    expect(looked).toContainEqual({ entryNumber: 'ABC12345676', environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } });
+    expect(looked.every((w) => w.status === 'NOT_RECEIVED' || w.status.notIn.includes('FAILED'))).toBe(true);
+  });
+
+  it.each(['SO', 'SX', 'SA'])('an %s that can only be about a send found not to have arrived changes nothing', async (application) => {
+    summary.mockReturnValue({ application, verdict: 'ACCEPTED', conditions: [], keys: { entryNumber: 'ABC12345676' } });
+    prisma.cbpTransmission.findFirst.mockResolvedValueOnce({ ...TX, entityType: 'abi_document', entityId: 'd1', status: 'NOT_RECEIVED' }).mockResolvedValueOnce(null);
+    expect(await businessKeyHandler(row(null, application))).toMatchObject({ entityType: 'cbp_transmission', entityId: 't1', transmissionId: 't1' });
+    expect(applyNotice).not.toHaveBeenCalled();
   });
 
   it('leaves a message with no known keys unmatched', async () => {
@@ -102,7 +119,7 @@ describe('in-bond correlation', () => {
     prisma.cbpTransmission.findUnique.mockResolvedValue({ ...TX, entityType: 'inbond_filing', entityId: 'b1', inbondNumber: null });
     summary.mockReturnValue({ verdict: 'ACCEPTED', conditions: [], keys: { inbondNumber: '123456782' } });
     await taggedTransmissionHandler(row('MCLABC', 'QT'));
-    expect(prisma.cbpTransmission.update.mock.calls[0][0].data).toMatchObject({ inbondNumber: '123456782' });
+    expect(prisma.cbpTransmission.updateMany.mock.calls[0][0].data).toMatchObject({ inbondNumber: '123456782' });
     expect(inbond.applyInbondVerdict).toHaveBeenCalledWith(expect.objectContaining({ entityType: 'inbond_filing', entityId: 'b1', transmissionId: 't1' }));
     expect(applyIsf).not.toHaveBeenCalled();
   });
@@ -119,9 +136,16 @@ describe('in-bond correlation', () => {
     prisma.cbpTransmission.findFirst.mockResolvedValue({ id: 't1', entityType: 'inbond_event', entityId: 'e1' });
     prisma.inbondEvent.findUnique.mockResolvedValue({ filingId: 'b1' });
     const m = await inbondStatusHandler(row(null, 'NS'));
-    expect(prisma.cbpTransmission.findFirst.mock.calls[0][0].where).toMatchObject({ inbondNumber: '123456782', environment: 'PROD', status: { not: 'FAILED' } });
+    expect(prisma.cbpTransmission.findFirst.mock.lastCall![0].where).toMatchObject({ inbondNumber: '123456782', environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } });
     expect(inbond.applyInbondStatusNotification).toHaveBeenCalledWith(expect.objectContaining({ filingId: 'b1' }));
     expect(m).toMatchObject({ entityType: 'inbond_filing', entityId: 'b1', transmissionId: 't1' });
+  });
+
+  it('an NS that can only be about a send found not to have arrived changes nothing', async () => {
+    summary.mockReturnValue({ verdict: 'INFO', conditions: [{ code: '3W' }], keys: { inbondNumber: '123456782' } });
+    prisma.cbpTransmission.findFirst.mockResolvedValueOnce({ id: 't1', application: 'QP', action: 'A', entityType: 'inbond_filing', entityId: 'b1', status: 'NOT_RECEIVED' }).mockResolvedValueOnce(null);
+    expect(await inbondStatusHandler(row(null, 'NS'))).toMatchObject({ entityType: 'cbp_transmission', transmissionId: 't1' });
+    expect(inbond.applyInbondStatusNotification).not.toHaveBeenCalled();
   });
 
   it('leaves an NS for an in-bond we never sent unclaimed', async () => {

@@ -14,7 +14,7 @@ export function useSend(onPlanLimit: (p: { capability?: Capability }) => void) {
   const send = async (f: Filing): Promise<boolean> => {
     setSendingId(f.id);
     try {
-      await submit.mutateAsync(f.id);
+      await submit.mutateAsync(f);
       toast.success(`${refOf(f)} sent to CBP.`);
       return true;
     } catch (err: any) {

@@ -10,10 +10,12 @@
  *   3. filer identity: the client's own ABI filer code with our service
  *      center approved, and the originator CBP assigned them
  *   4. build; engine issues come back as a 422 with fields and CBP codes
- *   5. atomic claim (status -> SENDING) for FRI/FRC/FRX
- *   6. transmitNative: FAILED rolls back; SENT and UNKNOWN wait for CBP
+ *   5. transmitNative claims the bill (status -> SENDING) for FRI/FRC/FRX and
+ *      stores the transmission row in one transaction
+ *   6. then it sends: FAILED has already put the bill back; SENT and UNKNOWN
+ *      end SENDING (settleAirBill) and wait for CBP
  */
-import { Prisma } from '@prisma/client';
+import { Prisma, type AirHouseWaybill } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import {
@@ -30,7 +32,7 @@ import { cbpAirAddress, wrapTypeB, CRLF } from '../../abi-engine/airAms/codec.js
 import { allowedHouseActions, stateOnSent, type HouseAction, type HouseState, type HouseStatus } from '../../abi-engine/airAms/status.js';
 import { seesRollout } from '../rollout.js';
 import { loadOrgCbpConfig, resolveAirAmsFiler } from './filerIdentity.js';
-import { transmitNative } from './nativeTransmit.js';
+import { afterSend, transmitNative } from './nativeTransmit.js';
 import { cbpAirTransport, cbpTrafficConfig } from './transport.js';
 import { AIR_ENTITY } from './airAmsVerdicts.js';
 
@@ -48,19 +50,6 @@ export interface AirCaller {
 
 /** The house data the app stores in AirHouseWaybill.payload. */
 export type HousePayload = Omit<HouseWaybillInput, 'mawb' | 'hawb'>;
-
-interface StoredBill {
-  id: string;
-  orgId: string;
-  mawbPrefix: string;
-  mawbSerial: string;
-  hawbNumber: string;
-  status: string;
-  aceRecord: boolean;
-  lastAction: string | null;
-  payload: unknown;
-  carrierDetail: unknown;
-}
 
 interface CarrierDetail {
   ccl?: { airport: string; carrier: string } | null;
@@ -96,8 +85,8 @@ function transportEnvironment(): 'CERT' | 'PROD' | 'MOCK' {
  * cargo control location and flight (FSC/10), every later message must
  * carry them (Line Identifiers, CCL Note 1), so they override what was keyed.
  */
-export function houseInputOf(bill: Pick<StoredBill, 'mawbPrefix' | 'mawbSerial' | 'hawbNumber' | 'payload' | 'carrierDetail'>): HouseWaybillInput {
-  const payload = (bill.payload ?? {}) as HousePayload;
+export function houseInputOf(bill: Pick<AirHouseWaybill, 'mawbPrefix' | 'mawbSerial' | 'hawbNumber' | 'payload' | 'carrierDetail'>): HouseWaybillInput {
+  const payload = (bill.payload ?? {}) as unknown as HousePayload;
   const carrier = (bill.carrierDetail ?? {}) as CarrierDetail;
   return {
     ...payload,
@@ -140,12 +129,24 @@ export function buildForAction(bill: Parameters<typeof houseInputOf>[0], action:
 
 const isOutcome = (v: BuiltAirMessage | AirOutcome): v is AirOutcome => 'httpStatus' in v;
 
+/**
+ * End SENDING once the message left or may have. What the bill says next was
+ * written when it was claimed, except the status. The sweeper repeats this for
+ * a send whose process died.
+ */
+export async function settleAirBill(bill: { id: string; lastAction: string | null }, transmissionId: string): Promise<void> {
+  await prisma.airHouseWaybill.updateMany({
+    where: { id: bill.id, status: 'SENDING', lastTransmissionId: transmissionId },
+    data: { status: bill.lastAction === 'FRX' ? 'CANCEL_SENT' : 'SENT' },
+  });
+}
+
 /** Send one CAMIR-Air message for a house bill. */
 export async function transmitAirHouse(caller: AirCaller, action: HouseAction, opts: SendOptions = {}): Promise<AirOutcome> {
   const refused = switchRefusal(caller.isPlatformAdmin);
   if (refused) return refused;
 
-  const bill = (await prisma.airHouseWaybill.findFirst({ where: { id: caller.waybillId, orgId: caller.orgId } })) as StoredBill | null;
+  const bill = await prisma.airHouseWaybill.findFirst({ where: { id: caller.waybillId, orgId: caller.orgId } });
   if (!bill) return { httpStatus: 404, body: { error: 'House air waybill not found.' } };
 
   const state: HouseState = {
@@ -181,15 +182,7 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
   const wire = wrapTypeB({ cbpAddress, originator: cfg.airAmsOriginator, lines: built.lines });
 
   // FRI/FRC/FRX change the bill: claim it so two clicks cannot send twice.
-  const changesBill = action !== 'FSQ';
-  if (changesBill) {
-    const claimed = await prisma.airHouseWaybill.updateMany({
-      where: { id: bill.id, status: bill.status },
-      data: { status: 'SENDING' },
-    });
-    if (claimed.count === 0) return { httpStatus: 409, body: { error: 'This bill changed while sending; reload and try again.', code: 'AIR_AMS_CONFLICT' } };
-  }
-
+  const next = action === 'FSQ' ? null : stateOnSent(state, action);
   const result = await transmitNative({
     transport: cbpAirTransport,
     orgId: caller.orgId,
@@ -202,9 +195,53 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
     reference: `${bill.mawbPrefix}-${bill.mawbSerial}-${bill.hawbNumber}`.slice(0, 35),
     // CAMIR-Air has no field CBP echoes back; the tag stays our row key only.
     buildWire: () => wire.split(CRLF),
+    claim: next
+      ? {
+          take: async (tx, transmissionId) => {
+            const claimed = await tx.airHouseWaybill.updateMany({
+              where: {
+                id: bill.id, status: bill.status, lastTransmissionId: bill.lastTransmissionId, aceRecord: bill.aceRecord, lastAction: bill.lastAction,
+                // An edit landing after the build must not go out unsent.
+                mawbPrefix: bill.mawbPrefix, mawbSerial: bill.mawbSerial, hawbNumber: bill.hawbNumber,
+                payload: { equals: bill.payload as Prisma.InputJsonValue },
+                carrierDetail: { equals: (bill.carrierDetail as Prisma.InputJsonValue | null) ?? Prisma.DbNull },
+              },
+              data: {
+                status: 'SENDING',
+                aceRecord: next.aceRecord,
+                lastAction: next.lastAction,
+                lastTransmissionId: transmissionId,
+                lastErrors: Prisma.DbNull,
+                wireText: built.lines.join('\n'),
+                sentAt: new Date(),
+              },
+            });
+            return claimed.count === 1;
+          },
+          prior: {
+            kind: 'air_house_waybill',
+            status: bill.status,
+            lastTransmissionId: bill.lastTransmissionId,
+            aceRecord: bill.aceRecord,
+            lastAction: bill.lastAction,
+            lastErrors: bill.lastErrors,
+            wireText: bill.wireText,
+            sentAt: bill.sentAt?.toISOString() ?? null,
+          },
+          audit: { userId: caller.userId, action: `air_ams.native_${action.toLowerCase()}`, details: {
+            ...(opts.amendment && { amendmentCode: opts.amendment.code }),
+            ...(built.warnings.length > 0 && { sentDespite: built.warnings.map(({ field, cbpError }) => ({ field, cbpError })) }),
+          } },
+        }
+      : undefined,
   });
 
-  await prisma.airWaybillEvent.create({
+  if (result.status === 'NOT_CLAIMED') {
+    return { httpStatus: 409, body: { error: 'This bill changed while sending; reload and try again.', code: 'AIR_AMS_CONFLICT' } };
+  }
+
+  if (next && result.status !== 'FAILED') await afterSend(result.id, () => settleAirBill({ id: bill.id, lastAction: next.lastAction }, result.id));
+  await afterSend(result.id, () => prisma.airWaybillEvent.create({
     data: {
       waybillId: bill.id,
       kind: built.smi,
@@ -213,27 +250,7 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
       transmissionId: result.id,
       detail: { lines: built.lines, warnings: built.warnings } as unknown as Prisma.InputJsonValue,
     },
-  });
-
-  if (changesBill) {
-    if (result.status === 'FAILED') {
-      await prisma.airHouseWaybill.updateMany({ where: { id: bill.id, status: 'SENDING' }, data: { status: bill.status } });
-    } else {
-      const next = stateOnSent(state, action);
-      await prisma.airHouseWaybill.updateMany({
-        where: { id: bill.id, status: 'SENDING' },
-        data: {
-          status: next.status,
-          aceRecord: next.aceRecord,
-          lastAction: next.lastAction,
-          lastTransmissionId: result.id,
-          lastErrors: Prisma.DbNull,
-          wireText: built.lines.join('\n'),
-          sentAt: new Date(),
-        },
-      });
-    }
-  }
+  }));
 
   if (result.status === 'FAILED' && result.lastError?.includes('air queues are not configured')) {
     return {

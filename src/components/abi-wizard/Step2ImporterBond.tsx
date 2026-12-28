@@ -10,6 +10,8 @@ import {
   SelectField,
   TextField,
 } from './shared';
+import { ClientPicker } from '@/components/clients/ClientPicker';
+import { fillEntry, paymentTypeChange } from '@/lib/clientFill';
 import IorDeclarationFields from './IorDeclarationFields';
 import { iorNumberChange, TAXID_HINT } from './validators';
 
@@ -40,6 +42,18 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
 
   return (
     <div className="space-y-8">
+      <ClientPicker
+        clientId={value.clientId}
+        number={(ior.brokerActingAsIor ? ior.principalOnPoa : ior.number) ?? ''}
+        asPrincipal={ior.brokerActingAsIor}
+        onChoose={(file, before, numberId) => {
+          if (!file) return onChange({ clientId: null });
+          const { patch, report } = fillEntry(value, { file, before, numberId });
+          onChange({ clientId: file.client.id, ...patch });
+          return report;
+        }}
+      />
+
       <div>
         <SectionHeader
           icon={<Building2 className="h-4 w-4 text-primary" />}
@@ -137,17 +151,7 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
                 ? String(payment.typeCode)
                 : ''
             }
-            onChange={(v) => {
-              // Statement fields follow the payment type (CATAIR note y):
-              // clear the ones the new type does not take.
-              const typeCode = Number(v);
-              const monthly = typeCode >= 6;
-              setPayment({
-                typeCode,
-                ...(typeCode === 1 && { preliminaryStatementDate: undefined }),
-                ...(!monthly && { periodicStatementMonth: undefined }),
-              });
-            }}
+            onChange={(v) => setPayment(paymentTypeChange(Number(v)))}
             options={PAYMENT_TYPE_CODES}
             hint="ABI payment method code."
             error={errors['payment.typeCode']}

@@ -65,7 +65,7 @@ vi.mock('../../../config/database.js', () => {
         return { count: rows.length };
       },
     },
-    filingDocument: { create: async ({ data }: Row) => { const row = { id: id(), ...data }; db.filingDocuments.push(row); return row; } },
+    filingDocument: { findMany: async () => [], create: async ({ data }: Row) => { const row = { id: id(), ...data }; db.filingDocuments.push(row); return row; } },
     // Deliberately no `update`: nothing in extraction may write a filing's fields.
     filing: { findFirst: async ({ where }: Row) => db.filings.find((f) => matches(f, where)) ?? null },
     htsRateLine: { findFirst: async ({ where }: Row) => (db.hts.some((h) => h.startsWith(where.htsNumber.startsWith)) ? { htsNumber: 'x' } : null) },

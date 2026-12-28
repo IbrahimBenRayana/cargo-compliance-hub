@@ -7,6 +7,8 @@
  * Covers CREATE (createAbiDocumentForOrg) and SEND (sendAbiDocumentToCBP).
  * The send path's polling subsystem lives in ./abiPolling.ts.
  */
+import { sameImporter } from './clients/clients.js';
+import type { Acknowledged } from './clients/readiness.js';
 import { stampIorAttestation } from './abi/iorAttestation.js';
 import { dataIncomplete } from './cbp/entryIncomplete.js';
 import { transmitEntryNative } from './cbp/nativeEntry.js';
@@ -29,6 +31,9 @@ import { sanitizeErrorMessage } from './errorTranslator.js';
 import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from '../schemas/abiDocument.js';
 import { writeAuditLog } from './auditLog.js';
 import { notify } from './notifications.js';
+import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from './editRecord.js';
+import { answered, keepReason, leftUnknown, onItsWay, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
+import { earlierSendRefusal, earlierSendUnknown, entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { captureNativeShadow } from './abiShadow.js';
 import { pollABIDocumentStatus } from './abiPolling.js';
@@ -44,7 +49,7 @@ type CreateAbiInput = z.infer<typeof createABIDocumentSchema>;
 
 // ─── Create a DRAFT ABI Entry document ─────────────────────
 export async function createAbiDocumentForOrg(params: {
-  data: CreateAbiInput;
+  data: CreateAbiInput & { clientId?: string | null };
   orgId: string;
   userId: string;
   /** The signed-in user, when a person may confirm a U.S. IOR. Absent for the public API. */
@@ -62,6 +67,7 @@ export async function createAbiDocumentForOrg(params: {
   }
 
   let initialPayload: any = providedPayload ?? {};
+  let { clientId } = data;
 
   // Optional pre-fill from a linked ISF filing (same org). Runs first so a
   // manifest query's CBP-derived shipment fields can override it below.
@@ -70,6 +76,9 @@ export async function createAbiDocumentForOrg(params: {
     if (!linkedFiling) {
       return { httpStatus: 404, body: { error: 'Linked ISF filing not found' } };
     }
+    // Not for another importer than the ISF's, and not when the caller said that there is none.
+    const importer = providedPayload?.ior?.number;
+    if (clientId === undefined && (!importer || sameImporter(importer, linkedFiling.importerNumber))) clientId = linkedFiling.clientId;
     const filingPrefill = prefillFromFiling(linkedFiling);
     initialPayload = { ...filingPrefill, ...initialPayload };
     if (filingPrefill.manifest && !providedPayload?.manifest) {
@@ -107,6 +116,7 @@ export async function createAbiDocumentForOrg(params: {
         payload: initialPayload,
         filingId: filingId ?? null,
         manifestQueryId: manifestQueryId ?? null,
+        clientId,
         ...denorm,
       },
     });
@@ -177,10 +187,16 @@ export async function sendAbiDocumentToCBP(params: {
   orgId: string;
   userId: string;
   requestMeta?: AuditMeta;
+  /** The API key that asked for it, when it was not a person in the app. */
+  apiKeyId?: string;
   /** Send despite CTPAT warnings (native only; spec §4 R4/R5). */
-  acknowledgeWarnings?: boolean;
+  acknowledgeWarnings?: Acknowledged;
   /** Sent from the app: a U.S. IOR needs a named user's confirmation (R6). */
   requireUsAttestation?: boolean;
+  /** Why a second entry for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
+  /** The request: which version the screen showed (editRecord.ts). */
+  opened?: unknown;
 }): Promise<AbiWriteOutcome> {
   const { docId, orgId, userId, requestMeta = {} } = params;
 
@@ -188,6 +204,7 @@ export async function sendAbiDocumentToCBP(params: {
   if (!doc) {
     return { httpStatus: 404, body: { error: 'ABI document not found' } };
   }
+  if (isStale(params.opened, doc)) return { httpStatus: 409, body: STALE_SEND };
 
   // A native entry CBP rejected is corrected and sent again under the same
   // entry number (audit FNA-12).
@@ -262,11 +279,14 @@ export async function sendAbiDocumentToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   if (((await loadOrgCbpConfig(orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
     // Keep the list columns (entry number, MBOL, ports) in step with the payload.
-    await prisma.abiDocument.updateMany({ where: { id: doc.id, status: doc.status }, data: denorm });
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation });
+    // What was checked above is this version; after an edit it is checked again.
+    const { count } = await prisma.abiDocument.updateMany({ where: { id: doc.id, version: doc.version }, data: denorm });
+    if (count === 0) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, checkedVersion: doc.version });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
-    const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
+    // CBP has it: failing to read our copy back must not look like a failed send.
+    const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } }).catch(() => ({ ...doc, status: 'SENT' }));
     return { httpStatus: 200, body: { data: updated, native: native.body } };
   }
 
@@ -281,12 +301,26 @@ export async function sendAbiDocumentToCBP(params: {
 
   // Atomic DRAFT→SENDING (single UPDATE with a status predicate — exactly one
   // concurrent caller wins; the loser short-circuits with the current status).
-  const claim = await prisma.abiDocument.updateMany({
-    where: { id: doc.id, status: 'DRAFT' },
-    data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
+  const reason = typedReason(params.duplicateReason);
+  const bills = entryBills(doc.payload);
+  let log = { id: '' };
+  const { others, again, count } = await prisma.$transaction(async (tx) => {
+    const others = await othersOnBill(tx, 'abi_document', doc, bills);
+    const again = await earlierSendUnknown(tx, 'abi_document', doc.id);
+    if ((others.length > 0 || again) && !reason) return { others, again, count: 0 };
+    const { count } = await tx.abiDocument.updateMany({
+      where: { id: doc.id, status: 'DRAFT', version: doc.version },
+      data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
+    });
+    if (count > 0) log = await tx.submissionLog.create({ data: { orgId, userId, correlationId: doc.id, method: 'POST', url: '/api/abi/documents', ...onItsWay(bills, null) } });
+    if (count > 0 && (others.length > 0 || again)) await keepReason(tx, 'abi_document', doc, userId, reason!, others, again);
+    return { others, again, count };
   });
-  if (claim.count === 0) {
+  if (again && !reason) return earlierSendRefusal('entry', others);
+  if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
+  if (count === 0) {
     const current = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
+    if (current && current.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return {
       httpStatus: 200,
       body: { data: current, note: `Another request already transitioned the document (now ${current?.status}).` },
@@ -294,21 +328,15 @@ export async function sendAbiDocumentToCBP(params: {
   }
   const sendingDoc = await prisma.abiDocument.findUniqueOrThrow({ where: { id: doc.id } });
 
+  let outgoing: unknown = null;
+  let refusal: { status: number; data: unknown; latencyMs: number } | null = null;
+  /** From here on CBP may have it. */
+  let passedOn = false;
   try {
     // Step 1 — POST /api/abi/documents
     const createPayload = mapABIDocumentToCC(sendingDoc);
+    outgoing = createPayload;
     let createResult = await abiGateway.createABIDocument(createPayload);
-
-    await prisma.submissionLog.create({
-      data: {
-        orgId, userId, correlationId: sendingDoc.id,
-        method: 'POST', url: '/api/abi/documents',
-        requestPayload: createPayload as any,
-        responseStatus: createResult.status,
-        responseBody: createResult.data as any,
-        latencyMs: createResult.latencyMs,
-      },
-    });
 
     // Auto-recover from CC "already exists" (500): delete the stale entry by
     // entry number, then retry create. Idempotent transmit semantics.
@@ -353,37 +381,31 @@ export async function sendAbiDocumentToCBP(params: {
 
     // CC returns 2xx only when the document was actually accepted.
     if (createResult.status < 200 || createResult.status >= 300) {
+      refusal = createResult;
       throw new Error(extractCCErrorMessage(createResult.data, createResult.status, 'create'));
     }
 
     const ccDocumentId: string | null = createResult.data?._id ?? createResult.data?.documentId ?? null;
-    const postCreateDoc = await prisma.abiDocument.update({
-      where: { id: sendingDoc.id },
-      data: { ...(ccDocumentId ? { ccDocumentId } : {}) },
-    });
 
     // Step 2 — POST /api/abi/send
-    const sendPayload = buildSendPayload(postCreateDoc, 'add');
+    const sendPayload = buildSendPayload({ ...sendingDoc, ...(ccDocumentId && { ccDocumentId }) }, 'add');
+    log = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, createPayload, createResult);
+      if (ccDocumentId) await tx.abiDocument.update({ where: { id: sendingDoc.id }, data: { ccDocumentId } });
+      return tx.submissionLog.create({ data: { orgId, userId, correlationId: sendingDoc.id, method: 'POST', url: '/api/abi/send', ...onItsWay(bills, sendPayload) } });
+    });
+    outgoing = sendPayload;
+    passedOn = true;
     const sendResult = await abiGateway.sendABIDocument(sendPayload);
 
-    await prisma.submissionLog.create({
-      data: {
-        orgId, userId, correlationId: postCreateDoc.id,
-        method: 'POST', url: '/api/abi/send',
-        requestPayload: sendPayload as any,
-        responseStatus: sendResult.status,
-        responseBody: sendResult.data as any,
-        latencyMs: sendResult.latencyMs,
-      },
-    });
-
     if (sendResult.status < 200 || sendResult.status >= 300) {
+      refusal = sendResult;
       throw new Error(extractCCErrorMessage(sendResult.data, sendResult.status, 'send'));
     }
 
-    const sentDoc = await prisma.abiDocument.update({
-      where: { id: postCreateDoc.id },
-      data: { status: 'SENT' },
+    const sentDoc = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, sendPayload, sendResult);
+      return tx.abiDocument.update({ where: { id: sendingDoc.id }, data: { status: 'SENT' } });
     });
 
     // Phase-5 parallel-run evidence: generate the native CATAIR equivalent
@@ -435,11 +457,17 @@ export async function sendAbiDocumentToCBP(params: {
   } catch (err: any) {
     logger.error({ err, docId: sendingDoc.id }, 'Failed to transmit ABI document');
     const translated = sanitizeErrorMessage(err?.message || 'Failed to transmit ABI document');
+    // A clear no is a no. Anything else stays on record with its bills: the draft can be changed to another one.
+    const no = refusal && refusal.status >= 400 && refusal.status < 500 && refusal.status !== 408 ? refusal : null;
+    if (no) await answered(prisma, log.id, outgoing, no).catch(() => undefined);
+    else await leftUnknown(log.id, translated);
+    const unknown = passedOn && !no;
     // Rollback to DRAFT so the user can retry.
     await prisma.abiDocument.update({
       where: { id: sendingDoc.id },
-      data: { status: 'DRAFT', lastError: translated },
+      data: { status: 'DRAFT', lastError: unknown ? UNKNOWN_RESULT : translated },
     });
-    return { httpStatus: 502, body: { error: translated } };
+    if (unknown) void tellResultUnknown('entry', sendingDoc, sendingDoc.entryNumber ?? sendingDoc.id);
+    return { httpStatus: 502, body: unknown ? { error: UNKNOWN_RESULT, message: translated } : { error: translated } };
   }
 }

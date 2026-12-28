@@ -6,6 +6,10 @@
  * (callers pass userId + audit meta, and submit returns a {httpStatus, body}
  * outcome the caller maps to its response).
  */
+import type { Acknowledged } from './clients/readiness.js';
+import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
+import { isStale, STALE_SEND } from './editRecord.js';
+import { isfBills } from './cbp/sameBill.js';
 import { loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { transmitIsfNative } from './cbp/nativeIsf.js';
 import { isfFilingDeadline } from './isfDeadline.js';
@@ -17,7 +21,7 @@ import { validateFiling, isValidTransition, getAllowedTransitions } from './vali
 import { recordScoreSnapshot, triggerForStatus } from './compliance/scoreSnapshot.js';
 import { translateValidationErrors } from './errorTranslator.js';
 import { writeAuditLog } from './auditLog.js';
-import { notifyFilingSubmitted, notifyFilingRejected, notifyApiError } from './notifications.js';
+import { notifyFilingSubmitted, notifyFilingRejected } from './notifications.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { CAPABILITIES } from '../config/plans.js';
 import type { CreateFilingInput } from '../schemas/filing.js';
@@ -32,7 +36,7 @@ export interface SubmitOutcome {
 
 // ─── Create a draft filing ─────────────────────────────────
 export async function createFilingForOrg(params: {
-  data: CreateFilingInput;
+  data: CreateFilingInput & { clientId?: string | null };
   orgId: string;
   userId: string;
   meta?: AuditMeta;
@@ -48,6 +52,7 @@ export async function createFilingForOrg(params: {
       createdById: userId,
       filingType: data.filingType,
       status: 'draft',
+      clientId: data.clientId,
       importerName: data.importerName,
       importerNumber: data.importerNumber,
       consigneeName: data.consigneeName,
@@ -101,6 +106,14 @@ export async function submitFilingToCBP(params: {
   orgId: string;
   userId: string;
   requestMeta?: AuditMeta;
+  /** The API key that asked for it, when it was not a person in the app. */
+  apiKeyId?: string;
+  /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
+  duplicateReason?: unknown;
+  /** Send despite what the client's file says (native only; services/clients/readiness.ts). */
+  acknowledgeWarnings?: Acknowledged;
+  /** The request: which version the screen showed (editRecord.ts). */
+  opened?: unknown;
 }): Promise<SubmitOutcome> {
   const { filingId, orgId, userId, requestMeta = {} } = params;
 
@@ -108,6 +121,7 @@ export async function submitFilingToCBP(params: {
   if (!filing) {
     return { httpStatus: 404, body: { error: 'Filing not found' } };
   }
+  if (isStale(params.opened, filing)) return { httpStatus: 409, body: STALE_SEND };
 
   // State machine check
   if (!isValidTransition(filing.status, 'submitted')) {
@@ -153,9 +167,10 @@ export async function submitFilingToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   const cbpConfig = await loadOrgCbpConfig(orgId);
   if ((cbpConfig?.gateway ?? 'NATIVE') === 'NATIVE') {
-    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD' });
+    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, acknowledgeWarnings: params.acknowledgeWarnings, checkedVersion: filing.version });
     if (native.httpStatus >= 300) return native;
-    const updated = await prisma.filing.findUnique({ where: { id: filing.id } });
+    // CBP has it: failing to read our copy back must not look like a failed send.
+    const updated = await prisma.filing.findUnique({ where: { id: filing.id } }).catch(() => ({ ...filing, status: 'submitted' }));
     writeAuditLog({
       orgId, userId, action: 'filing.submitted', entityType: 'filing', entityId: filing.id,
       newValue: { gateway: 'NATIVE', ...native.body, ...(late.length > 0 && { late: true }) },
@@ -164,23 +179,21 @@ export async function submitFilingToCBP(params: {
     return { httpStatus: 200, body: { filing: updated, native: native.body, ...lateWarning } };
   }
 
+  // Taken and logged before anything leaves (customsCityClaim.ts).
+  if (filing.status === 'amended') return { httpStatus: 409, body: { error: 'CBP already has this ISF. Amend it instead of sending it again.', code: 'ISF_ACTION_NOT_ALLOWED' } };
+  const ccPayload = mapFilingToCCPayload(filing);
+  const bills = isfBills(filing);
+  let log = { id: '' };
+  const refused = await claimIsf(filing, { userId, bills, duplicateReason: params.duplicateReason, asNew: true }, async (tx) => {
+    log = await tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/documents', ...onItsWay(bills, ccPayload) } });
+  });
+  if (refused) return refused;
   try {
-    const ccPayload = mapFilingToCCPayload(filing);
-    const createResult = await abiGateway.createDocument(ccPayload);
-
-    await prisma.submissionLog.create({
-      data: {
-        orgId, filingId: filing.id, userId,
-        method: 'POST', url: '/api/documents',
-        requestPayload: ccPayload as any,
-        responseStatus: createResult.status,
-        responseBody: (createResult.validationErrors ?? createResult.data) as any,
-        latencyMs: createResult.latencyMs,
-      },
-    });
+    const createResult = certain(await abiGateway.createDocument(ccPayload));
 
     // CC validation failures (201 + array of validation messages)
     if (!createResult.persisted) {
+      await answered(prisma, log.id, ccPayload, createResult);
       const rawErrorObjects = createResult.validationErrors?.filter((e: any) => e.field) || [];
       const rawErrors = rawErrorObjects.map((e: any) => `${e.field}: ${e.message}`);
       const errorSummary = rawErrors.join('; ') || 'Filing validation failed';
@@ -214,6 +227,7 @@ export async function submitFilingToCBP(params: {
     }
 
     if (createResult.status >= 400) {
+      await answered(prisma, log.id, ccPayload, createResult);
       await prisma.filing.update({
         where: { id: filing.id },
         data: { status: 'rejected', rejectedAt: new Date(), rejectionReason: JSON.stringify(createResult.data) },
@@ -241,38 +255,35 @@ export async function submitFilingToCBP(params: {
     const ccFilingId = createResult.processId ?? createResult.data?._id ?? createResult.data?.id;
 
     // ISF-5 creates with send=true (one-step). ISF-10 needs a separate send.
-    const isISF5 = filing.filingType === 'ISF-5';
-    const wasSentDuringCreate = createResult.data?.send === 'add' || isISF5;
-
-    let sendResult: { data: any; status: number; latencyMs: number } | null = null;
+    const wasSentDuringCreate = createResult.data?.send === 'add' || filing.filingType === 'ISF-5';
+    let last: { data: any; status: number; latencyMs: number } = createResult;
+    let lastPayload: unknown = ccPayload;
     if (!wasSentDuringCreate) {
       const sendPayload = { type: 'isf', sendAs: 'add', BOLNumber: [filing.houseBol ?? filing.masterBol] };
-      sendResult = await abiGateway.sendDocument(sendPayload);
-      await prisma.submissionLog.create({
-        data: {
-          orgId, filingId: filing.id, userId,
-          method: 'POST', url: '/api/send',
-          requestPayload: sendPayload as any,
-          responseStatus: sendResult.status,
-          responseBody: sendResult.data as any,
-          latencyMs: sendResult.latencyMs,
-        },
+      log = await prisma.$transaction(async (tx) => {
+        await answered(tx, log.id, ccPayload, createResult);
+        // Kept before the send: if that breaks off, a cancellation must still reach CustomsCity.
+        if (ccFilingId) await tx.filing.update({ where: { id: filing.id }, data: { ccFilingId } });
+        return tx.submissionLog.create({ data: { orgId, filingId: filing.id, userId, method: 'POST', url: '/api/send', ...onItsWay(bills, sendPayload) } });
       });
+      lastPayload = sendPayload;
+      last = certain(await abiGateway.sendDocument(sendPayload));
     }
 
-    const sendOk = wasSentDuringCreate ? true : (sendResult!.status < 400);
+    const sendOk = wasSentDuringCreate || last.status < 400;
     const newStatus = sendOk ? 'submitted' : 'rejected';
-    const updatedFiling = await prisma.filing.update({
-      where: { id: filing.id },
-      data: {
-        status: newStatus,
-        ccFilingId: ccFilingId ?? null,
-        submittedAt: newStatus === 'submitted' ? new Date() : undefined,
-        rejectedAt: newStatus === 'rejected' ? new Date() : null,
-        rejectionReason: newStatus === 'rejected'
-          ? JSON.stringify(sendResult?.data ?? createResult.data)
-          : null,
-      },
+    const updatedFiling = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, lastPayload, last);
+      return tx.filing.update({
+        where: { id: filing.id },
+        data: {
+          status: newStatus,
+          ccFilingId: ccFilingId ?? null,
+          submittedAt: newStatus === 'submitted' ? new Date() : undefined,
+          rejectedAt: newStatus === 'rejected' ? new Date() : null,
+          rejectionReason: newStatus === 'rejected' ? JSON.stringify(last.data) : null,
+        },
+      });
     });
 
     await prisma.filingStatusHistory.create({
@@ -280,8 +291,8 @@ export async function submitFilingToCBP(params: {
         filingId: filing.id, status: newStatus,
         message: newStatus === 'submitted'
           ? 'Filing submitted to CBP'
-          : `Submission failed: ${sendResult?.status ?? createResult.status}`,
-        ccResponse: (sendResult?.data ?? createResult.data) as any,
+          : `Submission failed: ${last.status}`,
+        ccResponse: last.data as any,
         changedById: userId,
       },
     });
@@ -302,25 +313,21 @@ export async function submitFilingToCBP(params: {
     if (newStatus === 'submitted') {
       notifyFilingSubmitted(orgId, userId, filing.id, filing.masterBol || '');
     } else {
-      notifyFilingRejected(orgId, filing.id, filing.masterBol || '', JSON.stringify(sendResult?.data ?? createResult.data));
+      notifyFilingRejected(orgId, filing.id, filing.masterBol || '', JSON.stringify(last.data));
     }
 
     return {
-      httpStatus: 200,
-      body: { filing: updatedFiling, ccFilingId, sendResponse: sendResult?.data ?? createResult.data, ...lateWarning },
+      httpStatus: sendOk ? 200 : 422,
+      body: { ...(!sendOk && { error: 'The filing system refused this ISF, so it was not sent to CBP.' }), filing: updatedFiling, ccFilingId, sendResponse: last.data, ...lateWarning },
     };
   } catch (err: any) {
-    await prisma.submissionLog.create({
-      data: {
-        orgId, filingId: filing.id, userId,
-        method: 'POST', url: '/api/documents',
-        errorMessage: err.message, latencyMs: 0,
-      },
-    });
-    notifyApiError(orgId, userId, `Failed to submit filing: ${err.message}`);
+    await leftUnknown(log.id, err.message);
+    void tellResultUnknown('ISF', filing, `bill ${filing.houseBol || filing.masterBol}`);
     return {
       httpStatus: 502,
-      body: { error: 'Failed to communicate with the CBP filing system. Please try again later.', message: err.message },
+      body: { error: UNKNOWN_RESULT, message: err.message },
     };
+  } finally {
+    await releaseIsf(filing.id).catch(() => undefined); // the reaper does it later
   }
 }

@@ -9,7 +9,7 @@
  * watermark so a draft can never pass as a filed entry.
  */
 import PDFDocument from 'pdfkit';
-import { deriveMid } from '../abi-engine/payload/mid.js';
+import { manufacturerMid } from '../abi-engine/payload/migrateV1.js';
 import { canonicaliseEntryNumber } from './abiDocumentMapper.js';
 import type { AbiDocumentBody } from './abi/types.js';
 import type { DutyEstimateResult } from './dutyEstimate.js';
@@ -20,7 +20,7 @@ export interface Entry7501DocMeta {
   id: string;
   status: string;
   /** CBP rejected a replacement and may have deleted the accepted summary. */
-  onFileUncertain?: boolean;
+  onFileUncertain: boolean;
   entryNumber: string | null;
   sentAt: Date | null;
 }
@@ -131,16 +131,10 @@ export async function renderEntry7501Pdf(args: RenderEntry7501Args): Promise<Buf
   // engine enforces it strictly at build time).
   let manufacturerId = '';
   for (const { item } of items) {
-    const mfr = (item.parties ?? []).find((p) => p.type === 'manufacturer');
+    const mfr = (item.parties ?? []).find((p) => p.type === 'manufacturer' && p.name);
     if (mfr?.name) {
       try {
-        manufacturerId = deriveMid({
-          name: mfr.name,
-          address: mfr.address,
-          city: mfr.city,
-          countryCode: mfr.country ?? '',
-          stateOrProvince: mfr.state,
-        });
+        manufacturerId = manufacturerMid(mfr, item.origin?.country);
       } catch {
         manufacturerId = '';
       }

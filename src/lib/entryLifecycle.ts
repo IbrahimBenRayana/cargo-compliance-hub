@@ -22,3 +22,7 @@ export function isNativeResendable(doc: Pick<AbiDocument, 'status' | 'cbpState' 
 export function isOnFileAtCbp(doc: Pick<AbiDocument, 'cbpState' | 'pendingAction'>): boolean {
   return doc.cbpState === 'ON_FILE' && !doc.pendingAction;
 }
+
+/** CBP ended a summary it had accepted (server: cbp/entryLifecycle.ts endedByCbp). */
+export const summaryEndedByCbp = (doc: Pick<AbiDocument, 'entrySummaryStatus'>) =>
+  doc.entrySummaryStatus === 'CANCELLED' || doc.entrySummaryStatus === 'INACTIVATED';

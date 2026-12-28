@@ -6,12 +6,14 @@ import { prisma } from '../config/database.js';
 
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-/** Writes a viewer may make about themselves (session, own profile, MFA, inbox, chat). */
+/** What a viewer may POST: about themselves (session, own profile, MFA, inbox, chat), and searches. */
 const VIEWER_SELF_SERVICE = [
   /^\/api\/v1\/auth(\/|$)/,
   /^\/api\/v1\/settings\/(profile|change-password)(\/|\?|$)/,
   /^\/api\/v1\/notifications(\/|\?|$)/,
   /^\/api\/v1\/chat(\/|\?|$)/,
+  // A search, not a write: importer numbers do not belong in an address.
+  /^\/api\/v1\/clients\/search(\?|$)/,
 ];
 function isViewerSelfService(url: string | undefined): boolean {
   return !!url && VIEWER_SELF_SERVICE.some((re) => re.test(url));

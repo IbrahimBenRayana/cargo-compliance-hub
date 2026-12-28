@@ -1,12 +1,12 @@
 /**
- * "Send anyway?" for CBP warnings (foreign IOR rule): the server answers
- * 409 CBP_WARNINGS_UNACKNOWLEDGED when it expects CBP to warn about or
- * reject the entry, and each message says which. The user can go back and
+ * "Send anyway?": the server answers 409 CBP_WARNINGS_UNACKNOWLEDGED when it
+ * expects CBP to warn about or reject the entry (foreign IOR rule), or when
+ * the client's file says something against it, and each message says which. The user can go back and
  * fix it, or send anyway, which the server records in the audit log.
  */
 import { useState } from 'react';
 import { AlertTriangle } from '@/components/icons';
-import type { CbpWarning } from '@/api/client';
+import type { SendWarning } from '@/lib/sendWarnings';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,22 +20,20 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 
-/** The warnings in a failed send, or null when it failed for another reason. */
-export function cbpWarningsFrom(err: unknown): CbpWarning[] | null {
-  const body = (err as { body?: { code?: string; warnings?: CbpWarning[] } } | null)?.body;
-  return body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && Array.isArray(body.warnings) ? body.warnings : null;
-}
-
 export function SendAnywayDialog({
   warnings,
+  about,
   onCancel,
   onSendAnyway,
 }: {
-  warnings: CbpWarning[] | null;
+  warnings: SendWarning[] | null;
+  /** Which one of several it is about. */
+  about?: string;
   onCancel: () => void;
   onSendAnyway: () => void;
 }) {
   const [sure, setSure] = useState(false);
+  const client = warnings?.find((w) => w.clientId)?.clientId;
   return (
     <AlertDialog
       open={warnings !== null}
@@ -53,7 +51,8 @@ export function SendAnywayDialog({
             Check this before you send
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-2">
+            <div className="text-left space-y-2">
+              {about && <p className="break-words font-medium text-foreground">{about}</p>}
               {warnings?.map((w) => (
                 <p key={w.code}>{w.message}</p>
               ))}
@@ -62,6 +61,12 @@ export function SendAnywayDialog({
                   CBP checks CTPAT itself. If your CTPAT answers are out of date, fix them on the Importer step or in
                   Settings instead.
                 </p>
+              )}
+              {/* A new tab: this one still holds what is being sent. */}
+              {client && (
+                <a href={`/clients/${client}`} target="_blank" rel="noreferrer" className="inline-block font-medium text-foreground underline underline-offset-2">
+                  Open the client&apos;s file
+                </a>
               )}
             </div>
           </AlertDialogDescription>

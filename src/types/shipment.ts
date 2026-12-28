@@ -104,6 +104,8 @@ export interface Filing {
   /** Edits from the last amendment CBP rejected, kept to fix and resend through POST /amend. */
   rejectedChanges?: Record<string, unknown> | null;
   id: string;
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   orgId: string;
   createdById: string;
   filingType: 'ISF-10' | 'ISF-5';
@@ -112,6 +114,8 @@ export interface Filing {
   cbpTransactionId?: string | null;
 
   importerName?: string | null;
+  /** The client a person chose for it. */
+  clientId?: string | null;
   importerNumber?: string | null;
   consigneeName?: string | null;
   consigneeNumber?: string | null;

@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
+import { SameBillDialog } from "@/components/SameBillDialog";
+import { SendWarningsDialog } from "@/components/SendWarningsDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppLayout } from "@/components/AppLayout";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -33,6 +35,9 @@ const UpgradeSuccessPage = lazyPage(() => import("@/pages/UpgradeSuccessPage"), 
 const UpgradeCancelPage = lazyPage(() => import("@/pages/UpgradeCancelPage"), "default");
 const Dashboard = lazyPage(() => import("@/pages/Dashboard"), "default");
 const ShipmentsList = lazyPage(() => import("@/pages/ShipmentsList"), "default");
+const ClientsPage = lazyPage(() => import("@/pages/ClientsPage"), "default");
+const ClientsFromFilingsPage = lazyPage(() => import("@/pages/ClientsFromFilingsPage"), "default");
+const ClientPage = lazyPage(() => import("@/pages/ClientPage"), "default");
 const ShipmentDetails = lazyPage(() => import("@/pages/ShipmentDetails"), "default");
 const ShipmentWizard = lazyPage(() => import("@/pages/ShipmentWizard"), "default");
 const CompliancePage = lazyPage(() => import("@/pages/CompliancePage"), "default");
@@ -68,6 +73,8 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
+        <SameBillDialog />
+        <SendWarningsDialog />
         <BrowserRouter>
           <Suspense fallback={<PageLoading />}>
           <Routes>
@@ -106,6 +113,10 @@ const App = () => (
                 <Route path="/shipments/new" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
                 <Route path="/shipments/:id" element={<ErrorBoundary><ShipmentDetails /></ErrorBoundary>} />
                 <Route path="/shipments/:id/edit" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
+                <Route path="/clients" element={<ErrorBoundary><ClientsPage /></ErrorBoundary>} />
+                <Route path="/clients/from-filings" element={<ErrorBoundary><ClientsFromFilingsPage /></ErrorBoundary>} />
+                <Route path="/clients/new" element={<ErrorBoundary><ClientPage /></ErrorBoundary>} />
+                <Route path="/clients/:id" element={<ErrorBoundary><ClientPage /></ErrorBoundary>} />
                 <Route path="/compliance" element={<ErrorBoundary><CompliancePage /></ErrorBoundary>} />
                 <Route path="/tracking" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.CONTAINER_TRACKING}><TrackingPage /></CapabilityGate></ErrorBoundary>} />
                 <Route path="/tracking/:id" element={<ErrorBoundary><CapabilityGate capability={CAPABILITIES.CONTAINER_TRACKING}><TrackingDetailPage /></CapabilityGate></ErrorBoundary>} />

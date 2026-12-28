@@ -134,7 +134,7 @@ function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete
     updateStep('send_cc', { status: 'running', message: 'Preparing CBP filing document...' });
 
     try {
-      const result = await submitFiling.mutateAsync(filing.id);
+      const result = await submitFiling.mutateAsync(filing);
 
       // Native: our engine transmitted it; CBP's answer arrives in the CBP activity card.
       if (result.native) {
@@ -652,7 +652,7 @@ export default function ShipmentDetails() {
   const handleResubmit = async () => {
     setResubmitConfirmOpen(false);
     try {
-      await submitFiling.mutateAsync(filing.id);
+      await submitFiling.mutateAsync(filing);
       toast.success('Filing resubmitted successfully!');
     } catch (err: any) {
       const body = err.body || err;

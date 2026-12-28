@@ -32,5 +32,6 @@ describe('canAmend', () => {
     expect(canAmend({ status: 'accepted', cbpState: 'ON_FILE', pendingAction: 'DELETE' })).toBe(false);
     expect(canAmend({ status: 'amended', cbpState: 'ON_FILE', pendingAction: 'REPLACE' })).toBe(false);
     expect(canAmend({ status: 'accepted', cbpState: 'NOT_ON_FILE', pendingAction: null })).toBe(false);
+    expect(canAmend({ status: 'amended', cbpState: 'NOT_ON_FILE', pendingAction: null, ccFilingId: 'cc1' })).toBe(true);
   });
 });

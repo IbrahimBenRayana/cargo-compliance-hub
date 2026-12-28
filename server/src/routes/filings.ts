@@ -1,9 +1,13 @@
+import { acknowledged } from '../services/clients/readiness.js';
+import { notOurs, sameImporter } from '../services/clients/clients.js';
+import { answered, certain, claimIsf, leftUnknown, onItsWay, releaseIsf, UNKNOWN_RESULT } from '../services/customsCityClaim.js';
+import { isfBills, newBills } from '../services/cbp/sameBill.js';
 import { Router, Response } from 'express';
 import { withGuidance } from '../services/cbp/conditions.js';
-import { isOverdue } from '../services/cbp/unanswered.js';
+import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { transmitIsfNative } from '../services/cbp/nativeIsf.js';
-import { canStartIsfAction, invalidIsfDates } from '../services/cbp/isfLifecycle.js';
+import { canStartIsfAction, invalidIsfDates, isfEditsToRow } from '../services/cbp/isfLifecycle.js';
 import { isfFilingDeadline } from '../services/isfDeadline.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -23,8 +27,11 @@ import { translateValidationErrors, translateCBPRejection, sanitizeErrorMessage 
 import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { addressSchema, commoditySchema, containerSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
+import { addressSchema, commoditySchema, containerSchema, createFilingInAppSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
+import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
+import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
+import logger from '../config/logger.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
 
 const router = Router();
@@ -81,7 +88,7 @@ const perHblOverrideSchema = z
   })
   .strict();
 
-const createConsolidationSchema = createFilingSchema.extend({
+const createConsolidationSchema = createFilingInAppSchema.extend({
   // Suppress the single houseBol in favour of an explicit list. We don't
   // strip it from the parent schema because the standard create route
   // still accepts it.
@@ -105,7 +112,12 @@ const createConsolidationSchema = createFilingSchema.extend({
 // ─── POST /api/v1/filings — Create new filing ─────────────
 router.post('/', filingMutationLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const data = createFilingSchema.parse(req.body);
+    const data = createFilingInAppSchema.parse(req.body);
+    const wrong = await notOurs(prisma, req.user!.orgId, data.clientId);
+    if (wrong) {
+      res.status(wrong.status).json(wrong.body);
+      return;
+    }
     const filing = await createFilingForOrg({
       data,
       orgId: req.user!.orgId,
@@ -157,6 +169,12 @@ router.post('/consolidation', filingMutationLimiter, async (req: AuthRequest, re
       return;
     }
 
+    const wrong = await notOurs(prisma, req.user!.orgId, shared.clientId);
+    if (wrong) {
+      res.status(wrong.status).json(wrong.body);
+      return;
+    }
+
     const filingDeadline = isfFilingDeadline(shared.estimatedDeparture, shared.estimatedLading);
 
     const consolidationId = randomUUID();
@@ -184,6 +202,8 @@ router.post('/consolidation', filingMutationLimiter, async (req: AuthRequest, re
               filingType: shared.filingType,
               status: 'draft',
               consolidationId,
+              // The chosen client is the shared importer: another one is found by its number.
+              clientId: o?.importerNumber && !sameImporter(o.importerNumber, shared.importerNumber) ? null : shared.clientId,
               // ── LCL-mode overrides (per-HBL importer/consignee) ──
               importerName:    o?.importerName    ?? shared.importerName,
               importerNumber:  o?.importerNumber  ?? shared.importerNumber,
@@ -401,23 +421,30 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // ─── PATCH /api/v1/filings/:id — Update draft filing ──────
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const existing = await prisma.filing.findFirst({
-    where: { id: paramId(req), orgId: req.user!.orgId },
-  });
+  const parsed = updateFilingSchema.safeParse(req.body);
+  const where = { id: paramId(req), orgId: req.user!.orgId };
+  const saved = await editRecord('filings', where.id, where.orgId, req.body, async (db) => {
+    const existing = await db.filing.findFirst({ where });
+    if (!existing) {
+      return { status: 404, body: { error: 'Filing not found' } };
+    }
+    if (existing.status !== 'draft' && existing.status !== 'rejected') {
+      return { status: 400, body: { error: 'Only draft or rejected filings can be edited' } };
+    }
+    if (existing.pendingAction) { // a draft on its way through CustomsCity
+      return { status: 409, body: { error: 'Not saved. This ISF is being sent.', code: 'ISF_ALREADY_PENDING' } };
+    }
+    if (!parsed.success) {
+      return { status: 400, body: { error: 'Validation failed', details: parsed.error.flatten() } };
+    }
+    if (isStale(req.body, existing)) {
+      return { status: 409, body: STALE };
+    }
 
-  if (!existing) {
-    res.status(404).json({ error: 'Filing not found' });
-    return;
-  }
-
-  if (existing.status !== 'draft' && existing.status !== 'rejected') {
-    res.status(400).json({ error: 'Only draft or rejected filings can be edited' });
-    return;
-  }
-
-  try {
     // undefined = not sent, keep it; null = cleared.
-    const data = updateFilingSchema.parse(req.body);
+    const data = parsed.data;
+    const wrong = await notOurs(db, where.orgId, data.clientId);
+    if (wrong) return wrong;
     const json = <T,>(v: T | null | undefined) => (v === null ? Prisma.DbNull : v);
     const date = (v: string | null | undefined) => (v ? new Date(v) : v === null ? null : undefined);
 
@@ -430,10 +457,8 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       );
     }
 
-    // Atomic org-scoped write (updateMany accepts the orgId in its where; the
-    // by-id `update` cannot), then re-read the row to return it.
-    await prisma.filing.updateMany({
-      where: { id: paramId(req), orgId: req.user!.orgId },
+    await db.filing.updateMany({
+      where,
       data: {
         ...data,
         consigneeAddress: json(data.consigneeAddress),
@@ -450,38 +475,19 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
         filingDeadline,
       },
     });
-    const filing = await prisma.filing.findFirst({
-      where: { id: paramId(req), orgId: req.user!.orgId },
-    });
-
-    res.json(filing);
-  } catch (err) {
-    if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.flatten() });
-      return;
-    }
-    throw err;
-  }
+    return { status: 200, body: await db.filing.findFirst({ where }) };
+  });
+  res.status(saved.status).json(saved.body);
 });
 
 // ─── DELETE /api/v1/filings/:id — Delete draft filing ─────
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const existing = await prisma.filing.findFirst({
-    where: { id: paramId(req), orgId: req.user!.orgId },
-  });
-
-  if (!existing) {
-    res.status(404).json({ error: 'Filing not found' });
-    return;
-  }
-
-  if (existing.status !== 'draft') {
-    res.status(400).json({ error: 'Only draft filings can be deleted' });
-    return;
-  }
-
-  await prisma.filing.deleteMany({ where: { id: paramId(req), orgId: req.user!.orgId } });
-  res.json({ message: 'Filing deleted' });
+  const outcome = await deleteDraft('filing', paramId(req), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  if (outcome === 'not_found') res.status(404).json({ error: 'Filing not found' });
+  else if (outcome === 'not_a_draft') res.status(400).json({ error: 'Only draft filings can be deleted' });
+  else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
+  else if (outcome === 'entry_was_sent') res.status(409).json(ENTRY_WAS_SENT);
+  else res.json({ message: 'Filing deleted' });
 });
 
 // ─── POST /api/v1/filings/:id/submit — Submit to CBP ──────
@@ -491,6 +497,9 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     orgId: req.user!.orgId,
     userId: req.user!.id,
     requestMeta: getRequestMeta(req),
+    duplicateReason: req.body?.duplicateReason,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
+    opened: req.body,
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -513,7 +522,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, environment: true, action: true, filerCode: true, status: true,
       sentAt: true, respondedAt: true, createdAt: true, lastError: true, isfTransactionNumber: true,
-      inbound: { orderBy: { receivedAt: 'asc' }, select: { id: true, application: true, receivedAt: true, parsed: true } },
+      inbound: { orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { id: true, application: true, receivedAt: true, parsed: true, matchedEntityType: true } },
     },
   });
   res.json({
@@ -521,6 +530,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     transmissions: transmissions.map((t) => ({
       ...t,
       overdue: isOverdue(t),
+      answeredAfterAll: answeredAfterAll(t),
       inbound: t.inbound.map((m) => ({ ...m, parsed: m.parsed && withGuidance(m.parsed as any) })),
     })),
   });
@@ -534,6 +544,11 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
 
   if (!filing) {
     res.status(404).json({ error: 'Filing not found' });
+    return;
+  }
+
+  if (isStale(req.body, filing)) {
+    res.status(409).json(STALE_SEND);
     return;
   }
 
@@ -557,13 +572,13 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings), checkedVersion: filing.version });
     res.status(out.httpStatus).json(out.body);
     return;
   }
 
-  // Only accepted filings can be amended
-  if (filing.status !== 'accepted') {
+  // Only what CBP holds can be amended. CustomsCity does not tell us CBP's answer to an amendment, so waiting for it would be forever.
+  if (filing.status !== 'accepted' && filing.status !== 'amended') {
     res.status(400).json({
       error: `Filing cannot be amended from "${filing.status}" status. Only accepted filings can be amended.`,
       allowedTransitions: getAllowedTransitions(filing.status),
@@ -576,68 +591,53 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     return;
   }
 
+  let updates: Partial<z.infer<typeof createFilingSchema>>;
   try {
-    // Apply any updated fields from the request body
-    const updates = createFilingSchema.partial().parse(req.body);
+    updates = createFilingSchema.partial().parse(req.body);
+  } catch (err) {
+    if (!(err instanceof z.ZodError)) throw err;
+    res.status(400).json({ error: 'Validation failed', details: err.flatten() });
+    return;
+  }
 
-    // Nothing says which manufacturer made a line: refuse before the filing changes or anything is sent.
-    const unassigned = validateFiling({ ...filing, ...updates }).errors.filter((e) => e.code === 'MANUFACTURER_LINES');
-    if (unassigned.length > 0) {
-      res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
-      return;
-    }
+  // Nothing says which manufacturer made a line: refuse before anything is sent.
+  const unassigned = validateFiling({ ...filing, ...updates }).errors.filter((e) => e.code === 'MANUFACTURER_LINES');
+  if (unassigned.length > 0) {
+    res.status(400).json({ error: 'Filing has validation errors', validationErrors: unassigned });
+    return;
+  }
 
-    // Recalculate deadline if departure or lading changed
-    let filingDeadline = filing.filingDeadline;
-    if (updates.estimatedDeparture || updates.estimatedLading) {
-      filingDeadline = isfFilingDeadline(updates.estimatedDeparture ?? filing.estimatedDeparture, updates.estimatedLading ?? filing.estimatedLading);
-    }
+  const badDates = invalidIsfDates(updates);
+  if (badDates.length > 0) {
+    res.status(400).json({ error: 'Validation failed', details: { fieldErrors: Object.fromEntries(badDates.map((f) => [f, ['Invalid date']])) } });
+    return;
+  }
+  const data = isfEditsToRow(updates, filing);
+  // Saved only once CustomsCity took it: until then the ISF says what CBP holds.
+  const amended = { ...filing, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) } as typeof filing;
+  const ccPayload = mapFilingToCCPayload(amended);
+  ccPayload.sendAs = 'change'; // Amendment
+  if (ccPayload.body[0]) {
+    ccPayload.body[0].amendmentCode = 'FR'; // Full Replace for amendments
+  }
 
-    // Update the filing locally first
-    const updatedFiling = await prisma.filing.update({
-      where: { id: filing.id },
-      data: {
-        ...updates,
-        estimatedDeparture: updates.estimatedDeparture ? new Date(updates.estimatedDeparture) : undefined,
-        estimatedArrival: updates.estimatedArrival ? new Date(updates.estimatedArrival) : undefined,
-        estimatedLading: updates.estimatedLading ? new Date(updates.estimatedLading) : undefined,
-        filingDeadline: filingDeadline ?? undefined,
-        status: 'amended',
-        amendedAt: new Date(),
-      },
-    });
-
-    // Map and send amendment to CC API (sendAs = 'change' per official docs)
-    const ccPayload = mapFilingToCCPayload(updatedFiling);
-    ccPayload.sendAs = 'change'; // Amendment
-    if (ccPayload.body[0]) {
-      ccPayload.body[0].amendmentCode = 'FR'; // Full Replace for amendments
-    }
-
-    const ccResult = await abiGateway.createDocument(ccPayload);
-
-    // Log the API call
-    await prisma.submissionLog.create({
-      data: {
-        orgId: req.user!.orgId,
-        filingId: filing.id,
-        userId: req.user!.id,
-        method: 'POST',
-        url: '/api/documents (amendment)',
-        requestPayload: ccPayload as any,
-        responseStatus: ccResult.status,
-        responseBody: (ccResult.validationErrors ?? ccResult.data) as any,
-        latencyMs: ccResult.latencyMs,
-      },
-    });
-
-    // Handle CC validation failures
-    if (!ccResult.persisted) {
-      // Revert the filing status back
-      await prisma.filing.update({
-        where: { id: filing.id },
-        data: { status: 'accepted', amendedAt: null },
-      });
+  const bills = isfBills(amended);
+  const who = { orgId: req.user!.orgId, filingId: filing.id, userId: req.user!.id };
+  let log = { id: '' };
+  const refused = await claimIsf(filing, { userId: req.user!.id, duplicateReason: req.body?.duplicateReason, bills: newBills(bills, isfBills(filing)) }, async (tx) => {
+    log = await tx.submissionLog.create({ data: { ...who, method: 'POST', url: '/api/documents (amendment)', ...onItsWay(bills, ccPayload) } });
+  });
+  if (refused) {
+    res.status(refused.httpStatus).json(refused.body);
+    return;
+  }
+  // Released before the answer, so that whoever gets it can go on at once.
+  const release = () => releaseIsf(filing.id).catch(() => undefined); // the reaper does it later
+  try {
+    const ccResult = certain(await abiGateway.createDocument(ccPayload));
+    if (!ccResult.persisted || ccResult.status >= 400) {
+      await answered(prisma, log.id, ccPayload, ccResult);
+      await release();
       res.status(422).json({
         error: 'Amendment was rejected due to validation errors. Please review and correct the issues.',
         validationErrors: translateValidationErrors(
@@ -648,28 +648,23 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
 
-    // If CC accepted, send to CBP
-    if (ccResult.status < 400 && ccResult.persisted) {
-      const ccAmendId = ccResult.processId ?? ccResult.data?._id ?? ccResult.data?.id;
-      const amendDocType = filing.filingType === 'ISF-5' ? 'isf-5' : 'isf';
-      const amendSendPayload = { type: amendDocType, sendAs: 'change', BOLNumber: [filing.houseBol ?? filing.masterBol] };
-      const sendResult = await abiGateway.sendDocument(amendSendPayload);
-
-      await prisma.submissionLog.create({
-        data: {
-          orgId: req.user!.orgId,
-          filingId: filing.id,
-          userId: req.user!.id,
-          method: 'POST',
-          url: '/api/send (amendment)',
-          requestPayload: amendSendPayload as any,
-          responseStatus: sendResult.status,
-          responseBody: sendResult.data as any,
-          latencyMs: sendResult.latencyMs,
-        },
-      });
+    const amendSendPayload = { type: filing.filingType === 'ISF-5' ? 'isf-5' : 'isf', sendAs: 'change', BOLNumber: [amended.houseBol ?? amended.masterBol] };
+    log = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, ccPayload, ccResult);
+      return tx.submissionLog.create({ data: { ...who, method: 'POST', url: '/api/send (amendment)', ...onItsWay(bills, amendSendPayload) } });
+    });
+    const sendResult = certain(await abiGateway.sendDocument(amendSendPayload));
+    if (sendResult.status >= 400) {
+      await answered(prisma, log.id, amendSendPayload, sendResult);
+      await release();
+      res.status(422).json({ error: 'The filing system refused this amendment, so CBP still has the earlier version. Nothing was changed.', apiResponse: sendResult.data });
+      return;
     }
 
+    const updatedFiling = await prisma.$transaction(async (tx) => {
+      await answered(tx, log.id, amendSendPayload, sendResult);
+      return tx.filing.update({ where: { id: filing.id }, data: { ...data, status: 'amended', amendedAt: new Date() } });
+    });
     await prisma.filingStatusHistory.create({
       data: {
         filingId: filing.id,
@@ -691,13 +686,12 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
     });
     notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, updatedFiling);
 
+    await release();
     res.json({ filing: updatedFiling, ccResponse: ccResult.data });
   } catch (err: any) {
-    if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.flatten() });
-      return;
-    }
-    res.status(502).json({ error: 'Amendment failed', message: err.message });
+    await leftUnknown(log.id, err.message);
+    await release();
+    res.status(502).json({ error: UNKNOWN_RESULT, message: err.message });
     notifyApiError(req.user!.orgId, req.user!.id, `Failed to amend filing: ${err.message}`);
   }
 });
@@ -727,6 +721,13 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
       error: `Filing cannot be cancelled from "${filing.status}" status`,
       allowedTransitions: getAllowedTransitions(filing.status),
     });
+    return;
+  }
+
+  // Taken first, so it cannot be cancelled here while it is being sent.
+  const refused = await claimIsf(filing, { userId: req.user!.id });
+  if (refused) {
+    res.status(refused.httpStatus).json(refused.body);
     return;
   }
 
@@ -784,6 +785,7 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
     data: {
       status: 'cancelled',
       cancelledAt: new Date(),
+      pendingAction: null,
     },
   });
 
@@ -1263,6 +1265,7 @@ router.post('/:id/duplicate', filingMutationLimiter, async (req: AuthRequest, re
       createdById: req.user!.id,
       filingType: filing.filingType,
       status: 'draft',
+      clientId: filing.clientId,
       importerName: filing.importerName,
       importerNumber: filing.importerNumber,
       consigneeName: filing.consigneeName,
@@ -1383,6 +1386,12 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       res.status(400).json({ error: 'filingIds array is required' });
       return;
     }
+    // The versions the list showed: one changed since then is not sent.
+    const shown = z.object({ versions: z.record(z.string(), z.number().int()).default({}), editor: z.string().optional() }).safeParse(req.body);
+    if (!shown.success) {
+      res.status(400).json({ error: 'versions must name a version number per filing' });
+      return;
+    }
 
     if (filingIds.length > 20) {
       res.status(400).json({ error: 'Maximum 20 filings per bulk operation' });
@@ -1405,6 +1414,10 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       error?: string;
       issues?: Array<{ field: string; message: string }>;
       newStatus?: string;
+      /** Another ISF for the bill was sent: the screen asks for the reason. */
+      sameBill?: { matches: unknown; total: unknown; earlier?: boolean };
+      /** What the client's file says against it: the screen asks whether to send anyway. */
+      warnings?: unknown;
     }> = [];
 
     // Each filing goes through the same service as the single Submit button
@@ -1414,9 +1427,9 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
     for (const filing of filings) {
       const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
       try {
-        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta });
+        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor } });
         const body = outcome.body as {
-          filing?: { status?: string }; error?: string;
+          filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown; warnings?: unknown;
           issues?: Array<{ field: string; message: string }>;
           validationErrors?: Array<{ field: string; message: string; severity?: string }>;
         } | undefined;
@@ -1425,7 +1438,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'EARLIER_SEND_UNKNOWN' && { sameBill: { matches: body.matches, total: body.total, earlier: true } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 
@@ -1469,17 +1482,15 @@ router.post('/bulk-delete', filingMutationLimiter, async (req: AuthRequest, res:
       return;
     }
 
-    // Only delete draft filings
-    const result = await prisma.filing.deleteMany({
-      where: {
-        id: { in: filingIds },
-        orgId: req.user!.orgId,
-        status: 'draft',
-      },
-    });
+    const outcomes: Array<Deleted | 'failed'> = [];
+    for (const id of new Set(filingIds)) outcomes.push(await deleteDraft('filing', String(id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) }).catch((err) => {
+      logger.error({ err, filingId: id }, '[BulkDelete] One draft could not be deleted');
+      return 'failed' as const;
+    }));
 
     res.json({
-      deleted: result.count,
+      deleted: outcomes.filter((o) => o === 'deleted').length,
+      wereSent: outcomes.filter((o) => o === 'was_sent' || o === 'entry_was_sent').length,
       requested: filingIds.length,
     });
   } catch (err: any) {

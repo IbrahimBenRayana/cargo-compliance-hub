@@ -51,6 +51,11 @@ const DEFAULT_RETRY_CONFIG: RetryConfig = {
   retryableStatuses: [408, 429, 500, 502, 503, 504], // Timeout, rate-limit, server errors
 };
 
+/** Creates or sends a filing. When its result is unknown it may have arrived: a person decides about sending again, never this client. */
+const FILES = /^\/api\/(documents|send|abi\/)/;
+/** The request certainly did nothing. */
+const NEVER_ARRIVED = new Set(['ECONNREFUSED', 'ENOTFOUND']);
+
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -92,6 +97,7 @@ export class CustomsCityClient {
     }
 
     const start = Date.now();
+    const once = method !== 'GET' && FILES.test(path);
 
     try {
       const response = await fetch(url.toString(), {
@@ -112,14 +118,13 @@ export class CustomsCityClient {
       // Retry on retryable status codes
       if (
         this.retryConfig.retryableStatuses.includes(response.status) &&
+        (!once || response.status === 429) &&
         retryCount < this.retryConfig.maxRetries
       ) {
-        const delay = retryAfter
-          ? parseInt(retryAfter) * 1000
-          : Math.min(
-              this.retryConfig.baseDelayMs * Math.pow(2, retryCount),
-              this.retryConfig.maxDelayMs
-            );
+        const delay = Math.min(
+          (Number(retryAfter) || 0) * 1000 || this.retryConfig.baseDelayMs * Math.pow(2, retryCount),
+          this.retryConfig.maxDelayMs
+        );
         logger.warn({ method, path, attempt: retryCount + 1, maxRetries: this.retryConfig.maxRetries, status: response.status, delay }, '[CC API] Retrying after error response');
         await sleep(delay);
         return this.request<T>(method, path, body, params, retryCount + 1);
@@ -129,13 +134,12 @@ export class CustomsCityClient {
       return { data, status: response.status, latencyMs };
     } catch (err: any) {
       // Retry on network errors (timeout, DNS, connection refused)
-      if (retryCount < this.retryConfig.maxRetries && (
+      const neverArrived = NEVER_ARRIVED.has(err.code) || NEVER_ARRIVED.has(err.cause?.code);
+      if (retryCount < this.retryConfig.maxRetries && (neverArrived || (!once && (
         err.name === 'TimeoutError' ||
         err.name === 'AbortError' ||
-        err.code === 'ECONNREFUSED' ||
-        err.code === 'ENOTFOUND' ||
         err.cause?.code === 'ECONNRESET'
-      )) {
+      )))) {
         const delay = Math.min(
           this.retryConfig.baseDelayMs * Math.pow(2, retryCount),
           this.retryConfig.maxDelayMs

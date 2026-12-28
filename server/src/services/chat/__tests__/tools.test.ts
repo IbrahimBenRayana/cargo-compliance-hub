@@ -70,6 +70,12 @@ describe('search_user_entries', () => {
     expect(arg.select).not.toHaveProperty('payload');
   });
 
+  it('asks to send a refused replacement again, but never one CBP cancelled', async () => {
+    const refused = { entryNumber: 'XYZ12345678', status: 'ACCEPTED', cbpState: 'ON_FILE', onFileUncertain: true, lastError: null };
+    prisma.abiDocument.findMany.mockResolvedValue([refused, { ...refused, status: 'CANCELLED' }]);
+    const out = JSON.stringify(await dispatchTool('search_user_entries', '{}', appCtx));
+    expect(out.match(/must be fixed and sent again/g)).toHaveLength(1);
+  });
   it("gives CBP's blocking reasons once each", async () => {
     prisma.abiDocument.findMany.mockResolvedValue([{ entryNumber: 'XYZ12345678', status: 'REJECTED', lastError: LAST_ERROR }]);
     const { entries } = JSON.parse((await dispatchTool('search_user_entries', '{}', appCtx)).content);

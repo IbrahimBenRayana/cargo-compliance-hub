@@ -25,6 +25,8 @@ model Organization {
   /// The org's own CTPAT validation as a filer (self-attested): VALIDATED | CERTIFIED | NONE | UNKNOWN.
   /// Only drives pre-send warnings for CBP's foreign IOR rule; never sent to CBP.
   ctpatStatus         String   @default("UNKNOWN") @map("ctpat_status") @db.VarChar(10)
+  /// What nobody here may send despite: CLIENT, POWER, BOND (services/clients/readiness.ts).
+  sendStops           String[] @default([]) @map("send_stops")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -44,6 +46,13 @@ model Organization {
   apiKeys           ApiKey[]
   htsClassifications HtsClassification[]
   documentExtractions DocumentExtraction[]
+  storedDocuments     Document[]
+  clients             Client[]
+  clientNumbers       ClientImporterNumber[]
+  clientPowers        ClientPowerOfAttorney[]
+  clientChecks        ClientImporterCheck[]
+  clientBonds         ClientBond[]
+  clientSuppliers     ClientSupplier[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -132,6 +141,12 @@ model User {
   filingTemplates         FilingTemplate[]
   invitations             OrgInvitation[]          @relation("InvitationCreator")
   uploadedDocs            FilingDocument[]         @relation("DocumentUploader")
+  storedDocuments         Document[]               @relation("StoredDocumentUploader")
+  clientsCreated          Client[]
+  clientPowersCreated     ClientPowerOfAttorney[]
+  clientChecksCreated     ClientImporterCheck[]
+  clientBondsCreated      ClientBond[]
+  clientSuppliersCreated  ClientSupplier[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -302,6 +317,10 @@ model MfaEmailCode {
 model Filing {
   id               String  @id @default(uuid()) @db.Uuid
   orgId            String  @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   createdById      String  @map("created_by") @db.Uuid
   filingType       String  @map("filing_type") @db.VarChar(10) // ISF-10 | ISF-5
   /** Who files this ISF: SIGMA (S7P, Sigma as ISF filer) or CLIENT (the org's own filer code). Null = org default. */
@@ -342,6 +361,9 @@ model Filing {
   shipToParty               Json? @map("ship_to_party")
   containerStuffingLocation Json? @map("container_stuffing_location")
   consolidator              Json?
+
+  /// The client a person chose; the fields above stay the filing's own.
+  clientId String? @map("client_id") @db.Uuid
 
   // Consolidation grouping (one Master BOL + multiple House BOLs).
   // ISF goes to CBP at the house-bill level — N HBLs under one MBL =
@@ -385,6 +407,7 @@ model Filing {
 
   organization     Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy        User                  @relation("FilingCreator", fields: [createdById], references: [id])
+  client           Client?               @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   statusHistory    FilingStatusHistory[]
   scoreSnapshots   FilingScoreSnapshot[]
   submissionLogs   SubmissionLog[]
@@ -401,6 +424,7 @@ model Filing {
   @@index([createdById])
   @@index([filingDeadline])
   @@index([masterBol])
+  @@index([clientId])
   @@index([consolidationId])
   @@index([orgId, status, filingDeadline])
   @@index([orgId, updatedAt(sort: Desc)])
@@ -740,6 +764,9 @@ model FilingDocument {
   fileSizeBytes Int      @map("file_size_bytes")
   storagePath   String   @map("storage_path") @db.VarChar(500) // Local path or S3 key
   documentType  String   @map("document_type") @db.VarChar(50) // bol, commercial_invoice, packing_list, other
+  /// Hidden from everyone; the file is kept.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  deletedById   String?   @map("deleted_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   filing     Filing @relation(fields: [filingId], references: [id], onDelete: Cascade)
@@ -747,6 +774,279 @@ model FilingDocument {
 
   @@index([filingId])
   @@map("filing_documents")
+}
+
+/// An uploaded file, linked to whatever it belongs to. ISF documents are
+/// mirrored here from filing_documents by a database trigger, with the same id.
+model Document {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @map("org_id") @db.Uuid
+  fileName      String    @map("file_name") @db.VarChar(255)
+  fileType      String    @map("file_type") @db.VarChar(100)
+  fileSizeBytes Int       @map("file_size_bytes")
+  /// Null until the file check has read the file.
+  sha256        String?   @db.VarChar(64)
+  /// What the file check found: missing | size. Null when all is well.
+  fileProblem   String?   @map("file_problem") @db.VarChar(20)
+  storagePath   String    @map("storage_path") @db.VarChar(500)
+  documentType  String    @map("document_type") @db.VarChar(50)
+  uploadedById  String?   @map("uploaded_by") @db.Uuid
+  /// Must be kept at least until this day.
+  retainUntil   DateTime? @map("retain_until") @db.Date
+  legalHold     Boolean   @default(false) @map("legal_hold")
+  /// Hidden from everyone; the file is kept.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  deletedById   String?   @map("deleted_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  organization Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  uploadedBy   User?          @relation("StoredDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  links        DocumentLink[]
+
+  @@index([orgId, createdAt])
+  @@map("documents")
+}
+
+/// entityType: filing | power_of_attorney | importer_check | bond | supplier.
+model DocumentLink {
+  documentId String   @map("document_id") @db.Uuid
+  entityType String   @map("entity_type") @db.VarChar(30)
+  entityId   String   @map("entity_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@map("document_links")
+}
+
+// ─── Clients ─────────────────────────────────────────────
+
+/// A broker's client. A filing keeps its own copy of what it says about the
+/// importer: changing a client never changes a filing.
+model Client {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  name            String    @db.VarChar(255)
+  /// CORPORATION | LLC | PARTNERSHIP | SOLE_PROPRIETOR | INDIVIDUAL | OTHER
+  legalForm       String?   @map("legal_form") @db.VarChar(20)
+  /// Archived clients stay; there is no delete.
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  notes           String?   @db.VarChar(4000)
+  address1        String?   @db.VarChar(255)
+  address2        String?   @db.VarChar(255)
+  city            String?   @db.VarChar(100)
+  state           String?   @db.VarChar(50)
+  postalCode      String?   @map("postal_code") @db.VarChar(20)
+  country         String?   @db.VarChar(2)
+  /// Not established in the U.S.; residentAgent is then who accepts legal papers for it.
+  nonResident     Boolean   @default(false) @map("non_resident")
+  residentAgent   String?   @map("resident_agent") @db.VarChar(500)
+  /// CBP payment type code: 1, 2, 3, 5, 6, 7 or 8.
+  paymentType     String?   @map("payment_type") @db.VarChar(1)
+  /// CBP's number for the ACH account. Never bank details.
+  payerUnitNumber String?   @map("payer_unit_number") @db.VarChar(6)
+  /// What the broker says about CBP Form 5106. Null: not stated.
+  form5106OnFile  Boolean?  @map("form_5106_on_file")
+  form5106Date    DateTime? @map("form_5106_date") @db.Date
+  version         Int       @default(1)
+  /// The browser tab that saved last (services/editRecord.ts).
+  lastEditor      String?   @map("last_editor") @db.VarChar(36)
+  createdById     String?   @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?                  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  numbers      ClientImporterNumber[]
+  contacts     ClientContact[]
+  powers       ClientPowerOfAttorney[]
+  checks       ClientImporterCheck[]
+  bonds        ClientBond[]
+  suppliers    ClientSupplier[]
+  filings      Filing[]
+  entries      AbiDocument[]
+  inbonds      InbondFiling[]
+
+  @@unique([id, orgId])
+  @@index([orgId, name])
+  @@map("clients")
+}
+
+model ClientImporterNumber {
+  id         String   @id @default(uuid()) @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  clientId   String   @map("client_id") @db.Uuid
+  /// Canonical, as in ImporterProfile. Type 34 is a Social Security number: never in a list, a log or audit text.
+  number     String   @db.VarChar(12)
+  /// EI | ANI | 34
+  numberType String   @map("number_type") @db.VarChar(3)
+  nameOnFile String?  @map("name_on_file") @db.VarChar(255)
+  isMain     Boolean  @default(false) @map("is_main")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  bonds        ClientBond[]
+
+  @@unique([orgId, number])
+  @@index([clientId])
+  @@map("client_importer_numbers")
+}
+
+model ClientContact {
+  id       String  @id @default(uuid()) @db.Uuid
+  clientId String  @map("client_id") @db.Uuid
+  position Int
+  name     String  @db.VarChar(255)
+  role     String? @db.VarChar(100)
+  email    String? @db.VarChar(255)
+  phone    String? @db.VarChar(40)
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("client_contacts")
+}
+
+/// Whether it is valid is worked out from its dates (services/clients/powers.ts).
+model ClientPowerOfAttorney {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  clientId     String    @map("client_id") @db.Uuid
+  /// GENERAL | LIMITED
+  kind         String    @db.VarChar(10)
+  /// What a limited one covers.
+  scope        String?   @db.VarChar(500)
+  signerName   String    @map("signer_name") @db.VarChar(255)
+  signerTitle  String?   @map("signer_title") @db.VarChar(255)
+  signedOn     DateTime  @map("signed_on") @db.Date
+  /// The last day the document itself states. Null: it states none.
+  expiresOn    DateTime? @map("expires_on") @db.Date
+  revokedOn    DateTime? @map("revoked_on") @db.Date
+  revokedNote  String?   @map("revoked_note") @db.VarChar(500)
+  /// The last reminder sent: for which last day, and how many days before it.
+  remindedFor  DateTime? @map("reminded_for") @db.Date
+  remindedDays Int?      @map("reminded_days")
+  version      Int       @default(1)
+  lastEditor   String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@map("client_powers_of_attorney")
+}
+
+/// What a broker looked at, and found, when it checked whether a client is a
+/// U.S. importer of record. A later check is a new row.
+model ClientImporterCheck {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  clientId     String    @map("client_id") @db.Uuid
+  checkedOn    DateTime  @map("checked_on") @db.Date
+  checkedBy    String    @map("checked_by") @db.VarChar(255)
+  /// QUALIFIES | NOT_PROVEN
+  result       String    @db.VarChar(10)
+  /// How it qualifies: INDIVIDUAL | OWNERSHIP | PROPERTY. Null unless it does.
+  basis        String?   @db.VarChar(10)
+  /// Codes: RECORDS in services/clients/importerChecks.ts.
+  records      String[]  @db.VarChar(12)
+  otherRecords String?   @map("other_records") @db.VarChar(500)
+  note         String?   @db.VarChar(2000)
+  /// When the broker wants to look again. No rule sets this date.
+  nextCheckOn  DateTime? @map("next_check_on") @db.Date
+  version      Int       @default(1)
+  lastEditor   String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@map("client_importer_checks")
+}
+
+/// A client's customs bond. A continuous one lasts until it is terminated.
+model ClientBond {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  clientId     String    @map("client_id") @db.Uuid
+  /// The importer number it covers. Null: that number was taken off the client.
+  numberId     String?   @map("number_id") @db.Uuid
+  /// CONTINUOUS | SINGLE
+  type         String    @db.VarChar(10)
+  /// CBP's activity code: ACTIVITIES in services/clients/bonds.ts.
+  activity     String    @db.VarChar(2)
+  suretyCode   String    @map("surety_code") @db.VarChar(3)
+  bondNumber   String?   @map("bond_number") @db.VarChar(35)
+  /// Whole dollars.
+  amount       Int
+  effectiveOn  DateTime  @map("effective_on") @db.Date
+  /// The last day a continuous one can be used.
+  terminatedOn DateTime? @map("terminated_on") @db.Date
+  /// The entry or shipment a single one was for.
+  usedFor      String?   @map("used_for") @db.VarChar(255)
+  version      Int       @default(1)
+  lastEditor   String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById  String?   @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client                @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  number       ClientImporterNumber? @relation(fields: [numberId], references: [id], onDelete: SetNull)
+  createdBy    User?                 @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@index([numberId])
+  @@map("client_bonds")
+}
+
+/// Who makes a client's goods, with the manufacturer ID (MID) the broker typed.
+model ClientSupplier {
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  clientId    String    @map("client_id") @db.Uuid
+  name        String    @db.VarChar(255)
+  address     String?   @db.VarChar(255)
+  city        String?   @db.VarChar(100)
+  state       String?   @db.VarChar(50)
+  postalCode  String?   @map("postal_code") @db.VarChar(20)
+  country     String    @db.VarChar(2)
+  mid         String?   @db.VarChar(15)
+  version     Int       @default(1)
+  lastEditor  String?   @map("last_editor") @db.VarChar(36)
+  /// Taken off the list: hidden from everyone, and kept.
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([orgId])
+  @@map("client_suppliers")
 }
 
 // ─── Billing ─────────────────────────────────────────────
@@ -961,6 +1261,10 @@ model ManifestQuery {
 model AbiDocument {
   id     String @id @default(uuid()) @db.Uuid
   orgId  String @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   userId String @map("user_id") @db.Uuid
 
   // Local lifecycle status: DRAFT | SENDING | SENT | ACCEPTED | REJECTED | CANCELLED
@@ -969,6 +1273,8 @@ model AbiDocument {
   // CC-assigned sub-statuses returned from /api/abi/documents
   entrySummaryStatus String? @map("entry_summary_status") @db.VarChar(20)
   cargoReleaseStatus String? @map("cargo_release_status") @db.VarChar(20)
+  /** The CBP message (cbp_inbound_messages) that set cargoReleaseStatus; null before this was kept. */
+  releaseAnswerId    String? @map("release_answer_id") @db.Uuid
 
   // Entry identifiers
   entryType       String  @map("entry_type") @db.VarChar(2) // 01 | 11
@@ -1028,6 +1334,8 @@ model AbiDocument {
   // Optional links
   filingId        String? @map("filing_id") @db.Uuid
   manifestQueryId String? @map("manifest_query_id") @db.Uuid
+  /// The client a person chose; the payload stays the entry's own.
+  clientId        String? @map("client_id") @db.Uuid
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
@@ -1036,11 +1344,13 @@ model AbiDocument {
   user           User            @relation(fields: [userId], references: [id])
   filing         Filing?         @relation(fields: [filingId], references: [id], onDelete: SetNull)
   manifestQuery  ManifestQuery?  @relation(fields: [manifestQueryId], references: [id], onDelete: SetNull)
+  client         Client?         @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   notifications  Notification[]
   shipmentCharge ShipmentCharge?
 
   @@index([orgId, status])
   @@index([mbolNumber])
+  @@index([clientId])
   @@index([entryNumber])
   @@index([orgId, createdAt])
   @@index([orgId, filingId, updatedAt(sort: Desc)])
@@ -1215,6 +1525,10 @@ model ChatMessage {
 model InbondFiling {
   id                String   @id @default(uuid()) @db.Uuid
   orgId             String   @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   createdById       String   @map("created_by") @db.Uuid
   // DRAFT | READY | TRANSMITTED | AUTHORIZED | ARRIVED | EXPORTED | REJECTED | CANCELLED
   status            String   @default("DRAFT") @db.VarChar(20)
@@ -1243,12 +1557,17 @@ model InbondFiling {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
+  /// The client a person chose; a 7512 names no importer.
+  clientId            String?   @map("client_id") @db.Uuid
+
   organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy    User          @relation("InbondCreator", fields: [createdById], references: [id])
+  client       Client?       @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   events       InbondEvent[]
   history      InbondStatusHistory[]
 
   @@index([orgId])
+  @@index([clientId])
   @@map("inbond_filings")
 }
 
@@ -1428,6 +1747,23 @@ model CbpTransmission {
   sentAt               DateTime? @map("sent_at") @db.Timestamptz()
   respondedAt          DateTime? @map("responded_at") @db.Timestamptz()
   lastError            String?   @map("last_error") @db.Text
+  /**
+   * 2 = the record was claimed in the same transaction as this row, and
+   * sendStartedAt is set before anything leaves. Null (older rows): a row
+   * without sendStartedAt may still have been sent.
+   */
+  sendProtocol         Int?      @map("send_protocol") @db.SmallInt
+  /** Set just before the wire is handed to the bridge. */
+  sendStartedAt        DateTime? @map("send_started_at") @db.Timestamptz()
+  /** What to restore on the record if this send never left (services/cbp/unsentRollback). */
+  priorState           Json?     @map("prior_state")
+  /** The entry as it was sent, { payload, releaseRequested }: what CBP accepts is this, whatever the entry says by then. */
+  payloadSnapshot      Json?     @map("payload_snapshot")
+  /** CBP accepted this entry summary and its release; people have not been told, or the shipment billed, yet. */
+  acceptanceOwed       Boolean   @default(false) @map("acceptance_owed")
+  /** What the customer, and our staff, were last alerted about: UNKNOWN | ANSWER | RELEASE | NOT_SENT (services/cbp/unanswered). */
+  alertedFor           String?   @map("alerted_for") @db.VarChar(16)
+  staffAlertedFor      String?   @map("staff_alerted_for") @db.VarChar(16)
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -1440,6 +1776,7 @@ model CbpTransmission {
   @@index([isfTransactionNumber])
   @@index([inbondNumber])
   @@index([status])
+  @@index([status, createdAt])
   @@map("cbp_transmissions")
 }
 
@@ -1450,6 +1787,11 @@ model CbpInboundMessage {
    * Hex MQ MsgId: with environment, the at-least-once dedupe key.
    */
   mqMessageId       String    @map("mq_message_id") @db.VarChar(48)
+  /**
+   * 0 = the message as received. A message with several answers also has one
+   * row per answer (1, 2, ...), and only those are handled (splitAnswers.ts).
+   */
+  part              Int       @default(0) @db.SmallInt
   rawText           String    @map("raw_text") @db.Text
   /**
    * Application id from the A record (SN, SA, AX, SX, SO, UC, ...), or the
@@ -1467,14 +1809,57 @@ model CbpInboundMessage {
   matchedEntityType String?   @map("matched_entity_type") @db.VarChar(32)
   matchedEntityId   String?   @map("matched_entity_id") @db.Uuid
   dispatchedAt      DateTime? @map("dispatched_at") @db.Timestamptz()
+  /**
+   * While it cannot be handled: when it was last tried, since when it fails, and
+   * when staff were told. Staff are also told of one that matches no filing, and
+   * reviewedAt is when they settled it (reviewMessage.ts).
+   */
+  triedAt           DateTime? @map("tried_at") @db.Timestamptz()
+  failingSince      DateTime? @map("failing_since") @db.Timestamptz()
+  staffAlertedAt    DateTime? @map("staff_alerted_at") @db.Timestamptz()
+  reviewedAt        DateTime? @map("reviewed_at") @db.Timestamptz()
 
   transmission CbpTransmission? @relation(fields: [transmissionId], references: [id], onDelete: SetNull)
 
-  @@unique([environment, mqMessageId])
+  @@unique([environment, mqMessageId, part])
   @@index([dispatchedAt])
   @@index([transmissionId])
   @@index([userDataTag])
   @@map("cbp_inbound_messages")
+}
+
+/// The original bytes of CBP messages MQ could not read (those stay on the queue), or that could not be stored as they were.
+model CbpUnreadableMessage {
+  id             String    @id @default(uuid()) @db.Uuid
+  environment    String    @db.VarChar(4)
+  mqMessageId    String    @map("mq_message_id") @db.VarChar(48)
+  /// MQ's reason; none when the text was readable but held characters we cannot store.
+  reasonCode     Int?      @map("reason_code")
+  ccsid          Int?
+  raw            Bytes?
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz()
+  staffAlertedAt DateTime? @map("staff_alerted_at") @db.Timestamptz()
+  /// When our staff settled it (reviewMessage.ts).
+  reviewedAt     DateTime? @map("reviewed_at") @db.Timestamptz()
+
+  @@unique([environment, mqMessageId])
+  @@map("cbp_unreadable_messages")
+}
+
+/// Where the numbering of the off-site copies stands (services/offsiteCopy.ts). One row.
+model OffsiteCopyState {
+  id          Int       @id @default(1) @db.SmallInt
+  nextNumber  Int       @default(1) @map("next_number")
+  /// A copy under nextNumber was started, and we do not know whether it was stored.
+  maybeStored Boolean   @default(false) @map("maybe_stored")
+  /// The number before this one was taken, by a copy of ours we never heard back about.
+  skippedOne  Boolean   @default(false) @map("skipped_one")
+  /// This database turned out older than the copies. Nothing is copied or sent until a person clears it.
+  restoredAt  DateTime? @map("restored_at") @db.Timestamptz()
+  /// When a restore was last settled. A shipment sent before it may have been charged already, so its card is not charged.
+  billByHandBefore DateTime? @map("bill_by_hand_before") @db.Timestamptz()
+
+  @@map("offsite_copy_state")
 }
 
 // ─── Per-org CBP identity (native go-live Phase 2; audit BNA-01, FNA-04/07) ──
@@ -1641,6 +2026,10 @@ model ImporterProfile {
 model AirHouseWaybill {
   id                 String    @id @default(uuid()) @db.Uuid
   orgId              String    @map("org_id") @db.Uuid
+  /// Raised by the database with every change of what a person entered; never set it.
+  version Int @default(1)
+  /// The browser tab that made the last change; set by the same trigger.
+  lastEditor String? @map("last_editor") @db.VarChar(36)
   createdById        String    @map("created_by") @db.Uuid
   mawbPrefix         String    @map("mawb_prefix") @db.VarChar(3)
   mawbSerial         String    @map("mawb_serial") @db.VarChar(8)

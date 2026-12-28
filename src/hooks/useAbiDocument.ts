@@ -1,3 +1,6 @@
+import { besideThePayload } from '@/lib/entryDraft';
+import { optimisticSave } from '@/lib/optimisticSave';
+import { saveRecord, shownAs } from '@/lib/openRecord';
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -75,44 +78,23 @@ export function useUpdateAbiDocument() {
     }: {
       id: string;
       payload: ABIDocumentDraft;
-    }) => abiDocumentsApi.update(id, { payload }),
-    // Optimistically patch the cached envelope so autosave feels instant.
-    onMutate: async ({ id, payload }) => {
-      await queryClient.cancelQueries({ queryKey: ['abi-documents', id] });
-      const previous = queryClient.getQueryData<AbiDocumentEnvelope>([
-        'abi-documents',
-        id,
-      ]);
-      if (previous?.data) {
-        queryClient.setQueryData<AbiDocumentEnvelope>(['abi-documents', id], {
-          ...previous,
-          data: {
-            ...previous.data,
-            payload: { ...previous.data.payload, ...payload },
-            updatedAt: new Date().toISOString(),
-          },
-        });
-      }
-      return { previous };
-    },
-    onError: (_err, { id }, ctx) => {
-      if (ctx?.previous) {
-        queryClient.setQueryData(['abi-documents', id], ctx.previous);
-      }
-    },
-    onSettled: (_data, _err, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
-    },
+    }) => saveRecord(id, (opened) => abiDocumentsApi.update(id, { payload, ...opened }), (saved) => saved?.data?.version),
+    ...optimisticSave<{ id: string; payload: ABIDocumentDraft }, AbiDocumentEnvelope, AbiDocumentEnvelope>(queryClient, {
+      key: ({ id }) => ['abi-documents', id],
+      edit: (old, { payload }) => ({ ...old, data: { ...old.data, ...besideThePayload({ payload: { ...old.data.payload, ...payload } }), updatedAt: new Date().toISOString() } }),
+      saved: (old, saved) => ({ ...old, data: { ...old.data, ...saved?.data } }),
+    }),
   });
 }
 
 export function useSendAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (args: string | { id: string; acknowledgeWarnings?: boolean }) =>
-      typeof args === 'string' ? abiDocumentsApi.send(args) : abiDocumentsApi.send(args.id, args.acknowledgeWarnings),
-    onSuccess: (_data, args) => {
-      queryClient.invalidateQueries({ queryKey: ['abi-documents', typeof args === 'string' ? args : args.id] });
+    /** `version`: as this screen shows it. The server refuses to send one nobody here has seen. */
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[] }) => abiDocumentsApi.send(args.id, args.acknowledgeWarnings, shownAs(args)),
+    // Also after a refusal: it can be because somebody else changed the entry.
+    onSettled: (_data, _err, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
     },
   });

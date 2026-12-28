@@ -2,7 +2,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 
-const { prisma } = vi.hoisted(() => ({ prisma: { filing: { findFirst: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) } } }));
+const { prisma } = vi.hoisted(() => {
+  const tables = { filing: { findFirst: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) }, $queryRaw: vi.fn() };
+  return { prisma: { ...tables, $transaction: async (run: (tx: unknown) => unknown) => run(tables) } };
+});
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 

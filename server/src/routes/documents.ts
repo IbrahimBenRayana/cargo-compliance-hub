@@ -177,7 +177,7 @@ router.get('/:filingId', async (req: AuthRequest, res: Response): Promise<void> 
     }
 
     const documents = await prisma.filingDocument.findMany({
-      where: { filingId },
+      where: { filingId, deletedAt: null },
       include: {
         uploadedBy: { select: { firstName: true, lastName: true, email: true } },
       },
@@ -204,7 +204,7 @@ router.get('/:filingId/:docId/download', async (req: AuthRequest, res: Response)
     }
 
     const doc = await prisma.filingDocument.findFirst({
-      where: { id: docId, filingId },
+      where: { id: docId, filingId, deletedAt: null },
     });
     if (!doc) {
       res.status(404).json({ error: 'Document not found' });
@@ -250,22 +250,15 @@ router.delete('/:filingId/:docId', async (req: AuthRequest, res: Response): Prom
     }
 
     const doc = await prisma.filingDocument.findFirst({
-      where: { id: docId, filingId },
+      where: { id: docId, filingId, deletedAt: null },
     });
     if (!doc) {
       res.status(404).json({ error: 'Document not found' });
       return;
     }
 
-    // Delete from disk
-    const filePath = path.join(UPLOAD_DIR, doc.storagePath);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-
-    // Delete from DB — scoped to the (org-verified) filing so the write itself
-    // is bounded, not just the preceding lookup.
-    await prisma.filingDocument.deleteMany({ where: { id: docId, filingId } });
+    // Hidden, not gone: brokers must keep their records, and it may have been part of a filing.
+    await prisma.filingDocument.updateMany({ where: { id: docId, filingId, deletedAt: null }, data: { deletedAt: new Date(), deletedById: req.user!.id } });
 
     res.json({ message: 'Document deleted' });
 

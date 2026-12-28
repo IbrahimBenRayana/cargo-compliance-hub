@@ -189,7 +189,7 @@ it('sending a replacement refreshes the entry, so its page looks for the new ans
     open('/abi-documents/e1/edit?step=review');
     fireEvent.click(screen.getByRole('button', { name: 'Send replacement to CBP' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Transmit now' }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith('e1', 'REPLACE', false));
+    await waitFor(() => expect(send).toHaveBeenCalledWith('e1', 'REPLACE', undefined, expect.anything()));
     await waitFor(() => expect(refresh).toHaveBeenCalledWith({ queryKey: ['abi-documents'] }));
   } finally {
     for (const k of Object.keys(doc)) delete (doc as unknown as Record<string, unknown>)[k];

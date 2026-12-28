@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({ prisma: { cbpInboundMessage: { create: vi.fn() } } }));
+const { prisma } = vi.hoisted(() => ({ prisma: { cbpInboundMessage: { create: vi.fn(), findFirst: vi.fn(async () => null) }, cbpUnreadableMessage: { findMany: vi.fn(async () => []), createMany: vi.fn(), count: vi.fn(async () => 0) } } }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 
 import { pullInbound, envelopeKeys } from '../inbound.js';
@@ -21,9 +21,9 @@ const SN = [
   'Z1303S7P      100926',
 ];
 
-function fakeTransport(messages: { msgId: string; lines: string[] }[]) {
+function fakeTransport(messages: { msgId: string; lines: string[]; unreadable?: { reasonCode: number } }[]) {
   return {
-    browse: vi.fn(async () => messages),
+    browse: vi.fn(async () => ({ messages, emptied: true })),
     ack: vi.fn(async (ids: string[]) => ({ acked: ids, missing: [] as string[] })),
   };
 }
@@ -53,6 +53,14 @@ describe('pullInbound', () => {
     });
     expect(t.ack).toHaveBeenCalledWith([ID1, ID2]);
     expect(out).toMatchObject({ received: 2, stored: 2, duplicates: 0, acked: 2 });
+  });
+
+  it('leaves a message MQ could not read on the queue and stores the ones behind it', async () => {
+    const t = fakeTransport([{ msgId: ID1, lines: [], unreadable: { reasonCode: 2119 } }, { msgId: ID2, lines: SN }]);
+    const out = await pullInbound({ transport: t, environment: 'CERT' });
+    expect(prisma.cbpInboundMessage.create).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledWith([ID2]);
+    expect(out).toMatchObject({ received: 1, unreadable: 1, emptied: true, stored: 1, batches: [SN] });
   });
 
   it('acks a re-delivered message without storing it twice', async () => {

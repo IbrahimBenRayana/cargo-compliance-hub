@@ -2,13 +2,20 @@
  * API Client — Typed fetch wrapper with auto-refresh JWT tokens
  */
 
+import { besideThePayload } from '@/lib/entryDraft';
+import { shownAs, type Opened } from '@/lib/openRecord';
+import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
+import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
+import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
+/** No body at all when there is nothing to say. */
+const bodyOf = (body: object) => (Object.keys(body).length > 0 ? { body: JSON.stringify(body) } : {});
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
 // ─── Shared response envelopes ─────────────────────────────
@@ -377,7 +384,9 @@ export interface FilingCbpActivity {
     createdAt: string;
     lastError: string | null;
     isfTransactionNumber: string | null;
-    inbound: Array<{ id: string; application: string | null; receivedAt: string; parsed: CbpResponseSummary | null }>;
+    /** CBP wrote about it after our staff found that CBP did not have it. */
+    answeredAfterAll?: boolean;
+    inbound: Array<{ id: string; application: string | null; receivedAt: string; parsed: CbpResponseSummary | null; /** 'cbp_transmission': it came after our staff found that CBP did not have this send. */ matchedEntityType?: string | null }>;
     /** Sent, and CBP hasn't answered within the expected time (BUG-022). */
     overdue?: boolean;
   }>;
@@ -388,8 +397,9 @@ export type CbpTransmissionView = FilingCbpActivity['transmissions'][number] & {
 
 export interface EntryCbpActivity {
   entry: {
-    id: string; status: string; cbpState: string; pendingAction: string | null; entryNumber: string | null;
+    id: string; status: AbiDocumentStatus; cbpState: AbiDocument['cbpState']; pendingAction: AbiDocument['pendingAction']; entryNumber: string | null;
     entrySummaryStatus: string | null; cargoReleaseStatus: string | null; releaseRequested: boolean;
+    onFileUncertain?: boolean;
   };
   transmissions: CbpTransmissionView[];
 }
@@ -484,21 +494,21 @@ export const filingsApi = {
     return apiFetch<MessageResponse>(`/api/v1/filings/${id}`, { method: 'DELETE' });
   },
 
-  submit(id: string) {
-    return apiFetch<{
+  submit(id: string, opened: Opened = {}) {
+    return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{
       filing: Filing;
       ccFilingId: string | null;
       sendResponse?: { success?: boolean; 'Documents sent'?: number } & Record<string, unknown>;
       /** Present when the org files through the native engine. */
       native?: { transmissionId: string; outcome: 'SENT' | 'UNKNOWN'; filerCode: string; status: string; pendingAction: string | null };
-    }>(`/api/v1/filings/${id}/submit`, { method: 'POST' });
+    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...seen, ...(duplicateReason && { duplicateReason }) }) })));
   },
 
   amend(id: string, data?: Partial<Filing> & Record<string, unknown>) {
-    return apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
+    return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
       method: 'POST',
-      body: data ? JSON.stringify(data) : undefined,
-    });
+      ...bodyOf({ ...data, ...seen, ...(duplicateReason && { duplicateReason }) }),
+    })));
   },
 
   cancel(id: string, reason?: string) {
@@ -864,19 +874,45 @@ export interface EntryNumberBlock {
 
 // ─── Bulk Operations API ──────────────────────────────────
 export const bulkApi = {
-  submit(filingIds: string[]) {
-    return apiFetch<{
+  /** As the list shows them: one that was changed since is not sent. */
+  async submit(filings: Array<{ id: string; version?: number }>) {
+    const opened = new Map(filings.map((f) => [f.id, shownAs(f)]));
+    const answer = await apiFetch<{
       submitted: number; failed: number; skipped: number;
-      results: Array<{ filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string }>;
+      results: Array<{
+        filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string;
+        sameBill?: { matches: SameBillMatch[]; total: number; earlier?: boolean }; warnings?: SendWarning[];
+      }>;
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
       method: 'POST',
-      body: JSON.stringify({ filingIds }),
+      body: JSON.stringify({
+        filingIds: filings.map((f) => f.id),
+        versions: Object.fromEntries(filings.flatMap((f) => (f.version === undefined ? [] : [[f.id, f.version]]))),
+        editor: shownAs({ version: 0 }).editor,
+      }),
     });
+    for (const r of answer.results ?? []) {
+      const send = (more: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...more }) });
+      const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill);
+      const about = `Bill ${r.bol}`;
+      const seen = !!r.warnings && await askWarnings(r.warnings, about);
+      if (!duplicateReason && !seen) continue;
+      try {
+        // The bill is only looked at once the warnings are out of the way.
+        await (seen ? withWarningsSeen((yes) => withSameBillReason('isf', (reason) => send({ ...yes, ...(reason && { duplicateReason: reason }) })), about, r.warnings) : send({ duplicateReason }));
+        Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
+        answer.submitted += 1;
+        answer.failed -= 1;
+      } catch (err) {
+        r.error = (err as { body?: { error?: string } }).body?.error ?? (err as Error).message;
+      }
+    }
+    return answer;
   },
 
   delete(filingIds: string[]) {
-    return apiFetch<{ deleted: number; requested: number }>('/api/v1/filings/bulk-delete', {
+    return apiFetch<{ deleted: number; wereSent?: number; requested: number }>('/api/v1/filings/bulk-delete', {
       method: 'POST',
       body: JSON.stringify({ filingIds }),
     });
@@ -1480,6 +1516,7 @@ export interface CbpInboundRow {
   matchedEntityId: string | null;
   transmissionId: string | null;
   parseError: string | null;
+  reviewedAt: string | null;
 }
 export interface CbpTransmissionRow {
   id: string;
@@ -1500,6 +1537,13 @@ export interface CbpTransmissionRow {
   _count: { inbound: number };
 }
 
+export type ResolveOutcome = 'RECEIVED' | 'NOT_RECEIVED';
+export interface CbpResolution { status: string; reason: string; checkedWhere: string; at: string; by: string | null }
+/** The body of a refused resolve: REVIEW_MESSAGES and CBP_ANSWERED name the messages. */
+export interface ResolveRefusal { code?: string; error?: string; messages?: { id: string; application: string | null; receivedAt: string; text?: string }[] }
+
+export interface CbpUnreadableRow { id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: string; size: number | null; text: string | null }
+
 export const cbpTrafficApi = {
   connection() {
     return apiFetch<CbpConnectionInfo>('/api/v1/admin/cbp/connection');
@@ -1508,15 +1552,31 @@ export const cbpTrafficApi = {
     return apiFetch<{ messages: CbpInboundRow[] }>(`/api/v1/admin/cbp/inbound?filter=${filter}`);
   },
   inboundMessage(id: string) {
-    return apiFetch<{ message: CbpInboundRow & { rawText: string; parsed: unknown } }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}`);
+    return apiFetch<{ message: CbpInboundRow & { rawText: string; parsed: unknown; review: { reason: string; at: string; by: string | null } | null } }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}`);
+  },
+  /** Messages MQ could not read, or that we could only store with a character replaced. */
+  unreadable() {
+    return apiFetch<{ messages: CbpUnreadableRow[] }>('/api/v1/admin/cbp/unreadable');
+  },
+  reviewUnreadable(id: string, reason: string) {
+    return apiFetch<{ ok: true }>(`/api/v1/admin/cbp/unreadable/${encodeURIComponent(id)}/review`, { method: 'POST', body: JSON.stringify({ reason }) });
+  },
+  review(id: string, reason: string) {
+    return apiFetch<{ ok: true }>(`/api/v1/admin/cbp/inbound/${encodeURIComponent(id)}/review`, { method: 'POST', body: JSON.stringify({ reason }) });
   },
   transmissions(status?: string) {
     return apiFetch<{ transmissions: CbpTransmissionRow[] }>(`/api/v1/admin/cbp/transmissions${status ? `?status=${encodeURIComponent(status)}` : ''}`);
   },
   transmission(id: string) {
-    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
+    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; resolution: CbpResolution | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
       `/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}`,
     );
+  },
+  resolve(id: string, body: { outcome: ResolveOutcome; reason: string; checkedWhere: string; reviewed: string[] }) {
+    return apiFetch<{ status: string }>(`/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };
 
@@ -2138,12 +2198,6 @@ export interface ABILocation {
 
 export type CtpatStatus = 'VALIDATED' | 'CERTIFIED' | 'NONE' | 'UNKNOWN';
 
-/** CBP will warn about or reject this (foreign IOR rule); sending needs "send anyway". */
-export interface CbpWarning {
-  code: string;
-  message: string;
-}
-
 /** What the org last declared for an importer of record. */
 export interface ImporterProfile {
   iorNumber: string;
@@ -2324,7 +2378,8 @@ type _DeepPartial<T> =
       ? { [K in keyof T]?: _DeepPartial<T[K]> }
       : T;
 
-export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody>;
+/** With the chosen client while it is being edited (src/lib/entryDraft). */
+export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody> & { clientId?: string | null };
 
 /**
  * AbiDocument — the row returned by the server for an ABI filing.
@@ -2333,6 +2388,8 @@ export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody>;
  */
 export interface AbiDocument {
   id: string;
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   orgId: string;
   userId: string;
 
@@ -2375,6 +2432,8 @@ export interface AbiDocument {
   lastError: string | null;
   pollAttempts: number;
 
+  /** The client a person chose for it. */
+  clientId?: string | null;
   filingId: string | null;
   manifestQueryId: string | null;
 
@@ -2483,8 +2542,107 @@ export interface EntryPreflight {
   releaseRequested?: boolean;
   conversions?: CbpRateConversion[];
   /** Ready to send, but CBP will warn or reject; sending needs "send anyway". */
-  warnings?: CbpWarning[];
+  warnings?: SendWarning[];
 }
+
+export const clientsApi = {
+  sendRules() {
+    return apiFetch<{ stops: SendStop[] }>('/api/v1/clients/send-rules');
+  },
+  setSendRules(stops: SendStop[]) {
+    return apiFetch<{ stops: SendStop[] }>('/api/v1/clients/send-rules', { method: 'PUT', body: JSON.stringify({ stops }) });
+  },
+  /** A POST: the search can be an importer number, which does not belong in an address. */
+  search(input: ClientSearch) {
+    return apiFetch<ClientPage>('/api/v1/clients/search', { method: 'POST', body: JSON.stringify(input) });
+  },
+  get(id: string) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`);
+  },
+  /** The screen names the new client: when the answer gets lost, saving again does not add a second one. */
+  create(id: string, opened: Opened, client: ClientInput) {
+    return apiFetch<{ client: Client }>('/api/v1/clients', { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, client }) });
+  },
+  update(id: string, opened: Opened, client: ClientInput) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, client }) });
+  },
+  pastImporters() {
+    return apiFetch<PastImporters>('/api/v1/clients/from-filings');
+  },
+  addPastImporters(picks: PastPick[]) {
+    return apiFetch<{ added: number; skipped: number }>('/api/v1/clients/from-filings', { method: 'POST', body: JSON.stringify({ picks }) });
+  },
+  filings(id: string, page: number, kind?: FilingKind) {
+    return apiFetch<ClientFilings>(`/api/v1/clients/${id}/filings?page=${page}${kind ? `&kind=${kind}` : ''}`);
+  },
+  documents(id: string, page: number) {
+    return apiFetch<PageOf<ClientDocument>>(`/api/v1/clients/${id}/documents?page=${page}`);
+  },
+  changes(id: string, page: number) {
+    return apiFetch<PageOf<ClientChange>>(`/api/v1/clients/${id}/changes?page=${page}`);
+  },
+  archive(id: string) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/archive`, { method: 'POST' });
+  },
+  restore(id: string) {
+    return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/restore`, { method: 'POST' });
+  },
+};
+
+/** Records kept on a client, with their files. `name` is also where they are in the cache. */
+function clientRecordsApi<R, I>(name: string, one: string) {
+  const all = (clientId: string) => `/api/v1/clients/${clientId}/${name}`;
+  const answer = async (request: Promise<unknown>) => ((await request) as Record<string, R>)[one];
+  return {
+    name,
+    async list(clientId: string) {
+      return ((await apiFetch<unknown>(all(clientId))) as Record<string, R[]>)[name];
+    },
+    /** The screen names it, as with a client: saving again after a lost answer does not add a second one. */
+    add(clientId: string, id: string, opened: Opened, input: I) {
+      return answer(apiFetch(all(clientId), { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, [one]: input }) }));
+    },
+    update(clientId: string, id: string, opened: Opened, input: I) {
+      return answer(apiFetch(`${all(clientId)}/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, [one]: input }) }));
+    },
+    remove(clientId: string, id: string) {
+      return apiFetch<{ removed: true }>(`${all(clientId)}/${id}`, { method: 'DELETE' });
+    },
+    /** `revocation`: it is the letter that ended a power of attorney. */
+    addFile(clientId: string, id: string, file: File, revocation = false) {
+      const form = new FormData();
+      if (revocation) form.append('revocation', 'yes');
+      form.append('file', file);
+      return answer(apiUpload(`${all(clientId)}/${id}/files`, form));
+    },
+    file(clientId: string, id: string, fileId: string) {
+      return apiDownload(`${all(clientId)}/${id}/files/${fileId}`);
+    },
+    removeFile(clientId: string, id: string, fileId: string) {
+      return answer(apiFetch(`${all(clientId)}/${id}/files/${fileId}`, { method: 'DELETE' }));
+    },
+  };
+}
+export type ClientRecordsApi<R, I> = ReturnType<typeof clientRecordsApi<R, I>>;
+
+export const powersApi = {
+  ...clientRecordsApi<PowerOfAttorney, PowerInput>('powers', 'power'),
+  revoke(clientId: string, id: string, input: { version: number; revokedOn: string; note: string }) {
+    return apiFetch<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers/${id}/revoke`, { method: 'POST', body: JSON.stringify(input) });
+  },
+};
+
+export const bondsApi = clientRecordsApi<Bond, BondInput>('bonds', 'bond');
+export const suppliersApi = {
+  ...clientRecordsApi<Supplier, SupplierInput>('suppliers', 'supplier'),
+  seen(clientId: string) {
+    return apiFetch<SeenSuppliers>(`/api/v1/clients/${clientId}/suppliers-seen`);
+  },
+  async suggest(party: Omit<SupplierInput, 'mid' | 'postalCode'>) {
+    return (await apiFetch<{ suggested: SuggestedMid | null }>('/api/v1/clients/suggest-mid', { method: 'POST', body: JSON.stringify(party) })).suggested;
+  },
+};
+export const importerChecksApi = clientRecordsApi<ImporterCheck, ImporterCheckInput>('checks', 'check');
 
 export const importerProfilesApi = {
   lookup(number: string) {
@@ -2514,11 +2672,11 @@ export const abiDocumentsApi = {
   },
 
   /** Replace or delete the entry summary CBP holds (native entries). */
-  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings = false) {
-    return apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
+  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings?: string[], opened: Opened = {}) {
+    return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
       method: 'POST',
-      body: JSON.stringify({ action, ...(acknowledgeWarnings && { acknowledgeWarnings }) }),
-    });
+      body: JSON.stringify({ action, ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }));
   },
 
   list(params?: AbiDocumentListParams) {
@@ -2555,14 +2713,14 @@ export const abiDocumentsApi = {
   }) {
     return apiFetch<AbiDocumentEnvelope>('/api/v1/abi-documents', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify(besideThePayload(body)),
     });
   },
 
-  update(id: string, body: { payload: ABIDocumentDraft }) {
+  update(id: string, body: { payload: ABIDocumentDraft; version?: number; editor?: string }) {
     return apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify(body),
+      body: JSON.stringify(besideThePayload(body)),
     });
   },
 
@@ -2570,11 +2728,11 @@ export const abiDocumentsApi = {
     return apiFetch<void>(`/api/v1/abi-documents/${id}`, { method: 'DELETE' });
   },
 
-  send(id: string, acknowledgeWarnings = false) {
-    return apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
+  send(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
+    return withSameBillReason('entry', (duplicateReason) => apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
       method: 'POST',
-      ...(acknowledgeWarnings && { body: JSON.stringify({ acknowledgeWarnings }) }),
-    });
+      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }));
   },
 
   poll(id: string) {
@@ -2866,6 +3024,8 @@ export interface InbondHistoryEntry {
 /** Full filing returned by GET /:id (events included) and mutations. */
 export interface InbondFiling {
   id: string;
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   orgId: string;
   createdById: string;
   status: InbondStatus;
@@ -2875,6 +3035,8 @@ export interface InbondFiling {
   portOfDestination: string | null;
   primaryBill: string | null;
   payload: InbondPayloadDraft;
+  /** The client a person chose for it. */
+  clientId?: string | null;
   wireText: string | null;
   createdAt: string;
   updatedAt: string;
@@ -2936,7 +3098,7 @@ export const inbondApi = {
     return apiFetch<{ filings: InbondListItem[] }>(`/api/v1/inbond${qs ? `?${qs}` : ''}`);
   },
 
-  create(body: { entryType: InbondEntryType; payload?: InbondPayloadDraft }) {
+  create(body: { entryType: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }) {
     return apiFetch<{ filing: InbondFiling }>('/api/v1/inbond', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -2947,11 +3109,16 @@ export const inbondApi = {
     return apiFetch<InbondDetailResponse>(`/api/v1/inbond/${id}`);
   },
 
-  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft }) {
+  update(id: string, body: { entryType?: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null; version?: number; editor?: string }) {
     return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
+  },
+
+  /** Also once it is sent. */
+  setClient(id: string, clientId: string | null, opened: Opened) {
+    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}/client`, { method: 'PUT', body: JSON.stringify({ clientId, editor: opened.editor }) });
   },
 
   remove(id: string) {
@@ -3589,6 +3756,8 @@ export interface AirWaybillEvent {
 }
 
 export interface AirHouseWaybill extends AirHouseListItem {
+  /** Goes up with every change of what a person entered (src/lib/openRecord). */
+  version?: number;
   payload: AirHousePayload;
   carrierDetail: { ccl?: { airport: string; carrier: string } | null; arrival?: { carrier: string; flight: string; date: string } | null } | null;
   lastErrors: Array<{ code: string; text?: string }> | null;
@@ -3666,7 +3835,7 @@ export const airManifestApi = {
   create(body: AirHouseKeys & { payload: AirHousePayload }) {
     return apiFetch<{ data: AirHouseWaybill }>('/api/v1/air-manifest', { method: 'POST', body: JSON.stringify(body) });
   },
-  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload }) {
+  update(id: string, body: Partial<AirHouseKeys> & { payload?: AirHousePayload; version?: number; editor?: string }) {
     return apiFetch<AirHouseDetail>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
   },
   remove(id: string) {

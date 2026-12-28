@@ -9,6 +9,7 @@
  *      tag is parsed into the stored answer and the asker is notified.
  *   3. awaitManifestAnswer: pulls the queue for a while after sending; no
  *      reply marks the query timed out. A late reply still completes it.
+ *      closeAbandonedQueries does the same for a query whose process died.
  *
  * CQ is not yet proven on our CBP profile, so MANIFEST_QUERY_NATIVE gates
  * who gets this path (usesNativeManifestQuery).
@@ -93,8 +94,9 @@ export const manifestQueryHandler: InboundHandler = async (row) => {
     bolNumber: query.bolNumber,
     bolType: query.bolType === 'AWBNUMBER' ? 'AWBNUMBER' : 'BOLNUMBER',
   });
-  await prisma.cbpTransmission.update({
-    where: { id: tx.id },
+  // One our staff settled stays settled; the asker still gets the answer.
+  await prisma.cbpTransmission.updateMany({
+    where: { id: tx.id, status: { not: 'NOT_RECEIVED' } },
     data: { status: answer.status === 'completed' ? 'ACCEPTED' : 'REJECTED', respondedAt: new Date() },
   });
   // First reply wins; one that arrives after the wait gave up still counts.
@@ -139,9 +141,29 @@ export async function awaitManifestAnswer(
     if (!query || query.status !== 'pending') return;
     await sleep(1000);
   }
-  const errorMessage = `No response from CBP after ${Math.round(waitMs / 1000)} seconds.`;
-  const timedOut = await prisma.manifestQuery.updateMany({ where: { id: queryId, status: 'pending' }, data: { status: 'timeout', errorMessage } });
-  if (timedOut.count === 0) return;
+  await giveUp(queryId, 'timeout', `No response from CBP after ${Math.round(waitMs / 1000)} seconds.`, 'no response from CBP yet. Check again later.');
+}
+
+async function giveUp(queryId: string, status: 'timeout' | 'failed', errorMessage: string, told: string): Promise<void> {
+  const closed = await prisma.manifestQuery.updateMany({ where: { id: queryId, status: 'pending' }, data: { status, errorMessage } });
+  if (closed.count === 0) return;
   const query = await prisma.manifestQuery.findUnique({ where: { id: queryId } });
-  if (query) await notifyAsker(query, 'no response from CBP yet. Check again later.');
+  if (query) await notifyAsker(query, told);
+}
+
+/** For the sweeper: queries still pending from before `cutoff`, long after any process would be waiting for them. */
+export async function closeAbandonedQueries(cutoff: Date): Promise<void> {
+  // A gateway query has a ccRequestId and is polled elsewhere.
+  const queries = await prisma.manifestQuery.findMany({
+    where: { status: 'pending', ccRequestId: null, createdAt: { lt: cutoff } },
+    select: { id: true },
+    orderBy: { createdAt: 'asc' },
+    take: 200,
+  });
+  for (const { id } of queries) {
+    const sent = await prisma.cbpTransmission.findFirst({ where: { entityType: ENTITY_TYPE, entityId: id }, select: { status: true } });
+    if (sent?.status === 'QUEUED') continue; // not settled yet
+    if (!sent || sent.status === 'FAILED') await giveUp(id, 'failed', 'The query could not be sent to CBP. Nothing was transmitted.', 'it could not be sent to CBP. You can try again.');
+    else await giveUp(id, 'timeout', 'No response from CBP.', 'no response from CBP yet. Check again later.');
+  }
 }

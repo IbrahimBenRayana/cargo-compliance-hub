@@ -155,6 +155,19 @@ describe('ShipmentsHome', () => {
     await waitFor(() => expect(lastList()).toMatchObject({ page: 2 }));
   });
 
+  it('says which drafts were kept because they were sent before', async () => {
+    const info = vi.spyOn(toast, 'info');
+    const success = vi.spyOn(toast, 'success');
+    bulk.delete.mockResolvedValue({ deleted: 0, wereSent: 1, requested: 2 });
+    show();
+    fireEvent.click((await screen.findAllByRole('checkbox')).at(-1)!);
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete/ }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Delete/ }));
+    await waitFor(() => expect(info).toHaveBeenCalledWith('1 kept for your records: sent to CBP before, or used for an entry that was.'));
+    expect(toastError).toHaveBeenCalledWith('1 not deleted. Reload the page to see what changed.');
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it('offers drafts to send or delete once they are selected', async () => {
     api.list.mockResolvedValue(page([filing(), filing({ id: 'b', houseBol: 'HBL002', status: 'accepted' })]));
     show();
@@ -199,6 +212,7 @@ describe('ShipmentsHome', () => {
 
 describe('sending from the list', () => {
   it('asks before one draft goes to CBP, naming what is sent and where', async () => {
+    api.list.mockResolvedValue(page([filing({ version: 4 })]));
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Send HBL001 to CBP' }));
     const dialog = await screen.findByRole('alertdialog');
@@ -208,7 +222,7 @@ describe('sending from the list', () => {
     expect(await within(dialog).findByText(/S7P/)).toBeInTheDocument();
     expect(within(dialog).getByText('CBP certification (test)')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1'));
+    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1', expect.objectContaining({ version: 4 })));
     expect(api.submit).toHaveBeenCalledTimes(1);
   });
 
@@ -222,7 +236,7 @@ describe('sending from the list', () => {
 
   it('asks before a batch goes, with the count, every bill and how many are late', async () => {
     api.list.mockResolvedValue(page([
-      filing(),
+      filing({ version: 4 }),
       filing({ id: 'b', houseBol: 'HBL002', cutoff: { at: new Date(NOW - HOUR).toISOString(), basis: 'LADING' } }),
     ]));
     show();
@@ -237,7 +251,7 @@ describe('sending from the list', () => {
     expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith(['f1', 'b']));
+    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith([expect.objectContaining({ id: 'f1', version: 4 }), expect.objectContaining({ id: 'b' })]));
   });
 
   const many = (n: number) => Array.from({ length: n }, (_, i) => filing({ id: `f${i}`, houseBol: `HBL${String(i).padStart(3, '0')}` }));

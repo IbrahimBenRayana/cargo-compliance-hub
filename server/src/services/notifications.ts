@@ -61,6 +61,8 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   // Manifest queries
   manifest_query_complete: 'info',
   manifest_query_failed:   'warning',
+  // Clients
+  poa_expiring: 'warning',
   // Billing
   billing_subscription_changed:  'info',
   billing_subscription_canceled: 'warning',
@@ -105,7 +107,7 @@ export interface AudienceSpec {
   allInOrg?: boolean;
 }
 
-async function resolveAudience(spec: AudienceSpec): Promise<string[]> {
+async function resolveAudience(spec: AudienceSpec, db: Prisma.TransactionClient): Promise<string[]> {
   const ids = new Set<string>();
 
   // Direct user IDs win — actor-only triggers always go through here.
@@ -119,7 +121,7 @@ async function resolveAudience(spec: AudienceSpec): Promise<string[]> {
     for (const tag of spec.roles) {
       for (const r of AUDIENCE_ROLES[tag]) roleSet.add(r);
     }
-    const users = await prisma.user.findMany({
+    const users = await db.user.findMany({
       where: { orgId: spec.orgId, isActive: true, role: { in: Array.from(roleSet) } },
       select: { id: true },
     });
@@ -129,7 +131,7 @@ async function resolveAudience(spec: AudienceSpec): Promise<string[]> {
   // Legacy: everyone in the org. Only used by deprecated callers; new
   // triggers should specify roles explicitly.
   if (spec.allInOrg) {
-    const users = await prisma.user.findMany({
+    const users = await db.user.findMany({
       where: { orgId: spec.orgId, isActive: true },
       select: { id: true },
     });
@@ -155,43 +157,86 @@ export interface NotifyEvent {
   dedupeKey?: string;
 }
 
+/** Best effort: a failure is logged, never thrown. */
 export async function notify(event: NotifyEvent): Promise<void> {
   try {
-    // Idempotency check: if we've already sent this dedupeKey, no-op.
-    if (event.dedupeKey) {
-      const existing = await prisma.notification.findFirst({
-        where: { dedupeKey: event.dedupeKey },
-        select: { id: true },
-      });
-      if (existing) return;
-    }
+    await dispatch(event, async (store) => store(prisma));
+  } catch (err) {
+    logger.error({ err, kind: event.kind }, '[Notifications] Dispatcher failed');
+  }
+}
 
-    const audienceUserIds = await resolveAudience(event.audience);
-    if (audienceUserIds.length === 0) return;
+/** For callers that try again: throws unless the notices and their emails are stored, both or neither. */
+export async function notifyOrThrow(event: NotifyEvent): Promise<void> {
+  await dispatch(event, (store) => prisma.$transaction(store, { maxWait: 10_000, timeout: 15_000 }));
+}
 
-    const severity = event.severity ?? severityFor(event.kind);
-    const metadata = event.metadata ?? Prisma.JsonNull;
+/**
+ * Store the notices and their emails in the caller's transaction, so they
+ * exist exactly when what they are about does. Throws when they cannot be
+ * stored: the caller's work is then undone too. Call what it returns after the
+ * commit; it only tells open pages to refresh.
+ */
+export async function notifyIn(db: Prisma.TransactionClient, event: NotifyEvent): Promise<() => void> {
+  let publish = () => {};
+  await dispatch(event, (store) => store(db), { db, whenStored: (now) => { publish = now; } });
+  return publish;
+}
 
-    // Phase 6: always create Notification rows for the full audience.
-    // The bell GET endpoint filters by the user's in-app preference
-    // at read time, so opted-out users still have a row (which the
-    // email delivery row can FK to) but never see it.
-    //
-    // createManyAndReturn gives us back the inserted ids so we can
-    // chain delivery rows onto them in a single round-trip.
-    // Race-safety: only row[0] carries the dedupeKey (rows 1..N use null since
-    // Notification.dedupeKey is globally @unique and a single dispatch = one
-    // semantic event). We deliberately omit `skipDuplicates` here: if two
-    // callers race past the pre-check above with the same dedupeKey, Postgres
-    // rejects the whole INSERT atomically with P2002 — we catch it and no-op.
-    //
-    // With skipDuplicates=true the losing caller would silently insert rows 1..N
-    // (their null dedupeKey doesn't conflict), producing duplicate notifications
-    // + duplicate email deliveries. That was the root cause of "same email
-    // arriving 3 times in a row".
-    let created: Array<{ id: string; userId: string }>;
-    try {
-      created = await prisma.notification.createManyAndReturn({
+/** A notice and its webhook: at once, or stored in `db` with the webhook left to the returned function, for after the commit. */
+async function tell(event: NotifyEvent, webhook: () => void, db?: Prisma.TransactionClient): Promise<() => void> {
+  if (!db) {
+    await notify(event);
+    webhook();
+    return () => {};
+  }
+  const publish = await notifyIn(db, event);
+  return () => { publish(); webhook(); };
+}
+
+type Created = Array<{ id: string; userId: string }>;
+
+async function dispatch(
+  event: NotifyEvent,
+  run: (store: (db: Prisma.TransactionClient) => Promise<Created>) => Promise<Created>,
+  { db: reader = prisma, whenStored = (publish) => publish() }: { db?: Prisma.TransactionClient; whenStored?: (publish: () => void) => void } = {},
+): Promise<void> {
+  // Idempotency check: if we've already sent this dedupeKey, no-op.
+  if (event.dedupeKey) {
+    const existing = await reader.notification.findFirst({
+      where: { dedupeKey: event.dedupeKey },
+      select: { id: true },
+    });
+    if (existing) return;
+  }
+
+  const audienceUserIds = await resolveAudience(event.audience, reader);
+  if (audienceUserIds.length === 0) return;
+
+  const severity = event.severity ?? severityFor(event.kind);
+  const metadata = event.metadata ?? Prisma.JsonNull;
+
+  // Phase 6: always create Notification rows for the full audience.
+  // The bell GET endpoint filters by the user's in-app preference
+  // at read time, so opted-out users still have a row (which the
+  // email delivery row can FK to) but never see it.
+  //
+  // createManyAndReturn gives us back the inserted ids so we can
+  // chain delivery rows onto them in a single round-trip.
+  // Race-safety: only row[0] carries the dedupeKey (rows 1..N use null since
+  // Notification.dedupeKey is globally @unique and a single dispatch = one
+  // semantic event). We deliberately omit `skipDuplicates` here: if two
+  // callers race past the pre-check above with the same dedupeKey, Postgres
+  // rejects the whole INSERT atomically with P2002 — we catch it and no-op.
+  //
+  // With skipDuplicates=true the losing caller would silently insert rows 1..N
+  // (their null dedupeKey doesn't conflict), producing duplicate notifications
+  // + duplicate email deliveries. That was the root cause of "same email
+  // arriving 3 times in a row".
+  let created: Created;
+  try {
+    created = await run(async (db) => {
+      const rows = await db.notification.createManyAndReturn({
         data: audienceUserIds.map((userId, i) => ({
           userId,
           orgId:         event.audience.orgId,
@@ -207,33 +252,34 @@ export async function notify(event: NotifyEvent): Promise<void> {
         })),
         select: { id: true, userId: true },
       });
-    } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === 'P2002'
-      ) {
-        logger.debug(
-          { kind: event.kind, dedupeKey: event.dedupeKey },
-          '[Notifications] Deduped (concurrent dispatch lost the race)',
-        );
-        return;
-      }
-      throw err;
+      // Phase 6: enqueue email deliveries. Skip users with email opt-out.
+      if (rows.length > 0) await enqueueEmailDeliveries(db, rows, event.kind);
+      return rows;
+    });
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002' &&
+      reader === prisma // a failed statement ends the caller's transaction, so it has to know
+    ) {
+      logger.debug(
+        { kind: event.kind, dedupeKey: event.dedupeKey },
+        '[Notifications] Deduped (concurrent dispatch lost the race)',
+      );
+      return;
     }
+    throw err;
+  }
 
-    // Phase 6: enqueue email deliveries. Skip users with email opt-out.
-    if (created.length > 0) {
-      await enqueueEmailDeliveries(created, event.kind);
-
-      // Phase 7: pg_notify so connected SSE clients refetch immediately.
-      // Tiny payload — clients use it as a "refetch the bell" signal,
-      // not as the full Notification body.
+  if (created.length > 0) {
+    // Phase 7: pg_notify so connected SSE clients refetch immediately.
+    // Tiny payload — clients use it as a "refetch the bell" signal,
+    // not as the full Notification body.
+    whenStored(() => {
       publishNotificationEvents(
         created.map(c => ({ userId: c.userId, kind: event.kind, severity })),
       ).catch(() => { /* non-fatal — clients will still poll */ });
-    }
-  } catch (err) {
-    logger.error({ err, kind: event.kind }, '[Notifications] Dispatcher failed');
+    });
   }
 }
 
@@ -243,13 +289,14 @@ export async function notify(event: NotifyEvent): Promise<void> {
 // worker should attempt.
 
 async function enqueueEmailDeliveries(
+  db: Prisma.TransactionClient,
   notifications: Array<{ id: string; userId: string }>,
   kind: string,
 ): Promise<void> {
   const userIds = notifications.map(n => n.userId);
 
   // Pull email addresses for the audience.
-  const users = await prisma.user.findMany({
+  const users = await db.user.findMany({
     where: { id: { in: userIds }, isActive: true },
     select: { id: true, email: true },
   });
@@ -257,7 +304,7 @@ async function enqueueEmailDeliveries(
 
   // Pull opt-outs in one shot (default = opted in, so we only fetch the
   // explicit `false` rows).
-  const optedOut = await prisma.notificationPreference.findMany({
+  const optedOut = await db.notificationPreference.findMany({
     where: { kind, email: false, userId: { in: userIds } },
     select: { userId: true },
   });
@@ -282,7 +329,7 @@ async function enqueueEmailDeliveries(
   // (e.g. dispatcher retry path), the dup row is silently skipped instead of
   // throwing — the original delivery still wins and the user gets exactly
   // one email.
-  await prisma.notificationDelivery.createMany({ data: deliveries, skipDuplicates: true });
+  await db.notificationDelivery.createMany({ data: deliveries, skipDuplicates: true });
 }
 
 /**
@@ -401,20 +448,20 @@ export async function notifyFilingSubmitted(orgId: string, userId: string, filin
   emitWebhook(orgId, 'filing.submitted', { filingId, bolNumber: ref });
 }
 
-export async function notifyFilingAccepted(orgId: string, filingId: string, bolNumber: string): Promise<void> {
+export async function notifyFilingAccepted(orgId: string, filingId: string, bolNumber: string, db?: Prisma.TransactionClient): Promise<() => void> {
   const ref = bolNumber || filingId.slice(0, 8);
   // Pull cbpTransactionId into metadata so the email renderer can show
   // it without a second DB lookup at send time.
   let cbpTransactionId: string | undefined;
   try {
-    const filing = await prisma.filing.findUnique({
+    const filing = await (db ?? prisma).filing.findUnique({
       where: { id: filingId },
       select: { cbpTransactionId: true },
     });
     cbpTransactionId = filing?.cbpTransactionId ?? undefined;
   } catch {}
 
-  await notify({
+  return tell({
     kind:     'filing_accepted',
     audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title:    'Filing Accepted',
@@ -422,13 +469,12 @@ export async function notifyFilingAccepted(orgId: string, filingId: string, bolN
     linkUrl:  filingLink(filingId),
     metadata: { bolNumber: ref, cbpTransactionId },
     filingId,
-  });
-  emitWebhook(orgId, 'filing.accepted', { filingId, bolNumber: ref, cbpTransactionId });
+  }, () => emitWebhook(orgId, 'filing.accepted', { filingId, bolNumber: ref, cbpTransactionId }), db);
 }
 
-export async function notifyFilingRejected(orgId: string, filingId: string, bolNumber: string, reason?: string): Promise<void> {
+export async function notifyFilingRejected(orgId: string, filingId: string, bolNumber: string, reason?: string, db?: Prisma.TransactionClient): Promise<() => void> {
   const ref = bolNumber || filingId.slice(0, 8);
-  await notify({
+  return tell({
     kind:     'filing_rejected',
     audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title:    'Filing Rejected',
@@ -439,8 +485,7 @@ export async function notifyFilingRejected(orgId: string, filingId: string, bolN
     linkUrl:  complianceFocusLink(filingId, 'rejection'),
     metadata: { bolNumber: ref, reason: reason ?? null },
     filingId,
-  });
-  emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null });
+  }, () => emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null }), db);
 }
 
 /**
@@ -448,10 +493,10 @@ export async function notifyFilingRejected(orgId: string, filingId: string, bolN
  * any rejection (so the same preferences apply), but the filing stays accepted
  * and has no rejection item in the action queue, so this links to the filing.
  */
-export async function notifyFilingChangeRejected(orgId: string, filingId: string, bolNumber: string, action: 'REPLACE' | 'DELETE', reason?: string): Promise<void> {
+export async function notifyFilingChangeRejected(orgId: string, filingId: string, bolNumber: string, action: 'REPLACE' | 'DELETE', reason?: string, db?: Prisma.TransactionClient): Promise<() => void> {
   const ref = bolNumber || filingId.slice(0, 8);
   const change = action === 'REPLACE' ? 'amendment' : 'delete';
-  await notify({
+  return tell({
     kind:     'filing_rejected',
     audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title:    `ISF ${action === 'REPLACE' ? 'Amendment' : 'Delete'} Rejected by CBP`,
@@ -461,8 +506,7 @@ export async function notifyFilingChangeRejected(orgId: string, filingId: string
     linkUrl:  filingLink(filingId),
     metadata: { bolNumber: ref, reason: reason ?? null, rejectedChange: change },
     filingId,
-  });
-  emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null, action, onFile: true });
+  }, () => emitWebhook(orgId, 'filing.rejected', { filingId, bolNumber: ref, reason: reason ?? null, action, onFile: true }), db);
 }
 
 interface FilingBills { houseBol: string | null; masterBol: string | null }
@@ -504,9 +548,9 @@ export async function notifyFilingCancelled(orgId: string, userId: string, filin
  * CBP accepted the delete of an ISF. The webhook stays `filing.accepted`, as
  * it has always been for a delete, but now says what CBP accepted.
  */
-export async function notifyFilingDeletedAtCbp(orgId: string, filingId: string, bills: FilingBills): Promise<void> {
+export async function notifyFilingDeletedAtCbp(orgId: string, filingId: string, bills: FilingBills, db?: Prisma.TransactionClient): Promise<() => void> {
   const { ref, masterBol, label } = nameFiling(filingId, bills);
-  await notify({
+  return tell({
     kind:     'filing_cancelled',
     audience: { orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title:    'ISF Deleted at CBP',
@@ -514,8 +558,7 @@ export async function notifyFilingDeletedAtCbp(orgId: string, filingId: string, 
     linkUrl:  filingLink(filingId),
     metadata: { bolNumber: ref, masterBol },
     filingId,
-  });
-  emitWebhook(orgId, 'filing.accepted', { filingId, bolNumber: ref, action: 'DELETE', onFile: false });
+  }, () => emitWebhook(orgId, 'filing.accepted', { filingId, bolNumber: ref, action: 'DELETE', onFile: false }), db);
 }
 
 export async function notifyDeadlineApproaching(orgId: string, filingId: string, bolNumber: string, hoursRemaining: number): Promise<void> {

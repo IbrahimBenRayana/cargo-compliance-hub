@@ -7,6 +7,7 @@ import {
   useNotificationPreferences,
   useUpdateNotificationPreferences,
 } from '@/hooks/useFilings';
+import { useCurrentUser } from '@/hooks/useAuth';
 import type { NotificationPreference } from '@/types/notification';
 import { cn } from '@/lib/utils';
 import { FILL, TINT } from '@/components/dashboard/tones';
@@ -30,6 +31,8 @@ interface KindMeta {
 interface Group {
   id: string;
   title: string;
+  /** Shown only to those who see client records. */
+  clientFiles?: boolean;
   desc: string;
   kinds: KindMeta[];
 }
@@ -56,6 +59,15 @@ const GROUPS: Group[] = [
     kinds: [
       { kind: 'deadline_warning', label: 'Approaching deadline', desc: '72h, 48h, or 24h before the ISF deadline.' },
       { kind: 'deadline_overdue', label: 'Overdue',              desc: 'Filing deadline has passed. Penalties may apply.', critical: true },
+    ],
+  },
+  {
+    id: 'clients',
+    title: 'Clients',
+    desc: 'What runs out in your client records.',
+    clientFiles: true,
+    kinds: [
+      { kind: 'poa_expiring', label: 'Power of attorney ending', desc: '60, 30 and 7 days before one ends, and when it has.' },
     ],
   },
   {
@@ -139,6 +151,7 @@ const ALL_KINDS = GROUPS.flatMap(g => g.kinds.map(k => k.kind));
 export function NotificationPreferencesPanel() {
   const { data, isLoading } = useNotificationPreferences();
   const update = useUpdateNotificationPreferences();
+  const { data: user } = useCurrentUser();
 
   const [draft, setDraft] = useState<PrefsMap>({});
   const initial = useMemo<PrefsMap>(() => toMap(data?.data ?? []), [data]);
@@ -191,7 +204,7 @@ export function NotificationPreferencesPanel() {
 
       {/* ── Groups ── */}
       <div className="divide-y divide-border/70">
-        {GROUPS.map(group => (
+        {GROUPS.filter(g => !g.clientFiles || user?.features?.clientFiles).map(group => (
           <section key={group.id} aria-labelledby={`notif-${group.id}`} className="py-4 first:pt-0">
             <h3 id={`notif-${group.id}`} className="text-[14px] font-semibold">{group.title}</h3>
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{group.desc}</p>

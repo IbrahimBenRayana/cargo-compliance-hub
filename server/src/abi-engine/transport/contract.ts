@@ -34,6 +34,16 @@ export interface BrowsedMessage {
   lines: string[];
   /** Air channel only: the message exactly as received (Type-B header, CRLF). */
   text?: string;
+  /** The bytes as MQ handed them over, base64; absent on the mock, older bridges and when unreadable messages add up to too much, cut at 4 MB when unreadable for its size. */
+  raw?: string;
+  /** Set when MQ could not read this message: lines is empty and it must not be acked. */
+  unreadable?: { reasonCode: number; ccsid?: number };
+}
+
+export interface BrowseResult {
+  messages: BrowsedMessage[];
+  /** Everything waiting was seen. False when it stopped early, or an older bridge does not say. */
+  emptied: boolean;
 }
 
 export interface AbiTransport {
@@ -50,7 +60,7 @@ export interface AbiTransport {
    * The caller stores each one, then calls ack() with those ids. Anything
    * not acked is returned again by the next browse.
    */
-  browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowsedMessage[]>;
+  browse(opts?: { timeoutMs?: number; max?: number }): Promise<BrowseResult>;
   /** Remove stored messages from the queue by id. */
   ack(msgIds: string[]): Promise<{ acked: string[]; missing: string[] }>;
   healthcheck(): Promise<TransportHealth>;

@@ -46,7 +46,7 @@ export function entryBody(opts: EntryBodyOptions = {}): AbiDocumentBody {
           quantity1: opts.quantity ?? '500 NO', weight: { gross: '2646', uom: 'L' },
           parties: [
             { type: 'buyer', taxId: '26-164751100' },
-            { type: 'manufacturer', name: 'SHENZHEN BATTERY CO', address: '8 INDUSTRIAL RD', city: 'SHENZHEN', country: 'CN' },
+            { type: 'manufacturer', name: 'SHENZHEN BATTERY CO', address: '8 INDUSTRIAL RD', city: 'SHENZHEN', postalCode: '518000', country: 'CN' },
           ],
         }],
       }],

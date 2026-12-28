@@ -1,4 +1,4 @@
-import { LayoutDashboard, Ship, Shield, ShieldCheck, Plug, Settings, FileText, ChevronRight, Users, Search, FileCheck, Calculator, MessagesSquare } from '@/components/icons';
+import { Building2, LayoutDashboard, Ship, Shield, ShieldCheck, Plug, Settings, FileText, ChevronRight, Users, Search, FileCheck, Calculator, MessagesSquare } from '@/components/icons';
 import { LogoMark } from '@/components/LogoMark';
 import { NavLink } from '@/components/NavLink';
 import { useLocation } from 'react-router-dom';
@@ -42,6 +42,8 @@ interface NavItem {
   end?: boolean;
   /** When set, the item is hidden unless the org's plan includes this capability. */
   requiredCapability?: Capability;
+  /** When set, the item shows only while the server has this rollout on for the user. */
+  feature?: 'clientFiles';
   /** When true, the item is only shown to platform admins (MyCargoLens staff). */
   platformAdminOnly?: boolean;
 }
@@ -63,6 +65,7 @@ const navSections: NavSection[] = [
     items: [
       { title: 'Shipments',       url: '/shipments',     icon: Ship },
       { title: 'Entry Documents', url: '/abi-documents', icon: FileCheck, requiredCapability: CAPABILITIES.ABI_ENTRY },
+      { title: 'Clients',         url: '/clients',       icon: Building2, feature: 'clientFiles' },
     ],
   },
   {
@@ -116,6 +119,7 @@ export function AppSidebar() {
   const location = useLocation();
   const { isLoading: capsLoading, can } = useCapabilities();
   const isPlatformAdmin = useAuthStore((s) => s.user?.isPlatformAdmin ?? false);
+  const features = useAuthStore((s) => s.user?.features);
 
   const isActive = (path: string, end?: boolean) => {
     if (path === '/' || end) return location.pathname === path;
@@ -131,6 +135,7 @@ export function AppSidebar() {
       ...section,
       items: section.items.filter((item) => {
         if (item.platformAdminOnly && !isPlatformAdmin) return false;
+        if (item.feature && !features?.[item.feature]) return false;
         if (!item.requiredCapability) return true;
         if (capsLoading) return false;
         return can(item.requiredCapability);

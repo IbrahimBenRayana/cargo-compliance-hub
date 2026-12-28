@@ -57,6 +57,8 @@ services:
     image: ghcr.io/ibrahimbenrayana/cargo-compliance-hub:${IMAGE_TAG:-latest}
     container_name: mycargolens-server
     restart: unless-stopped
+    # Time to end a migration that is running (docker-entrypoint.sh).
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy
@@ -117,6 +119,7 @@ services:
       AIR_AMS_PROD_ENABLED: ${AIR_AMS_PROD_ENABLED:-false}
       # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
       DOC_EXTRACTION: ${DOC_EXTRACTION:-off}
+      CLIENT_FILES: ${CLIENT_FILES:-off}
       DOC_AI_MODEL: ${DOC_AI_MODEL:-}
       DOC_LIMIT_USER_DAILY: ${DOC_LIMIT_USER_DAILY:-20}
       DOC_LIMIT_ORG_MONTHLY: ${DOC_LIMIT_ORG_MONTHLY:-100}
@@ -151,6 +154,8 @@ services:
       CHAT_MAX_HISTORY:    ${CHAT_MAX_HISTORY:-12}
       CHAT_ANON_DAILY_CAP: ${CHAT_ANON_DAILY_CAP:-30}
       CHAT_SUPPORT_EMAIL:  ${CHAT_SUPPORT_EMAIL:-support@mycargolens.com}
+      # false: only our staff hear about sends CBP has not answered or may not have
+      CBP_ALERT_CUSTOMERS: ${CBP_ALERT_CUSTOMERS:-true}
 
       # Terminal 49 — container tracking; feature self-disables when key is blank
       TERMINAL49_API_BASE_URL: ${TERMINAL49_API_BASE_URL:-https://api.terminal49.com/v2}
@@ -186,6 +191,14 @@ services:
       CBP_SENDER_SITE:     ${CBP_SENDER_SITE:-}
       CBP_SENDER_ID:       ${CBP_SENDER_ID:-}
       CBP_SENDER_PASSWORD: ${CBP_SENDER_PASSWORD:-}
+      # Copies of CBP messages and entry numbers outside this server
+      # (docs/ops/OFFSITE_BACKUP.md). Blank = on when connected to CBP
+      # production: without the four settings below nothing is sent there.
+      OFFSITE_COPY:            ${OFFSITE_COPY:-}
+      OFFSITE_COPY_URL:        ${OFFSITE_COPY_URL:-}
+      OFFSITE_COPY_TOKEN:      ${OFFSITE_COPY_TOKEN:-}
+      OFFSITE_COPY_PREFIX:     ${OFFSITE_COPY_PREFIX:-}
+      OFFSITE_COPY_PUBLIC_KEY: ${OFFSITE_COPY_PUBLIC_KEY:-}
       MQIPT_BRIDGE_URL:   ${MQIPT_BRIDGE_URL:-http://mq-bridge:8080}
       MQIPT_BRIDGE_TOKEN: ${MQIPT_BRIDGE_TOKEN:-}
     volumes:

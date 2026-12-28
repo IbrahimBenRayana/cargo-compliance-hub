@@ -1,6 +1,9 @@
+import { optimisticSave } from '@/lib/optimisticSave';
+import { saveRecord } from '@/lib/openRecord';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   inbondApi,
+  type InbondDetailResponse,
   type InbondEntryType,
   type InbondListParams,
   type InbondPayloadDraft,
@@ -31,7 +34,7 @@ export function useInbondFiling(id: string | undefined) {
 export function useCreateInbond() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { entryType: InbondEntryType; payload?: InbondPayloadDraft }) =>
+    mutationFn: (body: { entryType: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }) =>
       inbondApi.create(body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
@@ -41,20 +44,41 @@ export function useCreateInbond() {
 
 export function useUpdateInbond() {
   const queryClient = useQueryClient();
+  const show = optimisticSave<{ id: string; entryType?: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }, { filing: object }, { filing?: object }>(queryClient, {
+    key: ({ id }) => ['inbond', id],
+    edit: (old, { entryType, payload, clientId }) => ({ ...old, filing: { ...old.filing, ...(entryType && { entryType }), ...(payload && { payload }), ...(clientId !== undefined && { clientId }) } }),
+    saved: (old, saved) => ({ ...old, filing: { ...old.filing, ...saved?.filing } }),
+  });
   return useMutation({
     mutationFn: ({
       id,
       entryType,
       payload,
+      clientId,
     }: {
       id: string;
       entryType?: InbondEntryType;
       payload?: InbondPayloadDraft;
-    }) => inbondApi.update(id, { entryType, payload }),
-    onSuccess: (_data, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['inbond', id] });
+      clientId?: string | null;
+    }) => saveRecord(id, (opened) => inbondApi.update(id, { entryType, payload, clientId, ...opened }), (saved) => saved?.filing?.version),
+    ...show,
+    onSuccess: (saved, variables) => {
+      show.onSuccess(saved, variables);
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
     },
+  });
+}
+
+export function useSetInbondClient(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: 'always',
+    mutationFn: (clientId: string | null) => saveRecord(id, (opened) => inbondApi.setClient(id, clientId, opened), (saved) => saved.filing.version),
+    onSuccess: ({ filing: { clientId, version } }) => {
+      queryClient.setQueryData<InbondDetailResponse>(['inbond', id], (old) => old && { ...old, filing: { ...old.filing, clientId, version } });
+    },
+    // Its answer may only have got lost.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['inbond', id] }),
   });
 }
 

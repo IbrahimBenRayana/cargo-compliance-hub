@@ -18,6 +18,7 @@
  *   - On terminal step: Save Draft flushes + navigates; Transmit calls
  *     `useSendAbiDocument` after a confirm dialog.
  */
+import { openedAs, openedRecord } from '@/lib/openRecord';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -41,14 +42,15 @@ import { toast } from 'sonner';
 import { StepProgress } from '@/components/wizard/StepProgress';
 
 import { abiDocumentsApi } from '@/api/client';
+import { draftOfEntry } from '@/lib/entryDraft';
 import type {
   ABIDocumentDraft,
   AbiDocument,
-  CbpWarning,
   HtsUnitsByNumber,
 } from '@/api/client';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
-import { SendAnywayDialog, cbpWarningsFrom } from '@/components/abi-wizard/SendAnywayDialog';
+import { SendAnywayDialog } from '@/components/abi-wizard/SendAnywayDialog';
+import { seenCodes, warningsFrom, type SendWarning } from '@/lib/sendWarnings';
 import {
   useAbiDocument,
   useAbiDocumentAutosave,
@@ -167,7 +169,8 @@ export default function ABIDocumentWizard() {
   const hydratedRef = useRef(false);
   useEffect(() => {
     if (doc && !hydratedRef.current) {
-      setDraft(doc.payload ?? { entryType: '01' });
+      setDraft(doc.payload ? draftOfEntry(doc) : { entryType: '01' });
+      openedRecord(doc);
       hydratedRef.current = true;
     }
   }, [doc]);
@@ -237,7 +240,7 @@ export default function ABIDocumentWizard() {
               creatingRef.current = false;
               setDocId(newId);
               if (res.data.payload) {
-                const saved = res.data.payload as ABIDocumentDraft;
+                const saved = draftOfEntry(res.data);
                 // An earlier draft can come back: its entry type stands unless the filer just changed it.
                 setDraft((prev) => mergeDraft(saved, prev.entryType === next.entryType ? { ...prev, entryType: saved.entryType ?? prev.entryType } : prev));
               }
@@ -288,9 +291,9 @@ export default function ABIDocumentWizard() {
   const [transmitOpen, setTransmitOpen] = useState(false);
 
   // CTPAT warnings (foreign IOR rule): the server asks before sending.
-  const [sendWarnings, setSendWarnings] = useState<CbpWarning[] | null>(null);
+  const [sendWarnings, setSendWarnings] = useState<SendWarning[] | null>(null);
 
-  const handleTransmit = async (acknowledgeWarnings = false) => {
+  const handleTransmit = async (acknowledgeWarnings?: string[]) => {
     if (!docId) return;
     // CBP builds from the saved entry: every edit must be on the server
     // before the send starts (audit FPR-01).
@@ -304,16 +307,16 @@ export default function ABIDocumentWizard() {
     try {
       if (replacing) {
         setReplacePending(true);
-        await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings);
+        await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings, openedAs(docId));
         queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
         toast.success('Replacement sent to CBP.');
       } else {
-        await sendMut.mutateAsync({ id: docId, acknowledgeWarnings });
+        await sendMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings });
         toast.success('Filing transmitted to CBP. Tracking status…');
       }
       navigate(`/abi-documents/${docId}`);
     } catch (err: any) {
-      const warnings = cbpWarningsFrom(err);
+      const warnings = warningsFrom(err);
       if (warnings) {
         setSendWarnings(warnings);
         return;
@@ -527,7 +530,7 @@ export default function ABIDocumentWizard() {
                 onCancel={() => setSendWarnings(null)}
                 onSendAnyway={() => {
                   setSendWarnings(null);
-                  handleTransmit(true);
+                  handleTransmit(seenCodes(sendWarnings ?? []));
                 }}
               />
             </>
