@@ -18,6 +18,7 @@ import { seenOnFilings, suggestMid, suggestSchema, suppliers, supplierSchema } f
 import { withoutSsn, type clientRecords } from '../services/clients/clientRecords.js';
 import { getStops, setStops, stopsSchema } from '../services/clients/readiness.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
+import { clientChanges, clientDocuments, clientFilings, filingsSchema, pageSchema } from '../services/clients/history.js';
 import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
 import { powers, powerSchema, revokePower, revokeSchema } from '../services/clients/powers.js';
 import { uploadsDir } from '../services/docExtraction/store.js';
@@ -93,6 +94,16 @@ router.post('/:id/archive', canEdit, async (req: AuthRequest, res: Response): Pr
 });
 router.post('/:id/restore', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
   send(res, await setArchived(req.user!, String(req.params.id), false));
+});
+
+router.get('/:id/filings', async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await clientFilings(req.user!, String(req.params.id), filingsSchema.parse(req.query)));
+});
+router.get('/:id/documents', async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await clientDocuments(req.user!, String(req.params.id), pageSchema.parse(req.query)));
+});
+router.get('/:id/changes', async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await clientChanges(req.user!, String(req.params.id), pageSchema.parse(req.query)));
 });
 
 // ─── Records kept on a client ────────────────────────────
