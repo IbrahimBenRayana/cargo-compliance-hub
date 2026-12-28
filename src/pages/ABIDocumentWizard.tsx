@@ -37,6 +37,7 @@ import {
   Ship,
   Users,
 } from '@/components/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { StepProgress } from '@/components/wizard/StepProgress';
 
@@ -138,6 +139,7 @@ export default function ABIDocumentWizard() {
   const fromManifest = searchParams.get('fromManifest') ?? undefined;
   const fromShipment = searchParams.get('fromShipment') ?? undefined;
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   // The document id we are editing. Undefined until created (new flow).
   const [docId, setDocId] = useState<string | undefined>(paramId);
@@ -305,6 +307,7 @@ export default function ABIDocumentWizard() {
       if (replacing) {
         setReplacePending(true);
         await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings, openedAs(docId));
+        queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
         toast.success('Replacement sent to CBP.');
       } else {
         await sendMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings });

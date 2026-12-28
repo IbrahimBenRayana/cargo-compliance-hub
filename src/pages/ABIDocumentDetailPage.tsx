@@ -374,7 +374,6 @@ function EntryDetail({ id }: { id: string | undefined }) {
       toast.success(cbpAction === 'DELETE' ? 'Deletion sent to CBP.' : 'Replacement sent to CBP.');
       setCbpAction(null);
       queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
-      queryClient.invalidateQueries({ queryKey: ['abi-document', doc.id, 'cbp'] });
     } catch (err: any) {
       const warnings = warningsFrom(err);
       if (warnings) {

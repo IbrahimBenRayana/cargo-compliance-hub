@@ -5,7 +5,7 @@
  */
 import type { AbiDocument } from '@/api/client';
 import { summaryEndedByCbp } from '@/lib/entryLifecycle';
-import { replacementRejected } from './cbpErrors';
+import { cbpSystemFailed, replacementRejected } from './cbpErrors';
 import { stamp, type Summary } from '@/components/shipment-detail/summary';
 
 const PART: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rejected' };
@@ -42,6 +42,9 @@ export function summarizeEntry(doc: AbiDocument): Summary {
       }
       if (doc.cbpState === 'ON_FILE' && doc.cargoReleaseStatus === 'REJECTED') {
         return { tone: 'urgent', title: 'CBP rejected the cargo release request.', detail: 'CBP accepted the entry summary. The reasons are below. Correct the entry and send a replacement.' };
+      }
+      if (cbpSystemFailed(doc)) {
+        return { tone: 'urgent', title: "CBP's system failed. This entry was not processed.", detail: 'CBP named no error in the entry. Wait a few minutes, then send it again.' };
       }
       return { tone: 'urgent', title: 'CBP rejected this entry.', detail: "CBP's reasons are below. Correct the entry and send it again." };
     case 'CANCELLED':

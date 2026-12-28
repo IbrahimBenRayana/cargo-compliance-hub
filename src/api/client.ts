@@ -159,6 +159,7 @@ async function apiFetch<T = any>(
     throw error;
   }
 
+  // 204: done, with nothing to read. response.json() would throw on the empty body.
   if (response.status === 204) return undefined as T;
   return response.json();
 }

@@ -35,16 +35,20 @@ export function useAbiDocumentFacets(params: Parameters<typeof abiDocumentsApi.f
   });
 }
 
+/** How often to look for CBP's answer: until the summary's verdict, then slower while the release has none. */
+export function entryAnswerPoll(entry?: { status: string; pendingAction?: string | null; releaseRequested?: boolean; cargoReleaseStatus?: string | null }): number | false {
+  if (entry?.pendingAction) return 10_000;
+  return entry?.status === 'ACCEPTED' && entry.releaseRequested && !entry.cargoReleaseStatus ? 30_000 : false;
+}
+
 export function useAbiDocument(id: string | undefined) {
   return useQuery({
     queryKey: ['abi-documents', id],
     queryFn: () => abiDocumentsApi.get(id!),
     enabled: !!id,
     refetchInterval: (query) => {
-      const status = query.state.data?.data?.status;
-      // Poll only while the document is mid-transmission. Terminal states
-      // (SENT, ACCEPTED, REJECTED, CANCELLED) and DRAFT stop polling.
-      return status === 'SENDING' ? 3000 : false;
+      const doc = query.state.data?.data;
+      return doc?.status === 'SENDING' ? 3000 : entryAnswerPoll(doc);
     },
   });
 }
@@ -99,8 +103,10 @@ export function useDeleteAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => abiDocumentsApi.remove(id),
-    onSuccess: () => {
+    // Also after a failure: the entry may already be gone, deleted in another tab.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }

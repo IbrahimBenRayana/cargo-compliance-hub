@@ -31,6 +31,16 @@ describe('EntryRejection', () => {
     expect(onFix).toHaveBeenCalledWith('invoices');
   });
 
+  it("does not ask for a correction when CBP's own system failed", () => {
+    const failed = { source: 'entry-summary', code: 'ZZZ', severity: 'F', narrative: 'ACE System Failure', explanation: 'In the unlikely event', blocking: true, audience: 'filer' };
+    const { container, rerender } = render(<EntryRejection doc={doc({ lastError: stored({ errors: [failed] }) })} onFix={() => {}} />);
+    expect(screen.getByRole('heading', { name: "CBP's system failed" })).toBeInTheDocument();
+    expect(screen.getByText(/Wait a few minutes, then send the entry again/)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/to fix|unlikely event/);
+    rerender(<EntryRejection doc={doc({ lastError: stored({ errors: [failed, errors[1]] }) })} onFix={() => {}} />);
+    expect(screen.getByRole('heading', { name: 'CBP found 2 errors to fix' })).toBeInTheDocument();
+  });
+
   it('keeps a warning apart from the error that rejected the entry', () => {
     render(<EntryRejection doc={doc()} onFix={() => {}} />);
     expect(screen.getByText('CBP also sent 1 notice. It did not cause the rejection.')).toBeInTheDocument();
