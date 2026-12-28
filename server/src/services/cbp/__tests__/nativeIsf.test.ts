@@ -48,6 +48,18 @@ describe('transmitIsfNative', () => {
     expect(out.httpStatus).toBe(202);
   });
 
+  it("puts today's date in New York on the A and Z records, not the UTC one", async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-29T03:00:00Z'), toFake: ['Date'] });
+    try {
+      await transmitIsfNative(ARGS);
+      const wire = transmit.transmitNative.mock.calls[0][0].buildWire('MCLX');
+      expect(wire[0].slice(14, 20)).toBe('122826');
+      expect(wire.at(-1).slice(0, 20)).toBe('Z1303S7P      122826');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refuses an action the lifecycle does not allow', async () => {
     const out = await transmitIsfNative({ ...ARGS, action: 'REPLACE' });
     expect(out.httpStatus).toBe(409);
