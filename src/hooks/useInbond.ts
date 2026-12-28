@@ -3,6 +3,7 @@ import { saveRecord } from '@/lib/openRecord';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   inbondApi,
+  type InbondDetailResponse,
   type InbondEntryType,
   type InbondListParams,
   type InbondPayloadDraft,
@@ -65,6 +66,19 @@ export function useUpdateInbond() {
       show.onSuccess(saved, variables);
       queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
     },
+  });
+}
+
+export function useSetInbondClient(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: 'always',
+    mutationFn: (clientId: string | null) => saveRecord(id, (opened) => inbondApi.setClient(id, clientId, opened), (saved) => saved.filing.version),
+    onSuccess: ({ filing: { clientId, version } }) => {
+      queryClient.setQueryData<InbondDetailResponse>(['inbond', id], (old) => old && { ...old, filing: { ...old.filing, clientId, version } });
+    },
+    // Its answer may only have got lost.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['inbond', id] }),
   });
 }
 

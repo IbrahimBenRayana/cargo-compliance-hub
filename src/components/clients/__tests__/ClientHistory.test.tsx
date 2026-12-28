@@ -140,6 +140,18 @@ describe('changes', () => {
     expect(second).toHaveTextContent('Client addedUnknown user');
   });
 
+  it('are read again when the client is saved while they are open', async () => {
+    api.changes.mockResolvedValue(pageOf([]));
+    api.update.mockResolvedValue({ client: { ...CLIENT, version: 2, name: 'Acme Two' } });
+    show('/clients/c1');
+    fireEvent.change(await screen.findByLabelText(/^Name \(required/), { target: { value: 'Acme Two' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Changes' }));
+    expect(await screen.findByText('No changes yet.')).toBeInTheDocument();
+    api.changes.mockResolvedValue(pageOf([{ id: 'a1', at: '2026-12-03T17:00:00Z', by: 'Ann Lee', action: 'client.updated', details: { changed: ['name'] } }]));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Client details changed')).toBeInTheDocument();
+  });
+
   it('are in words, with what stood there before', () => {
     expect(words('client.updated', { changed: ['numbers', 'contacts'], numbersAdded: ['••-•••6666'], numbersRemoved: ['••-•••6789'] })).toEqual({ title: 'Client details changed', lines: ['Importer numbers, Contacts', 'Importer number added: ••-•••6666', 'Importer number removed: ••-•••6789'] });
     expect(words('bond.updated', { changed: ['amount', 'terminatedOn', 'activity', 'numberId'], was: { amount: 50000, terminatedOn: null, activity: '16', numberId: 'n1' }, amount: 60000, suretyCode: '123', importerNumber: '••-•••6789' })).toEqual({

@@ -57,11 +57,31 @@ describe('the client of an in-bond', () => {
     expect((await patch({ payload: { valueDollars: 5 } })).body.filing).toMatchObject({ clientId, version: 2 });
     expect((await patch({ clientId: null })).body.filing).toMatchObject({ clientId: null, version: 3, payload: { valueDollars: 5 } });
   });
+
+  it('can be set after it was sent, without touching what was built, and the history says who did', async () => {
+    const [b, stranger] = [await broker(), await broker()];
+    const [clientId, foreign] = [await b.add('Acme'), await stranger.add('Foreign')];
+    const sent = await makeInbond(b.orgId, b.userId, { status: 'AUTHORIZED', wireText: 'WIRE' });
+    const put = (id: string | null, by = b) => by.call('PUT', `/inbond/${sent.id}/client`, { clientId: id });
+    expect(await put(foreign)).toMatchObject({ status: 422 });
+    expect(await put(foreign, stranger)).toMatchObject({ status: 404 });
+    expect(await put(clientId)).toMatchObject({ status: 200, body: { filing: { clientId, status: 'AUTHORIZED', wireText: 'WIRE' } } });
+    expect(ids(await b.get(clientId, 'filings'))).toEqual([sent.id]);
+    await put(clientId);
+    await put(null);
+    const history = await prisma.auditLog.findMany({ where: { entityId: sent.id }, orderBy: { createdAt: 'asc' } });
+    expect(history.map((h) => [h.action, h.userId, h.oldValue, h.newValue])).toEqual([
+      ['inbond.client_set', b.userId, { clientId: null }, { clientId }], ['inbond.client_set', b.userId, { clientId }, { clientId: null }],
+    ]);
+    await prisma.user.update({ where: { id: b.userId }, data: { role: 'viewer' } });
+    expect((await put(clientId)).status).toBe(403);
+  });
 });
 
 describe('filings', () => {
   it('are the ones under its numbers, however they are written, and the ones it was chosen for', async () => {
-    const b = await broker();
+    const [b, stranger] = [await broker(), await broker()];
+    await Promise.all([stranger.isf(), stranger.entry({ number: ACME })]); // the same importer, at another broker
     const acme = await b.add('ACME IMPORTS', ACME);
     const mine = await Promise.all([
       b.isf(), b.isf({ importerNumber: '12-345678900' }),
@@ -69,6 +89,8 @@ describe('filings', () => {
       b.isf({ importerNumber: OTHER, clientId: acme }),
       b.isf({ filingType: 'ISF-5', importerNumber: null, isf5Data: { ISFFilerNumber: ACME } }),
       b.entry({ number: ACME }), b.entry({ number: OURS, brokerActingAsIor: true, principalOnPoa: ACME }), b.entry({ number: OURS }, { clientId: acme }),
+      b.entry({ number: OURS, brokerActingAsIor: true, principalOnPoa: '123456789' }), // sent to CBP as an EIN
+      b.isf({ filingType: 'ISF-5', importerNumber: null, importerName: null, isf5Data: { ISFFilerName: 'Acme Imports', ISFFilerNumber: '123456789' } }),
       makeInbond(b.orgId, b.userId, { clientId: acme }),
     ]);
     await Promise.all([
@@ -79,9 +101,18 @@ describe('filings', () => {
     ]);
     const body = await b.get(acme, 'filings');
     expect(ids(body)).toEqual(sorted(...mine));
-    expect(body.counts).toEqual({ isf: 5, entry: 3, inbond: 1 });
-    expect(ids(await b.get(acme, 'filings?kind=inbond'))).toEqual([mine[8].id]);
-    expect((await b.get(acme, 'filings?kind=entry')).pagination).toMatchObject({ total: 3 });
+    expect(body.counts).toEqual({ isf: 6, entry: 4, inbond: 1 });
+    expect(ids(await b.get(acme, 'filings?kind=inbond'))).toEqual([mine.at(-1)!.id]);
+    expect((await b.get(acme, 'filings?kind=entry')).pagination).toMatchObject({ total: 4 });
+  });
+
+  it('the broker\'s file on itself does not get what it files for others in its own name', async () => {
+    const b = await broker();
+    const [us, acme] = [await b.add('Our Brokerage', OURS), await b.add('Acme', ACME)];
+    const own = await b.entry({ number: OURS });
+    const forAcme = await b.entry({ number: OURS, brokerActingAsIor: true, principalOnPoa: ACME });
+    expect(ids(await b.get(us, 'filings'))).toEqual([own.id]);
+    expect(ids(await b.get(acme, 'filings'))).toEqual([forAcme.id]);
   });
 
   it('say which other client was chosen, and stand with both', async () => {
@@ -103,7 +134,8 @@ describe('filings', () => {
     const b = await broker();
     const acme = await b.add('Acme', ACME);
     const day = (n: number) => new Date(Date.UTC(2026, 0, n));
-    for (let n = 1; n <= 21; n++) await b.isf({ createdAt: day(n) });
+    // All from one moment: the order still has to be the same on every page.
+    for (let n = 1; n <= 21; n++) await b.isf({ createdAt: day(2) });
     const sent = await b.entry({ number: ACME }, { createdAt: day(1), sentAt: day(28), status: 'ACCEPTED', cbpState: 'ON_FILE', onFileUncertain: true });
     const [first, second] = [await b.get(acme, 'filings'), await b.get(acme, 'filings?page=2')];
     expect(first.data[0]).toMatchObject({ id: sent.id, status: 'REPLACEMENT_REJECTED', ref: sent.entryNumber });
@@ -126,7 +158,7 @@ describe('documents', () => {
   it('are the files on its records and on its ISFs, without the removed ones', async () => {
     const b = await broker();
     const [acme, other] = [await b.add('Acme', ACME), await b.add('Other', OTHER)];
-    const [mine, theirs] = [await newSupplier(b, acme, 'Maker'), await newSupplier(b, other, 'Maker 2')];
+    const [mine, theirs] = [await newSupplier(b, acme, 'Bob 123-45-6789 / 98-7654321'), await newSupplier(b, other, 'Maker 2')];
     const [isf, notMine] = [await b.isf(), await b.isf({ importerNumber: OTHER })];
     await file(b, 'supplier', mine, 'catalogue 123-45-6789.pdf');
     await file(b, 'supplier', mine, 'removed.pdf', { deletedAt: new Date() });
@@ -139,11 +171,13 @@ describe('documents', () => {
     expect(pagination.total).toBe(2);
     expect(data).toEqual([
       expect.objectContaining({ id: bol.id, fileName: 'bol 12-3456789.pdf', documentType: 'bol', entity: 'filing', recordId: isf.id, about: isf.houseBol, size: 7 }),
-      expect.objectContaining({ fileName: 'catalogue ***-**-6789.pdf', entity: 'supplier', recordId: mine, about: 'Maker' }),
+      expect.objectContaining({ fileName: 'catalogue ***-**-6789.pdf', entity: 'supplier', recordId: mine, about: 'Bob ***-**-6789 / 98-7654321' }),
     ]);
     expect(data[0]).not.toHaveProperty('storagePath');
     await prisma.user.update({ where: { id: b.userId }, data: { role: 'viewer' } });
-    expect((await b.get(acme, 'documents')).data[0].fileName).toBe('bol ••-•••6789.pdf');
+    const seen = (await b.get(acme, 'documents')).data;
+    expect(seen[0].fileName).toBe('bol ••-•••6789.pdf');
+    expect(seen[1].about).toBe('Bob ***-**-6789 / ••-•••4321');
   });
 });
 

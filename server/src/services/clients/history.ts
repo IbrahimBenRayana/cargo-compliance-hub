@@ -11,7 +11,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database.js';
 import { masked, withoutSsn } from './clientRecords.js';
-import type { Actor, Answer } from './clients.js';
+import { importerNumberOf, type Actor, type Answer } from './clients.js';
 import { past, reader } from './fromFilings.js';
 
 const PAGE_SIZE = 20;
@@ -25,37 +25,50 @@ const paged = (data: unknown[], pageNo: number, total: number, more: object = {}
   ({ httpStatus: 200, body: { data, ...more, pagination: { page: pageNo, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) } } });
 const only = (pageNo: number) => Prisma.sql`LIMIT ${PAGE_SIZE} OFFSET ${(pageNo - 1) * PAGE_SIZE}`;
 
-/** Every ISF and entry of a broker with the numbers it is under, as they were typed. */
+/** Every ISF and entry of a broker with the number it is under, as it was typed. Where the broker is the importer that is its client's own, and the entry has no name for it. */
 const numbered = (orgId: string) => Prisma.sql`
-  SELECT id, btrim(coalesce(importer_name, '')) AS name, upper(btrim(coalesce(CASE WHEN filing_type = 'ISF-5' THEN nullif(btrim(isf5_data->>'ISFFilerNumber'), '') END, importer_number, ''))) AS number
+  SELECT id, btrim(coalesce(CASE WHEN filing_type = 'ISF-5' THEN nullif(btrim(isf5_data->>'ISFFilerName'), '') END, importer_name, '')) AS name,
+    upper(btrim(coalesce(CASE WHEN filing_type = 'ISF-5' THEN nullif(btrim(isf5_data->>'ISFFilerNumber'), '') END, importer_number, ''))) AS number, false AS principal
   FROM filings WHERE org_id = ${orgId}::uuid
   UNION ALL
-  SELECT id, btrim(coalesce(payload->'ior'->>'name', '')), upper(btrim(coalesce(payload->'ior'->>'number', '')))
-  FROM abi_documents WHERE org_id = ${orgId}::uuid
-  UNION ALL
-  -- The broker is the importer: then this is the client's own number. Its name is not on the entry.
-  SELECT id, '', upper(btrim(coalesce(payload->'ior'->>'principalOnPoa', '')))
-  FROM abi_documents WHERE org_id = ${orgId}::uuid AND payload->'ior'->>'brokerActingAsIor' = 'true'`;
+  SELECT id, CASE WHEN principal THEN '' ELSE btrim(coalesce(ior->>'name', '')) END, upper(btrim(coalesce(CASE WHEN principal THEN ior->>'principalOnPoa' ELSE ior->>'number' END, ''))), principal
+  FROM (SELECT id, ior, coalesce(ior->>'brokerActingAsIor', '') = 'true' AS principal
+        -- Taken out of the payload once: that is what costs time.
+        FROM (SELECT id, payload->'ior' AS ior FROM abi_documents WHERE org_id = ${orgId}::uuid OFFSET 0) AS p) AS e`;
+
+const NINE = /^\d{9}$/;
+/** The same for every way to write one number. */
+const start = (number: string) => number.replace(/[^0-9A-Z]/g, '').slice(0, 9);
+
+/** The ISFs and entries under these numbers. */
+async function under(orgId: string, numbers: string[]): Promise<string[]> {
+  if (numbers.length === 0) return [];
+  const own = new Set(numbers);
+  const typed = await prisma.$queryRaw<Array<{ name: string; number: string; principal: boolean; ids: string[] }>>`
+    SELECT name, number, principal, array_agg(id::text) AS ids FROM (${numbered(orgId)}) AS n
+    WHERE left(regexp_replace(number, '[^0-9A-Z]', '', 'g'), 9) = ANY(${numbers.map(start)}) GROUP BY name, number, principal`;
+  const bare = (t: { number: string }) => NINE.test(t.number.replace(/\s/g, ''));
+  // Which number nine digits without dashes are, the other filings tell. Of a principal CBP is told they are an EIN (iorDeclaration.ts).
+  const read = typed.some((t) => bare(t) && !t.principal) ? reader(await past(prisma, orgId)) : null;
+  return typed.filter((t) => {
+    const number = bare(t) && t.principal ? importerNumberOf(t.number.replace(/\s/g, '').replace(/^(\d{2})/, '$1-')) : bare(t) ? read!(t) : importerNumberOf(t.number);
+    return own.has(number?.number ?? '');
+  }).flatMap((t) => t.ids);
+}
 
 /** The client's filings, as a table to select from. Null when it is not this broker's client. */
 async function filingsOf(orgId: string, clientId: string) {
   const client = await prisma.client.findFirst({ where: { id: clientId, orgId }, select: { numbers: { select: { number: true } } } });
   if (!client) return null;
-  const own = new Set(client.numbers.map((n) => n.number));
-  let typed: Array<{ name: string; number: string }> = [];
-  if (own.size > 0) {
-    const read = reader(await past(prisma, orgId));
-    typed = (await prisma.$queryRaw<typeof typed>`SELECT DISTINCT name, number FROM (${numbered(orgId)}) AS n WHERE number <> ''`).filter((t) => own.has(read(t)?.number ?? ''));
-  }
-  const byNumber = Prisma.sql`SELECT id FROM (${numbered(orgId)}) AS n WHERE (name, number) IN (SELECT t->>'name', t->>'number' FROM jsonb_array_elements(${JSON.stringify(typed)}::jsonb) AS t)`;
+  const ids = await under(orgId, client.numbers.map((n) => n.number));
   return Prisma.sql`(
     SELECT 'isf' AS kind, id, filing_type AS type, coalesce(nullif(house_bol, ''), nullif(master_bol, '')) AS ref, NULL AS bill, status, submitted_at AS sent, created_at AS created, client_id
-    FROM filings WHERE org_id = ${orgId}::uuid AND (client_id = ${clientId}::uuid OR id IN (${byNumber}))
+    FROM filings WHERE org_id = ${orgId}::uuid AND (client_id = ${clientId}::uuid OR id = ANY(${ids}::uuid[]))
     UNION ALL
     SELECT 'entry', id, entry_type, entry_number, coalesce(nullif(hbol_number, ''), nullif(mbol_number, '')),
       -- As the entries list says it (src/components/entries/cbpErrors.ts).
       CASE WHEN on_file_uncertain AND pending_action IS NULL AND cbp_state = 'ON_FILE' AND status <> 'CANCELLED' THEN 'REPLACEMENT_REJECTED' ELSE status END, sent_at, created_at, client_id
-    FROM abi_documents WHERE org_id = ${orgId}::uuid AND (client_id = ${clientId}::uuid OR id IN (${byNumber}))
+    FROM abi_documents WHERE org_id = ${orgId}::uuid AND (client_id = ${clientId}::uuid OR id = ANY(${ids}::uuid[]))
     UNION ALL
     SELECT 'inbond', id, entry_type, inbond_number, primary_bill, status, submitted_at, created_at, client_id
     FROM inbond_filings WHERE org_id = ${orgId}::uuid AND client_id = ${clientId}::uuid
@@ -107,8 +120,8 @@ export async function clientDocuments(actor: Actor, clientId: string, input: z.o
       ${found} ORDER BY d.created_at DESC, d.id, r.id ${only(input.page)}`,
     prisma.$queryRaw<[{ total: number }]>`SELECT count(*)::int AS total ${found}`,
   ]);
-  const data = rows.map((d) => ({ ...d, fileName: withoutSsn(d.fileName) }));
-  return paged(actor.role === 'viewer' ? data.map((d) => ({ ...d, fileName: masked(d.fileName) })) : data, input.page, total);
+  const hide = actor.role === 'viewer' ? masked<string> : withoutSsn;
+  return paged(rows.map((d) => ({ ...d, fileName: hide(d.fileName), about: d.about && hide(d.about) })), input.page, total);
 }
 
 interface ChangeRow { id: string; at: Date; action: string; by: string | null; details: Record<string, unknown> | null }

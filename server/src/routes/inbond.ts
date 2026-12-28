@@ -21,6 +21,7 @@ import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
 import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
+import type { Prisma } from '@prisma/client';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import {
   buildInbond,
@@ -204,6 +205,37 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
         ...denorm(payload),
       },
     });
+    await clientSet(db, req, existing, filing);
+    return { status: 200, body: { filing } };
+  });
+  res.status(saved.status).json(saved.body);
+});
+
+/** Whose it is stands on no form: the history of changes says who chose it. */
+async function clientSet(db: Prisma.TransactionClient, req: AuthRequest, before: { clientId: string | null }, { id, clientId }: { id: string; clientId: string | null }) {
+  if (clientId === before.clientId) return;
+  const { ipAddress, userAgent } = getRequestMeta(req);
+  await db.auditLog.create({
+    data: { orgId: req.user!.orgId, userId: req.user!.id, action: 'inbond.client_set', entityType: 'inbond_filing', entityId: id, oldValue: { clientId: before.clientId }, newValue: { clientId }, ipAddress, userAgent },
+  });
+}
+
+// ─── PUT /:id/client ──────────────────────────────────────
+// Also after it was sent: CBP does not get it, so what was built stays as it is.
+router.put('/:id/client', async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = z.object({ clientId: z.string().uuid().nullable(), editor: z.string().optional() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    return;
+  }
+  const where = { id: String(req.params.id), orgId: req.user!.orgId };
+  const saved = await editRecord('inbond_filings', where.id, where.orgId, req.body, async (db) => {
+    const existing = await db.inbondFiling.findFirst({ where });
+    if (!existing) return { status: 404, body: { error: 'In-bond filing not found' } };
+    const refused = await notOurs(db, where.orgId, parsed.data.clientId);
+    if (refused) return refused;
+    const filing = await db.inbondFiling.update({ where: { id: existing.id }, data: { clientId: parsed.data.clientId } });
+    await clientSet(db, req, existing, filing);
     return { status: 200, body: { filing } };
   });
   res.status(saved.status).json(saved.body);

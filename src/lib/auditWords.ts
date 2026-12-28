@@ -38,6 +38,7 @@ const WORDS: Record<string, string> = {
   'extraction.decided': 'Values read from documents reviewed',
   'extraction.deleted': 'Document reading deleted',
   'inbond.created': 'In-bond created',
+  'inbond.client_set': 'Client of an in-bond chosen or removed',
   'inbond.deleted': 'In-bond deleted',
   'inbond.native_add': 'In-bond send to CBP started',
   'inbond.native_delete': 'Cancellation of an in-bond: send to CBP started',

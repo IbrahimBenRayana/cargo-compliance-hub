@@ -4,13 +4,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'operator', features: { clientFiles: true } } }) }));
+const auth = vi.hoisted(() => ({ role: 'operator' }));
+vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: true } } }) }));
 vi.mock('@/components/wizard/SameBillNotice', () => ({ SameBillNotice: () => null }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 Element.prototype.scrollIntoView = () => {};
 import ShipmentWizard from '../ShipmentWizard';
 import ABIDocumentWizard from '../ABIDocumentWizard';
 import InbondWizard from '../InbondWizard';
+import InbondDetailPage from '../InbondDetailPage';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 const client = {
   id: 'c1', version: 1, name: 'Acme Imports, Inc.', legalForm: 'CORPORATION', address1: '1 Main St', address2: null, city: 'Reno', state: 'NV', postalCode: '89501', country: 'US', paymentType: '7',
@@ -25,11 +28,19 @@ const answer = (body: unknown) => new Response(JSON.stringify(body), { headers: 
 
 beforeEach(() => {
   saves.length = 0;
+  auth.role = 'operator';
   filing = { id: 'f1', version: 1, filingType: 'ISF-10', status: 'draft', cbpState: 'NOT_ON_FILE', masterBol: 'MAEU1', houseBol: 'HLCU1' };
   entry = { id: 'e1', version: 1, status: 'DRAFT', cbpState: 'NOT_ON_FILE', updatedAt: '2026-12-01T10:00:00.000Z', payload: { entryType: '01' } };
-  inbond = { id: 'i1', version: 1, status: 'DRAFT', entryType: '61', payload: { entryType: '61', carrierCode: 'ABCD' }, clientId: null, events: [], history: [] };
+  inbond = { id: 'i1', version: 1, status: 'DRAFT', entryType: '61', payload: { entryType: '61', carrierCode: 'ABCD' }, clientId: null, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z', events: [], history: [] };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+    if (path.endsWith('/inbond/i1/client')) {
+      const body = JSON.parse(init.body as string);
+      saves.push({ ...body, method: init.method });
+      if (body.clientId === 'c2') return new Response(JSON.stringify({ error: 'Refused.' }), { status: 422, headers: { 'content-type': 'application/json' } });
+      inbond = { ...inbond, clientId: body.clientId, version: 2 };
+      return answer({ filing: inbond });
+    }
     if (init.method === 'PATCH') {
       const body = JSON.parse(init.body as string);
       saves.push(body);
@@ -54,6 +65,7 @@ const open = (path: string) => render(
         <Route path="/shipments/:id/edit" element={<ShipmentWizard />} />
         <Route path="/abi-documents/:id/edit" element={<ABIDocumentWizard />} />
         <Route path="/inbond/:id/edit" element={<InbondWizard />} />
+        <Route path="/inbond/:id" element={<TooltipProvider><InbondDetailPage /></TooltipProvider>} />
       </Routes>
     </MemoryRouter>
   </QueryClientProvider>,
@@ -128,6 +140,7 @@ it('an in-bond keeps the client and takes nothing from its file', async () => {
   await choose();
   expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument();
   expect(screen.queryByText(/Filled in from/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /^use / })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   expect(await saved()).toMatchObject({ clientId: 'c1', payload: { entryType: '61', carrierCode: 'ABCD' } });
   expect(JSON.stringify(saves.at(-1)!.payload)).not.toContain('3456789');
@@ -140,4 +153,30 @@ it('an in-bond opened again still has its client, and it can be taken off', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   expect(await saved()).toMatchObject({ clientId: null });
+});
+
+it('an in-bond that was sent can still get its client, and shows the way to it', async () => {
+  inbond = { ...inbond, status: 'AUTHORIZED', cbpState: 'ON_FILE' };
+  open('/inbond/i1');
+  await choose();
+  expect(await screen.findByRole('link', { name: 'See all filings of this client' })).toHaveAttribute('href', '/clients/c1?view=filings');
+  expect(saves).toEqual([expect.objectContaining({ method: 'PUT', clientId: 'c1' })]);
+});
+
+it('a client that was not saved on an in-bond is not shown as chosen', async () => {
+  inbond = { ...inbond, status: 'AUTHORIZED' };
+  open('/inbond/i1');
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Client' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Other Co/ }));
+  await saved();
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Client' })).toHaveTextContent('Choose a client'));
+  expect(screen.queryByRole('link', { name: /See all filings/ })).toBeNull();
+});
+
+it('a viewer sees whose in-bond it is and cannot change it', async () => {
+  auth.role = 'viewer';
+  inbond = { ...inbond, clientId: 'c1' };
+  open('/inbond/i1');
+  expect(await screen.findByRole('link', { name: 'Acme Imports, Inc.' })).toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull();
 });

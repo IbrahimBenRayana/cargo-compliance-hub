@@ -76,7 +76,7 @@ export function ClientFilings({ clientId }: { clientId: string }) {
   return (
     <Listing
       title="Filings" what="filings" list={list} page={page} onPage={onPage}
-      about="Every ISF and entry under one of this client's importer numbers, and every filing this client was chosen for. An in-bond names no importer, so it is only here when you choose the client on it."
+      about="Every ISF and entry under one of this client's importer numbers, and every filing this client was chosen for. On entries where you are the importer, the client you act for counts. An in-bond names no importer, so it is only here when you choose the client on it."
       none={kind === 'all' ? 'No filings yet.' : 'None of this kind.'}
       filter={n && (
         <FilterTabs
@@ -125,7 +125,7 @@ export function ClientDocuments({ clientId, role }: { clientId: string; role: st
   return (
     <Listing
       title="Documents" what="documents" none="No documents yet." list={list} page={page} onPage={setPage}
-      about="The files on this client's powers of attorney, importer checks, bonds, suppliers and ISFs. Add a file where it belongs: on the ISF, or on the record under Details."
+      about={`The files on this client's powers of attorney, importer checks, bonds, suppliers and ISFs.${can(role).canEdit ? ' Add a file on the ISF, or under Details on the power of attorney, check or bond.' : ''}`}
     >
       {(rows) => rows.map((d) => (
         <li key={`${d.id}-${d.recordId}`} className={ROW}>
@@ -152,7 +152,7 @@ export function ClientChanges({ clientId }: { clientId: string }) {
   const [page, setPage] = useState(1);
   const list = useClientChanges(clientId, page);
   return (
-    <Listing title="Changes" what="changes" none="No changes yet." list={list} page={page} onPage={setPage} about="Who changed this client's file, and when. Importer numbers show only their last digits. Changes to a filing are on the filing.">
+    <Listing title="Changes" what="changes" none="No changes yet." list={list} page={page} onPage={setPage} about="Who changed this client's file, and when. Importer numbers show only their last digits.">
       {(rows) => rows.map((c) => {
         const { title, lines } = changeWords(c);
         return (

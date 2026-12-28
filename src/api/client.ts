@@ -3107,6 +3107,11 @@ export const inbondApi = {
     });
   },
 
+  /** Also once it is sent. */
+  setClient(id: string, clientId: string | null, opened: Opened) {
+    return apiFetch<{ filing: InbondFiling }>(`/api/v1/inbond/${id}/client`, { method: 'PUT', body: JSON.stringify({ clientId, editor: opened.editor }) });
+  },
+
   remove(id: string) {
     return apiFetch<{ success: true }>(`/api/v1/inbond/${id}`, { method: 'DELETE' });
   },

@@ -21,12 +21,9 @@ function useClientChange<T>(change: (input: T) => Promise<{ client: Client }>) {
     mutationFn: async (input: T) => (await change(input)).client,
     onSuccess: (client) => {
       queryClient.setQueryData(['clients', client.id], client);
-      // How long a power of attorney lasts depends on the legal form.
-      queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'powers'] });
-      // A bond loses its importer number when that is taken off the client.
-      queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'bonds'] });
-      // Which filings are this client's depends on its numbers.
-      queryClient.invalidateQueries({ queryKey: ['clients', client.id, 'suppliers'] });
+      // All that is kept under it. How long a power of attorney lasts depends on the legal form, a bond loses
+      // a number that is taken off, which filings are its own depends on its numbers, and its history grew.
+      queryClient.invalidateQueries({ queryKey: ['clients', client.id], predicate: (q) => q.queryKey.length > 2 });
       queryClient.invalidateQueries({ queryKey: ['clients', 'list'] });
     },
   });
