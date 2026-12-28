@@ -54,6 +54,8 @@ export interface ClientPage {
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
 
+export interface RecordFile { id: string; fileName: string; size: number; revocation?: boolean }
+
 export interface PowerOfAttorney {
   id: string;
   version: number;
@@ -72,7 +74,7 @@ export interface PowerOfAttorney {
   /** Its last valid day, if it has one, and whether that is the two-year limit for partnerships. */
   lastDay: string | null;
   twoYearLimit: boolean;
-  files: Array<{ id: string; fileName: string; size: number; revocation: boolean }>;
+  files: RecordFile[];
 }
 export type PowerInput = Pick<PowerOfAttorney, 'kind' | 'scope' | 'signerName' | 'signerTitle' | 'signedOn' | 'expiresOn'>;
 

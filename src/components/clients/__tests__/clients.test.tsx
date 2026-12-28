@@ -6,9 +6,10 @@ import type { Client, ClientRow } from '@/types/client';
 import ClientPage from '@/pages/ClientPage';
 import ClientsPage from '@/pages/ClientsPage';
 
-const api = vi.hoisted(() => ({ search: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn(), powers: vi.fn() }));
+const api = vi.hoisted(() => ({ search: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), restore: vi.fn() }));
+const powers = vi.hoisted(() => ({ name: 'powers', list: vi.fn() }));
 const auth = vi.hoisted(() => ({ role: 'operator', on: true }));
-vi.mock('@/api/client', () => ({ clientsApi: api }));
+vi.mock('@/api/client', () => ({ clientsApi: api, powersApi: powers }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: auth.on } } }) }));
 
 const CLIENT: Client = {
@@ -46,7 +47,7 @@ beforeEach(() => {
   Object.assign(auth, { role: 'operator', on: true });
   api.search.mockResolvedValue(page([row()]));
   api.get.mockResolvedValue({ client: CLIENT });
-  api.powers.mockResolvedValue({ powers: [] });
+  powers.list.mockResolvedValue([]);
 });
 
 describe('the list', () => {

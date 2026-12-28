@@ -32,13 +32,14 @@ export const useSaveClient = () => useClientChange(({ saved, newId, input }: { s
 export const useArchiveClient = () => useClientChange(({ id, archive }: { id: string; archive: boolean }) =>
   (archive ? clientsApi.archive(id) : clientsApi.restore(id)));
 
-export function usePowers(clientId: string) {
-  return useQuery({ queryKey: ['clients', clientId, 'powers'], queryFn: async () => (await clientsApi.powers(clientId)).powers });
+/** What is kept on a client: powers of attorney, importer checks. */
+export function useClientRecords<R>(clientId: string, api: { name: string; list: (clientId: string) => Promise<R[]> }) {
+  return useQuery({ queryKey: ['clients', clientId, api.name], queryFn: () => api.list(clientId) });
 }
 /** Any change to them. The list is read again also when it failed: its answer may only have got lost. Nobody waits for that. */
-export function usePowerChange<T, R>(clientId: string, change: (input: T) => Promise<R>) {
+export function useRecordChange<T, R>(clientId: string, api: { name: string }, change: (input: T) => Promise<R>) {
   const queryClient = useQueryClient();
-  return useMutation({ networkMode: 'always', mutationFn: change, onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['clients', clientId, 'powers'] }); } });
+  return useMutation({ networkMode: 'always', mutationFn: change, onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['clients', clientId, api.name] }); } });
 }
 
 /** Read anew each time the page opens: it changes with every accepted filing. */

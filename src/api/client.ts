@@ -2553,39 +2553,54 @@ export const clientsApi = {
   addPastImporters(picks: PastPick[]) {
     return apiFetch<{ added: number; skipped: number }>('/api/v1/clients/from-filings', { method: 'POST', body: JSON.stringify({ picks }) });
   },
-  powers(clientId: string) {
-    return apiFetch<{ powers: PowerOfAttorney[] }>(`/api/v1/clients/${clientId}/powers`);
-  },
-  /** The screen names it, as with a client: saving again after a lost answer does not add a second one. */
-  addPower(clientId: string, id: string, opened: Opened, power: PowerInput) {
-    return apiFetch<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers`, { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, power }) });
-  },
-  updatePower(clientId: string, id: string, opened: Opened, power: PowerInput) {
-    return apiFetch<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, power }) });
-  },
-  revokePower(clientId: string, id: string, input: { version: number; revokedOn: string; note: string }) {
-    return apiFetch<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers/${id}/revoke`, { method: 'POST', body: JSON.stringify(input) });
-  },
-  removePower(clientId: string, id: string) {
-    return apiFetch<{ removed: true }>(`/api/v1/clients/${clientId}/powers/${id}`, { method: 'DELETE' });
-  },
-  addPowerFile(clientId: string, id: string, file: File, revocation = false) {
-    const form = new FormData();
-    if (revocation) form.append('revocation', 'yes');
-    form.append('file', file);
-    return apiUpload<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers/${id}/files`, form);
-  },
-  powerFile(clientId: string, id: string, fileId: string) {
-    return apiDownload(`/api/v1/clients/${clientId}/powers/${id}/files/${fileId}`);
-  },
-  removePowerFile(clientId: string, id: string, fileId: string) {
-    return apiFetch<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers/${id}/files/${fileId}`, { method: 'DELETE' });
-  },
   archive(id: string) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/archive`, { method: 'POST' });
   },
   restore(id: string) {
     return apiFetch<{ client: Client }>(`/api/v1/clients/${id}/restore`, { method: 'POST' });
+  },
+};
+
+/** Records kept on a client, with their files. `name` is also where they are in the cache. */
+function clientRecordsApi<R, I>(name: string, one: string) {
+  const all = (clientId: string) => `/api/v1/clients/${clientId}/${name}`;
+  const answer = async (request: Promise<unknown>) => ((await request) as Record<string, R>)[one];
+  return {
+    name,
+    async list(clientId: string) {
+      return ((await apiFetch<unknown>(all(clientId))) as Record<string, R[]>)[name];
+    },
+    /** The screen names it, as with a client: saving again after a lost answer does not add a second one. */
+    add(clientId: string, id: string, opened: Opened, input: I) {
+      return answer(apiFetch(all(clientId), { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, [one]: input }) }));
+    },
+    update(clientId: string, id: string, opened: Opened, input: I) {
+      return answer(apiFetch(`${all(clientId)}/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, [one]: input }) }));
+    },
+    remove(clientId: string, id: string) {
+      return apiFetch<{ removed: true }>(`${all(clientId)}/${id}`, { method: 'DELETE' });
+    },
+    /** `revocation`: it is the letter that ended a power of attorney. */
+    addFile(clientId: string, id: string, file: File, revocation = false) {
+      const form = new FormData();
+      if (revocation) form.append('revocation', 'yes');
+      form.append('file', file);
+      return answer(apiUpload(`${all(clientId)}/${id}/files`, form));
+    },
+    file(clientId: string, id: string, fileId: string) {
+      return apiDownload(`${all(clientId)}/${id}/files/${fileId}`);
+    },
+    removeFile(clientId: string, id: string, fileId: string) {
+      return answer(apiFetch(`${all(clientId)}/${id}/files/${fileId}`, { method: 'DELETE' }));
+    },
+  };
+}
+export type ClientRecordsApi<R, I> = ReturnType<typeof clientRecordsApi<R, I>>;
+
+export const powersApi = {
+  ...clientRecordsApi<PowerOfAttorney, PowerInput>('powers', 'power'),
+  revoke(clientId: string, id: string, input: { version: number; revokedOn: string; note: string }) {
+    return apiFetch<{ power: PowerOfAttorney }>(`/api/v1/clients/${clientId}/powers/${id}/revoke`, { method: 'POST', body: JSON.stringify(input) });
   },
 };
 
