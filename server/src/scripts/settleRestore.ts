@@ -4,15 +4,11 @@
  *   node dist/scripts/settleRestore.js < copies.jsonl            what is missing here; changes nothing
  *   node dist/scripts/settleRestore.js --apply < copies.jsonl    puts it back and lets sending start again
  *
- * When nobody restored anything (the app can stay on; it refuses if something is missing after all):
- *
- *   node dist/scripts/settleRestore.js --false-alarm < copies.jsonl
- *
  * copies.jsonl comes from deploy/scripts/read-offsite-copies.sh.
  */
 process.env.PRISMA_LOG = 'off'; // before the database is loaded
 const { prisma } = await import('../config/database.js');
-const { liftFalseAlarm, linesOf, readCopies, reportRestore, SettleError, settleRestore } = await import('../services/settleRestore.js');
+const { linesOf, readCopies, reportRestore, SettleError, settleRestore } = await import('../services/settleRestore.js');
 
 // What it prints is a list for a person to go through.
 const { default: logger } = await import('../config/logger.js');
@@ -23,10 +19,6 @@ const say = (line: string) => console.log(line);
 async function main() {
   const copies = await readCopies(linesOf(process.stdin.setEncoding('utf8')));
   (await reportRestore(copies)).forEach(say);
-  if (process.argv.includes('--false-alarm')) {
-    await liftFalseAlarm(copies);
-    return say('\nNothing is missing. It was a false alarm, and sending can go on.');
-  }
   if (!process.argv.includes('--apply')) return say('\nNothing was changed. Read this, then run it again with --apply.');
   say('');
   await settleRestore(copies, say);

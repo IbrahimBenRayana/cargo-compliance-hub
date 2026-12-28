@@ -13,8 +13,8 @@
  * is taken can be a copy of ours we did not hear back about; it is passed over
  * once. Otherwise, or twice in a row, the database is older than the storage:
  * it was restored. That is written down, and everything stays stopped until a
- * person has settled what was sent since the backup (settleRestore.ts), or has shown there
- * that nothing is missing and it was two lost answers in a row. One server process per database is assumed.
+ * person has settled what was sent since the backup (settleRestore.ts), also when it was two
+ * lost answers in a row: from here the two look the same. One server process per database is assumed.
  */
 import { createHash } from 'node:crypto';
 import { createMessage, encrypt, readKey, type Key } from 'openpgp';
@@ -176,7 +176,7 @@ export function reportFailure(err: OffsiteCopyError): void {
   if (Date.now() - toldAt[about] < TELL_AGAIN_AFTER_MS) return;
   toldAt[about] = Date.now();
   const [subject, what] = err.restored
-    ? ['Filing is stopped: this database looks restored from a backup', 'Off-site copies exist that this database does not know about, so it is probably older than they are. Do NOT switch the copies off, whatever an earlier email said: first settle what was sent to CBP since that backup, or a filing could go out twice. If nobody restored this database, it can be a false alarm: the storage saved two copies in a row and we never heard back. Both cases: docs/ops/OFFSITE_BACKUP.md.']
+    ? ['Filing is stopped: this database looks restored from a backup', 'Off-site copies exist that this database does not know about, so it is probably older than they are. Do NOT switch the copies off, whatever an earlier email said: first settle what was sent to CBP since that backup, or a filing could go out twice. If nobody restored this database, it can also be that the storage saved two copies in a row and we never heard back. The way out is the same: docs/ops/OFFSITE_BACKUP.md.']
     : ['Filing is stopped: the off-site copy cannot be saved', 'Until this is solved nothing is sent to CBP, no entry number is assigned, and answers from CBP stay on its queue. If the storage stays down, OFFSITE_COPY=off in the server settings and a restart lets filing go on without copies. Never do that on a server that was just restored from a backup.'];
   const tellLater = () => { toldAt[about] = 0; };
   void tellStaff(subject, what, [err.reason]).then((sent) => { if (!sent) tellLater(); }).catch(tellLater);

@@ -35,7 +35,7 @@ import { cbpTransport } from '../cbp/transport.js';
 import { drawEntryNumber } from '../entryNumberBlocks.js';
 import { HELD_AFTER_RESTORE, sweepUnsettledCharges } from '../shipmentBilling.js';
 import { copyOffsite } from '../offsiteCopy.js';
-import { liftFalseAlarm, linesOf, readCopies, reportRestore, settleRestore } from '../settleRestore.js';
+import { linesOf, readCopies, reportRestore, settleRestore } from '../settleRestore.js';
 
 const live = new URL(process.env.DATABASE_URL!);
 const name = live.pathname.slice(1);
@@ -579,42 +579,17 @@ describe('the copies', () => {
   });
 });
 
-describe('two answers of the storage that got lost in a row', () => {
-  beforeAll(settle); // the tests above moved the numbering by hand
-  const lift = async () => liftFalseAlarm(await readCopies((await copiesNow()).split('\n')));
-  /** Saves copies until sending stops, or a few went well. */
-  const loseTwo = async () => {
-    const { org, user, filerCode } = await makeOrg();
-    await prisma.entryNumberBlock.create({ data: { orgId: org.id, filerCode, rangeStart: 100, rangeEnd: 199, nextSequence: 100 } });
-    const isf = await makeIsf(org.id, user.id);
-    storage.faults.push('stores-then-drops', 'ok', 'stores-then-drops');
-    await drawEntryNumber(org.id).catch(() => {});
-    await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
-    return { org, user, isf };
-  };
-
-  it('stop sending, and it goes on once nothing turns out to be missing: no card is left out', async () => {
-    const { org, user, isf } = await loseTwo();
-    expect((await state()).restoredAt).not.toBeNull();
-    const { billByHandBefore } = await state();
-    await lift();
-    expect(await state()).toMatchObject({ restoredAt: null, billByHandBefore, nextNumber: (await storage.copies()).at(-1)!.number + 1 });
-    expect(await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' })).toMatchObject({ httpStatus: 202 });
-    await expect(lift()).rejects.toThrow('nothing to lift');
-  });
-
-  it('are not taken for that when the database really was restored', async () => {
-    const { org, user, filerCode } = await makeOrg();
-    await prisma.entryNumberBlock.create({ data: { orgId: org.id, filerCode, rangeStart: 100, rangeEnd: 199, nextSequence: 100 } });
-    await backUp();
-    await drawEntryNumber(org.id);
-    await drawEntryNumber(org.id);
-    await loseServerAndRestore();
-    const isf = await makeIsf(org.id, user.id);
-    await transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
-    expect((await state()).restoredAt).not.toBeNull();
-    await expect(lift()).rejects.toThrow('2 entry numbers');
-    expect((await state()).restoredAt).not.toBeNull();
-    await settle();
-  });
+it('also lets sending go on when nothing was restored, and two answers of the storage got lost in a row', async () => {
+  await settle(); // the tests above moved the numbering by hand
+  const { org, user, filerCode } = await makeOrg();
+  await prisma.entryNumberBlock.create({ data: { orgId: org.id, filerCode, rangeStart: 100, rangeEnd: 199, nextSequence: 100 } });
+  const isf = await makeIsf(org.id, user.id);
+  const send = () => transmitIsfNative({ filingId: isf.id, orgId: org.id, userId: user.id, action: 'ADD' });
+  storage.faults.push('stores-then-drops', 'ok', 'stores-then-drops');
+  await drawEntryNumber(org.id).catch(() => {});
+  await send();
+  expect((await state()).restoredAt).not.toBeNull();
+  await settle();
+  expect(await state()).toMatchObject({ restoredAt: null, nextNumber: (await storage.copies()).at(-1)!.number + 1 });
+  expect(await send()).toMatchObject({ httpStatus: 202 });
 });

@@ -151,27 +151,6 @@ export async function settleRestore(copies: Copy[], say: (line: string) => void)
   ]);
 }
 
-/**
- * Two answers of the storage that got lost in a row look like a restored database (offsiteCopy.ts). Lifts that, when this database knows
- * everything in the copies. Unlike settling, it leaves the cards and the sends alone: nothing was forgotten here.
- */
-export async function liftFalseAlarm(copies: Copy[]): Promise<void> {
-  const { restoredAt, nextNumber } = await prisma.offsiteCopyState.findUniqueOrThrow(one);
-  if (!restoredAt) throw new SettleError('Sending is not stopped: there is nothing to lift.');
-  const { sent, received, assigned } = await unknownOf(copies);
-  // A number that was given out here moved its block along.
-  const blocks = await prisma.entryNumberBlock.findMany({ where: { id: { in: assigned.map((c) => c.blockId) } }, select: { id: true, nextSequence: true } });
-  const numbers = assigned.filter((c) => !blocks.some((b) => b.id === c.blockId && b.nextSequence > Number(c.entryNumber.split('-')[1])));
-  if (sent.length + received.length + numbers.length > 0) {
-    throw new SettleError(`This is no false alarm: this database does not know ${sent.length} sends, ${received.length} messages from CBP and ${numbers.length} entry numbers. It was restored: use --apply.`);
-  }
-  const last = copies.at(-1)?.number ?? 0;
-  await prisma.$transaction([
-    prisma.auditLog.create({ data: { action: 'offsite.false_alarm_lifted', newValue: { firstUnknown: nextNumber, lastCopy: last } } }),
-    prisma.offsiteCopyState.update({ ...one, data: { nextNumber: last + 1, maybeStored: false, skippedOne: false, restoredAt: null } }),
-  ]);
-}
-
 const MAYBE_SENT = 'Sent, or about to be, when the server was lost. CBP may have it.';
 
 async function putBackSend(copy: Sent, say: (line: string) => void): Promise<void> {
