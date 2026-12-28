@@ -7,7 +7,7 @@ import { ArrowRight, Loader2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import type { AbiDocument } from '@/api/client';
 import { isEntryEditable } from '@/lib/entryLifecycle';
-import { answeredPayload, explainCondition, replacementRejected, standingError, type EntryIssue, type EntryStepId } from './cbpErrors';
+import { answeredPayload, cbpSystemFailed, explainCondition, replacementRejected, standingError, type EntryIssue, type EntryStepId } from './cbpErrors';
 
 const SHOWN = 8;
 /** Transport internals say nothing to a filer. */
@@ -83,6 +83,8 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
   } else if (held && fromRelease) {
     title = 'CBP rejected the cargo release request';
     detail = uncertain ? MAY_BE_GONE : 'CBP holds the entry summary. Correct the entry and send a replacement.';
+  } else if (cbpSystemFailed(doc)) {
+    title = "CBP's system failed";
   } else {
     title = errors.length > 0 ? `CBP found ${errors.length} error${errors.length === 1 ? '' : 's'} to fix` : 'CBP rejected this entry';
     if (errors.length === 0 && error?.kind === 'cbp') detail = error.summary;

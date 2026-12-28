@@ -38,6 +38,12 @@ describe('summarizeEntry', () => {
   it('points a rejection at the fix', () => {
     expect(summarizeEntry(doc({ status: 'REJECTED' }))).toEqual({ tone: 'urgent', title: 'CBP rejected this entry.', detail: "CBP's reasons are below. Correct the entry and send it again." });
   });
+  it("does not blame the entry when CBP's own system failed", () => {
+    const lastError = JSON.stringify({ errors: [{ code: 'ZZZ', narrative: 'ACE System Failure', blocking: true, source: 'entry-summary' }] });
+    expect(summarizeEntry(doc({ status: 'REJECTED', lastError }))).toEqual({
+      tone: 'urgent', title: "CBP's system failed. This entry was not processed.", detail: 'CBP named no error in the entry. Wait a few minutes, then send it again.',
+    });
+  });
   it('says when CBP itself cancelled the entry, and why', () => {
     const lastError = 'Cancelled by CBP: ENTRY CANCELLED (no bill match after 30 days)';
     expect(summarizeEntry(doc({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED', lastError }))).toEqual({
