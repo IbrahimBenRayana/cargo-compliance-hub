@@ -8,7 +8,7 @@ import logger from '../config/logger.js';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
-import { authMiddleware, AuthRequest, REFRESH_COOKIE } from '../middleware/auth.js';
+import { authMiddleware, AuthRequest, REFRESH_COOKIE, verifyRefreshToken } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 import { sendWelcomeEmail, sendVerificationCodeEmail, sendPasswordResetEmail } from '../services/email.js';
@@ -581,14 +581,14 @@ router.post('/refresh', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as {
-      sub: string;
-      type: string;
-    };
-
-    if (decoded.type !== 'refresh') {
+    let decoded: { sub: string };
+    try {
+      decoded = verifyRefreshToken(refreshToken);
+    } catch (err) {
+      // Clear the cookie so the client doesn't keep retrying with a token
+      // the server can't accept.
       clearRefreshCookie(res);
-      res.status(401).json({ error: 'Invalid token type' });
+      res.status(401).json({ error: err instanceof jwt.TokenExpiredError ? 'Refresh token expired, please login again' : 'Invalid refresh token' });
       return;
     }
 
@@ -627,19 +627,8 @@ router.post('/refresh', async (req: Request, res: Response): Promise<void> => {
     });
   } catch (err) {
     // Ours, not theirs: clearing the cookie would sign the person out.
-    if (!(err instanceof jwt.JsonWebTokenError)) {
-      logger.error({ err }, '[Auth] Could not refresh a session');
-      res.status(503).json({ error: 'We could not check your session. Please try again.' });
-      return;
-    }
-    // Clear the cookie on any verify-time failure so the client doesn't
-    // keep retrying with a token the server can't accept.
-    clearRefreshCookie(res);
-    if (err instanceof jwt.TokenExpiredError) {
-      res.status(401).json({ error: 'Refresh token expired, please login again' });
-      return;
-    }
-    res.status(401).json({ error: 'Invalid refresh token' });
+    logger.error({ err }, '[Auth] Could not refresh a session');
+    res.status(503).json({ error: 'We could not check your session. Please try again.' });
   }
 });
 

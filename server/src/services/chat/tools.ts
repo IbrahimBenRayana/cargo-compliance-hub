@@ -15,7 +15,7 @@ import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { parseRejectionReason, sanitizeErrorMessage } from '../errorTranslator.js';
 import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
-import { lookUpCode } from '../cbp/conditions.js';
+import { CODE_PLACES, lookUpCode, type CodePlace } from '../cbp/conditions.js';
 import type { ChatSurface } from './knowledge/index.js';
 
 type ToolDef = OpenAI.Chat.Completions.ChatCompletionTool;
@@ -130,8 +130,15 @@ const lookUpCodeTool: ToolDef = {
       "Look up what a CBP error, rejection or status code means, in CBP's own published lists. ALWAYS call this before saying anything about what a code means or how to fix it.",
     parameters: {
       type: 'object',
-      properties: { code: { type: 'string', description: "The code as the user wrote it, e.g. '771' or 'S2'." } },
-      required: ['code'],
+      properties: {
+        code: { type: 'string', description: "The code as the user wrote it, e.g. '771' or 'S2'." },
+        seenOn: {
+          type: 'string',
+          enum: [...CODE_PLACES],
+          description: "What CBP answered. An entry can be the entry summary (7501) or the cargo release (3461): use not_sure unless the user said which.",
+        },
+      },
+      required: ['code', 'seenOn'],
       additionalProperties: false,
     },
   },
@@ -306,10 +313,11 @@ export async function dispatchTool(
 
     case 'look_up_cbp_code': {
       const code = typeof args.code === 'string' ? args.code.trim().slice(0, 20) : '';
-      const meanings = lookUpCode(code);
+      const seenOn: CodePlace = CODE_PLACES.includes(args.seenOn) ? args.seenOn : 'not_sure';
+      const meanings = lookUpCode(code, seenOn);
       return {
         content: JSON.stringify(meanings.length > 0
-          ? { code, found: true, meanings, ...(meanings.length > 1 && { note: 'The meaning depends on the message. Say which, or ask the user where they saw it.' }) }
+          ? { code, found: true, meanings, ...(seenOn === 'not_sure' && { note: "Name the message each meaning belongs to (appearsOn). On any other message the same code may mean something else that is not listed here: ask the user where they saw it, or point to CBP's own words on the filing's page." }) }
           : { code, found: false, note: "Not on the lists we have. Do not guess: say so, point to CBP's own words on the filing's page, and offer a human." }),
       };
     }

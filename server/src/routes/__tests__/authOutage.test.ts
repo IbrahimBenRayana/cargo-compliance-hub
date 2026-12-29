@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
+import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 
 const { prisma } = vi.hoisted(() => ({ prisma: { user: { findUnique: vi.fn(), update: vi.fn() } } }));
@@ -33,6 +34,15 @@ describe('while the database is away', () => {
   it('a signed-in request answers 503', async () => {
     const res = await ask('/me', { headers: { authorization: `Bearer ${jwt.sign({ sub: 'u1' }, env.JWT_ACCESS_SECRET)}` } });
     expect(res.status).toBe(503);
+  });
+
+  // A valid signature over something that is not JSON: the library throws a plain SyntaxError.
+  const damaged = (secret: string) => { const body = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from('{"sub').toString('base64url')}`; return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`; };
+  it('a damaged token or cookie is refused, or trying again would never help', async () => {
+    expect((await ask('/me', { headers: { authorization: `Bearer ${damaged(env.JWT_ACCESS_SECRET)}` } })).status).toBe(401);
+    const res = await ask('/refresh', { method: 'POST', headers: { cookie: `mcl_refresh=${damaged(env.JWT_REFRESH_SECRET)}` } });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('set-cookie')).toMatch(/mcl_refresh=;/);
   });
 
   it('a made-up cookie is still refused and cleared', async () => {

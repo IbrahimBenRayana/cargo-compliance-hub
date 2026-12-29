@@ -129,7 +129,7 @@ describe('get_filing_status', () => {
 
 // It answered from memory that 771 means a wrong HTS code (Dec 28 2026).
 describe('look_up_cbp_code', () => {
-  const lookUp = async (code: unknown) => JSON.parse((await dispatchTool('look_up_cbp_code', JSON.stringify({ code }), appCtx)).content);
+  const lookUp = async (code: unknown, seenOn?: string) => JSON.parse((await dispatchTool('look_up_cbp_code', JSON.stringify({ code, seenOn }), appCtx)).content);
 
   it("gives CBP's own words", async () => {
     const { found, meanings } = await lookUp('771');
@@ -137,6 +137,15 @@ describe('look_up_cbp_code', () => {
     expect(meanings).toHaveLength(1);
     expect(meanings[0]).toMatchObject({ appearsOn: 'Entry summary (7501) error', cbpText: 'TRFF ADJSTMNT HTS OR EXCLSN MISSING' });
     expect(meanings[0].explanation).toMatch(/Section 232 or Section 301/);
+  });
+
+  // ISF, cargo release and in-bond errors reuse the entry summary's numbers for other things.
+  it.each([['117', 'isf'], ['141', 'cargo_release'], ['157', 'in_bond']])('does not give the entry summary meaning of %s for %s', async (code, seenOn) => {
+    expect((await lookUp(code, seenOn)).found).toBe(false);
+    expect((await lookUp(code, 'entry_summary')).meanings).toHaveLength(1);
+    const unsure = await lookUp(code);
+    expect(unsure.found).toBe(true);
+    expect(unsure.note).toMatch(/may mean something else/);
   });
 
   it('gives every meaning of a code that several messages use, each with its list', async () => {

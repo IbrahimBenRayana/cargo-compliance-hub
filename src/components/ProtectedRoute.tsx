@@ -13,6 +13,16 @@ export function ProtectedRoute() {
   // and let apiFetch auto-refresh via the cookie if one is set.
   const { isLoading: isUserLoading, isError, error, refetch } = useCurrentUser();
 
+  // Known to be signed out: no valid session, or they just signed out, even
+  // when the server cannot be asked any more.
+  if (!isLoading && !isAuthenticated) {
+    const intended = location.pathname + location.search;
+    const loginUrl = intended && intended !== '/'
+      ? `/login?redirect=${encodeURIComponent(intended)}`
+      : '/login';
+    return <Navigate to={loginUrl} replace />;
+  }
+
   // Nobody is known yet and we could not ask: this is not the same as being signed out.
   if (isError && !user) {
     const busy = (error as { status?: number } | null)?.status === 429;
@@ -41,16 +51,6 @@ export function ProtectedRoute() {
         </div>
       </div>
     );
-  }
-
-  // Once useCurrentUser resolves, isAuthenticated reflects the real auth
-  // state — no cookie / no valid refresh ⇒ redirect.
-  if (!isAuthenticated) {
-    const intended = location.pathname + location.search;
-    const loginUrl = intended && intended !== '/'
-      ? `/login?redirect=${encodeURIComponent(intended)}`
-      : '/login';
-    return <Navigate to={loginUrl} replace />;
   }
 
   // Email verification gate — sits BEFORE the onboarding redirect so a new

@@ -69,11 +69,10 @@ export async function authMiddleware(
     try {
       decoded = verifyAccessToken(token);
     } catch (err) {
-      if (err instanceof InvalidTokenTypeError) {
-        res.status(401).json({ error: 'Invalid token' });
-        return;
-      }
-      throw err;
+      if (err instanceof jwt.TokenExpiredError) throw err;
+      // Any other failure is the token's: a damaged one throws a plain SyntaxError.
+      res.status(401).json({ error: 'Invalid token' });
+      return;
     }
 
     // Verify user still exists and is active
@@ -106,10 +105,6 @@ export async function authMiddleware(
   } catch (err) {
     if (err instanceof jwt.TokenExpiredError) {
       res.status(401).json({ error: 'Token expired', code: 'TOKEN_EXPIRED' });
-      return;
-    }
-    if (err instanceof jwt.JsonWebTokenError) {
-      res.status(401).json({ error: 'Invalid token' });
       return;
     }
     // Ours, not theirs: a 401 would sign the person out.
