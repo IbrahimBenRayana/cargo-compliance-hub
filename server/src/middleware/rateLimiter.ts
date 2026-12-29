@@ -2,14 +2,29 @@
  * Rate Limiting Middleware
  * 
  * Different limits for different endpoint groups:
- * - Auth endpoints: 10 requests / minute (brute force protection)
+ * - Auth endpoints: 10 requests / minute per address (brute force protection)
  * - Filing mutations: 30 requests / minute
  * - General API: 100 requests / minute
+ *
+ * Signed in, each person has their own: an office shares one address.
  */
 
-import rateLimit from 'express-rate-limit';
+import type { Request } from 'express';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { REFRESH_COOKIE, verifyAccessToken, verifyRefreshToken } from './auth.js';
 
-// Auth endpoints — strict to prevent brute force
+const whose = (verify: (token: string) => { sub: string }, token: string | undefined): string | undefined => {
+  try { return token ? verify(token).sub : undefined; } catch { return undefined; }
+};
+
+/** The person, when the request carries a valid session; the address otherwise, or made-up tokens would lift the limit. */
+function personOrAddress(req: Request): string {
+  const [scheme, token] = (req.headers.authorization ?? '').split(' ');
+  const person = whose(verifyAccessToken, scheme === 'Bearer' ? token : undefined) ?? whose(verifyRefreshToken, req.cookies?.[REFRESH_COOKIE]);
+  return person ? `user:${person}` : ipKeyGenerator(req.ip ?? '');
+}
+
+// Auth endpoints — strict to prevent brute force, and always per address
 export const authLimiter = rateLimit({
   windowMs: 60 * 1000,       // 1 minute
   max: 10,                    // 10 requests per minute
@@ -26,6 +41,7 @@ export const authLimiter = rateLimit({
 export const filingMutationLimiter = rateLimit({
   windowMs: 60 * 1000,       // 1 minute
   max: 30,
+  keyGenerator: personOrAddress,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -38,6 +54,7 @@ export const filingMutationLimiter = rateLimit({
 export const generalLimiter = rateLimit({
   windowMs: 60 * 1000,       // 1 minute
   max: 100,
+  keyGenerator: personOrAddress,
   standardHeaders: true,
   legacyHeaders: false,
   // API routes only: page loads, JS chunks and other static files are served
@@ -45,7 +62,8 @@ export const generalLimiter = rateLimit({
   // API budget. The public API has its own limiter (publicApiIpLimiter, on
   // its router so 429s honor XML); counting it here too made each call count
   // twice (~50/min).
-  skip: (req) => !req.originalUrl.startsWith('/api/') || req.originalUrl.startsWith('/api/public/'),
+  // The router ignores capitals, so this must too.
+  skip: (req) => !/^\/api\//i.test(req.originalUrl) || /^\/api\/public\//i.test(req.originalUrl),
   message: {
     error: 'Too many requests. Please try again shortly.',
     code: 'RATE_LIMIT_GENERAL',
@@ -92,7 +110,7 @@ export const leadUpdateLimiter = rateLimit({
   },
 });
 
-// AI chat — per-IP cap on message/stream traffic. The assistant is also bounded
+// AI chat — cap on message/stream traffic, per person or per visitor's address. The assistant is also bounded
 // by the per-key daily AI cap inside services/ai.ts (userId for signed-in users,
 // anon:<visitorId> for marketing visitors); this protects the endpoint itself
 // (and the OpenAI budget) from a burst. 20/min comfortably covers an active
@@ -100,6 +118,7 @@ export const leadUpdateLimiter = rateLimit({
 export const chatLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 20,
+  keyGenerator: personOrAddress,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -114,6 +133,7 @@ export const chatLimiter = rateLimit({
 export const chatCreateLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 30,
+  keyGenerator: personOrAddress,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -126,6 +146,7 @@ export const chatCreateLimiter = rateLimit({
 export const ccApiLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 20,
+  keyGenerator: personOrAddress,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -155,7 +176,18 @@ export const apiKeyLimiter = rateLimit({
 export const classifyLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 20,
+  keyGenerator: personOrAddress,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many HTS suggestion requests. Please wait a minute.' },
+});
+
+/** AI reviews of a filing. Their own count: on authLimiter they used up the office's sign-ins. */
+export const aiReviewLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  keyGenerator: personOrAddress,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many AI reviews. Please wait a minute.', code: 'RATE_LIMIT_AI_REVIEW' },
 });

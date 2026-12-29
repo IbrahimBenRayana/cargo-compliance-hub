@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuthStore, useCurrentUser } from '@/hooks/useAuth';
-import { Loader2 } from '@/components/icons';
+import { AlertTriangle, Loader2 } from '@/components/icons';
+import { Button } from '@/components/ui/button';
 
 export function ProtectedRoute() {
   const { isAuthenticated, isLoading, user } = useAuthStore();
@@ -10,7 +11,34 @@ export function ProtectedRoute() {
   // out of localStorage and into an httpOnly cookie, so the FE has no
   // JS-readable signal for "credentials present"; we just attempt /me
   // and let apiFetch auto-refresh via the cookie if one is set.
-  const { isLoading: isUserLoading } = useCurrentUser();
+  const { isLoading: isUserLoading, isError, error, refetch } = useCurrentUser();
+
+  // Known to be signed out: no valid session, or they just signed out, even
+  // when the server cannot be asked any more.
+  if (!isLoading && !isAuthenticated) {
+    const intended = location.pathname + location.search;
+    const loginUrl = intended && intended !== '/'
+      ? `/login?redirect=${encodeURIComponent(intended)}`
+      : '/login';
+    return <Navigate to={loginUrl} replace />;
+  }
+
+  // Nobody is known yet and we could not ask: this is not the same as being signed out.
+  if (isError && !user) {
+    const busy = (error as { status?: number } | null)?.status === 429;
+    return (
+      <div className="flex min-h-screen items-center justify-center px-4 text-center">
+        <div>
+          <div role="alert">
+            <AlertTriangle className="mx-auto h-5 w-5 text-urgent" aria-hidden />
+            <p className="mt-3 text-sm font-medium">{busy ? 'Too many requests' : 'We could not load your account'}</p>
+            <p className="mt-1 text-[13px] text-muted-foreground">{busy ? 'Wait a minute, then try again.' : 'Check your connection, then try again.'}</p>
+          </div>
+          <Button size="sm" className="mt-4" onClick={() => refetch()}>Try again</Button>
+        </div>
+      </div>
+    );
+  }
 
   // Show loading while the first /me round-trip is in flight (covers the
   // implicit /auth/refresh that fires on /me's 401).
@@ -23,16 +51,6 @@ export function ProtectedRoute() {
         </div>
       </div>
     );
-  }
-
-  // Once useCurrentUser resolves, isAuthenticated reflects the real auth
-  // state — no cookie / no valid refresh ⇒ redirect.
-  if (!isAuthenticated) {
-    const intended = location.pathname + location.search;
-    const loginUrl = intended && intended !== '/'
-      ? `/login?redirect=${encodeURIComponent(intended)}`
-      : '/login';
-    return <Navigate to={loginUrl} replace />;
   }
 
   // Email verification gate — sits BEFORE the onboarding redirect so a new

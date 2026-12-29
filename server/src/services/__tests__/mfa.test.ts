@@ -154,7 +154,8 @@ describe('verifyTotp', () => {
 });
 
 // ── Recovery codes ──────────────────────────────────────────
-describe('recovery codes', () => {
+// Ten real, slow hashes per set: over the usual 5 s on a busy machine.
+describe('recovery codes', { timeout: 20_000 }, () => {
   let stored: { userId: string; codeHash: string }[] = [];
 
   beforeEach(() => {

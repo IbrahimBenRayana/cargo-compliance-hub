@@ -104,6 +104,30 @@ function normaliseAeCode(code: string): string {
   return /^\d+$/.test(c) ? String(Number(c)).padStart(3, '0') : c;
 }
 
+export const CODE_PLACES = ['entry_summary', 'cargo_release', 'isf', 'in_bond', 'not_sure'] as const;
+export type CodePlace = (typeof CODE_PLACES)[number];
+export interface CodeMeaning { place: Exclude<CodePlace, 'not_sure'>; appearsOn: string; cbpText?: string; explanation?: string; whatToDo?: string }
+
+/**
+ * What a code means on each of CBP's lists that has it, for the message it came on. Never a guess: we do not hold the
+ * error numbers of ISF, cargo release (a few aside) and in-bond, and they reuse the entry summary's for other things.
+ */
+export function lookUpCode(code: string, seenOn: CodePlace): CodeMeaning[] {
+  const c = code.trim().toUpperCase();
+  const on = <T>(list: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(list, key) ? list[key] : undefined);
+  const two = /^\d$/.test(c) ? `0${c}` : c;
+  const summary = on(AE_ERROR_DICTIONARY, normaliseAeCode(c));
+  const all: CodeMeaning[] = [
+    { place: 'entry_summary', appearsOn: 'Entry summary (7501) error', cbpText: summary?.narrative, explanation: summary?.explanation || undefined },
+    { place: 'cargo_release', appearsOn: 'Cargo release (3461) error', whatToDo: on(CARGO_RELEASE_GUIDANCE, c) },
+    { place: 'cargo_release', appearsOn: 'Cargo release (3461) status', cbpText: on(SO60_DISPOSITION_CODES, two), whatToDo: on(RELEASE_STATUS_GUIDANCE, two) },
+    { place: 'isf', appearsOn: 'ISF answer', cbpText: on(SF90_MESSAGE_TYPES, two) },
+    { place: 'isf', appearsOn: 'ISF bill status', cbpText: on(SA_DISPOSITION_CODES, c), whatToDo: on(ADVISORY_GUIDANCE, c) },
+    { place: 'in_bond', appearsOn: 'In-bond answer', cbpText: on(NARRATIVE_MESSAGE_TYPES, two) },
+  ];
+  return all.filter((m) => (m.cbpText || m.whatToDo) && (seenOn === 'not_sure' || m.place === seenOn));
+}
+
 export function describeCondition(input: {
   source: Exclude<ConditionSource, 'entry-summary-status'>; // summaryStatus.ts
   code: string;

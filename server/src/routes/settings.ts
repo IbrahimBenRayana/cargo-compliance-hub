@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js';
+import { authLimiter } from '../middleware/rateLimiter.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import logger from '../config/logger.js';
 
@@ -115,7 +116,7 @@ router.patch('/profile', async (req: AuthRequest, res: Response): Promise<void> 
 });
 
 // ─── POST /api/v1/settings/change-password — Change password
-router.post('/change-password', async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/change-password', authLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const parsed = changePasswordSchema.safeParse(req.body);
     if (!parsed.success) {

@@ -10,7 +10,7 @@
  *
  * Every endpoint goes through authMiddleware (org-scoped) — verifyEmailed
  * is NOT required for these because they're read-mostly and supportive.
- * The AI rejection coach uses authLimiter to throttle per-IP independent
+ * The AI rejection coach uses aiReviewLimiter, independent
  * of the per-user daily AI cap.
  */
 
@@ -23,7 +23,7 @@ import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { authLimiter, classifyLimiter } from '../middleware/rateLimiter.js';
+import { aiReviewLimiter, classifyLimiter } from '../middleware/rateLimiter.js';
 import * as ai from '../services/ai.js';
 import { lookupPgaFlags, lookupMetadata as pgaMeta } from '../services/compliance/pgaFlags.js';
 import { assessUflpaRisk } from '../services/compliance/uflpa.js';
@@ -685,7 +685,7 @@ router.get('/action-queue', async (req: AuthRequest, res: Response): Promise<voi
 
 const coachSchema = z.object({ filingId: z.string().uuid() });
 
-router.post('/rejection-coach', authLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/rejection-coach', aiReviewLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = coachSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'filingId required' });
@@ -797,7 +797,7 @@ Do NOT include any preamble ("Sure, I can help!"), AI disclaimer, or fluff. Star
 
 const draftReviewSchema = z.object({ filingId: z.string().uuid() });
 
-router.post('/draft-review', authLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/draft-review', aiReviewLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = draftReviewSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'filingId required' });
