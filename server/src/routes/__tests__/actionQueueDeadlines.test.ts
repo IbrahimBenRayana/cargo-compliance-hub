@@ -60,9 +60,15 @@ describe('GET /action-queue deadline items', () => {
   });
 
   it('works from the lading date alone, without inventing a departure', async () => {
-    prisma.filing.findMany.mockResolvedValue([filing(cutoffIn(10))]);
-    const [item] = await items();
-    expect(item.title).toBe('ISF cutoff in 10h: MB1');
-    expect(item.context).not.toMatch(/1970|Dec 31|Jan 1\b/);
+    // A fixed day: near New Year the real lading date is itself Dec 31 or Jan 1.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00Z') });
+    try {
+      prisma.filing.findMany.mockResolvedValue([filing(cutoffIn(10))]);
+      const [item] = await items();
+      expect(item.title).toBe('ISF cutoff in 10h: MB1');
+      expect(item.context).not.toMatch(/1970|Dec 31|Jan 1\b/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
