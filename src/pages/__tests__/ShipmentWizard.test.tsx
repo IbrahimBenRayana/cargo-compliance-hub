@@ -30,10 +30,10 @@ const stored = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function show(filing: Record<string, unknown>, query = '') {
+function show(filing: Record<string, unknown>, query = '', client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   m.get.mockResolvedValue(filing);
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[`/shipments/f1/edit${query}`]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
           <Route path="/shipments/:id/edit" element={<ShipmentWizard />} />
@@ -198,6 +198,32 @@ describe('several manufacturers', () => {
     await screen.findByDisplayValue('Laptops');
     await new Promise((r) => setTimeout(r, 1200));
     expect(m.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('opening Edit from the shipment page, where the filing is already loaded', () => {
+  const openLoaded = (query: string) => {
+    const draft = stored({ status: 'draft', cbpState: 'NOT_ON_FILE' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['filing', 'f1'], draft);
+    return show(draft, query, client);
+  };
+
+  it('does not save an empty form over the draft', async () => {
+    const page = openLoaded('?step=3');
+    await screen.findByDisplayValue('EVER TEST');
+    await new Promise((done) => setTimeout(done, 1200));
+    expect(m.update).not.toHaveBeenCalled();
+    // Leaving the page sends whatever is still waiting to be saved.
+    page.unmount();
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it('still saves a real change, with the rest of the draft in it', async () => {
+    openLoaded('?step=3');
+    fireEvent.change(await screen.findByDisplayValue('EVER TEST'), { target: { value: 'EVER NEW' } });
+    await waitFor(() => expect(m.update).toHaveBeenCalled(), { timeout: 3000 });
+    expect(m.update.mock.calls.at(-1)![1]).toMatchObject({ vesselName: 'EVER NEW', masterBol: 'MAEU1234567', importerName: 'Acme Imports' });
   });
 });
 

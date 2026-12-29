@@ -11,8 +11,8 @@
  *   - Entry numbers must carry the client's filer code and a valid check
  *     digit; S7P or another org's code is refused.
  *   - No client row can hold S7P: /admin and the database both refuse it. The
- *     one demo org named in CERT_DEMO_ORG_ID files under S7P, and only while
- *     this server is connected to CERT; the check at send time repeats that.
+ *     demo orgs named in CERT_DEMO_ORG_ID file under S7P, and only while this
+ *     server is connected to CERT; the check at send time repeats that.
  */
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
@@ -134,13 +134,14 @@ export function checkEntryFiler(
   return { ok: true, filerCode: filer };
 }
 
-/** The org's setup, with S7P filled in for the demo org while connected to CERT. */
+/** The org's setup, with S7P filled in for a demo org while connected to CERT. */
 export function withDemoFilerCode<T extends { filerCode: string | null }>(
   orgId: string,
   cfg: T,
   connection: CbpConnection = cbpConnection(),
 ): T {
-  const demo = !!env.CERT_DEMO_ORG_ID && orgId === env.CERT_DEMO_ORG_ID && sigmaCodeAllowedForClients(connection);
+  const demoOrgIds = env.CERT_DEMO_ORG_ID.split(',').map((id) => id.trim()).filter(Boolean);
+  const demo = demoOrgIds.includes(orgId) && sigmaCodeAllowedForClients(connection);
   return demo && !cfg.filerCode ? { ...cfg, filerCode: SIGMA_FILER_CODE } : cfg;
 }
 

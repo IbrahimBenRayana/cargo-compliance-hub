@@ -1,4 +1,4 @@
-/** S7P for the one demo org named in the environment, on CBP CERT only. */
+/** S7P for the demo orgs named in the environment, on CBP CERT only. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { env, prisma } = vi.hoisted(() => ({
@@ -31,7 +31,18 @@ describe('the demo org', () => {
     expect(checkEntryFiler(cfg, number)).toMatchObject({ ok: false, code: 'CBP_SETUP_INCOMPLETE' });
   });
 
-  it('is the only one: another org, or no org named, gets nothing', async () => {
+  it('can be one of several named, and only a whole id counts', async () => {
+    env.CERT_DEMO_ORG_ID = 'demo, guest';
+    expect((await loadOrgCbpConfig('demo'))?.filerCode).toBe('S7P');
+    expect((await loadOrgCbpConfig('guest'))?.filerCode).toBe('S7P');
+    for (const id of ['other', 'gue', 'demo, guest', '']) expect((await loadOrgCbpConfig(id))?.filerCode).toBeNull();
+    env.CERT_DEMO_ORG_ID = 'demo,';
+    expect((await loadOrgCbpConfig(''))?.filerCode).toBeNull();
+    Object.assign(env, { CERT_DEMO_ORG_ID: 'demo,guest', CBP_ENVIRONMENT: 'PROD' });
+    expect((await loadOrgCbpConfig('guest'))?.filerCode).toBeNull();
+  });
+
+  it('is named: another org, or no org named, gets nothing', async () => {
     expect((await loadOrgCbpConfig('other'))?.filerCode).toBeNull();
     env.CERT_DEMO_ORG_ID = '';
     expect((await loadOrgCbpConfig('demo'))?.filerCode).toBeNull();
