@@ -834,9 +834,9 @@ export default function ShipmentWizard() {
     setForm(loaded);
     openedRecord(existing);
     baseRef.current = existing;
-    // Flag the form as hydrated AFTER setForm so the autosave effect below
-    // doesn't fire on the first existing-row hydration cycle.
-    hydratedRef.current = true;
+    // The autosave effect below turns this on once the loaded form is the one on
+    // screen. It also runs in this same pass, still holding the empty form.
+    hydratedRef.current = false;
     hydratedIdRef.current = existing.id;
   }, [existing, blocked]);
 
@@ -846,6 +846,7 @@ export default function ShipmentWizard() {
   // server state right after it lands.
   useEffect(() => {
     // Opening a draft is not an edit: what the form cannot show must not be rewritten.
+    if (form === loadedRef.current) hydratedRef.current = true;
     if (!isEdit || !id || !hydratedRef.current || amending || form === loadedRef.current) return;
     autosave.save(draftChanges());
     // buildPayload is new on every render; listing it would cause infinite re-saves. We watch `form` only and trust the
