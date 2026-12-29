@@ -104,6 +104,26 @@ function normaliseAeCode(code: string): string {
   return /^\d+$/.test(c) ? String(Number(c)).padStart(3, '0') : c;
 }
 
+export interface CodeMeaning { appearsOn: string; cbpText?: string; explanation?: string; whatToDo?: string }
+
+/** What a code means on each of CBP's lists that has it: the same code can mean different things. Never a guess. */
+export function lookUpCode(code: string): CodeMeaning[] {
+  const c = code.trim().toUpperCase();
+  const on = <T>(list: Record<string, T>, key: string): T | undefined => (Object.hasOwn(list, key) ? list[key] : undefined);
+  const two = /^\d$/.test(c) ? `0${c}` : c;
+  const summary = on(AE_ERROR_DICTIONARY, normaliseAeCode(c));
+  const all: CodeMeaning[] = [
+    { appearsOn: 'Entry summary (7501) error', cbpText: summary?.narrative, explanation: summary?.explanation || undefined },
+    { appearsOn: 'Cargo release (3461) error', whatToDo: on(CARGO_RELEASE_GUIDANCE, c) },
+    { appearsOn: 'Cargo release (3461) status', cbpText: on(SO60_DISPOSITION_CODES, two), whatToDo: on(RELEASE_STATUS_GUIDANCE, two) },
+    { appearsOn: 'ISF answer', cbpText: on(SF90_MESSAGE_TYPES, two) },
+    { appearsOn: 'ISF bill status', cbpText: on(SA_DISPOSITION_CODES, c), whatToDo: on(ADVISORY_GUIDANCE, c) },
+    { appearsOn: 'In-bond answer', cbpText: on(NARRATIVE_MESSAGE_TYPES, two) },
+    { appearsOn: 'Transmission problem, for our team to fix', cbpText: on(CONDITION_CODES, c) },
+  ];
+  return all.filter((m) => m.cbpText || m.whatToDo);
+}
+
 export function describeCondition(input: {
   source: Exclude<ConditionSource, 'entry-summary-status'>; // summaryStatus.ts
   code: string;
