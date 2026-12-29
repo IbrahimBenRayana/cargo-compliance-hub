@@ -109,7 +109,7 @@ export interface CodeMeaning { appearsOn: string; cbpText?: string; explanation?
 /** What a code means on each of CBP's lists that has it: the same code can mean different things. Never a guess. */
 export function lookUpCode(code: string): CodeMeaning[] {
   const c = code.trim().toUpperCase();
-  const on = <T>(list: Record<string, T>, key: string): T | undefined => (Object.hasOwn(list, key) ? list[key] : undefined);
+  const on = <T>(list: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(list, key) ? list[key] : undefined);
   const two = /^\d$/.test(c) ? `0${c}` : c;
   const summary = on(AE_ERROR_DICTIONARY, normaliseAeCode(c));
   const all: CodeMeaning[] = [
