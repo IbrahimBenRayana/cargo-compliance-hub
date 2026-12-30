@@ -53,6 +53,25 @@ beforeEach(() => {
   respond = () => ({ status: 200, body: {} });
 });
 
+describe('createTransport', () => {
+  const nowhere = 'http://bridge.invalid';
+
+  it('sends air through its own bridge when it has one, and ABI never', async () => {
+    const cfg = { ABI_TRANSPORT: 'mqipt', MQIPT_BRIDGE_URL: nowhere, MQIPT_AIR_BRIDGE_URL: baseUrl, MQIPT_BRIDGE_TOKEN: 's3cret' };
+    respond = () => ({ status: 200, body: { messageId: 'air1' } });
+    expect(await createTransport(cfg, 'air').send(['FSQ'])).toEqual({ messageId: 'air1' });
+    expect(requests[0]).toMatchObject({ token: 's3cret', body: { channel: 'air', text: 'FSQ' } });
+    await expect(createTransport(cfg).send(['A'])).rejects.toThrow('unreachable');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('sends air through the ABI bridge when it has none of its own', async () => {
+    respond = () => ({ status: 200, body: { messageId: 'air2' } });
+    const air = createTransport({ ABI_TRANSPORT: 'mqipt', MQIPT_BRIDGE_URL: baseUrl, MQIPT_AIR_BRIDGE_URL: '' }, 'air');
+    expect(await air.send(['FSQ'])).toEqual({ messageId: 'air2' });
+  });
+});
+
 describe('MqiptTransport (bridge client)', () => {
   it('refuses to construct without a bridge URL', () => {
     expect(() => new MqiptTransport({ bridgeUrl: '' })).toThrow(/MQIPT_BRIDGE_URL/);

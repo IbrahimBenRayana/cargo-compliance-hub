@@ -204,6 +204,8 @@ services:
       OFFSITE_COPY_PREFIX:     ${OFFSITE_COPY_PREFIX:-}
       OFFSITE_COPY_PUBLIC_KEY: ${OFFSITE_COPY_PUBLIC_KEY:-}
       MQIPT_BRIDGE_URL:   ${MQIPT_BRIDGE_URL:-http://mq-bridge:8080}
+      # Only when CBP gives Air Manifest its own connection: http://mq-bridge-air:8080
+      MQIPT_AIR_BRIDGE_URL: ${MQIPT_AIR_BRIDGE_URL:-}
       MQIPT_BRIDGE_TOKEN: ${MQIPT_BRIDGE_TOKEN:-}
     volumes:
       - uploads_data:/app/uploads
@@ -286,6 +288,31 @@ services:
       MQCLNTCF: /opt/mqipt/mqclient.ini
     volumes:
       - /opt/mycargolens/mqipt:/opt/mqipt:ro
+    cpus: '0.5'
+    mem_limit: 512m
+
+  # A second bridge for ACE Air Manifest alone, for when CBP gives air its own
+  # connection (docs/specs/air-ams-native.md). Off until COMPOSE_PROFILES also
+  # lists mqipt-air. It has its own CBP package folder, and no ABI queues, so a
+  # problem on one connection never touches the other. The deploy does not
+  # update it: run "docker compose up -d mq-bridge-air" after one.
+  mq-bridge-air:
+    image: ghcr.io/ibrahimbenrayana/cargo-compliance-hub-mq-bridge:${MQ_BRIDGE_IMAGE_TAG:-latest}
+    container_name: mycargolens-mq-bridge-air
+    restart: unless-stopped
+    profiles: ["mqipt-air"]
+    environment:
+      PORT: 8080
+      MQ_BRIDGE_TOKEN: ${MQIPT_BRIDGE_TOKEN:-}
+      CBP_ENVIRONMENT:  ${CBP_ENVIRONMENT:-}
+      MQ_AIR_SEND_QUEUE:    ${MQ_AIR_SEND_QUEUE:-}
+      MQ_AIR_RECEIVE_QUEUE: ${MQ_AIR_RECEIVE_QUEUE:-}
+      MQ_KEY_REPOSITORY: /opt/mqipt/${MQ_AIR_KEYSTORE:-sigmatp}
+      MQCHLLIB: /opt/mqipt
+      MQCHLTAB: ${MQ_AIR_CHLTAB:-}
+      MQCLNTCF: /opt/mqipt/mqclient.ini
+    volumes:
+      - /opt/mycargolens/mqipt-air:/opt/mqipt:ro
     cpus: '0.5'
     mem_limit: 512m
 
