@@ -4,6 +4,7 @@
 
 import { besideThePayload } from '@/lib/entryDraft';
 import { shownAs, type Opened } from '@/lib/openRecord';
+import type { FdaChoice, FdaProduct, FdaProductInput, Firm, FirmInput, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
@@ -2346,6 +2347,8 @@ export interface ABIItem {
   agriculturalExemption?: 'Y' | 'N';
   semiConductorExemption?: number;
   parties: ABIParty[];
+  /** Agency (PGA) data or disclaimers, one per product the agency sees on the line. */
+  pga?: PgaDeclaration[];
 }
 
 export interface ABIInvoice {
@@ -2723,6 +2726,38 @@ export const fdaApi = {
   productCodes(params: { q?: string; program?: string; processing?: string }) {
     const qs = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]));
     return apiFetch<FdaProductCodeSearch>(`/api/v1/fda/product-codes?${qs}`);
+  },
+};
+
+interface PgaSearch { search?: string; htsNumber?: string }
+/** What an organization reuses on agency data: the firms it names and the products it described before. */
+function pgaBookApi<R, I>(path: string, one: string) {
+  const all = `/api/v1/pga/${path}`;
+  return {
+    async search(input: PgaSearch) {
+      return ((await apiFetch<unknown>(`${all}/search`, { method: 'POST', body: JSON.stringify(input) })) as Record<string, R[]>)[path];
+    },
+    async get(id: string) {
+      return ((await apiFetch<unknown>(`${all}/${id}`)) as Record<string, R>)[one];
+    },
+    /** The screen names it: saving again after a lost answer does not add a second one. */
+    add(id: string, opened: Opened, input: I) {
+      return apiFetch<Record<string, R> & { sameNumber?: { id: string; name: string }[] }>(all, { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, [one]: input }) });
+    },
+    update(id: string, opened: Opened, input: I) {
+      return apiFetch<Record<string, R> & { sameNumber?: { id: string; name: string }[] }>(`${all}/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, [one]: input }) });
+    },
+  };
+}
+export const pgaApi = {
+  firms: pgaBookApi<Firm, FirmInput>('parties', 'party'),
+  products: pgaBookApi<FdaProduct, FdaProductInput>('products', 'product'),
+  fdaChoices() {
+    return apiFetch<{ choices: FdaChoice[] }>('/api/v1/pga/fda/choices');
+  },
+  /** What the agency data on a draft still needs. Nothing is saved. */
+  check(entry: object) {
+    return apiFetch<{ issues: PgaDraftIssue[] }>('/api/v1/pga/check', { method: 'POST', body: JSON.stringify({ entry }) });
   },
 };
 
