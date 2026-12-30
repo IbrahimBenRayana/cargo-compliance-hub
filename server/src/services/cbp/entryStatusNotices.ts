@@ -68,8 +68,12 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return;
 
-  const former = opts.number && doc.entryNumber && doc.entryNumber.replace(/-/g, '').toUpperCase() !== opts.number ? opts.number : null;
-  const ref = former || doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
+  const bare = (number?: string | null) => number?.replace(/-/g, '').toUpperCase();
+  const other = opts.number && doc.entryNumber && bare(doc.entryNumber) !== opts.number ? opts.number : null;
+  // An entry on file keeps the number CBP accepted, whatever was typed into it since for a replacement.
+  const held = bare((doc.acceptedVersion as { payload?: { entryNumber?: string } } | null)?.payload?.entryNumber);
+  const former = doc.cbpState === 'ON_FILE' && (!held || held === other) ? null : other;
+  const ref = other || doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
   const bill = doc.mbolNumber ? ` (bill ${doc.mbolNumber})` : '';
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 

@@ -56,6 +56,9 @@ export function endOfEasternDay(ymd: string): Date {
   return new Date((easternYmd(summer) === next ? summer.getTime() : summer.getTime() + 3_600_000) - 1);
 }
 
+/** Whether it is a working day in Eastern time now. */
+export const worksToday = (now: Date): boolean => isWorkingDay(easternYmd(now));
+
 /** Working days left until the due date: 0 on the day itself, negative once late. */
 export function workingDaysLeft(due: string, now: Date): number {
   const today = easternYmd(now);

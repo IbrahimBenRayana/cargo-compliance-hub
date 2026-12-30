@@ -545,7 +545,7 @@ export default function ABIDocumentWizard() {
                   <AlertDialogHeader>
                     <AlertDialogTitle className="flex items-center gap-2">
                       <CheckCircle2 className="h-5 w-5 text-primary" />
-                      {releaseOnly ? 'Send the release to CBP?' : replacing ? 'Send a replacement to CBP?' : 'Transmit Entry Summary to CBP?'}
+                      {releaseOnly ? 'Send the release to CBP?' : replacing ? 'Send a replacement to CBP?' : afterRelease ? 'Send the entry summary to CBP?' : 'Transmit Entry Summary to CBP?'}
                     </AlertDialogTitle>
                     <AlertDialogDescription>
                       {releaseOnly ? RELEASE_GOES : (<>
@@ -564,7 +564,9 @@ export default function ABIDocumentWizard() {
                       )}{' '}
                       {replacing
                         ? 'CBP replaces the entry summary it holds with this version. If CBP rejects the replacement, the version on file stays.'
-                        : 'After CBP accepts it, you can still replace or delete it at CBP while CBP allows it. Check the summary before you send.'}
+                        : afterRelease
+                          ? 'CBP already has the release of this entry. Once CBP accepts the summary, you can send a replacement. Check the summary before you send.'
+                          : 'After CBP accepts it, you can still replace or delete it at CBP while CBP allows it. Check the summary before you send.'}
                       </>)}
                     </AlertDialogDescription>
                   </AlertDialogHeader>

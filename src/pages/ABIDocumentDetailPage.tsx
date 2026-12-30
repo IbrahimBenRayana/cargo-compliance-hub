@@ -50,7 +50,7 @@ import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
 import { entryStatusOf } from '@/components/entries/status';
-import { RELEASE_GOES, canGoFirst, liveRelease, releaseOnFile, releaseProblem, type Filing } from '@/components/entries/release';
+import { RELEASE_GOES, canGoFirst, liveRelease, releaseOnFile, releaseProblem, withoutOldRejection, type Filing } from '@/components/entries/release';
 import { ReleaseAndSummary } from '@/components/entries/ReleaseAndSummary';
 import { tellReleaseSent } from '@/components/entries/releaseSent';
 import { SendChoice } from '@/components/entries/SendChoice';
@@ -398,6 +398,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
   // A release that goes, or went, before the summary.
   const release = liveRelease(doc);
   const problem = releaseProblem(doc);
+  const explained = problem ?? withoutOldRejection(doc);
   const mayChoose = canReleaseFirst && !release && (isDraft || canResend) && canGoFirst(doc);
   const sending: Filing = release ? (release.status === 'REJECTED' ? 'release' : 'together') : mayChoose ? filing : 'together';
   const canSend = (isDraft || canResend) && (!release || release.status === 'REJECTED' || releaseOnFile(release));
@@ -653,12 +654,12 @@ function EntryDetail({ id }: { id: string | undefined }) {
         </p>
       )}
 
-      <EntryRejection doc={problem ?? doc} release={!!problem} onFix={openStep} onReopen={() => handleReopenRejected()} reopening={reopening} />
+      <EntryRejection doc={explained} release={!!problem} onFix={openStep} onReopen={() => handleReopenRejected()} reopening={reopening} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
-          {(isNative || doc.cargoRelease) && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(problem ?? doc)?.kind === 'cbp'} />}
+          {(isNative || doc.cargoRelease) && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(explained)?.kind === 'cbp'} />}
           {/* What FDA (or another agency) decided, as CBP passed it on. */}
           {(isNative || doc.cargoRelease) && <EntryAgencyStatus entryId={doc.id} />}
 

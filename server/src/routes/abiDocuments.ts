@@ -4,7 +4,7 @@ import { Router, type NextFunction, type Response } from 'express';
 import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
 import { buildNativeRelease, giveUpRelease } from '../services/cbp/nativeRelease.js';
-import { editBreaksRelease, RELEASE_LOCKED } from '../services/cbp/releaseHold.js';
+import { editBreaksRelease, numberHeld, RELEASE_LOCKED } from '../services/cbp/releaseHold.js';
 import { RELEASE_FIELDS, releaseView } from '../services/cbp/releaseView.js';
 import { sendReleaseToCBP } from '../services/releaseWrite.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
@@ -271,7 +271,9 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
 
-  res.json({ data: { ...doc, cargoRelease: releaseView(doc.cargoRelease) } });
+  const release = releaseView(doc.cargoRelease);
+  const number = (doc.entryNumber ?? '').replace(/-/g, '').toUpperCase();
+  res.json({ data: { ...doc, cargoRelease: release && { ...release, numberLocked: !release.locksEntry && await numberHeld(release.id, number) } } });
 });
 
 // ── PATCH /:id — Update DRAFT ──────────────────────────

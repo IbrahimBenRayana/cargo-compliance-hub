@@ -1,6 +1,6 @@
 /** The entry page: what a filer reads after CBP answers, and where the fix buttons lead. */
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/hooks/useAuth';
@@ -195,5 +195,15 @@ describe('release first, summary later', () => {
     expect(await screen.findByText('CBP accepted the entry summary.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit and replace' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Delete at CBP|Send/ })).toBeNull();
+  });
+
+  it('does not show why the two together were rejected once the release went on its own', async () => {
+    const old = { status: 'REJECTED', lastTransmissionId: 't1', lastError, respondedAt: '2026-11-10T15:00:00.000Z' };
+    show({ ...release({ ...accepted }), ...old });
+    await panel();
+    expect(screen.queryByText(/HTS Nbr Unknown|tariff number/i)).toBeNull();
+    cleanup();
+    show({ ...release({ ...accepted }), ...old, respondedAt: '2026-12-05T10:00:00Z' });
+    expect(await screen.findByRole('button', { name: /in the Invoices step/ })).toBeInTheDocument();
   });
 });

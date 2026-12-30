@@ -40,6 +40,12 @@ describe('a release before its summary', () => {
     }
   });
 
+  it('does not go for an entry rejected on the legacy route: its summary could never follow', () => {
+    expect(canSendRelease({ ...draft, status: 'REJECTED', lastTransmissionId: null }, null).ok).toBe(false);
+    expect(canSendRelease({ ...draft, status: 'REJECTED', lastTransmissionId: 't1' }, null).ok).toBe(true);
+    expect(canSendRelease({ ...draft, lastTransmissionId: null }, null).ok).toBe(true);
+  });
+
   it('cannot be given up once CBP had it', () => {
     expect(canGiveUp({ ...rejected, acceptedAt: AT })).toBe(false);
   });

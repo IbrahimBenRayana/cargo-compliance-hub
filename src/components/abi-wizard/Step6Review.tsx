@@ -30,6 +30,8 @@ import { FdaReview } from './fda/FdaReview';
 export interface ValidationResult {
   valid: boolean;
   missing: string[];
+  /** Of those, what only the summary needs. */
+  summaryOnly: string[];
 }
 
 /**
@@ -38,6 +40,9 @@ export interface ValidationResult {
  */
 export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumber = {}): ValidationResult {
   const missing: string[] = [];
+  const summaryOnly: string[] = [];
+  /** What a release can go without (entries/release.ts: SUMMARY_ONLY). */
+  const later = (field: string) => { missing.push(field); summaryOnly.push(field); };
 
   if (!draft.entryType) missing.push('Entry Type');
   if (!draft.modeOfTransport) missing.push('Mode of Transport');
@@ -47,12 +52,12 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     missing.push('Entry Number (9–13 alphanumeric chars; hyphens allowed)');
   }
 
-  if (!draft.dates?.entryDate) missing.push('Entry Date');
-  if (!draft.dates?.importDate) missing.push('Import Date');
-  if (!draft.dates?.arrivalDate) missing.push('Arrival Date');
+  if (!draft.dates?.entryDate) later('Entry Date');
+  if (!draft.dates?.importDate) later('Import Date');
+  if (!draft.dates?.arrivalDate) later('Arrival Date');
 
   if (!draft.location?.portOfEntry) missing.push('Port of Entry');
-  if (!draft.location?.destinationStateUS) missing.push('Destination State');
+  if (!draft.location?.destinationStateUS) later('Destination State');
 
   if (!draft.ior?.number) missing.push('IOR Number');
   else if (!isPartyNumber(draft.ior.number)) missing.push('IOR Number format, for example 12-3456789');
@@ -66,24 +71,24 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
   if (!draft.bond?.taxId) missing.push('Bond Tax ID');
 
   if (draft.payment?.typeCode === undefined || draft.payment?.typeCode === null) {
-    missing.push('Payment Type');
+    later('Payment Type');
   }
   const paymentType = draft.payment?.typeCode;
   const statement = paymentType !== undefined && paymentType !== null && paymentType !== 1;
   const monthly = paymentType === 6 || paymentType === 7 || paymentType === 8;
-  if (monthly && !draft.payment?.periodicStatementMonth) missing.push('Statement Month');
+  if (monthly && !draft.payment?.periodicStatementMonth) later('Statement Month');
   if (!statement) {
     // Individual payment (type 1): no statement fields.
   } else if (!draft.payment?.preliminaryStatementDate) {
-    missing.push('Preliminary Statement Date');
+    later('Preliminary Statement Date');
   } else if (
     draft.dates?.entryDate &&
     draft.payment.preliminaryStatementDate < draft.dates.entryDate
   ) {
-    missing.push('Preliminary Statement Date must be on or after the Entry Date');
+    later('Preliminary Statement Date must be on or after the Entry Date');
   }
 
-  if (!draft.firms) missing.push('FIRMS Code');
+  if (!draft.firms) later('FIRMS Code');
 
   const c = draft.entryConsignee;
   if (!c?.name) missing.push('Consignee Name');
@@ -111,13 +116,13 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     if (!m.carrier?.code) missing.push('Carrier SCAC');
     const vessel = vesselNameError(draft);
     if (vessel) missing.push(vessel === 'long' ? 'Vessel name (20 characters at most)' : 'Vessel name');
-    if (!m.ports?.portOfUnlading) missing.push('Port of Unlading');
-    if (!m.ports?.foreignPortOfLading && needsForeignPortOfLading(draft)) missing.push('Foreign Port of Lading');
+    if (!m.ports?.portOfUnlading) later('Port of Unlading');
+    if (!m.ports?.foreignPortOfLading && needsForeignPortOfLading(draft)) later('Foreign Port of Lading');
     if (!m.quantity) missing.push('Manifest Quantity');
     if (!m.quantityUOM) {
-      missing.push('Manifest Quantity UOM');
+      later('Manifest Quantity UOM');
     } else if (!isManifestUnit(m.quantityUOM)) {
-      missing.push(`Manifest quantity unit (${m.quantityUOM} is not one of CBP's packaging codes)`);
+      later(`Manifest quantity unit (${m.quantityUOM} is not one of CBP's packaging codes)`);
     }
 
     const invoices = m.invoices ?? [];
@@ -126,11 +131,11 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     } else {
       invoices.forEach((inv, i) => {
         const prefix = `Invoice ${i + 1}`;
-        if (!inv?.purchaseOrder) missing.push(`${prefix}: Purchase Order`);
-        if (!inv?.invoiceNumber) missing.push(`${prefix}: Invoice Number`);
-        if (!inv?.exportDate) missing.push(`${prefix}: Export Date`);
-        if (!inv?.relatedParties) missing.push(`${prefix}: Related parties, Yes or No`);
-        if (!inv?.countryOfExport) missing.push(`${prefix}: Country of Export`);
+        if (!inv?.purchaseOrder) later(`${prefix}: Purchase Order`);
+        if (!inv?.invoiceNumber) later(`${prefix}: Invoice Number`);
+        if (!inv?.exportDate) later(`${prefix}: Export Date`);
+        if (!inv?.relatedParties) later(`${prefix}: Related parties, Yes or No`);
+        if (!inv?.countryOfExport) later(`${prefix}: Country of Export`);
         if (!inv?.currency) missing.push(`${prefix}: Currency`);
 
         const items = inv?.items ?? [];
@@ -139,7 +144,7 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
         } else {
           items.forEach((it, j) => {
             const ipref = `${prefix} Item ${j + 1}`;
-            if (!it?.sku) missing.push(`${ipref}: SKU`);
+            if (!it?.sku) later(`${ipref}: SKU`);
             if (!it?.htsNumber || !/^\d{10}$/.test(it.htsNumber)) {
               missing.push(`${ipref}: HTS (10 digits)`);
             }
@@ -151,9 +156,9 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
             if (currencyDiffers(inv, it)) missing.push(`${ipref}: Currency differs from the invoice`);
             const tariffUnits = units[it?.htsNumber ?? ''];
             const quantities = quantityErrors(it ?? {}, tariffUnits);
-            if (quantities.quantity1) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 0)}`);
-            if (quantities.quantity2) missing.push(`${ipref}: ${quantityLabel(tariffUnits, 1)}`);
-            if (!it?.weight?.gross) missing.push(`${ipref}: Gross Weight`);
+            if (quantities.quantity1) later(`${ipref}: ${quantityLabel(tariffUnits, 0)}`);
+            if (quantities.quantity2) later(`${ipref}: ${quantityLabel(tariffUnits, 1)}`);
+            if (!it?.weight?.gross) later(`${ipref}: Gross Weight`);
             if (!(it?.parties?.length)) missing.push(`${ipref}: at least one party`);
             else if (manufacturerProblem(it.parties)) missing.push(`${ipref}: ${manufacturerProblem(it.parties)}`);
           });
@@ -167,7 +172,7 @@ export function validateAbiDraft(draft: ABIDocumentDraft, units: HtsUnitsByNumbe
     missing.push('Seller with its name, street, city and country');
   }
 
-  return { valid: missing.length === 0, missing };
+  return { valid: missing.length === 0, missing, summaryOnly };
 }
 
 function fmtDate(yyyymmdd?: string | null): string {
@@ -279,10 +284,10 @@ export default function Step6Review({ value, onChange, doc, htsUnits, releaseOnl
 
       {/* Validation block */}
       {releaseOnly ? (
-        !validation.valid && (
+        validation.summaryOnly.length > 0 && (
           <p className="rounded-lg border px-4 py-3 text-[13px]">
-            <span className="font-semibold">For the summary later: {validation.missing.length} field{validation.missing.length === 1 ? '' : 's'} to fill in.</span>{' '}
-            {validation.missing.slice(0, 8).join(', ')}{validation.missing.length > 8 ? ` and ${validation.missing.length - 8} more` : ''}.
+            <span className="font-semibold">For the summary later: {validation.summaryOnly.length} field{validation.summaryOnly.length === 1 ? '' : 's'} to fill in.</span>{' '}
+            {validation.summaryOnly.slice(0, 8).join(', ')}{validation.summaryOnly.length > 8 ? ` and ${validation.summaryOnly.length - 8} more` : ''}.
           </p>
         )
       ) : validation.valid ? (
@@ -294,7 +299,7 @@ export default function Step6Review({ value, onChange, doc, htsUnits, releaseOnl
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">
               The check against CBP&apos;s rules is at the top of this page. After CBP accepts it,
-              you can still replace or delete it at CBP while CBP allows it.
+              you can still replace {doc?.cargoRelease?.live ? 'it' : 'or delete it at CBP while CBP allows it'}.
             </p>
           </div>
         </div>

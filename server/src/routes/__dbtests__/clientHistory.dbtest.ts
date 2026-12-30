@@ -124,6 +124,27 @@ describe('filings', () => {
     expect((await b.get(other, 'filings')).data[0]).not.toHaveProperty('chosen');
   });
 
+  it('an entry of which only the release has gone is named by it', async () => {
+    const b = await broker();
+    const acme = await b.add('Acme', ACME);
+    const at = (day: number) => new Date(Date.UTC(2026, 11, day));
+    const status = async (release: Json, entry: Json = {}) => {
+      const e = await b.entry({ number: ACME }, entry);
+      await prisma.cargoRelease.create({ data: { orgId: b.orgId, abiDocumentId: e.id, entryNumber: e.entryNumber!.replace(/-/g, ''), status: 'ACCEPTED', cbpState: 'ON_FILE', acceptedAt: at(3), ...release } });
+      return (await b.get(acme, 'filings')).data.find((f: Json) => f.id === e.id).status;
+    };
+    const [waiting, rejected] = [{ status: 'SENT', cbpState: 'NOT_ON_FILE', pendingAction: 'ADD', acceptedAt: null }, { status: 'REJECTED', cbpState: 'NOT_ON_FILE', acceptedAt: null }];
+    expect(await status(waiting)).toBe('RELEASE_SENT');
+    expect(await status(rejected)).toBe('RELEASE_REJECTED');
+    expect(await status({ ...rejected, givenUpAt: at(4) })).toBe('DRAFT');
+    expect(await status({})).toBe('RELEASE_ACCEPTED');
+    expect(await status({ releaseDate: '20261204', summaryDue: '20261218' })).toBe('RELEASED');
+    // Rejected together before the release; after it, that is the summary's own.
+    expect(await status({}, { status: 'REJECTED', respondedAt: at(1) })).toBe('RELEASE_ACCEPTED');
+    expect(await status({}, { status: 'REJECTED', respondedAt: at(5) })).toBe('REJECTED');
+    expect(await status({}, { status: 'ACCEPTED', cbpState: 'ON_FILE' })).toBe('ACCEPTED');
+  });
+
   it('a client without a number has only the chosen ones, not those without a number', async () => {
     const b = await broker();
     const id = await b.add('New Co');

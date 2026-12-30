@@ -14,7 +14,7 @@ import { Pagination } from '@/components/dashboard/Pagination';
 import { TINT } from '@/components/dashboard/tones';
 import { EntryStatusPill, EntryStatusTile } from '@/components/entries/EntryStatus';
 import { shownStatus } from '@/components/entries/cbpErrors';
-import { day, releaseStatus } from '@/components/entries/release';
+import { day, liveRelease, releaseStatus, summaryStatus } from '@/components/entries/release';
 import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { AgencyStatusPill } from '@/components/entries/AgencyStatus';
 import { ENTRY_TABS, entryTabsWithCounts, isEntryTab } from '@/components/entries/status';
@@ -96,11 +96,13 @@ function Port({ code }: { code: string | null }) {
 
 /** An entry whose summary has not gone: what the status is about, or by when the summary is due. */
 function ReleaseNote({ doc }: { doc: AbiDocument }) {
-  if (!releaseStatus(doc)) return null;
-  const { summaryDue, summaryDaysLeft } = doc.cargoRelease!;
+  const due = liveRelease(doc)?.summaryDue;
+  // Also once CBP rejected the summary: the date still runs.
+  if (!releaseStatus(doc) && !(due && summaryStatus(doc) === 'REJECTED')) return null;
+  const late = (doc.cargoRelease!.summaryDaysLeft ?? 0) < 0;
   return (
-    <span className={cn('mt-0.5 block text-[12px]', (summaryDaysLeft ?? 0) < 0 ? 'text-urgent' : 'text-muted-foreground')}>
-      {summaryDue ? <><span className="sr-only">Summary due </span><span aria-hidden>Due </span>{day(summaryDue).replace(/, \d{4}$/, '')}</> : 'Release only'}
+    <span className={cn('mt-0.5 block text-[12px]', late ? 'text-urgent' : 'text-muted-foreground')}>
+      {due ? <><span className="sr-only">Summary due </span><span aria-hidden>Due </span>{day(due).replace(/, \d{4}$/, '')}{late && ', late'}</> : 'Release only'}
     </span>
   );
 }

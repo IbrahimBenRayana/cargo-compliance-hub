@@ -67,6 +67,10 @@ export function summaryDue(r: CargoReleaseView | null): { text: string; left: st
   };
 }
 
+/** The entry without a rejection that is older than its release: that one was about the two together. */
+export const withoutOldRejection = (doc: AbiDocument): AbiDocument =>
+  (doc.status === 'REJECTED' && summaryStatus(doc) === 'DRAFT' ? { ...doc, status: 'DRAFT', lastError: null, rejectedPayload: null, respondedAt: null } : doc);
+
 /** The entry as EntryRejection reads it, when what went wrong was the release and not the summary. */
 export function releaseProblem(doc: AbiDocument): AbiDocument | null {
   const r = doc.cargoRelease;

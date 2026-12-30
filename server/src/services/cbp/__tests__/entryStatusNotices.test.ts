@@ -104,4 +104,24 @@ describe('applyEntryStatusNotice', () => {
     await applyEntryStatusNotice({ number: null, docId: 'gone', summary: so(n('23', 'ENTRY CANCELLED')) });
     expect(notify).not.toHaveBeenCalled();
   });
+
+  describe('about another number than the entry shows now', () => {
+    const about = (doc: object) => {
+      prisma.abiDocument.findUnique.mockResolvedValue({ ...DOC, entryNumber: 'S7P-0000999-9', ...doc });
+      return applyEntryStatusNotice({ number: 'S7P00006102', docId: 'd1', summary: so(n('23', 'ENTRY CANCELLED')) });
+    };
+    const held = (entryNumber: string) => ({ acceptedVersion: { payload: { entryNumber } } });
+
+    it.each([['accepted under it', held('S7P-0000610-2')], ['we do not know the accepted number', { acceptedVersion: null }], ['a replacement waits', { ...held('S7P-0000610-2'), pendingAction: 'REPLACE' }]])('ends the entry CBP holds: %s', async (_what, doc) => {
+      await about(doc);
+      expect(prisma.abiDocument.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'CANCELLED' }) }));
+      expect(notify.mock.calls[0][0].title).toBe('CBP cancelled entry S7P00006102');
+    });
+
+    it.each([['nothing is on file', { cbpState: 'NOT_ON_FILE', status: 'DRAFT' }], ['CBP holds it under another one', held('S7P-0000999-9')]])('leaves the entry alone when %s', async (_what, doc) => {
+      await about(doc);
+      expect(prisma.abiDocument.update).not.toHaveBeenCalled();
+      expect(notify.mock.calls[0][0].title).toBe('CBP cancelled an entry number you no longer use');
+    });
+  });
 });

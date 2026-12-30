@@ -8,7 +8,7 @@
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { notifyIn } from '../notifications.js';
-import { shownDay, workingDaysLeft } from './summaryDue.js';
+import { shownDay, workingDaysLeft, worksToday } from './summaryDue.js';
 
 /** Working days left, nearest first. */
 const STEPS = [0, 2, 5];
@@ -25,6 +25,8 @@ const inWords = ({ release, left }: Due) => {
 };
 
 function dueNow(owed: Owed[], now: Date): Due[] {
+  // What is late on a weekend is told on Monday, when somebody can act on it.
+  if (!worksToday(now)) return [];
   return owed.flatMap((release) => {
     const left = workingDaysLeft(release.summaryDue, now);
     const step = left < 0 ? left : STEPS.find((s) => left <= s);

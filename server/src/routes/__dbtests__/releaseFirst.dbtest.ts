@@ -123,10 +123,12 @@ describe('a release before the summary', () => {
     await call('POST', '/release', SEND);
     const { lastTransmissionId } = await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'NOT_SENT', pendingAction: null } });
     await prisma.cbpTransmission.update({ where: { id: lastTransmissionId! }, data: { status: 'NOT_RECEIVED' } });
+    expect((await call('GET', '')).body).toMatchObject({ data: { cargoRelease: { locksEntry: false, numberLocked: true } } });
     expect(await call('PATCH', '', { payload: { entryNumber } })).toMatchObject({ status: 409, body: { code: 'RELEASE_LOCKED' } });
     expect(await call('PATCH', '', { payload: { location: { ...payload.location, portOfEntry: '5301' } } })).toMatchObject({ status: 200 });
     // Plainly rejected: free again.
     await prisma.cbpTransmission.update({ where: { id: lastTransmissionId! }, data: { status: 'REJECTED' } });
+    expect((await call('GET', '')).body).toMatchObject({ data: { cargoRelease: { numberLocked: false } } });
     expect(await call('PATCH', '', { payload: { entryNumber } })).toMatchObject({ status: 200 });
   });
 });

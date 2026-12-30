@@ -33,6 +33,7 @@ export interface StepProps {
 export default function Step1EntryShipment({ value, onChange, doc, errors = {} }: StepProps) {
   // CBP knows the release by these three. An entry that has moved away from it can still go back.
   const locked = keyLocked(doc);
+  const numberLocked = !locked && !!doc?.cargoRelease?.numberLocked;
   const dates = value.dates || {};
   const location = value.location || {};
 
@@ -91,6 +92,12 @@ export default function Step1EntryShipment({ value, onChange, doc, errors = {} }
         </p>
       )}
 
+      {numberLocked && (
+        <p className="rounded-lg bg-info-tint px-4 py-3 text-[13px]">
+          CBP may have a release under this entry number, so the number cannot change. If it is wrong, contact MyCargoLens support.
+        </p>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <SelectField
           label="Entry Type"
@@ -118,7 +125,7 @@ export default function Step1EntryShipment({ value, onChange, doc, errors = {} }
         <TextField
           label="Entry Number"
           required
-          disabled={locked}
+          disabled={locked || numberLocked}
           value={value.entryNumber || ''}
           onChange={(v) => onChange({ entryNumber: v.toUpperCase() })}
           placeholder="S4G12580927 or S4G-1258092-7"
@@ -132,7 +139,7 @@ export default function Step1EntryShipment({ value, onChange, doc, errors = {} }
             variant="outline"
             size="sm"
             onClick={handleDraw}
-            disabled={drawing || locked}
+            disabled={drawing || locked || numberLocked}
           >
             {drawing ? (
               <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />

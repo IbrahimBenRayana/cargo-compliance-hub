@@ -228,7 +228,9 @@ describe('release first, summary later', () => {
     open('/abi-documents/e1/edit?step=review');
     expect(screen.getByRole('button', { name: 'Transmit to CBP' })).toBeDisabled();
     fireEvent.click(screen.getByRole('radio', { name: 'Release first, summary later' }));
-    expect(screen.getByText(/For the summary later:/).parentElement?.textContent).toContain('Entry Date');
+    const later = screen.getByText(/For the summary later:/).parentElement?.textContent;
+    expect(later).toContain('Entry Date');
+    expect(later).not.toContain('Entry Number');
     fireEvent.click(screen.getByRole('button', { name: 'Send release to CBP' }));
     expect(screen.getByRole('alertdialog').textContent).toContain('Only the cargo release goes.');
     fireEvent.click(screen.getByRole('button', { name: 'Transmit now' }));
@@ -268,5 +270,16 @@ describe('release first, summary later', () => {
     open('/abi-documents/e1/edit?step=review');
     expect(screen.queryByText('How do you want to file?')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send summary to CBP' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send summary to CBP' }));
+    expect(screen.getByRole('alertdialog').textContent).toContain('CBP already has the release of this entry.');
+    expect(document.body.textContent).not.toMatch(/or delete it/);
+  });
+
+  it('keeps only the number when CBP may have a send that counts as not received', () => {
+    Object.assign(doc, { payload: COMPLETE, cargoRelease: { ...live, status: 'NOT_SENT', pendingAction: null, live: false, locksEntry: false, numberLocked: true } });
+    open('/abi-documents/e1/edit?step=entry');
+    expect(screen.getByLabelText(/Entry Number/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Assign next number' })).toBeDisabled();
+    expect(screen.queryByText(/entry type and port of entry cannot change/)).toBeNull();
   });
 });

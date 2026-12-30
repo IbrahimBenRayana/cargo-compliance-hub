@@ -2431,6 +2431,8 @@ export interface CargoReleaseView {
   summaryDaysLeft: number | null;
   live: boolean;
   locksEntry: boolean;
+  /** Only the number cannot change: CBP may have a send under it that we count as not received. */
+  numberLocked?: boolean;
   /** What CBP accepted it with; null before that. */
   entryType: string | null;
   portOfEntry: string | null;

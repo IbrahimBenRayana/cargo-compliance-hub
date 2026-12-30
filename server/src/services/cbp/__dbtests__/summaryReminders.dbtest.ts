@@ -46,6 +46,13 @@ describe('summary reminders', () => {
     expect(await prisma.notificationDelivery.count({ where: { notification: { orgId } } })).toBe(7);
   });
 
+  it('wait for the next working day when it became late over a weekend', async () => {
+    await released({ releaseDate: '20270107', summaryDue: '20270122' }); // a Friday
+    expect(await remindOfSummaries(morning('22'))).toBe(1);
+    for (const day of ['23', '24']) expect(await remindOfSummaries(morning(day))).toBe(0);
+    for (const day of ['25', '26']) expect(await remindOfSummaries(morning(day))).toBe(1);
+  });
+
   it('move with the release date, and end when CBP removes it', async () => {
     const { orgId, releaseId } = await released();
     await remindOfSummaries(morning('21'));

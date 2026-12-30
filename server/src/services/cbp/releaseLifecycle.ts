@@ -23,6 +23,8 @@ export interface EntryState {
   status: string;
   cbpState: string;
   pendingAction: string | null;
+  /** Null for one that never went through our own CBP connection. */
+  lastTransmissionId?: string | null;
 }
 
 type Allowed = { ok: true } | { ok: false; reason: string };
@@ -44,6 +46,8 @@ export function canSendRelease(entry: EntryState, r: ReleaseState | null): Allow
   if (entry.pendingAction || entry.cbpState !== 'NOT_ON_FILE' || !['DRAFT', 'REJECTED'].includes(entry.status)) {
     return no('The summary of this entry was already sent, so a release cannot go before it.');
   }
+  // Its summary could never follow: only an entry we sent ourselves can be sent again.
+  if (entry.status === 'REJECTED' && entry.lastTransmissionId === null) return no('This entry was sent on the legacy filing route, so a separate release cannot go for it.');
   return { ok: true };
 }
 

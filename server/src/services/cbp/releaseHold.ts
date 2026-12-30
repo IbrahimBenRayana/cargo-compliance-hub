@@ -70,6 +70,12 @@ export async function heldByRelease(abiDocumentId: string, db: Db = prisma): Pro
 }
 export const releaseFirst = (error: string) => ({ httpStatus: 409, body: { error, code: 'RELEASE_FIRST' } });
 
+/** Our staff settled a send under this number as not received, and nothing from CBP says it is over. */
+export const numberHeld = async (releaseId: string, number: string, db: Db = prisma): Promise<boolean> =>
+  (await db.cbpTransmission.count({
+    where: { entityType: 'cargo_release', entityId: releaseId, entryNumber: number, AND: [{ status: 'NOT_RECEIVED' }, mayHave] },
+  })) > 0 && !(await endedNumbers(db, { entityType: 'cargo_release', entityId: releaseId })).has(number);
+
 /**
  * Whether an edit moves the entry away from what CBP knows its release by,
  * while it has or may have it. Going back to that is always possible: after a
@@ -83,9 +89,7 @@ export async function editBreaksRelease(db: Db, abiDocumentId: string, was: unkn
   if (!locksEntry(release as ReleaseState)) {
     // Our staff found that CBP did not have a send under this number. If that is wrong, a second number is a second filing.
     const number = numberOf(was as AbiDocumentBody);
-    return number !== numberOf(now as AbiDocumentBody) && (await db.cbpTransmission.count({
-      where: { entityType: 'cargo_release', entityId: release.id, entryNumber: number, AND: [{ status: 'NOT_RECEIVED' }, mayHave] },
-    })) > 0 && !(await endedNumbers(db, { entityType: 'cargo_release', entityId: release.id })).has(number);
+    return number !== numberOf(now as AbiDocumentBody) && await numberHeld(release.id, number, db);
   }
   const waiting = release.pendingAction && release.lastTransmissionId
     ? await db.cbpTransmission.findUnique({ where: { id: release.lastTransmissionId }, select: { payloadSnapshot: true } }) : null;
