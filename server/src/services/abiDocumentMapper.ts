@@ -73,7 +73,7 @@ export function mapABIDocumentToCC(
       invoices: m.invoices.map((inv) => ({
         ...inv,
         exchangeRate: inv.exchangeRate ?? 1,
-        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, chargesUsd: _charges, ...item }) => ({
+        items: inv.items.map(({ additionalHtsNumbers: _ch99, adCvdCases: _adcvd, spiClaimCode: _spi, quantity2: _q2, chargesUsd: _charges, pga: _pga, ...item }) => ({
           ...item,
           values: { ...item.values, exchangeRate: item.values.exchangeRate ?? 1 },
         })),

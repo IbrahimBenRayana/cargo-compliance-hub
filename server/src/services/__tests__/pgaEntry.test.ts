@@ -9,7 +9,7 @@ import { migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
 import { enrichWithDuty, StaticRateSource } from '../../abi-engine/duty/engine.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
 import { buildEntrySummary } from '../../abi-engine/ae/builder.js';
-import { hasNativeOnlyData } from '../abiDocumentMapper.js';
+import { hasNativeOnlyData, mapABIDocumentToCC } from '../abiDocumentMapper.js';
 import { entryPga, payloadHasPga, pgaEntryContext, pgaSaveRefusal } from '../pga/index.js';
 import type { PgaDeclaration } from '../pga/types.js';
 import type { AbiDocumentBody } from '../abi/types.js';
@@ -73,6 +73,13 @@ describe('payload', () => {
   it('never goes through the CustomsCity fallback', () => {
     expect(hasNativeOnlyData(abiDocumentBodySchema.parse(withPga([COSMETIC])))).toBe(true);
     expect(hasNativeOnlyData(abiDocumentBodySchema.parse(withPga(undefined)))).toBe(false);
+  });
+});
+
+describe('CustomsCity fallback', () => {
+  it('never carries the pga field, even empty', () => {
+    const doc = { payload: withPga([]) } as unknown as Parameters<typeof mapABIDocumentToCC>[0];
+    expect(mapABIDocumentToCC(doc).body[0].manifest[0].invoices[0].items[0]).not.toHaveProperty('pga');
   });
 });
 
