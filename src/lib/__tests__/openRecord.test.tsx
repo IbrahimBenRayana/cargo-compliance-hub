@@ -81,7 +81,7 @@ describe('the screens', () => {
     api.amend.mockResolvedValue({});
     const { result } = renderHook(() => useAmendFiling(), { wrapper });
     await act(async () => { await result.current.mutateAsync({ id: 'm', data: { vesselName: 'NEW' } }); });
-    expect(api.amend).toHaveBeenCalledWith('m', { vesselName: 'NEW', version: 3, editor });
+    expect(api.amend).toHaveBeenCalledWith('m', { vesselName: 'NEW', version: 3, editor }, undefined);
   });
 
   it('a form opened again while the last edit is still on its way shows that edit', async () => {

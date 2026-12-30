@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { InbondDetailResponse, InbondEvent, InbondFiling } from '@/api/client';
@@ -87,13 +88,13 @@ function makeEvent(over: Partial<InbondEvent> = {}): InbondEvent {
 function renderPage(filing: InbondFiling, nativeEnabled: boolean) {
   detail = { filing, nativeEnabled };
   return render(
-    <TooltipProvider>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider>
       <MemoryRouter initialEntries={['/inbond/f1']}>
         <Routes>
           <Route path="/inbond/:id" element={<InbondDetailPage />} />
         </Routes>
       </MemoryRouter>
-    </TooltipProvider>,
+    </TooltipProvider></QueryClientProvider>,
   );
 }
 
@@ -120,7 +121,7 @@ describe('InbondDetailPage with native sending on', () => {
     expect(btn(/cancel at cbp/i)).toBeNull();
     expect(btn(/reopen/i)).toBeNull();
     fireEvent.click(send!);
-    await waitFor(() => expect(transmit).toHaveBeenCalledWith('f1'));
+    await waitFor(() => expect(transmit).toHaveBeenCalledWith({ id: 'f1', sendAs: {} }));
     expect(toastMock.success).toHaveBeenCalled();
   });
 
@@ -133,7 +134,7 @@ describe('InbondDetailPage with native sending on', () => {
     expect(cancel).not.toHaveBeenCalled();
     const confirm = screen.getAllByRole('button', { name: /cancel at cbp/i }).at(-1)!;
     fireEvent.click(confirm);
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith('f1'));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith({ id: 'f1', sendAs: {} }));
   });
 
   it('shows Reopen on CANCELLED', async () => {

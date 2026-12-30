@@ -1,4 +1,6 @@
 /** Approval before a filing goes to CBP (docs/specs/filing-approval.md). */
+import type { InbondEventAction } from '@/api/client';
+
 export type ApprovalKind = 'filing' | 'abi_document' | 'inbond_filing' | 'inbond_event' | 'air_house_waybill';
 export type ApprovalAction = 'SEND' | 'CORRECT' | 'CANCEL' | 'RELEASE' | 'EVENT';
 
@@ -35,6 +37,8 @@ export interface ApprovalPast extends ApprovalRow {
   duplicateReason: string | null;
   /** Why it no longer counts. */
   problem: 'CHANGED' | 'APPROVER_GONE' | null;
+  /** Of one that is still open, what its page does not show: the edits of an ISF correction next to what CBP holds, the reason of an air amendment, an in-bond event. */
+  proposed: { edits?: Record<string, unknown>; held?: Record<string, unknown>; amendment?: string; event?: { action: InbondEventAction; occurredAt: string } } | null;
 }
 
 /** Goes with a send: only ask, or send without approval and say why. */

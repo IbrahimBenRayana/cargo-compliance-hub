@@ -11,6 +11,9 @@ import { CBP_ENVIRONMENT } from '@/components/cbpEnvironment';
 import { FREE_PLAN_TEXT, useNoCharge } from '@/components/billing/noCharge';
 import { TINT } from '@/components/dashboard/tones';
 import { lateness, refOf } from '@/components/shipments/status';
+import { BeforeSend } from '@/components/approvals/BeforeSend';
+import { ASKING } from '@/components/approvals/words';
+import type { SendApproval } from '@/hooks/useApprovals';
 import type { IsfChange } from '@/lib/isfAmendment';
 import { cn } from '@/lib/utils';
 import type { Filing } from '@/types/shipment';
@@ -46,10 +49,11 @@ function lateNotice(filings: Filing[], now: number): { text: string; ack: string
 /**
  * Confirm before anything reaches CBP (audit FPR-11): what goes, who files it,
  * which CBP system gets it, whether it is late, and what it costs. One ISF or
- * many. `changes` makes it an amendment of an ISF CBP already holds.
+ * many. `changes` makes it an amendment of an ISF CBP already holds. With
+ * `approval`, it may only ask for approval instead.
  */
 export function TransmitConfirmDialog({
-  open, onOpenChange, filings, actionLabel, onConfirm, pending, changes,
+  open, onOpenChange, filings, actionLabel, onConfirm, pending, changes, approval,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -58,6 +62,7 @@ export function TransmitConfirmDialog({
   onConfirm: () => void;
   pending?: boolean;
   changes?: IsfChange[];
+  approval?: SendApproval;
 }) {
   const { data, isError, refetch } = useQuery({ queryKey: ['org', 'cbp'], queryFn: () => organizationApi.cbpIdentity(), enabled: open });
   const cbp = data?.cbp;
@@ -67,7 +72,10 @@ export function TransmitConfirmDialog({
   useEffect(() => { if (open) setAck(false); }, [open]);
 
   const one = filings.length === 1 ? filings[0] : null;
-  const late = changes ? null : lateNotice(filings, Date.now());
+  const asking = !!one && !!approval?.asking;
+  const several = !one && approval?.needed ? (approval.asking ? 'ask' : 'approve') : null;
+  // Asking sends nothing, so there is nothing to send anyway.
+  const late = changes || asking ? null : lateNotice(filings, Date.now());
   const filers = cbp ? [...new Set(filings.map((f) => filerOf(f, cbp)))] : [];
   const toCbp = changes?.some((c) => c.toCbp) ?? false;
   const importers = [...new Set(filings.map((f) => f.importerName || 'No importer yet'))];
@@ -76,10 +84,15 @@ export function TransmitConfirmDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <AlertDialogHeader>
-          <AlertDialogTitle>{actionLabel}?</AlertDialogTitle>
+          <AlertDialogTitle>{asking ? 'Ask for approval?' : `${actionLabel}?`}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-3 text-left text-sm">
-              <p>This sends {one ? 'the filing' : `${filings.length} filings`} to U.S. Customs and Border Protection.</p>
+              <p>
+                {asking ? ASKING
+                  : several === 'ask' ? 'Those that are approved go to U.S. Customs and Border Protection now. For the others, approval is asked for.'
+                  : several === 'approve' ? 'Those that are approved go to U.S. Customs and Border Protection now. Open each of the others to approve and send it.'
+                  : `This sends ${one ? 'the filing' : `${filings.length} filings`} to U.S. Customs and Border Protection.`}
+              </p>
               <dl className="grid grid-cols-[auto,minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-md border bg-muted/30 p-3">
                 <dt className="text-muted-foreground">{one ? 'Bill' : 'Bills'}</dt>
                 <dd className="font-mono">
@@ -130,7 +143,7 @@ export function TransmitConfirmDialog({
               )}
               {changes ? (
                 <p className="text-xs text-muted-foreground">CBP keeps the version it accepted until it accepts this one. If CBP rejects this amendment, the accepted version stays on file.</p>
-              ) : !costLoading && (
+              ) : !costLoading && !asking && (
                 <p className="text-xs text-muted-foreground">
                   {noCharge ? FREE_PLAN_TEXT : `${one ? 'The' : 'Each'} shipment is charged under your plan when CBP accepts it.`}
                 </p>
@@ -138,11 +151,12 @@ export function TransmitConfirmDialog({
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {one && approval && <BeforeSend approval={approval} disabled={pending} />}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={(e) => { e.preventDefault(); onConfirm(); }} disabled={pending || !cbp || (late !== null && !ack)}>
+          <AlertDialogAction onClick={(e) => { e.preventDefault(); onConfirm(); }} disabled={pending || !cbp || (late !== null && !ack) || (!!one && !!approval && (approval.loading || !approval.ready || (approval.state === 'waiting' && !approval.asEmergency)))}>
             {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="icon-send mr-2 h-4 w-4" />}
-            Send to CBP
+            {several === 'ask' ? 'Send or ask for approval' : one && approval ? approval.label('Send to CBP') : 'Send to CBP'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

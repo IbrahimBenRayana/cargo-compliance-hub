@@ -10,6 +10,7 @@ import { lastWords, useApprovalHistory, useApprovalTeam, useDecide } from '@/hoo
 import { useAuthStore } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import type { ApprovalAction, ApprovalPast } from '@/types/approval';
+import { Proposed } from './Proposed';
 import { ACTION } from './words';
 
 const by = (r: ApprovalPast) => `${r.decidedByName ?? 'An approver'}${r.decidedAt ? `, ${stamp(r.decidedAt)}` : ''}`;
@@ -30,9 +31,9 @@ function past(r: ApprovalPast): string {
 
 export function ApprovalPanel({ recordId, onSend, canSend }: {
   recordId: string;
-  /** Opens the page's own question before a send. */
-  onSend: (action: ApprovalAction, emergency: boolean) => void;
-  canSend: (action: ApprovalAction) => boolean;
+  /** Opens the page's own question before a send. `entityId` is the event's for an in-bond event. */
+  onSend: (action: ApprovalAction, emergency: boolean, entityId: string) => void;
+  canSend: (action: ApprovalAction, entityId: string) => boolean;
 }) {
   const { data: rows } = useApprovalHistory(recordId);
   const { data: team } = useApprovalTeam();
@@ -46,7 +47,7 @@ export function ApprovalPanel({ recordId, onSend, canSend }: {
   return (
     <section aria-labelledby="approval-title" className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-card">
       <h2 id="approval-title" className="border-b border-border/70 px-5 py-3.5 text-[15px] font-semibold">Approval</h2>
-      {shown.map((r) => <Current key={r.id} row={r} mayApprove={team.me.mayApprove} emergencySend={team.emergencySend} onSend={onSend} canSend={canSend(r.action)} />)}
+      {shown.map((r) => <Current key={r.id} row={r} mayApprove={team.me.mayApprove} emergencySend={team.emergencySend} onSend={onSend} canSend={canSend(r.action, r.entityId)} />)}
       {rest.length > 0 && (
         <details className="group border-t border-border/70 px-5 py-3 first-of-type:border-t-0" open={shown.length === 0 && rest.length === 1}>
           <summary className="cursor-pointer text-[13px] font-medium">{shown.length > 0 ? 'Earlier' : 'History'} ({rest.length})</summary>
@@ -60,7 +61,7 @@ export function ApprovalPanel({ recordId, onSend, canSend }: {
 }
 
 function Current({ row: r, mayApprove, emergencySend, onSend, canSend }: {
-  row: ApprovalPast; mayApprove: boolean; emergencySend: boolean; onSend: (action: ApprovalAction, emergency: boolean) => void; canSend: boolean;
+  row: ApprovalPast; mayApprove: boolean; emergencySend: boolean; onSend: (action: ApprovalAction, emergency: boolean, entityId: string) => void; canSend: boolean;
 }) {
   const id = useId();
   const me = useAuthStore((s) => s.user?.id);
@@ -90,6 +91,7 @@ function Current({ row: r, mayApprove, emergencySend, onSend, canSend }: {
       <div className={cn('px-5 py-4', BAND[tone])}>
         <p className="text-[14px] font-semibold">{title}{r.action !== 'SEND' && <span className="font-normal"> ({ACTION[r.action].name.toLowerCase()})</span>}</p>
         <p className="mt-0.5 break-words text-[13px]">{text}</p>
+        {r.proposed && <Proposed of={r.proposed} />}
         {r.warnings.length > 0 && !r.problem && r.status !== 'RETURNED' && (
           <div className="mt-2 text-[13px]">
             <p className="font-medium">Warnings on it</p>
@@ -112,10 +114,10 @@ function Current({ row: r, mayApprove, emergencySend, onSend, canSend }: {
           {emergency && mayApprove && !mine && <Button size="sm" disabled={busy} onClick={() => act('review')}>Mark as reviewed</Button>}
           {!emergency && (
             <>
-              {waiting && mayApprove && canSend && <Button size="sm" disabled={busy} onClick={() => onSend(r.action, false)}>Approve and send</Button>}
+              {waiting && mayApprove && canSend && <Button size="sm" disabled={busy} onClick={() => onSend(r.action, false, r.entityId)}>Approve and send</Button>}
               {waiting && mayApprove && <Button size="sm" variant="outline" disabled={busy} onClick={() => act('approve')}>Approve</Button>}
-              {waiting && !mayApprove && emergencySend && canSend && r.action !== 'CANCEL' && <Button size="sm" variant="outline" disabled={busy} onClick={() => onSend(r.action, true)}>Send without approval</Button>}
-              {r.status === 'APPROVED' && !r.problem && canSend && <Button size="sm" disabled={busy} onClick={() => onSend(r.action, false)}>{r.action === 'CANCEL' ? 'Delete at CBP' : 'Send to CBP'}</Button>}
+              {waiting && !mayApprove && emergencySend && canSend && r.action !== 'CANCEL' && <Button size="sm" variant="outline" disabled={busy} onClick={() => onSend(r.action, true, r.entityId)}>Send without approval</Button>}
+              {r.status === 'APPROVED' && !r.problem && canSend && <Button size="sm" disabled={busy} onClick={() => onSend(r.action, false, r.entityId)}>{r.action === 'CANCEL' ? 'Delete at CBP' : 'Send to CBP'}</Button>}
               {(r.status === 'REQUESTED' || r.status === 'APPROVED') && mayApprove && <Button size="sm" variant="outline" disabled={busy} onClick={() => setReturning(true)}>Send back</Button>}
               {(mine || mayApprove) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => act('withdraw')}>{r.status === 'RETURNED' ? 'Dismiss' : 'Withdraw'}</Button>}
             </>

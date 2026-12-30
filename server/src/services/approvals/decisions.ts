@@ -148,12 +148,25 @@ async function problemOf(row: Omit<FilingApproval, 'content'>): Promise<'CHANGED
 }
 
 /** What was asked for and decided on one record, newest first; for an in-bond also on its events. */
+/** What the page itself does not show: a correction not saved yet, next to what CBP holds, the reason of an air amendment, an event. */
+function proposedIn(content: unknown) {
+  const { edits, filing, amendment, event } = content as { edits?: Record<string, unknown>; filing?: Record<string, unknown>; amendment?: { code: string }; event?: { action: string; occurredAt: string } };
+  return {
+    ...(edits && { edits, held: Object.fromEntries(['filingType', ...Object.keys(edits)].map((key) => [key, filing?.[key] ?? null])) }),
+    ...(amendment && { amendment: amendment.code }),
+    ...(event && { event: { action: event.action, occurredAt: event.occurredAt } }),
+  };
+}
+
 export async function readHistory(orgId: string, entityId: string) {
   const events = await prisma.inbondEvent.findMany({ where: { filingId: entityId, filing: { orgId } }, select: { id: true } });
   const rows = await prisma.filingApproval.findMany({ where: { orgId, entityId: { in: [entityId, ...events.map((e) => e.id)] } }, omit: { content: true }, orderBy: { requestedAt: 'desc' }, take: 50 });
   const sent = await outcomes(rows);
+  // Only of those somebody can still act on: the copies are large.
+  const open = rows.filter((r) => ['REQUESTED', 'APPROVED', 'RETURNED'].includes(r.status) || (r.kind === 'EMERGENCY' && !r.reviewedAt));
+  const proposed = new Map((await prisma.filingApproval.findMany({ where: { id: { in: open.map((r) => r.id) } }, select: { id: true, content: true } })).map((r) => [r.id, proposedIn(r.content)]));
   return Promise.all(rows.map(async (r) => ({
     ...brief(r), warnings: (r.warnings as unknown as Array<{ message: string }>).map((w) => w.message), duplicateReason: r.duplicateReason,
-    outcome: sent.get(r.id) ?? null, problem: await problemOf(r),
+    outcome: sent.get(r.id) ?? null, problem: await problemOf(r), proposed: proposed.get(r.id) ?? null,
   })));
 }

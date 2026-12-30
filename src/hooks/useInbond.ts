@@ -1,5 +1,6 @@
 import { optimisticSave } from '@/lib/optimisticSave';
 import { saveRecord } from '@/lib/openRecord';
+import type { SendAs } from '@/types/approval';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   inbondApi,
@@ -121,6 +122,7 @@ function useInvalidateFiling() {
   return (id: string) => {
     queryClient.invalidateQueries({ queryKey: ['inbond', id] });
     queryClient.invalidateQueries({ queryKey: ['inbond', 'list'] });
+    queryClient.invalidateQueries({ queryKey: ['approvals'] });
   };
 }
 
@@ -132,8 +134,8 @@ function useInvalidateFiling() {
 export function useTransmitInbond() {
   const invalidate = useInvalidateFiling();
   return useMutation({
-    mutationFn: (id: string) => inbondApi.transmit(id),
-    onSettled: (_data, _err, id) => invalidate(id),
+    mutationFn: ({ id, sendAs }: { id: string; sendAs?: SendAs }) => inbondApi.transmit(id, sendAs),
+    onSettled: (_data, _err, { id }) => invalidate(id),
   });
 }
 
@@ -141,8 +143,8 @@ export function useTransmitInbond() {
 export function useCancelInbondAtCbp() {
   const invalidate = useInvalidateFiling();
   return useMutation({
-    mutationFn: (id: string) => inbondApi.cancel(id),
-    onSettled: (_data, _err, id) => invalidate(id),
+    mutationFn: ({ id, sendAs }: { id: string; sendAs?: SendAs }) => inbondApi.cancel(id, sendAs),
+    onSettled: (_data, _err, { id }) => invalidate(id),
   });
 }
 
@@ -159,8 +161,8 @@ export function useReopenInbond() {
 export function useTransmitInbondEvent() {
   const invalidate = useInvalidateFiling();
   return useMutation({
-    mutationFn: ({ id, eventId }: { id: string; eventId: string }) =>
-      inbondApi.transmitEvent(id, eventId),
+    mutationFn: ({ id, eventId, sendAs }: { id: string; eventId: string; sendAs?: SendAs }) =>
+      inbondApi.transmitEvent(id, eventId, sendAs),
     onSettled: (_data, _err, { id }) => invalidate(id),
   });
 }

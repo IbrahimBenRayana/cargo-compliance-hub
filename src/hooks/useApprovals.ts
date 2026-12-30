@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { approvalsApi } from '@/api/client';
 import { useAuthStore } from '@/hooks/useAuth';
+import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalAction, ApprovalKind, ApprovalPast, SendAs } from '@/types/approval';
 
 const useOn = () => useAuthStore((s) => !!s.user?.features?.approvals);
@@ -35,15 +36,18 @@ export function lastWords(rows: ApprovalPast[]): ApprovalPast[] {
   return rows.filter((r) => r.status !== 'CANCELLED' && !seen.has(r.entityId + r.action) && seen.add(r.entityId + r.action));
 }
 
-/** The approval the server is missing, in a refused send. Anything else is not about approval. */
-const MISSING = ['APPROVAL_NEEDED', 'APPROVAL_OUTDATED', 'APPROVAL_NEW_WARNING', 'APPROVAL_VOID'];
+/** Equal as data: a stored copy has its keys in another order. */
+const inOrder = (_key: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+const same = (a: unknown, b: unknown) => JSON.stringify(a, inOrder) === JSON.stringify(b, inOrder);
 
 /**
  * How this person can send this filing. `send`: as always. `approve`: they are
  * an approver and somebody asked. `ask`: only ask for approval. `waiting`: they
  * asked already. The server decides; until it is known here, `send` is tried.
+ * Without a record it is about several at once. `edits`: a correction that is
+ * not on the record yet, so an approval of other edits is not one of these.
  */
-export function useSendApproval(kind: ApprovalKind, recordId: string | undefined, action: ApprovalAction) {
+export function useSendApproval(kind: ApprovalKind, recordId: string | undefined, action: ApprovalAction, edits?: Record<string, unknown>) {
   const queryClient = useQueryClient();
   const { data: team, isLoading: teamLoading } = useApprovalTeam();
   const history = useApprovalHistory(recordId);
@@ -54,7 +58,7 @@ export function useSendApproval(kind: ApprovalKind, recordId: string | undefined
 
   const needed = !!team && team.scope !== 'OFF' && !(team.scope === 'ENTRIES' && (kind === 'filing' || kind === 'air_house_waybill'));
   const last = lastWords(history.data ?? []).find((r) => r.entityId === recordId && r.action === action);
-  const live = last && !last.problem && (last.status === 'REQUESTED' || last.status === 'APPROVED') ? last : undefined;
+  const live = last && !last.problem && (last.status === 'REQUESTED' || last.status === 'APPROVED') && (!edits || same(edits, last.proposed?.edits)) ? last : undefined;
   const why = refused?.action === action && refused.approval === live?.id ? refused.message : null;
   const state = !needed ? 'send'
     : team.me.mayApprove ? (live?.status === 'REQUESTED' ? 'approve' : 'send')
@@ -79,7 +83,7 @@ export function useSendApproval(kind: ApprovalKind, recordId: string | undefined
     answered: (err: unknown): 'done' | 'again' | null => {
       const body = (err as { body?: { code?: string; error?: string } } | null)?.body;
       const code = body?.code ?? '';
-      const known = code === 'APPROVAL_REQUESTED' || code === 'ALREADY_APPROVED' || MISSING.includes(code);
+      const known = code === 'APPROVAL_REQUESTED' || code === 'ALREADY_APPROVED' || needsApproval(code);
       if (!known) return null;
       void queryClient.invalidateQueries({ queryKey: ['approvals'] });
       if (code === 'APPROVAL_REQUESTED') toast.success('Approval asked for. Nothing was sent to CBP yet.');

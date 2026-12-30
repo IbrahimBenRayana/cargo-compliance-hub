@@ -15,6 +15,12 @@ import { Loader2 } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { airManifestApi, type AirHouseAction, type AirHouseDetail } from '@/api/client';
 import { HouseAwbForm } from './HouseAwbForm';
+import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { BeforeSend } from '@/components/approvals/BeforeSend';
+import { ASKING } from '@/components/approvals/words';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { useSendApproval } from '@/hooks/useApprovals';
+import type { ApprovalAction, SendAs } from '@/types/approval';
 import { AIR_STATUS, AMENDMENT_OPTIONS, FSQ_OPTIONS } from './airStatus';
 
 const ACTION_LABEL: Record<AirHouseAction, string> = {
@@ -23,6 +29,9 @@ const ACTION_LABEL: Record<AirHouseAction, string> = {
   FRX: 'Cancel with CBP',
   FSQ: 'Ask CBP for status',
 };
+
+/** A status question tells CBP nothing, so it needs no approval. */
+const APPROVES: Record<Exclude<AirHouseAction, 'FSQ'>, ApprovalAction> = { FRI: 'SEND', FRC: 'CORRECT', FRX: 'CANCEL' };
 
 const fmt = (ts: string) => new Date(ts).toLocaleString();
 
@@ -41,30 +50,83 @@ function SendPanel({ detail, amendment, setAmendment }: { detail: AirHouseDetail
   const id = detail.data.id;
   const [fsqCode, setFsqCode] = useState(FSQ_OPTIONS[0].code);
   const blocked = detail.preview.issues.length > 0;
+  const approvals = { FRI: useSendApproval('air_house_waybill', id, 'SEND'), FRC: useSendApproval('air_house_waybill', id, 'CORRECT'), FRX: useSendApproval('air_house_waybill', id, 'CANCEL') };
+  const [question, setQuestion] = useState<Exclude<AirHouseAction, 'FSQ'> | null>(null);
+  // Held while the question closes, so that its text stays put.
+  const [about, setAbout] = useState<Exclude<AirHouseAction, 'FSQ'>>('FRI');
+  const approval = approvals[about];
 
   const send = useMutation({
-    mutationFn: (action: AirHouseAction) =>
+    mutationFn: ({ action, sendAs, reason }: { action: AirHouseAction; sendAs?: SendAs; reason: string }) =>
       airManifestApi.send(id, {
+        ...sendAs,
         action,
-        ...(action === 'FRC' || action === 'FRX' ? { amendment: { code: amendment } } : {}),
+        ...(action === 'FRC' || action === 'FRX' ? { amendment: { code: reason } } : {}),
         ...(action === 'FSQ' ? { fsqCode } : {}),
       }),
-    onSuccess: (out, action) => {
+    onSuccess: (out, { action }) => {
+      setQuestion(null);
       if (out.transmissionStatus === 'UNKNOWN') toast.warning(`${action} sent; delivery is not confirmed yet. Do not resend until CBP answers.`);
       else toast.success(`${action} sent. The status updates when CBP answers.`);
     },
-    onError: (err: Error & { body?: { error?: string } }) => toast.error(err.body?.error ?? err.message),
+    onError: (err: Error & { body?: { error?: string } }, { action }) => {
+      const answer = action === 'FSQ' ? null : approvals[action].answered(err);
+      if (answer === 'again' && action !== 'FSQ') { setAbout(action); setQuestion(action); return; }
+      setQuestion(null);
+      if (!answer) toast.error(err.body?.error ?? err.message);
+    },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['air-manifest'] });
+      qc.invalidateQueries({ queryKey: ['approvals'] });
     },
   });
+  // An approval covers the reason it was asked with, not the one picked here now.
+  const reasonFor = (action: AirHouseAction) => (action === 'FSQ' ? '' : approvals[action].state !== 'ask' && approvals[action].live?.proposed?.amendment) || amendment;
+  const open = (action: AirHouseAction, emergency = false) => {
+    if (action === 'FSQ' || !approvals[action].needed) { send.mutate({ action, reason: amendment }); return; }
+    approvals[action].start(emergency);
+    setAbout(action);
+    setQuestion(action);
+  };
+  const panel = (
+    <>
+      <ApprovalPanel
+        recordId={id}
+        canSend={(a) => detail.allowedActions.some((x) => x !== 'FSQ' && APPROVES[x] === a) && (a === 'CANCEL' || !blocked)}
+        onSend={(a, emergency) => open(a === 'SEND' ? 'FRI' : a === 'CORRECT' ? 'FRC' : 'FRX', emergency)}
+      />
+      <AlertDialog open={question !== null} onOpenChange={(o) => { if (!o) setQuestion(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{approval.asking ? 'Ask for approval?' : `${ACTION_LABEL[about]}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {approval.asking ? ASKING : 'The status changes when CBP answers.'}
+              {about !== 'FRI' && ` Reason: ${AMENDMENT_OPTIONS.find((o) => o.code === reasonFor(about))?.label ?? reasonFor(about)}.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <BeforeSend approval={approval} disabled={send.isPending} />
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={send.isPending}>Go back</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); send.mutate({ action: about, sendAs: approval.sendAs, reason: reasonFor(about) }); }}
+              disabled={send.isPending || approval.loading || !approval.ready || (approval.state === 'waiting' && !approval.asEmergency)}
+            >
+              {send.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              {approval.label(ACTION_LABEL[about])}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
 
   if (detail.allowedActions.length === 0) {
-    return <p className="text-sm text-muted-foreground">No action is open while this bill is {AIR_STATUS[detail.data.status].label.toLowerCase()}.</p>;
+    return <div className="space-y-3">{panel}<p className="text-sm text-muted-foreground">No action is open while this bill is {AIR_STATUS[detail.data.status].label.toLowerCase()}.</p></div>;
   }
   const needsReason = detail.allowedActions.some((a) => a === 'FRC' || a === 'FRX');
   return (
     <div className="space-y-3">
+      {panel}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {needsReason && (
           <div className="space-y-1.5">
@@ -84,18 +146,18 @@ function SendPanel({ detail, amendment, setAmendment }: { detail: AirHouseDetail
         )}
       </div>
       <div className="flex flex-wrap gap-2">
-        {detail.allowedActions.map((action) => {
+        {detail.allowedActions.filter((action) => action === 'FSQ' || !approvals[action].settled).map((action) => {
           const changesBill = action === 'FRI' || action === 'FRC';
           return (
             <Button
               key={action}
               size="sm"
               variant={action === 'FRX' ? 'outline' : action === 'FSQ' ? 'secondary' : 'default'}
-              disabled={send.isPending || (changesBill && blocked)}
-              onClick={() => send.mutate(action)}
+              disabled={send.isPending || (changesBill && blocked) || (action !== 'FSQ' && approvals[action].loading)}
+              onClick={() => open(action)}
             >
-              {send.isPending && send.variables === action && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
-              {ACTION_LABEL[action]}
+              {send.isPending && send.variables?.action === action && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              {action === 'FRI' ? approvals.FRI.label(ACTION_LABEL.FRI) : ACTION_LABEL[action]}
             </Button>
           );
         })}

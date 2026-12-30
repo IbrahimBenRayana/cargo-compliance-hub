@@ -23,7 +23,7 @@ vi.mock('@/api/client', () => ({
   billingApi: { subscription: vi.fn().mockResolvedValue({ noCharge: true }) },
   exportApi: {},
 }));
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role } }) }));
+vi.mock('@/hooks/useAuth', async (orig) => ({ ...(await orig<object>()), useCurrentUser: () => ({ data: { role: auth.role } }) }));
 vi.mock('@/components/PlanLimitModal', () => ({ PlanLimitModal: () => null }));
 
 function filing(over: Partial<Filing> = {}): Filing {
@@ -222,7 +222,7 @@ describe('sending from the list', () => {
     expect(await within(dialog).findByText(/S7P/)).toBeInTheDocument();
     expect(within(dialog).getByText('CBP certification (test)')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1', expect.objectContaining({ version: 4 })));
+    await waitFor(() => expect(api.submit).toHaveBeenCalledWith('f1', expect.objectContaining({ version: 4 }), {}));
     expect(api.submit).toHaveBeenCalledTimes(1);
   });
 
@@ -251,7 +251,7 @@ describe('sending from the list', () => {
     expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith([expect.objectContaining({ id: 'f1', version: 4 }), expect.objectContaining({ id: 'b' })]));
+    await waitFor(() => expect(bulk.submit).toHaveBeenCalledWith([expect.objectContaining({ id: 'f1', version: 4 }), expect.objectContaining({ id: 'b' })], false));
   });
 
   const many = (n: number) => Array.from({ length: n }, (_, i) => filing({ id: `f${i}`, houseBol: `HBL${String(i).padStart(3, '0')}` }));

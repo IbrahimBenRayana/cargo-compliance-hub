@@ -32,7 +32,7 @@ export async function recordsOf(db: Prisma.TransactionClient, rows: Array<{ enti
     for (const e of await db.inbondEvent.findMany({ where: ids('inbond_event'), select: { id: true, filing: { select: { id: true, inbondNumber: true } } } })) about.set(e.id, inbond(e.filing));
   }
   if (has('air_house_waybill')) {
-    for (const w of await db.airHouseWaybill.findMany({ where: ids('air_house_waybill'), select: { id: true, hawbNumber: true } })) about.set(w.id, { label: `Air waybill ${w.hawbNumber}`, linkUrl: '/air-manifest' });
+    for (const w of await db.airHouseWaybill.findMany({ where: ids('air_house_waybill'), select: { id: true, hawbNumber: true } })) about.set(w.id, { label: `Air waybill ${w.hawbNumber}`, linkUrl: `/air-manifest?bill=${w.id}` });
   }
   return about;
 }

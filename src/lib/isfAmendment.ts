@@ -149,3 +149,16 @@ export function isfAmendment(before: Payload, after: Payload, storedIsf5?: unkno
   }
   return out;
 }
+
+/**
+ * The edits of a correction that waits for approval, as the approver reads
+ * them. `held` is the stored record, whose dates carry a time.
+ */
+export function proposedChanges(held: Payload, edits: Payload): IsfChange[] {
+  const type = held.filingType === 'ISF-5' ? 'ISF-5' : 'ISF-10';
+  const as = (kind: Kind, v: unknown) => (kind === 'date' ? show(kind, v).slice(0, 10) : show(kind, v));
+  const changes = FIELDS.filter((f) => f.key in edits).map((f) => ({ label: f.label, from: as(f.kind, held[f.key]), to: as(f.kind, edits[f.key]), toCbp: f.cbp.includes(type) }));
+  const was = (held.isf5Data ?? {}) as Payload;
+  const now = (edits.isf5Data ?? {}) as Payload;
+  return [...changes, ...ISF5_FIELDS.filter((f) => f.key in now).map((f) => ({ label: f.label, from: text(was[f.key]), to: text(now[f.key]), toCbp: f.cbp }))].filter((c) => c.from !== c.to);
+}

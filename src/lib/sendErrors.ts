@@ -13,8 +13,8 @@ export function missingFields(body: any): MissingField[] | null {
 export const fieldLines = (fields: MissingField[]): string => fields.map((f) => `${f.field}: ${f.message}`).join('\n');
 
 /** The ISFs of a batch that did not go, each with why. Long lists end with how many more there are. */
-export function unsentLines(results: { bol: string; success: boolean; error?: string; issues?: MissingField[] }[]): string {
-  const unsent = results.filter((r) => !r.success);
+export function unsentLines(results: { bol: string; success: boolean; asked?: boolean; error?: string; issues?: MissingField[] }[]): string {
+  const unsent = results.filter((r) => !r.success && !r.asked);
   const lines = unsent.slice(0, 5).map((r) =>
     `${r.bol}: ${r.issues?.length ? r.issues.slice(0, 3).map((i) => `${i.field}: ${i.message}`).join('; ') + (r.issues.length > 3 ? `; and ${r.issues.length - 3} more` : '') : r.error || 'Not sent'}`);
   if (unsent.length > 5) lines.push(`And ${unsent.length - 5} more.`);

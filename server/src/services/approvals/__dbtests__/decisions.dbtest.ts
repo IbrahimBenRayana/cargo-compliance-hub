@@ -105,6 +105,22 @@ describe('asking for approval', () => {
     expect(await prisma.filing.findUniqueOrThrow({ where: { id } })).toMatchObject({ vesselName, pendingAction: null });
   });
 
+  it('shows an approver the correction next to what CBP holds, and sends it from there once approved', async () => {
+    const c = await company();
+    const { id, version, vesselName } = await makeIsf(c.orgId, c.clerk.id, onFileIsf);
+    const typed = { vesselName: 'NEW VESSEL', estimatedArrival: '2026-09-15', commodities: [{ htsCode: '8507600030', countryOfOrigin: 'CN', description: 'Batteries' }], version };
+    const correct = (edits: object) => api.call(c.clerk.id, 'POST', `/filings/${id}/amend`, { ...edits, version, acknowledgeWarnings: true });
+    expect(await correct({ ...typed, askApproval: true })).toMatchObject({ status: 409, body: { code: 'APPROVAL_REQUESTED' } });
+    const [row] = (await api.call(c.lee.id, 'GET', `/approvals/history/${id}`)).body.data;
+    expect(row.proposed).toMatchObject({ edits: { vesselName: 'NEW VESSEL' }, held: { filingType: 'ISF-10', vesselName } });
+    expect(await decide(c.lee.id, row.id, 'approve')).toMatchObject({ status: 200 });
+    // The approval is for these edits: they come back from the history as they were typed.
+    expect(await correct({ ...row.proposed.edits, vesselName: 'OTHER', commodities: [] })).toMatchObject({ status: expect.not.stringMatching('200') });
+    expect((await correct(row.proposed.edits)).status).toBeLessThan(300);
+    expect((await prisma.filing.findUniqueOrThrow({ where: { id } })).pendingAction).toBe('REPLACE');
+    expect((await api.call(c.lee.id, 'GET', `/approvals/history/${id}`)).body.data[0]).toMatchObject({ status: 'USED', proposed: null });
+  });
+
   it('never sends over the legacy route, and never throws a draft away', async () => {
     const c = await company({ approvalScope: 'OFF' });
     await prisma.orgCbpConfig.updateMany({ where: { orgId: c.orgId }, data: { gateway: 'CC' } });
@@ -472,6 +488,17 @@ describe('the queue', () => {
 });
 
 describe('asking in other ways', () => {
+  it('in bulk says which filings need approval, and asks for them when told to', async () => {
+    const c = await company();
+    const { id, version } = await makeIsf(c.orgId, c.clerk.id);
+    const bulk = async (more: object) => (await api.call(c.clerk.id, 'POST', '/filings/bulk-submit', { filingIds: [id], versions: { [id]: version }, ...more })).body.results;
+    expect(await bulk({})).toMatchObject([{ success: false, code: 'APPROVAL_NEEDED' }]);
+    expect(await queue(c.lee.id)).toEqual([]);
+    expect(await bulk({ askApproval: true })).toMatchObject([{ success: false, code: 'APPROVAL_REQUESTED' }]);
+    expect(await queue(c.lee.id)).toMatchObject([{ status: 'REQUESTED' }]);
+    expect(messages()).toBe(0);
+  });
+
   it('in bulk or by key also only asks', async () => {
     const c = await company({ approvalScope: 'OFF' });
     const { id, version } = await makeIsf(c.orgId, c.clerk.id);

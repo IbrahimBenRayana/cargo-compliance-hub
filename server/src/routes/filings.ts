@@ -1431,6 +1431,8 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       sameBill?: { matches: unknown; total: unknown; earlier?: boolean };
       /** What the client's file says against it: the screen asks whether to send anyway. */
       warnings?: unknown;
+      /** The refusal by name, such as APPROVAL_NEEDED: the screen then asks for approval. */
+      code?: string;
     }> = [];
 
     // Each filing goes through the same service as the single Submit button
@@ -1451,7 +1453,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'EARLIER_SEND_UNKNOWN' && { sameBill: { matches: body.matches, total: body.total, earlier: true } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'EARLIER_SEND_UNKNOWN' && { sameBill: { matches: body.matches, total: body.total, earlier: true } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), ...(body?.code && { code: body.code }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

@@ -72,7 +72,7 @@ The off-site copy of a message carries its approval, and a restore puts the appr
 ## Screens
 
 1. Settings, Approvals: scope, licence holder, approvers, emergency send. Read-only for everybody else.
-2. Entry, ISF, in-bond and air pages: **Send** becomes **Ask for approval** for people who prepare. The page says who approved what and when, or why the approval no longer counts. Approvers see **Approve and send**, **Approve**, **Send back**. A record that changed since it was asked for says so and cannot be approved (`CHANGED_SINCE`): it has to be asked for again.
+2. Entry, ISF, in-bond and air pages: **Send** becomes **Ask for approval** for people who prepare. The page says who approved what and when, or why the approval no longer counts. Approvers see **Approve and send**, **Approve**, **Send back**. A record that changed since it was asked for says so and cannot be approved (`CHANGED_SINCE`): it has to be asked for again. A correction of an ISF is not on the shipment until CBP accepts it, so its page shows the asked-for changes next to what CBP holds, and sends exactly those. Several ISFs at once: the approved ones go, and for the others approval is asked.
 3. A queue, newest first, with the importer: waiting for approval, approved and not sent, sent back, emergency sends to review. A line on the dashboard.
 
 `APPROVALS` = off, staff or all, like the other staged features, decides who can see and turn on the feature. It does not switch off a protection a broker turned on: the check follows the organization's setting.

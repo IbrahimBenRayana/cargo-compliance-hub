@@ -27,6 +27,7 @@ import { FiltersBar, SelectionBar } from './ShipmentsToolbar';
 import { tabsWithCounts } from './status';
 import { facetQuery, hasFilters, listQuery, PAGE_SIZE, useListState, type Sort } from './useListState';
 import { useSend } from './useSend';
+import { useSendApproval } from '@/hooks/useApprovals';
 
 const PAGE = 'mx-auto flex max-w-[1360px] flex-col gap-5 -mx-2 sm:mx-auto pb-24 sm:pb-12';
 const CARD = 'relative min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
@@ -55,7 +56,8 @@ export default function ShipmentsHome() {
   // What the open confirmation is about. Held apart from `asking` so the text stays put while it closes.
   const [toConfirm, setToConfirm] = useState<Filing[]>([]);
   const [asking, setAsking] = useState(false);
-  const askToSend = (filings: Filing[]) => { setToConfirm(filings); setAsking(true); };
+  const approval = useSendApproval('filing', toConfirm.length === 1 ? toConfirm[0].id : undefined, 'SEND');
+  const askToSend = (filings: Filing[]) => { setToConfirm(filings); approval.start(); setAsking(true); };
   const bulkSubmit = useBulkSubmit();
   const bulkDelete = useBulkDelete();
 
@@ -93,15 +95,16 @@ export default function ShipmentsHome() {
       return next;
     });
   const sendConfirmed = async () => {
-    if (toConfirm.length === 1) await send(toConfirm[0]);
-    else await sendMany(toConfirm);
+    if (toConfirm.length !== 1) await sendMany(toConfirm);
+    else if (!(await send(toConfirm[0], approval))) return;
     setAsking(false);
   };
   const sendMany = async (filings: Filing[]) => {
     try {
-      const r = await bulkSubmit.mutateAsync(filings);
+      const r = await bulkSubmit.mutateAsync({ filings, askWhereNeeded: approval.asking });
       setSelected(new Set());
       if (r.submitted > 0) toast.success(`${r.submitted} sent to CBP.`);
+      if (r.asked > 0) toast.success(`Approval asked for ${r.asked}. Not sent to CBP yet.`);
       if (r.failed > 0) toast.error(`${r.failed} not sent:\n${unsentLines(r.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
     } catch (err: any) {
       toast.error(err?.body?.error || 'The drafts were not sent.');
@@ -186,6 +189,7 @@ export default function ShipmentsHome() {
           actionLabel={toConfirm.length === 1 ? 'Send this ISF to CBP' : `Send ${toConfirm.length} ISFs to CBP`}
           onConfirm={sendConfirmed}
           pending={sendingId !== null || bulkSubmit.isPending}
+          approval={approval}
         />
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
