@@ -37,7 +37,7 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody } from '../abi/types.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
 import { heldTransmissionId } from './entryVerdicts.js';
-import { summaryAfter, type ReleaseState } from './releaseLifecycle.js';
+import { heldByRelease, releaseFirst } from './releaseHold.js';
 import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
@@ -60,18 +60,6 @@ export interface EntryTransmitOutcome {
 }
 
 const upper = (v: string | undefined | null) => (v ?? '').trim().toUpperCase();
-
-/**
- * Why this summary cannot go because of a release sent before it (docs/specs/release-first.md).
- * Certified, it would ask CBP for the same release twice.
- */
-async function heldByRelease(abiDocumentId: string, db: Prisma.TransactionClient = prisma): Promise<string | null> {
-  const release = await db.cargoRelease.findUnique({ where: { abiDocumentId } });
-  const after = summaryAfter(release as ReleaseState | null);
-  if (!after.ok) return after.reason;
-  return after.certify ? null : 'CBP already has the release of this entry. Sending its summary on its own is not available yet.';
-}
-const releaseFirst = (error: string) => ({ httpStatus: 409, body: { error, code: 'RELEASE_FIRST' } });
 
 /** What the client's file says about sending this entry, or its release. */
 export function aboutTheClient(sender: { orgId: string; userId: string }, doc: { clientId: string | null }, { ior, bond }: AbiDocumentBody): Promise<ClientWarning[]> {
@@ -166,7 +154,8 @@ export async function buildNativeEntry(opts: {
 
   const allowed = canStartEntryAction(doc, opts.action);
   if (!allowed.ok) return { ok: false, httpStatus: 409, body: { error: allowed.reason, code: 'ENTRY_ACTION_NOT_ALLOWED' } };
-  const held = await heldByRelease(doc.id);
+  // A replace or delete is about a summary CBP already has.
+  const held = opts.action === 'ADD' ? await heldByRelease(doc.id) : null;
   if (held) return { ok: false, ...releaseFirst(held) };
 
   // A delete names what CBP holds, not what was typed into the entry since.
@@ -385,7 +374,7 @@ export async function transmitEntryNative(opts: {
         });
         if (claimed.count !== 1) return false;
         // The entry's row is ours now, so no release can be on its way unseen.
-        release = await heldByRelease(doc.id, tx);
+        if (opts.action === 'ADD') release = await heldByRelease(doc.id, tx);
         return !release;
       },
       ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),

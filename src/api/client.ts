@@ -420,6 +420,8 @@ export interface EntryCbpActivity {
     id: string; status: AbiDocumentStatus; cbpState: AbiDocument['cbpState']; pendingAction: AbiDocument['pendingAction']; entryNumber: string | null;
     entrySummaryStatus: string | null; cargoReleaseStatus: string | null; releaseRequested: boolean;
     onFileUncertain?: boolean;
+    /** A release sent before the summary. */
+    cargoRelease?: { status: string; pendingAction: string | null } | null;
   };
   transmissions: CbpTransmissionView[];
 }

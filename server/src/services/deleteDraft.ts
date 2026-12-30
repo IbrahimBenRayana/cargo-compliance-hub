@@ -8,10 +8,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { INBOND_EDITABLE_STATUSES } from './cbp/inbondLifecycle.js';
 
-/** `gateway`: it left through CustomsCity, which has no row in cbp_transmissions but usually one in submission_logs. Or an entry's release went before it. */
+/** `gateway`: it left through CustomsCity, which has no row in cbp_transmissions but usually one in submission_logs. */
 const KINDS = {
   filing: { table: 'filings', statuses: ['draft'], gateway: 'cc_filing_id IS NOT NULL OR submitted_at IS NOT NULL', action: 'filing.deleted' },
-  abi_document: { table: 'abi_documents', statuses: ['DRAFT'], gateway: 'cc_document_id IS NOT NULL OR sent_at IS NOT NULL OR EXISTS (SELECT 1 FROM cargo_releases r WHERE r.abi_document_id = abi_documents.id)', action: 'abi_document.deleted' },
+  abi_document: { table: 'abi_documents', statuses: ['DRAFT'], gateway: 'cc_document_id IS NOT NULL OR sent_at IS NOT NULL', action: 'abi_document.deleted' },
   inbond_filing: { table: 'inbond_filings', statuses: [...INBOND_EDITABLE_STATUSES], gateway: 'false', action: 'inbond.deleted' },
   air_house_waybill: { table: 'air_house_waybills', statuses: ['DRAFT'], gateway: 'false', action: 'air_hawb.deleted' },
 } as const;
@@ -38,14 +38,16 @@ export async function deleteDraft(
     if (!row) return 'not_found';
     if (!(statuses as readonly string[]).includes(row.status)) return 'not_a_draft';
     if (row.left || (await db.cbpTransmission.count({ where: { entityType: kind, entityId: id } })) > 0) return 'was_sent';
+    // Asked after the row is ours: a release only locks its entry, so the query that waited for it would not see it.
+    if (kind === 'abi_document' && await db.cargoRelease.count({ where: { abiDocumentId: id } })) return 'was_sent';
     if (await db.submissionLog.count({
       where: { method: 'POST', AND: [{ OR: [{ filingId: id }, { correlationId: id }] }, { OR: SUBMISSIONS.map((url) => ({ url: { startsWith: url } })) }] },
     })) return 'was_sent';
     if (kind === 'filing') {
-      const entries = await db.$queryRaw<Array<{ left: boolean }>>`
-        SELECT (last_transmission_id IS NOT NULL OR ${Prisma.raw(KINDS.abi_document.gateway)}) AS left
+      const entries = await db.$queryRaw<Array<{ id: string; left: boolean }>>`
+        SELECT id, (last_transmission_id IS NOT NULL OR ${Prisma.raw(KINDS.abi_document.gateway)}) AS left
         FROM abi_documents WHERE filing_id = ${id}::uuid FOR UPDATE`;
-      if (entries.some((e) => e.left)) return 'entry_was_sent';
+      if (entries.some((e) => e.left) || await db.cargoRelease.count({ where: { abiDocumentId: { in: entries.map((e) => e.id) } } })) return 'entry_was_sent';
     }
     await db.$executeRaw`DELETE FROM ${Prisma.raw(table)} WHERE id = ${id}::uuid`;
     await db.auditLog.create({

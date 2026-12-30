@@ -37,8 +37,8 @@ export function useAbiDocumentFacets(params: Parameters<typeof abiDocumentsApi.f
 }
 
 /** How often to look for CBP's answer: until the summary's verdict, then slower while the release has none. */
-export function entryAnswerPoll(entry?: { status: string; pendingAction?: string | null; releaseRequested?: boolean; cargoReleaseStatus?: string | null }): number | false {
-  if (entry?.pendingAction) return 10_000;
+export function entryAnswerPoll(entry?: { status: string; pendingAction?: string | null; releaseRequested?: boolean; cargoReleaseStatus?: string | null; cargoRelease?: { pendingAction: string | null } | null }): number | false {
+  if (entry?.pendingAction || entry?.cargoRelease?.pendingAction) return 10_000;
   return entry?.status === 'ACCEPTED' && entry.releaseRequested && !entry.cargoReleaseStatus ? 30_000 : false;
 }
 

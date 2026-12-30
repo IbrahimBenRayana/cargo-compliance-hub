@@ -14,7 +14,8 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
     },
     submissionLog: { create: vi.fn(), update: vi.fn() },
     orgCbpConfig: { findUnique: vi.fn() },
-    $transaction: vi.fn(),
+    $transaction: vi.fn(), $queryRaw: vi.fn(),
+    cargoRelease: { findUnique: vi.fn(async () => null) },
   },
   abiGateway: { createABIDocument: vi.fn(), sendABIDocument: vi.fn(), deleteABIDocument: vi.fn() },
   mapper: {

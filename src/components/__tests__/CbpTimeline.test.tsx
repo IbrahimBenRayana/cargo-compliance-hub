@@ -80,6 +80,7 @@ describe('waiting for CBP on an entry', () => {
     ['no release asked for', { status: 'ACCEPTED', pendingAction: null, releaseRequested: false, cargoReleaseStatus: null }, false],
     ['rejected', { status: 'REJECTED', pendingAction: null, releaseRequested: true, cargoReleaseStatus: null }, false],
     ['draft', { status: 'DRAFT', pendingAction: null, releaseRequested: true }, false],
+    ['release sent before the summary, no answer yet', { status: 'DRAFT', pendingAction: null, cargoRelease: { pendingAction: 'ADD' } }, 10_000],
     ['not loaded', undefined, false],
   ])('%s', (_name, entry, every) => expect(entryAnswerPoll(entry)).toBe(every));
 });

@@ -29,6 +29,7 @@ import { iorDeclarationRequired } from './iorDeclaration.js';
 import { aboutTheClient, type EntryTransmitOutcome } from './nativeEntry.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { toCargoReleaseInput } from './releaseInput.js';
+import { cbpTookRelease, TAKEN_AFTER_ALL } from './releaseHold.js';
 import { canGiveUp, canSendRelease, type ReleaseState } from './releaseLifecycle.js';
 import { earlierSendRefusal, earlierSendUnknown, entryBills, othersOnBill, sameBillRefusal, typedReason, type SameBill } from './sameBill.js';
 import { requireCbpSender } from './sender.js';
@@ -81,6 +82,7 @@ export async function buildNativeRelease(opts: { docId: string; orgId: string; u
   const release = doc.cargoRelease;
   const allowed = canSendRelease(doc, releaseState(release));
   if (!allowed.ok) return refuse(409, allowed.reason, 'RELEASE_NOT_ALLOWED');
+  if (release && await cbpTookRelease(release.id)) return refuse(409, TAKEN_AFTER_ALL, 'RELEASE_NOT_ALLOWED');
 
   const body = doc.payload as unknown as AbiDocumentBody;
   const config = await loadOrgCbpConfig(opts.orgId);
@@ -202,7 +204,7 @@ export async function transmitReleaseNative(opts: {
         const now = await tx.abiDocument.findUnique({ where: { id: doc.id }, include: { cargoRelease: true } });
         // The entry as it was checked, and the release `prior` was read from.
         if (!now || now.version !== doc.version || now.cargoRelease?.updatedAt.getTime() !== seen?.updatedAt.getTime()) return false;
-        if (!canSendRelease(now, releaseState(now.cargoRelease)).ok) return false;
+        if (!canSendRelease(now, releaseState(now.cargoRelease)).ok || (seen && await cbpTookRelease(id, tx))) return false;
         const sending = { entryNumber, status: 'SENT', pendingAction: 'ADD', lastTransmissionId: transmissionId, lastError: null, givenUpAt: null };
         await tx.cargoRelease.upsert({ where: { id }, create: { id, orgId: doc.orgId, abiDocumentId: doc.id, ...sending }, update: sending });
         return true;
@@ -250,6 +252,7 @@ export async function giveUpRelease(by: { docId: string; orgId: string; userId: 
     if (!canGiveUp(releaseState(release))) {
       return { httpStatus: 409, body: { error: 'Only a release that CBP rejected can be given up.', code: 'RELEASE_NOT_ALLOWED' } };
     }
+    if (await cbpTookRelease(release.id, tx)) return { httpStatus: 409, body: { error: TAKEN_AFTER_ALL, code: 'RELEASE_NOT_ALLOWED' } };
     const updated = await tx.cargoRelease.update({ where: { id: release.id }, data: { givenUpAt: new Date() } });
     await tx.auditLog.create({
       data: {

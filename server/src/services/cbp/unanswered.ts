@@ -250,7 +250,14 @@ async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> 
   if (reason === 'ANSWER' && tx.entityType === 'abi_document') return !(await prisma.abiDocument.findFirst({ where: { id: tx.entityId ?? '', status: 'CANCELLED' }, select: { id: true } }));
   if (reason === 'ANSWER' && tx.entityType === 'cargo_release') return !(await prisma.cargoRelease.findFirst({ where: { id: tx.entityId ?? '', status: 'CANCELLED' }, select: { id: true } }));
   if (!CAN_SEND_AGAIN.includes(reason)) return true;
-  const newer = await prisma.cbpTransmission.findFirst({ where: { entityType: tx.entityType, entityId: tx.entityId, createdAt: { gt: tx.createdAt }, ...(tx.application !== 'FSQ' && { application: { not: 'FSQ' } }) }, select: { id: true } });
+  // An entry and the release before it are one filing to the customer.
+  const release = tx.entityId && (tx.entityType === 'cargo_release' || tx.entityType === 'abi_document')
+    ? await prisma.cargoRelease.findFirst({ where: tx.entityType === 'cargo_release' ? { id: tx.entityId } : { abiDocumentId: tx.entityId }, select: { id: true, abiDocumentId: true } })
+    : null;
+  const same = release
+    ? { OR: [{ entityType: 'cargo_release', entityId: release.id }, { entityType: 'abi_document', entityId: release.abiDocumentId }] }
+    : { entityType: tx.entityType, entityId: tx.entityId };
+  const newer = await prisma.cbpTransmission.findFirst({ where: { ...same, createdAt: { gt: tx.createdAt }, ...(tx.application !== 'FSQ' && { application: { not: 'FSQ' } }) }, select: { id: true } });
   return !newer && (await targetOf(tx)).exists;
 }
 

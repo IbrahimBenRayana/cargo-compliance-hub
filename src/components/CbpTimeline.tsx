@@ -315,7 +315,7 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
           )}
         </>
       }
-      subject={(t) => `Entry summary ${ACTION_LABEL[t.action ?? ''] ?? t.action}`}
+      subject={(t) => `${t.application === 'SE' ? 'Cargo release' : 'Entry summary'} ${ACTION_LABEL[t.action ?? ''] ?? t.action}`}
     />
   );
 }

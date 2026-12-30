@@ -8,6 +8,9 @@ vi.mock('../../email.js', async (original) => ({ ...(await original<object>()), 
 import { prisma } from '../../../config/database.js';
 import { env } from '../../../config/env.js';
 import { makeEntry, makeOrg } from '../../../__dbtests__/fixtures.js';
+import { abiGateway } from '../../abi/gateway.js';
+import { sendAbiDocumentToCBP } from '../../abiWrite.js';
+import * as entitlements from '../../entitlements.js';
 import { deleteDraft } from '../../deleteDraft.js';
 import { transmitEntryNative } from '../nativeEntry.js';
 import { giveUpRelease, transmitReleaseNative } from '../nativeRelease.js';
@@ -353,12 +356,13 @@ describe("CBP's notices", () => {
     expect((await told(d.id)).at(-1)).toBe('CBP took back the release date');
   });
 
-  it('released before we handled the acceptance: counts once we have it', async () => {
+  it('released though its acceptance never reached us: that is proof enough', async () => {
     const d = await sent();
     await notices(d, RELEASED);
-    expect(await releaseNow(d.id)).toMatchObject({ status: 'SENT', releaseDate: null });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, releaseDate: '20270301', acceptedVersion: { transmissionId: d.tx } });
+    expect(await txNow(d.tx)).toMatchObject({ status: 'ACCEPTED' });
     await answers(d, 'ACCEPTED');
-    expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', releaseDate: '20270301' });
+    expect(await told(d.id)).toEqual(['CBP released the goods']);
   });
 
   it('never lands on a summary that is still waiting for its own answer', async () => {
@@ -435,5 +439,122 @@ describe('the rest of the app knows a release', () => {
     await prisma.abiDocument.delete({ where: { id: d.id } });
     await writeRecord(prisma, copy);
     expect(await releaseNow(d.id)).toEqual(before);
+  });
+});
+
+describe('what a second look found', () => {
+  const REASON = { reason: 'BILL NOT ON FILE' };
+  async function resent() {
+    const d = await sent();
+    await answers(d, 'REJECTED', REASON);
+    await transmitReleaseNative(d.args);
+    return { ...d, first: d.tx, tx: (await releaseNow(d.id)).lastTransmissionId! };
+  }
+  const giveUp = (d: Draft) => giveUpRelease({ docId: d.id, orgId: d.orgId, userId: d.userId });
+  const summary = (d: Draft) => transmitEntryNative({ ...d.args, action: 'ADD' });
+
+  it('an untagged repeat of the first rejection is not taken for the answer to the second send', async () => {
+    const d = await resent();
+    expect(await answers(d, 'REJECTED', { ...REASON, tag: null })).toBeNull();
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'SENT', pendingAction: 'ADD' });
+    expect(await txNow(d.tx)).toMatchObject({ status: 'SENT' });
+    // Another reason is an answer of its own.
+    expect(await answers(d, 'REJECTED', { reason: 'IMPORTER UNKNOWN', tag: null })).toMatchObject({ transmissionId: d.tx });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'REJECTED' });
+  });
+
+  it('an acceptance outranks a rejection of the same send, also after it was given up', async () => {
+    for (const givenUp of [false, true]) {
+      const d = await sent();
+      await answers(d, 'REJECTED', REASON);
+      if (givenUp) await giveUp(d);
+      await answers(d, 'ACCEPTED');
+      expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', givenUpAt: null, lastError: null });
+      expect(await giveUp(d)).toMatchObject({ httpStatus: 409 });
+      expect(await summary(d)).toMatchObject({ httpStatus: 409 });
+    }
+  });
+
+  it('given up, filed together, and then accepted after all: the user is told', async () => {
+    const d = await sent();
+    await answers(d, 'REJECTED', REASON);
+    await giveUp(d);
+    expect(await summary(d)).toMatchObject({ httpStatus: 202 });
+    await answers(d, 'ACCEPTED');
+    expect(await told(d.id)).toContain('CBP has two filings for one entry');
+    expect((await releaseNow(d.id)).givenUpAt).not.toBeNull();
+  });
+
+  it('nothing else goes once CBP accepted a release we took for not sent', async () => {
+    const failed = await draft();
+    const send = unsent();
+    await transmitReleaseNative(failed.args);
+    send.mockRestore();
+    const { id: tx } = await prisma.cbpTransmission.findFirstOrThrow({ where: { orgId: failed.orgId } });
+    await answers({ ...failed, tx }, 'ACCEPTED');
+    expect(await summary(failed)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+    expect(await transmitReleaseNative(failed.args)).toMatchObject({ httpStatus: 409 });
+  });
+
+  it("a rejected release does not take another entry's messages once its number was changed", async () => {
+    const one = await sent();
+    await answers(one, 'REJECTED', REASON);
+    const { payload, entryNumber } = await entryNow(one.id);
+    await prisma.abiDocument.update({ where: { id: one.id }, data: { entryNumber: null } });
+    const two = await makeEntry(one.orgId, one.userId, one.filerCode);
+    const moved = { ...(two.payload as Json), entryNumber: (payload as Json).entryNumber };
+    await prisma.abiDocument.update({ where: { id: two.id }, data: { payload: moved, entryNumber } });
+    expect(await transmitEntryNative({ ...one.args, docId: two.id, action: 'ADD' })).toMatchObject({ httpStatus: 202 });
+    expect(await notices(one, notice('23', '030527'))).toMatchObject({ entityType: 'abi_document', entityId: two.id });
+    expect(await entryNow(two.id)).toMatchObject({ status: 'CANCELLED' });
+    expect(await entryNow(one.id)).toMatchObject({ status: 'DRAFT' });
+  });
+
+  it("a repeated rejection of a given-up release is not the entry's", async () => {
+    const d = await sent();
+    await answers(d, 'REJECTED', REASON);
+    await giveUp(d);
+    await summary(d);
+    expect(await answers(d, 'REJECTED', { ...REASON, tag: null })).toBeNull();
+    expect(await entryNow(d.id)).toMatchObject({ status: 'SENT', cargoReleaseStatus: null });
+  });
+
+  it('neither the entry nor its ISF can be deleted while the release is leaving', async () => {
+    const { makeIsf } = await import('../../../__dbtests__/fixtures.js');
+    for (const kind of ['abi_document', 'filing'] as const) {
+      const { org, user, filerCode } = await makeOrg();
+      const isf = await makeIsf(org.id, user.id);
+      const entry = await makeEntry(org.id, user.id, filerCode, { filingId: isf.id });
+      let deleting!: Promise<string>;
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM abi_documents WHERE id = ${entry.id}::uuid FOR UPDATE`;
+        deleting = deleteDraft(kind, kind === 'filing' ? isf.id : entry.id, { orgId: org.id, userId: user.id });
+        await new Promise((r) => setTimeout(r, 200)); // it now waits for the lock
+        await tx.cargoRelease.create({ data: { orgId: org.id, abiDocumentId: entry.id, entryNumber: 'X', status: 'SENT', pendingAction: 'ADD' } });
+      });
+      expect(await deleting).toBe(kind === 'filing' ? 'entry_was_sent' : 'was_sent');
+    }
+  });
+
+  it('CustomsCity does not file the entry again either', async () => {
+    const d = await accepted();
+    await prisma.orgCbpConfig.update({ where: { orgId: d.orgId }, data: { gateway: 'CC' } });
+    vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ canFile: true, entryPricingSet: true } as never);
+    const create = vi.spyOn(abiGateway, 'createABIDocument');
+    expect(await sendAbiDocumentToCBP(d.args)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+    expect(create).not.toHaveBeenCalled();
+    expect(await entryNow(d.id)).toMatchObject({ status: 'DRAFT' });
+  });
+
+  it('nobody is told to send the release again after the entry was filed', async () => {
+    const d = await draft();
+    const send = unsent();
+    await transmitReleaseNative(d.args);
+    send.mockRestore();
+    const failed = await prisma.cbpTransmission.findFirstOrThrow({ where: { orgId: d.orgId } });
+    await summary(d);
+    await prisma.cbpTransmission.update({ where: { id: failed.id }, data: { alertedFor: 'UNKNOWN' } });
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect((await told(d.id)).filter((t) => /cargo release/.test(t ?? ''))).toEqual([]);
   });
 });

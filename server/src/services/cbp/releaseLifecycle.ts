@@ -60,15 +60,21 @@ export function summaryAfter(r: ReleaseState | null): { ok: true; certify: boole
 export const canGiveUp = (r: ReleaseState | null): boolean =>
   isLive(r) && r.status === 'REJECTED' && r.cbpState === 'NOT_ON_FILE' && !r.pendingAction && !r.acceptedAt;
 
-/** CBP's answer (SX) to the release that is waiting. Null: nothing was waiting, or CBP cancelled it meanwhile, so it changes nothing. */
+/**
+ * CBP's answer (SX) to the last send of the release. Null: it changes nothing.
+ * An acceptance also counts after a rejection: a rejection can be a repeat of
+ * an older one, and taking a release for rejected that CBP has files it twice.
+ */
 export function afterAnswer(r: ReleaseState, verdict: 'ACCEPTED' | 'REJECTED', at: Date): Partial<ReleaseState> | null {
-  if (!r.pendingAction || r.cbpState === 'CANCELLED') return null;
+  if (r.cbpState !== 'NOT_ON_FILE') return null;
+  if (!r.pendingAction && !(verdict === 'ACCEPTED' && r.status === 'REJECTED')) return null;
   return verdict === 'ACCEPTED'
     ? { status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, acceptedAt: r.acceptedAt ?? at }
     : { status: 'REJECTED', pendingAction: null };
 }
 
-const RELEASED = '98';
+/** SO60 disposition: CBP let the goods go. */
+export const RELEASED = '98';
 const DATE_UPDATE = '22';
 /** Release suspended, not released. */
 const NOT_RELEASED = new Set(['99', '29']);

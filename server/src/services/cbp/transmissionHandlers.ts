@@ -21,7 +21,8 @@ import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
-import { applyReleaseDate, applyReleaseVerdict, liveReleaseFor } from './releaseVerdicts.js';
+import { applyReleaseDate, applyReleaseVerdict, liveReleaseFor, repeatsRejection } from './releaseVerdicts.js';
+import { RELEASED } from './releaseLifecycle.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
@@ -45,6 +46,10 @@ async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: Res
   if (summary.application !== 'SO') return;
   const release = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { abiDocumentId: true } });
   if (!release) return;
+  if (summary.notices?.some((n) => n.code === RELEASED)) {
+    // Released, so CBP has it, whether or not its answer reached us. Before the entry is locked, as everywhere.
+    await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['SENT', 'UNKNOWN', 'CONDITIONAL'] } }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
+  }
   await applyEntryStatusNotice({ docId: release.abiDocumentId, summary });
   await applyReleaseDate(releaseId, row.id);
 }
@@ -158,7 +163,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
     environment: row.environment,
     ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber, ...(!aboutRelease && { application: { not: 'SE' } }) }),
   });
-  if (!tx) return null;
+  if (!tx || (entryNumber && await repeatsRejection(tx, entryNumber, summary))) return null;
   const about = await applyNotices(row, tx, summary);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
   if (tx.entityType === 'cargo_release' && tx.entityId) {
