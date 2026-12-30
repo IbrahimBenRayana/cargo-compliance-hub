@@ -67,7 +67,8 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
   const lines = [...new Map(others.filter((o) => o.partyId !== value?.partyId).map((o) => [o.partyId ?? o.party.name, o])).values()];
   const named = onEntry.filter((f) => !lines.some((o) => sameName(o.party.name, f.firm.name)));
   const late = saved.isPending || typed.trim() !== search;
-  const rows = late ? [] : saved.data ?? [];
+  // Offered once: not again under the firms of this line.
+  const rows = late ? [] : (saved.data ?? []).filter((f) => typed || !lines.some((o) => o.partyId === f.id));
   const wrong = problems.length > 0;
   return (
     <div className="space-y-1.5">
@@ -107,7 +108,7 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
                   {rows.map((f) => <CommandItem key={f.id} value={f.id} onSelect={() => pick(f)}><Row name={f.name} about={where(f)} /></CommandItem>)}
                   {rows.length === 0 && (
                     <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
-                      {saved.isError ? 'Could not load your saved firms.' : late ? 'Searching' : search ? `No saved firm matches “${search}”.` : 'No saved firms yet.'}
+                      {saved.isError ? 'Could not load your saved firms.' : late ? 'Searching' : search ? `No saved firm matches “${search}”.` : saved.data?.length ? 'No other saved firms.' : 'No saved firms yet.'}
                     </p>
                   )}
                 </CommandGroup>

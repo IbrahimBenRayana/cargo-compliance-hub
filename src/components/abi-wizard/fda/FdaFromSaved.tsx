@@ -2,9 +2,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { pgaApi } from '@/api/client';
 import type { PgaDeclaration } from '@/types/pga';
-import { fromProduct, type DraftItem } from './lineData';
+import { fromProduct, type DraftItem, type Trip } from './lineData';
 
-export function FdaFromSaved({ item, onFill }: { item: DraftItem; onFill: (change: (now: PgaDeclaration) => PgaDeclaration) => void }) {
+export function FdaFromSaved({ item, trip, onFill }: { item: DraftItem; trip: Trip; onFill: (change: (now: PgaDeclaration) => PgaDeclaration) => void }) {
   const hts = item.htsNumber ?? '';
   const { data = [] } = useQuery({ queryKey: ['pga', 'products', hts], queryFn: () => pgaApi.products.search({ htsNumber: hts }), enabled: hts.length === 10 });
   if (data.length === 0) return null;
@@ -17,7 +17,7 @@ export function FdaFromSaved({ item, onFill }: { item: DraftItem; onFill: (chang
         {products.map((p) => (
           <li key={p.id} className="min-w-0 max-w-full">
             <button
-              type="button" onClick={() => onFill((now) => fromProduct(p, now))}
+              type="button" onClick={() => onFill((now) => fromProduct(p, now, trip))}
               className="flex max-w-full flex-col items-start rounded-md border bg-background px-2.5 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="max-w-full truncate text-[13px]">{p.description}</span>

@@ -87,7 +87,7 @@ export function FirmDialog({ firm, from, onSaved, onClose }: { firm?: Firm; from
       {NUMBERS.map(({ type, label, hint }) => <TextField key={type} label={label} hint={hint} mono {...text(type)} />)}
       <div className="border-t border-border/70 pt-3 sm:col-span-2">
         <h3 className="text-[13px] font-semibold">Contact person</h3>
-        <p className="mt-0.5 text-[12.5px] text-muted-foreground">FDA asks for one at the FDA importer and the FSVP importer.</p>
+        <p className="mt-0.5 text-[12.5px] text-muted-foreground">FDA asks for one at the FDA importer, the FSVP importer, and whoever submits or transmits the Prior Notice.</p>
       </div>
       <TextField label="Contact name" {...text(CONTACT[0])} />
       <TextField label="Phone" type="tel" {...text(CONTACT[1])} />

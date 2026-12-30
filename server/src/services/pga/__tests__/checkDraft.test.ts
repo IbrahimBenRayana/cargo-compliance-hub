@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AbiDocumentBody } from '../../abi/types.js';
 import { FDA_CHOICES } from '../fda/choices.js';
-import { checkDraftPga } from '../index.js';
+import { checkDraftPga, entryPga } from '../index.js';
 import type { PgaDeclaration } from '../types.js';
 
 const maker = { name: 'Maker Ltd', address1: '1 Mill Rd', city: 'Leeds', country: 'GB' };
@@ -57,9 +57,49 @@ describe('checkDraftPga', () => {
     expect(said.filter((m) => /\bSG\b|PG\d\d|CFR|\bAoC\b|\(\)| \./.test(m))).toEqual([]);
   });
 
+  it('checks a Prior Notice that goes with the entry, and says things in plain words', () => {
+    const notice: PgaDeclaration = {
+      agency: 'FDA', program: 'FOO', processing: 'PRO',
+      data: { productCode: '33LGF07', countryOfProduction: '', parties: [], packaging: [{ quantityHundredths: 0, uom: '' }], priorNotice: { kind: 'inEntry' } },
+    };
+    const said = checkDraftPga(entry([[notice]], { modeOfTransport: '11' }));
+    expect(said.map((i) => i.field)).toEqual(expect.arrayContaining([
+      'data.countryOfShipment', 'data.arrivalTime', 'data.packaging[0].uom', 'data.lotNumbers', 'data.affirmations.FCE', 'data.affirmations.SID', 'data.affirmations.VOL',
+      'data.priorNotice.containers', 'data.parties.MF', 'data.parties.PNS', 'data.parties.PNT', 'data.parties.UC', 'data.parties.FSV', 'entry.portOfUnlading',
+    ]));
+    expect(said.map((i) => i.message).filter((m) => /\bSG\b|PG\d\d|CFR|\bAoC\b|\(\)| \./.test(m))).toEqual([]);
+  });
+
+  it('names the box of a lot or container number that does not fit', () => {
+    const seen = checkDraftPga(entry([[lipstick({ lotNumbers: ['x'.repeat(26)] })], [lipstick({ packaging: [{ quantityHundredths: 1e13, uom: 'PCS' }] })]]));
+    expect(seen.map((i) => i.field)).toEqual(['data.lotNumbers', 'data.packaging']);
+    const party = { ...maker, stateProvince: undefined };
+    const food = (over: object): PgaDeclaration => ({
+      agency: 'FDA', program: 'FOO', processing: 'PRO',
+      data: {
+        productCode: '33LGT07', commonName: 'Chocolate', countryOfProduction: 'GB', countryOfShipment: 'GB', arrivalTime: '0900', packaging: [{ quantityHundredths: 500, uom: 'KG' }],
+        parties: ['MF', 'DEQ', 'FD1', 'DFP', 'UC', 'PNS', 'PNT'].map((role) => ({ role, party, ...(role.startsWith('PN') && { contact: { name: 'A Person', phone: '2135550100', email: 'a@example.test' } }) })),
+        affirmations: [{ code: 'PFR', value: '12345678901', role: 'MF' }, { code: 'FSX' }],
+        priorNotice: { kind: 'inEntry', vesselName: 'Ever Given', voyageNumber: '1', containers: ['MAEU1234567'], ...over },
+      },
+    });
+    const errorsOf = (over: object) => checkDraftPga(entry([[food(over)]], { modeOfTransport: '11', manifest: [{ carrier: { code: 'MAEU' }, ports: { portOfUnlading: '3001' }, invoices: [{ items: [{ pga: [food(over)] }] }] }] })).filter((i) => i.severity === 'error').map((i) => i.field);
+    expect(errorsOf({})).toEqual([]);
+    expect(errorsOf({ containers: ['X'.repeat(21)] })).toEqual(['data.priorNotice.containers']);
+  });
+
   it('reads a draft with nothing in it', () => {
     expect(checkDraftPga({} as AbiDocumentBody)).toEqual([]);
     expect(checkDraftPga({ manifest: [null, { invoices: [null, { items: [null] }] }] } as unknown as AbiDocumentBody)).toEqual([]);
+  });
+});
+
+describe('entryPga, as the pre-flight card and a refused send show it', () => {
+  it('names the line in plain words, and says what the entry lacks once', () => {
+    const { issues } = entryPga(entry([[blank], [blank]], { dates: undefined }));
+    expect(issues.filter((i) => i.path.startsWith('entry.')).map((i) => i.message)).toEqual(['FDA needs the arrival date on the entry.']);
+    expect(issues.map((i) => i.message)).toContain('Line 2: Choose the FDA product code.');
+    expect(issues.filter((i) => /\bSG\b|PG\d\d/.test(i.message))).toEqual([]);
   });
 });
 
@@ -69,6 +109,18 @@ describe('FDA_CHOICES', () => {
     expect(cos.processing).toEqual([]);
     expect(cos.roles.filter((r) => r.need === 'required').map((r) => r.code)).toEqual(['MF', 'DEQ', 'FD1', 'DP']);
     expect(cos.affirmations).toContainEqual({ code: 'ERR', description: 'Entry Review Requested', takesValue: false });
+    const notice = FDA_CHOICES.find((c) => c.id === 'FOO_PN')!;
+    // Each belongs to a firm, and one takes a reason off a list.
+    expect(notice.affirmations.find((a) => a.code === 'PFR')).toMatchObject({ role: 'MF', takesValue: true });
+    expect(notice.affirmations.find((a) => a.code === 'FME')).toMatchObject({ role: 'MF', values: expect.arrayContaining([{ code: 'C', description: expect.stringMatching(/restaurant/i) }]) });
+    // Built from the entry and the Prior Notice, so not offered to type.
+    expect(notice.affirmations.filter((a) => ['VES', 'VFT', 'CAN', 'RNO'].includes(a.code))).toEqual([]);
+    expect(notice.facts!.filter((f) => f.modes.includes('40')).map((f) => [f.fact, f.label])).toEqual([['voyageNumber', 'Flight number']]);
+    expect(notice.facts!.filter((f) => f.modes.includes('11')).map((f) => f.fact)).toEqual(['voyageNumber', 'containers']);
+    expect(notice.roles.filter((r) => r.need === 'oneOf').map((r) => [r.code, r.processing])).toEqual([['MF', expect.not.arrayContaining(['NSF'])], ['DFI', ['NSF']], ['FDC', ['NSF']]]);
+    expect(FDA_CHOICES.find((c) => c.id === 'FOO_NON_PN')!.roles.find((r) => r.code === 'MF')).not.toHaveProperty('processing');
+    expect(notice.units!.base).toContainEqual({ code: 'FOZ', description: 'Fluid ounces' });
+    expect(FDA_CHOICES.find((c) => c.id === 'COS')).not.toHaveProperty('units');
     expect(FDA_CHOICES.find((c) => c.id === 'FOO_PN')!.roles.filter((r) => r.need === 'oneOf').map((r) => r.code)).toEqual(expect.arrayContaining(['MF', 'FDC', 'DFI']));
   });
 });

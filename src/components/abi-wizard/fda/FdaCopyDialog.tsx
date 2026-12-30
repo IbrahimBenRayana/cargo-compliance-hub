@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { DraftItem } from './lineData';
 
-export function FdaCopyDialog({ line, hasNotice, targets, onCopy, onClose }: { line: number; hasNotice: boolean; targets: { line: number; item: DraftItem }[]; onCopy: (lines: number[]) => void; onClose: () => void }) {
+export function FdaCopyDialog({ line, leaves, targets, onCopy, onClose }: { line: number; /** What a copy does not take along. */ leaves: string; targets: { line: number; item: DraftItem }[]; onCopy: (lines: number[]) => void; onClose: () => void }) {
   const has = (item: DraftItem) => (item.pga ?? []).some((d) => d.agency === 'FDA');
   const [ticked, setTicked] = useState<number[]>([]);
   return (
@@ -13,7 +13,7 @@ export function FdaCopyDialog({ line, hasNotice, targets, onCopy, onClose }: { l
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Copy the FDA data of line {line + 1}</DialogTitle>
-          <DialogDescription>These lines have the same HTS number. Tick the ones that are the same product.{hasNotice && ' The Prior Notice number is not copied: give each line its own.'}</DialogDescription>
+          <DialogDescription>These lines have the same HTS number. Tick the ones that are the same product.{leaves && ` ${leaves}`}</DialogDescription>
         </DialogHeader>
         <ul className="divide-y divide-border/70">
           {targets.map((t) => (

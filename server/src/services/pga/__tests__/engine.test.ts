@@ -186,10 +186,10 @@ describe('FDA adapter: mapping', () => {
     expect(onlySet(decl, { ...rail, carrierCode: 'CNRU' }).affirmations?.map((a) => a.code)).toEqual(['RNO', 'RNO']);
   });
 
-  it('PN fields on the line override the entry facts', () => {
+  it('PN fields on the line override the entry facts, but for the vessel the entry itself names', () => {
     const decl: PgaDeclaration = { agency: 'FDA', program: 'FOO', processing: 'PRO', data: fdaData({ priorNotice: { kind: 'inEntry', vesselName: 'LINE VESSEL', containers: ['LINE1'] } }) };
     const set = onlySet(decl, { ...ctx, vesselName: 'ENTRY VESSEL', containers: ['ENTRY1'] });
-    expect(set.affirmations).toEqual([{ code: 'VES', qualifier: 'LINE VESSEL' }]);
+    expect(set.affirmations).toEqual([{ code: 'VES', qualifier: 'ENTRY VESSEL' }]);
     expect(set.containers).toEqual(['LINE1']);
   });
 

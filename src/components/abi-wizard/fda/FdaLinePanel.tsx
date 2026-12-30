@@ -9,12 +9,13 @@ import { toast } from 'sonner';
 import { pgaApi, type ABIDocumentDraft } from '@/api/client';
 import { Copy, Plus, ShieldCheck, Trash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import type { FdaProductInput, PgaDeclaration } from '@/types/pga';
+import type { FdaProductInput, PgaDeclaration, TripFacts } from '@/types/pga';
 import { AskFirst } from './AskFirst';
 import { FdaChip } from './FdaChip';
 import { FdaCopyDialog } from './FdaCopyDialog';
 import { FdaDataForm } from './FdaDataForm';
 import { copyTo, errorsIn, isSaved, linesOf, newDeclaration, toProduct, whole, withFirm, type DraftItem } from './lineData';
+import { onEveryNotice, tripOf } from './priorNotice';
 import { useFdaChoices, type Fda } from './useFda';
 
 /** A line carries at most nine agency declarations (server schemas/abiDocument.ts). */
@@ -46,10 +47,15 @@ export function FdaLinePanel({ draft, line, item, fda, onLines }: {
   const disclaim = () => { setMine((pga) => [...pga.filter((d) => !isFda(d)), { agency: 'FDA', disclaimer: 'A' }]); heading.current?.focus(); };
   // One shipment, one arrival.
   const arrival = (arrivalTime: string | undefined) => onLines((it) => (it.pga?.some((d) => isFda(d) && d.data) ? { ...it, pga: it.pga.map((d) => (isFda(d) && d.data ? { ...d, data: { ...d.data, arrivalTime } } : d)) } : it));
+  const shareTrip = (facts: TripFacts) => onLines((it) => onEveryNotice(it, facts));
 
   const issues = fda.issues.filter((i) => i.line === line && mine.some((m) => m.at === i.declaration));
   const same = hts ? linesOf(draft).filter((l) => l.line !== line && l.item.htsNumber === hts) : [];
   const onEntry = withData.length > 0 ? [...new Set(errorsIn(fda.issues.filter((i) => i.line === null)).map((i) => i.message))] : [];
+  const leaves = [
+    withData.some(({ d }) => d.data!.priorNotice?.kind === 'filed') && 'The Prior Notice number is not copied: give each line its own.',
+    withData.some(({ d }) => d.data!.packaging || d.data!.lotNumbers) && 'Packaging and lot numbers are not copied.',
+  ].filter(Boolean).join(' ');
   /** About a declaration that has no form here. */
   const loose = [...new Set(errorsIn(issues).filter((i) => !withData.some((w) => w.at === i.declaration)).map((i) => i.message))];
   const ready = withData.length > 0 && fda.state === 'checked' && errorsIn(issues).length === 0 && onEntry.length === 0;
@@ -108,8 +114,8 @@ export function FdaLinePanel({ draft, line, item, fda, onLines }: {
                 </AskFirst>
               </div>
               <FdaDataForm
-                declaration={d} choices={choices.data} draft={draft} item={item} issues={issues.filter((i) => i.declaration === at)} startsFilled={startsFilled}
-                onChange={(to) => change(at, to)} onArrival={arrival} onFirmEdited={(firm) => onLines((it) => withFirm(it, firm))}
+                declaration={d} choices={choices.data} draft={draft} trip={tripOf(draft, line)} item={item} issues={issues.filter((i) => i.declaration === at)} startsFilled={startsFilled}
+                onChange={(to) => change(at, to)} onArrival={arrival} onTrip={shareTrip} onFirmEdited={(firm) => onLines((it) => withFirm(it, firm, choices.data))}
               />
               {unsaved(toProduct(d, item)) && <Button type="button" variant="outline" size="sm" className="mt-4 h-auto min-h-8 max-w-full whitespace-normal text-left" disabled={saveProduct.isPending} onClick={() => saveProduct.mutate(toProduct(d, item))}>{saveProduct.isPending ? 'Saving…' : 'Save this product for next time'}</Button>}
             </div>
@@ -120,7 +126,7 @@ export function FdaLinePanel({ draft, line, item, fda, onLines }: {
           </div>}
         </div>
       )}
-      {copying && <FdaCopyDialog line={line} hasNotice={withData.some(({ d }) => d.data!.priorNotice)} targets={same} onClose={() => setCopying(false)} onCopy={(to) => onLines((it, l) => (to.includes(l) ? { ...it, pga: copyTo(item, it) } : it))} />}
+      {copying && <FdaCopyDialog line={line} leaves={leaves} targets={same} onClose={() => setCopying(false)} onCopy={(to) => onLines((it, l) => (to.includes(l) ? { ...it, pga: copyTo(item, it) } : it))} />}
     </section>
   );
 }
