@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { checkFda } from '../fda/check.js';
+import { fdaAdapter } from '../fda/adapter.js';
 import type { FdaLineData, FdaPartyRef } from '../fda/types.js';
 import type { PgaDeclaration, PgaEntryContext, PgaIssue, PgaPartyData } from '../types.js';
 
@@ -345,12 +346,29 @@ describe('packaging and affirmation limits', () => {
 
 describe('data of the wrong shape', () => {
   it.each([
-    ['identifiers', (d: any) => (d.parties[0].party.identifiers = 'DUNS')],
+    ['identifiers', (d: any) => (d.parties[0].party = { ...maker, identifiers: 'DUNS' })],
     ['refusedBy', (d: any) => (d.refusedBy = 'CA')],
     ['a number as text', (d: any) => (d.tradeName = 7)],
     ['contact email', (d: any) => (d.parties[2].contact = { ...full, email: 5 })],
     ['Prior Notice', (d: any) => (d.priorNotice = { kind: 'inEntry', containers: 'X' })],
   ])('is refused, not a crash: %s', (_what, mutate) => {
     expect(codes(run(BASES.COS(), mutate))).toEqual(['FDA_DATA_INVALID']);
+  });
+});
+
+describe('arrival time (PG30: mandatory on every FDA line, SG Tables 6-22, 10-29)', () => {
+  const dateOnly: PgaEntryContext = { ...ctx, arrival: { dateMMDDCCYY: '08202026' } };
+  it.each(['COS', 'DEV', 'RAD', 'CCW', 'FOO_FILED_PN'])('%s needs it when the entry has only the date', (name) => {
+    const issues = run(BASES[name](), () => {}, dateOnly);
+    expect(errors(issues).map((i) => [i.code, i.path])).toEqual([['FDA_ARRIVAL_TIME', 'pga[0].data.arrivalTime']]);
+    expect(codes(run(BASES[name](), (d) => (d.arrivalTime = '1015'), dateOnly))).toEqual([]);
+  });
+  it.each([['2400', []], ['0000', ['FDA_ARRIVAL_TIME']], ['2460', ['FDA_ARRIVAL_TIME']], ['915', ['FDA_ARRIVAL_TIME']]])('midnight is 2400, never 0000: %s', (time, expected) => {
+    expect(codes(run(BASES.COS(), (d) => (d.arrivalTime = time), dateOnly))).toEqual(expected);
+  });
+  it('sends it', () => {
+    const { decl } = BASES.COS();
+    (decl.data as FdaLineData).arrivalTime = '1015';
+    expect(fdaAdapter.toSets(decl, dateOnly)[0].arrival).toMatchObject({ status: 'A', dateMMDDCCYY: '08202026', timeHHMM: '1015' });
   });
 });

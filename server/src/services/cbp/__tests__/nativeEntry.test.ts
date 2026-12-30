@@ -422,7 +422,7 @@ describe('agency (PGA) data', () => {
     agency: 'FDA',
     program: 'COS',
     data: {
-      productCode: '53A--01', intendedUseCode: '980.000', commonName: 'LIPSTICK', countryOfProduction: 'CN',
+      productCode: '53A--01', intendedUseCode: '980.000', commonName: 'LIPSTICK', countryOfProduction: 'CN', arrivalTime: '1015',
       parties: [{ role: 'MF', party: MAKER }, { role: 'DEQ', party: MAKER }, { role: 'FD1', party: US, contact: CONTACT }, { role: 'DP', party: US }],
       ...over,
     },

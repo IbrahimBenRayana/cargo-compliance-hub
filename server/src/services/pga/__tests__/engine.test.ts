@@ -98,7 +98,7 @@ describe('shared engine: flag decision table (spec R-7)', () => {
   });
 
   it('refuses a disclaimer beside data from the same agency on one line (AE error 597)', () => {
-    expect(engine.check({ declarations: [cosmetic, disclaimA] }, ctx)).toMatchObject([
+    expect(engine.check({ declarations: [cosmetic, disclaimA] }, { ...ctx, arrival: { ...ctx.arrival!, timeHHMM: '0900' } })).toMatchObject([
       { severity: 'error', code: 'PGA_DATA_AND_DISCLAIMER', agency: 'FDA', path: 'pga[1].disclaimer', cbpCode: '597' },
     ]);
   });

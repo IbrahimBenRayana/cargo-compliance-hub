@@ -25,6 +25,7 @@ const COSMETIC: PgaDeclaration = {
     intendedUseCode: '980.000',
     commonName: 'LIPSTICK',
     countryOfProduction: 'CN',
+    arrivalTime: '1015',
     parties: [
       { role: 'MF', party: { name: 'SHENZHEN BEAUTY CO', address1: '8 INDUSTRIAL RD', city: 'SHENZHEN', country: 'CN' } },
       { role: 'DEQ', party: { name: 'SHENZHEN BEAUTY CO', address1: '8 INDUSTRIAL RD', city: 'SHENZHEN', country: 'CN' } },
@@ -124,6 +125,6 @@ describe('AE build', () => {
     expect(records[oi].slice(10).trimEnd()).toBe('LIPSTICK, RETAIL PACKS');
     expect(records[oi + 1]).toMatch(/^PG01001FDACOS {28}980\.000/);
     expect(records.filter((r) => r.startsWith('PG19')).map((r) => r.slice(4, 7).trim())).toEqual(['MF', 'DEQ', 'FD1', 'DP']);
-    expect(records.find((r) => r.startsWith('PG30'))).toMatch(/^PG30A08142026/);
+    expect(records.find((r) => r.startsWith('PG30'))).toMatch(/^PG30A081420261015/);
   });
 });

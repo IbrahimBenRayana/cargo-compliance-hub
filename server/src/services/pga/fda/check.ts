@@ -70,6 +70,7 @@ const lineDataSchema = z.object({
   commonName: text,
   countryOfProduction: z.string().min(1),
   countryOfShipment: text,
+  arrivalTime: text,
   refusedBy: texts,
   parties: z.array(z.object({
     role: z.string().min(1),
@@ -103,6 +104,13 @@ export function sentIdentifier(ref: FdaPartyRef): { type: string; value: string 
   const sendable = (ref.party.identifiers ?? []).filter((id) => FDA_IDENTIFICATION_CODES[id.type]);
   return ref.identifier ? sendable.find((i) => i.type === ref.identifier) : sendable[0];
 }
+
+/** The arrival time a line sends in its PG30. */
+export function arrivalTimeOf(data: FdaLineData, ctx: PgaEntryContext): string | undefined {
+  return (data.priorNotice?.kind === 'inEntry' ? data.priorNotice.arrivalTime : undefined) ?? data.arrivalTime ?? ctx.arrival?.timeHHMM;
+}
+/** HHMM; midnight is 2400 and 0000 is invalid (SG Table 6-22). */
+const ARRIVAL_TIME = /^(?!0000)([01]\d|2[0-3])[0-5]\d$|^2400$/;
 
 /** Arrival as a UTC instant from MMDDCCYY and optional HHMM (start of day without a time). */
 function arrivalInstant(date: string, time?: string): number | undefined {
@@ -174,7 +182,11 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
   if (levels.some((p) => p.quantityHundredths === 0)) error('FDA_PACKAGING', `${at}.packaging`, 'Every packaging quantity must be more than zero (SG Table 6-20).');
   if (new Set(levels.map((p) => p.uom)).size < levels.length) error('FDA_PACKAGING', `${at}.packaging`, 'Each packaging level needs its own unit; FDA takes a unit once per line (SG Table 6-20).');
   if (levels.length > 6) error('FDA_PACKAGING', `${at}.packaging`, 'FDA takes at most six packaging levels.');
+  // In-entry Prior Notice reports its own missing time (checkPriorNotice).
   if (!ctx.arrival) error('FDA_ARRIVAL', 'entry.dates.arrivalDate', 'FDA needs the arrival date on the entry (PG30).');
+  else if (!priorNoticeInEntry(data) && !ARRIVAL_TIME.test(arrivalTimeOf(data, ctx) ?? '')) {
+    error('FDA_ARRIVAL_TIME', `${at}.arrivalTime`, 'FDA needs the anticipated arrival time, HHMM, with midnight as 2400 (PG30).');
+  }
   return issues;
 }
 
@@ -263,9 +275,9 @@ function checkPriorNotice(
     error('FDA_PN_CONTAINERS', `${at}.priorNotice.containers`, 'Containerized food by water needs its container numbers (PG27, SG Table 9-28).', 'FPW5');
   }
   if (!str(ctx.portOfUnlading)) error('FDA_PN_ARRIVAL_PORT', 'entry.portOfUnlading', 'Prior Notice needs the port of arrival (PG30, SG Table 9-30).', 'FPT7');
-  const time = pn.arrivalTime ?? ctx.arrival?.timeHHMM;
-  if (!time || !/^([01]\d|2[0-3])[0-5]\d$/.test(time)) {
-    error('FDA_PN_ARRIVAL_TIME', `${at}.priorNotice.arrivalTime`, 'Prior Notice needs the anticipated arrival time, HHMM (21 CFR 1.281(a)).');
+  const time = arrivalTimeOf(data, ctx);
+  if (!time || !ARRIVAL_TIME.test(time)) {
+    error('FDA_PN_ARRIVAL_TIME', `${at}.priorNotice.arrivalTime`, 'Prior Notice needs the anticipated arrival time, HHMM, with midnight as 2400 (21 CFR 1.281(a)).');
   }
 
   // Timing (21 CFR 1.279(a)-(b)): a warning, never a block (spec Q7).

@@ -8,7 +8,7 @@
 import type { PgaAffirmation, PgaDataSet, PgaEntity, PgaSourceCountry } from '../../../abi-engine/pga/builder.js';
 import type { PgaAdapter, PgaDeclaration, PgaEntryContext } from '../types.js';
 import type { FdaPartyRef } from './types.js';
-import { checkFda, FDA_IDENTIFICATION_CODES, isFdaLineData, MOT, sentIdentifier } from './check.js';
+import { arrivalTimeOf, checkFda, FDA_IDENTIFICATION_CODES, isFdaLineData, MOT, sentIdentifier } from './check.js';
 
 function entityFor(ref: FdaPartyRef): PgaEntity {
   const { party } = ref;
@@ -99,7 +99,7 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
         ? {
             status: 'A',
             dateMMDDCCYY: ctx.arrival.dateMMDDCCYY,
-            timeHHMM: inEntry?.arrivalTime ?? ctx.arrival.timeHHMM,
+            timeHHMM: arrivalTimeOf(data, ctx),
             locationCode: inEntry && ctx.portOfUnlading ? '2' : undefined,
             location: inEntry ? ctx.portOfUnlading : undefined,
           }

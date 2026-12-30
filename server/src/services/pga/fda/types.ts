@@ -43,7 +43,7 @@ export type FdaPriorNotice =
       carrierName?: string;
       railCars?: string[];
       containers?: string[];
-      /** Anticipated arrival time, HHMM (21 CFR 1.281(a)); the entry holds the date. */
+      /** Overrides the line's `arrivalTime`. */
       arrivalTime?: string;
     };
 
@@ -62,6 +62,8 @@ export interface FdaLineData {
   countryOfShipment?: string;
   /** Countries that refused entry of the article (PG06 294). */
   refusedBy?: string[];
+  /** Anticipated arrival time, HHMM; FDA needs it on every line and the entry holds only the date. Midnight is 2400. */
+  arrivalTime?: string;
   parties: FdaPartyRef[];
   affirmations?: FdaAffirmationData[];
   packaging?: FdaPackagingLevel[];
