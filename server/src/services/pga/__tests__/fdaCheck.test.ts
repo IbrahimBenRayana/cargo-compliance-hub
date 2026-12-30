@@ -332,3 +332,13 @@ describe('voyage, flight or trip number (AoC VFT, SG Table 9-21)', () => {
     expect(warnings(issues)).toEqual(['FDA_PN_VOYAGE']);
   });
 });
+
+describe('packaging and affirmation limits', () => {
+  it('needs quantities above zero and each unit once (SG Table 6-20)', () => {
+    expect(codes(run(BASES.COS(), (d) => (d.packaging = [{ quantityHundredths: 0, uom: 'CS' }])))).toEqual(['FDA_PACKAGING']);
+    expect(codes(run(BASES.COS(), (d) => (d.packaging = [{ quantityHundredths: 100, uom: 'PCS' }, { quantityHundredths: 200, uom: 'PCS' }])))).toEqual(['FDA_PACKAGING']);
+  });
+  it('an affirmation value holds 30 characters (SG Table 6-16)', () => {
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.affirmations = [{ code: 'IBP', value: 'X'.repeat(31) }])))).toEqual(['FDA_AOC_QUALIFIER']);
+  });
+});

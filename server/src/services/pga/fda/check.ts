@@ -148,7 +148,10 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
   if (scenario.records.mandatory.includes('PG26') && (data.packaging ?? []).length === 0) {
     error('FDA_PACKAGING', `${at}.packaging`, 'Prior Notice needs the quantity from the largest container to the smallest package (PG26, 21 CFR 1.281(a)).');
   }
-  if ((data.packaging ?? []).length > 6) error('FDA_PACKAGING', `${at}.packaging`, 'FDA takes at most six packaging levels.');
+  const levels = data.packaging ?? [];
+  if (levels.some((p) => p.quantityHundredths === 0)) error('FDA_PACKAGING', `${at}.packaging`, 'Every packaging quantity must be more than zero (SG Table 6-20).');
+  if (new Set(levels.map((p) => p.uom)).size < levels.length) error('FDA_PACKAGING', `${at}.packaging`, 'Each packaging level needs its own unit; FDA takes a unit once per line (SG Table 6-20).');
+  if (levels.length > 6) error('FDA_PACKAGING', `${at}.packaging`, 'FDA takes at most six packaging levels.');
   if (!ctx.arrival) error('FDA_ARRIVAL', 'entry.dates.arrivalDate', 'FDA needs the arrival date on the entry (PG30).');
   return issues;
 }
@@ -376,6 +379,7 @@ function checkAffirmations(
       return;
     }
     if (def.qualifierRequired && !str(a.value)) error('FDA_AOC_QUALIFIER', `${aat}.value`, `Affirmation ${a.code} (${def.description}) needs its value.`);
+    if ((a.value ?? '').length > 30) error('FDA_AOC_QUALIFIER', `${aat}.value`, `Affirmation ${a.code} takes at most 30 characters (SG Table 6-16).`);
     if (!inChapter.has(a.code)) warn('FDA_AOC_CHAPTER', `${aat}.code`, `Affirmation ${a.code} is not in the SG table for this line (${scenario.aoc.source}).`);
     if (pnInEntry && PN_CONVEYANCE_AOCS.has(a.code)) {
       error('FDA_AOC_FROM_ENTRY', `${aat}.code`, `${a.code} is built from the entry and the Prior Notice fields; set it there instead.`);
