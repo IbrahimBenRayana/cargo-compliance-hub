@@ -49,6 +49,8 @@ export interface StatusNotice {
   narrative: string;
   documentType?: string;
   releaseDate?: string;
+  /** What set the release date; 99 is CBP removing it. */
+  releaseOrigin?: string;
   /** UC only: what to tell the entry's people; none when there is nothing for them to do. */
   title?: string;
 }
@@ -149,6 +151,7 @@ function summarize(app: string, lines: string[]): ResponseSummary {
         narrative: d.narrative.trim(),
         ...(d.documentType?.trim() && { documentType: d.documentType.trim() }),
         ...(d.releaseDate?.trim() && { releaseDate: d.releaseDate.trim() }),
+        ...(d.releaseOrigin?.code.trim() && { releaseOrigin: d.releaseOrigin.code.trim() }),
       }));
       const reason = (n?.references ?? [])
         .filter((ref) => ref.qualifier === 'RSN' || ref.qualifier === 'CMT')

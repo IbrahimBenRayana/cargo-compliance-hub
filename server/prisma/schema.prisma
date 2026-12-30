@@ -42,6 +42,7 @@ model Organization {
   billingInvoices   BillingInvoice[]
   manifestQueries   ManifestQuery[]
   abiDocuments      AbiDocument[]
+  cargoReleases     CargoRelease[]
   trackedShipments  TrackedShipment[]
   apiKeys           ApiKey[]
   htsClassifications HtsClassification[]
@@ -1347,6 +1348,7 @@ model AbiDocument {
   client         Client?         @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   notifications  Notification[]
   shipmentCharge ShipmentCharge?
+  cargoRelease   CargoRelease?
 
   @@index([orgId, status])
   @@index([mbolNumber])
@@ -1355,6 +1357,42 @@ model AbiDocument {
   @@index([orgId, createdAt])
   @@index([orgId, filingId, updatedAt(sort: Desc)])
   @@map("abi_documents")
+}
+
+/// A cargo release (SE) filed before its entry summary (docs/specs/release-first.md).
+/// An entry filed together with its release has none. Rules: services/cbp/releaseLifecycle.ts.
+model CargoRelease {
+  id            String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId         String @map("org_id") @db.Uuid
+  abiDocumentId String @unique @map("abi_document_id") @db.Uuid
+  /// As sent, without hyphens: what CBP's untagged messages name.
+  entryNumber   String @map("entry_number") @db.VarChar(50)
+
+  /// NOT_SENT | SENT | ACCEPTED | REJECTED | CANCELLED
+  status             String  @default("NOT_SENT") @db.VarChar(12)
+  /// NOT_ON_FILE | ON_FILE | CANCELLED
+  cbpState           String  @default("NOT_ON_FILE") @map("cbp_state") @db.VarChar(12)
+  pendingAction      String? @map("pending_action") @db.VarChar(8)
+  lastTransmissionId String? @map("last_transmission_id") @db.Uuid
+  /// What CBP accepted: { payload, transmissionId }.
+  acceptedVersion    Json?   @map("accepted_version")
+  lastError          String? @map("last_error")
+
+  acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz()
+  givenUpAt   DateTime? @map("given_up_at") @db.Timestamptz()
+  /// Days (YYYYMMDD): CBP's release date, and the last day the summary is on time. Both or neither.
+  releaseDate String?   @map("release_date") @db.VarChar(8)
+  summaryDue  String?   @map("summary_due") @db.VarChar(8)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  abiDocument  AbiDocument  @relation(fields: [abiDocumentId], references: [id], onDelete: Cascade)
+
+  @@index([entryNumber])
+  @@index([orgId, summaryDue])
+  @@map("cargo_releases")
 }
 
 // ─── Container Tracking (Terminal 49) ─────────────────────

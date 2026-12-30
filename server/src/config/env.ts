@@ -160,6 +160,9 @@ const envSchema = z.object({
   // Client records: off = the routes answer 404 and the menu has no Clients page,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.
   CLIENT_FILES: z.enum(['off', 'staff', 'all']).default('off'),
+  // A cargo release first, its summary later (docs/specs/release-first.md):
+  // off = not offered, staff = platform admins, all = everyone.
+  RELEASE_FIRST: z.enum(['off', 'staff', 'all']).default('off'),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,

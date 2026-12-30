@@ -49,7 +49,7 @@ A release is live unless it was given up. Everything below that says "the entry 
 - An SX with our tag settles the release that sent it. An SX or SO without a tag goes to the entry's live release before `latestSend` looks for a send, so it can never land on a summary that CBP has not answered. Without a live release, the code of today handles it.
 - An SX or SO is no evidence that CBP has a summary sent without certification: staff resolve and the unanswered check leave them out for it.
 - An AX never touches the release. An SX never touches the summary.
-- SO 98 and 22 set `release_date` from CBP's own Release Date field and recompute the due date every time. Codes 99 and 29, and a date that CBP removed, clear both, with a notice.
+- `release_date` is worked out from all of CBP's notices on the release, in the order CBP sent them: 98 sets it from CBP's own Release Date field, 22 moves it, 99, 29 and a removed date clear it, with a notice. The due date is recomputed every time. A late or repeated message can then never bring back an older date.
 - SO 23 cancels the release and ends the entry in one transaction, also when its summary was accepted: the number is spent, nothing more can be sent, and the notice says so.
 - `SE` and `cargo_release` are added, each with a test, wherever the code lists applications or records: `isChange`, `unanswered`, `resolveSend`, `transmissionLog`, `applyNotices`, `unsentRollback`, `recordCopy`, `settleRestore`.
 
