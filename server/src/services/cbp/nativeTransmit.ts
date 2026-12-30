@@ -120,7 +120,7 @@ const NEVER_STARTED = 'The send could not be started. Nothing was transmitted.';
 /** By key there is nobody to ask, so the request is made here: after the refused send is undone, on its own. */
 async function notApproved(refused: NotApproved, refusedAt: Date): Promise<NonNullable<NativeTransmitResult['refusal']>> {
   const say = (code: string, error: string) => ({ httpStatus: 409, body: { error, code } });
-  if (refused.ask.sendAs?.by !== 'API') return say(refused.code, refused.message);
+  if (refused.ask.sendAs?.by !== 'API' || refused.code === 'NO_LICENCE_HOLDER') return say(refused.code, refused.message);
   const request = await requestApproval(refused.orgId, refused.ask, refused.under, refusedAt);
   switch (request.is) {
     case 'WAITING': return say('APPROVAL_NEEDED', 'This filing needs approval before it goes to CBP. Nothing was sent. It is in the approval queue: send it again once it is approved.');

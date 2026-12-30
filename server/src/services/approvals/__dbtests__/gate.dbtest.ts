@@ -92,6 +92,9 @@ async function setup(scope: 'OFF' | 'ENTRIES' | 'ALL', emergencySend = false) {
   await prisma.organization.update({ where: { id: made.org.id }, data: { approvalScope: scope, emergencySend } });
   const boss = await prisma.user.create({ data: { orgId: made.org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'Lee', lastName: 'Holder', mfaEnabled: true } });
   const right = await prisma.filingApprover.create({ data: { orgId: made.org.id, userId: boss.id, isLicenceHolder: true } });
+  // A second licence holder: without one, nothing goes at all (team.dbtest.ts).
+  const other = await prisma.user.create({ data: { orgId: made.org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', mfaEnabled: true } });
+  await prisma.filingApprover.create({ data: { orgId: made.org.id, userId: other.id, isLicenceHolder: true } });
   return { ...made, boss, right };
 }
 const approvalsOf = (entityId: string) => prisma.filingApproval.findMany({ where: { entityId }, orderBy: { requestedAt: 'asc' } });

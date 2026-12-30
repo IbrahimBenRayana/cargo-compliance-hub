@@ -37,7 +37,7 @@ export interface ApprovalAsk {
   sendAs?: SendAs;
 }
 
-export interface OrgApprovals { orgId: string; scope: string; emergencySend: boolean }
+export interface OrgApprovals { orgId: string; scope: string; emergencySend: boolean; /** The last change of the scope. */ since: Date | null }
 export interface LetGo { id: string; how: 'APPROVAL' | 'OWN_SEND' | 'EMERGENCY' }
 
 /** Under whose code, and to CBP's test or real system. */
@@ -54,8 +54,8 @@ export class NotApproved extends Error {
  * or waits. Sends do not wait for each other.
  */
 export async function lockApprovals(tx: Prisma.TransactionClient, orgId: string): Promise<OrgApprovals> {
-  const [org] = await tx.$queryRaw<Array<{ scope: string; emergencySend: boolean }>>`
-    SELECT approval_scope AS scope, emergency_send AS "emergencySend" FROM organizations WHERE id = ${orgId}::uuid FOR SHARE`;
+  const [org] = await tx.$queryRaw<Array<Omit<OrgApprovals, 'orgId'>>>`
+    SELECT approval_scope AS scope, emergency_send AS "emergencySend", approval_scope_since AS since FROM organizations WHERE id = ${orgId}::uuid FOR SHARE`;
   if (!org) throw new Error(`No organization ${orgId}`);
   return { orgId, ...org };
 }
@@ -77,6 +77,8 @@ function facts(ask: ApprovalAsk, under: Under) {
 const keysOf = (warnings: Prisma.JsonValue) => (warnings as unknown as Array<{ key: string }>).map((w) => w.key);
 
 const sameThing = (orgId: string, ask: ApprovalAsk) => ({ orgId, entityType: ask.kind, entityId: ask.recordId, action: ask.action });
+/** One from before the last change of the scope does not count, also when a send that failed gives it back later. */
+const counts = ({ since }: { since: Date | null }) => (since ? { requestedAt: { gte: since } } : {});
 const live = { status: { in: ['REQUESTED', 'APPROVED'] } };
 
 /** The right to approve, of somebody who is still a member and has two-step sign-in on. */
@@ -102,8 +104,11 @@ const rowOf = async (tx: Prisma.TransactionClient, orgId: string, ask: ApprovalA
 export async function letGo(tx: Prisma.TransactionClient, org: OrgApprovals, ask: ApprovalAsk, under: Under): Promise<LetGo | null> {
   if (!needsApproval(org.scope, ask.kind)) return null;
   const { orgId } = org;
+  // Also without two-step sign-in: then they cannot approve, but they are still there to decide.
+  const holders = await tx.filingApprover.count({ where: { orgId, isLicenceHolder: true, endedAt: null, user: { orgId, isActive: true } } });
+  if (holders === 0) throw new NotApproved('NO_LICENCE_HOLDER', 'Filings need approval, and no licence holder is left on the team. Nothing was sent. Contact us to name one.', orgId, ask, under);
   const now = facts(ask, under);
-  const approval = await tx.filingApproval.findFirst({ where: { ...sameThing(orgId, ask), status: 'APPROVED' } });
+  const approval = await tx.filingApproval.findFirst({ where: { ...sameThing(orgId, ask), ...counts(org), status: 'APPROVED' } });
   const own = await rightOf(tx, orgId, { userId: ask.userId });
   const by = ask.sendAs?.by ?? 'BULK';
   const reason = ask.sendAs?.emergencyReason?.trim() || null;
@@ -147,12 +152,12 @@ export async function letGo(tx: Prisma.TransactionClient, org: OrgApprovals, ask
 export async function requestApproval(orgId: string, ask: ApprovalAsk, under: Under, refusedAt: Date): Promise<{ is: 'WAITING' | 'APPROVED' | 'NOT_NEEDED' } | { is: 'SENT_BACK'; note: string | null }> {
   const now = facts(ask, under);
   return prisma.$transaction(async (tx) => {
-    const { scope } = await lockApprovals(tx, orgId);
-    if (!needsApproval(scope, ask.kind)) return { is: 'NOT_NEEDED' };
+    const org = await lockApprovals(tx, orgId);
+    if (!needsApproval(org.scope, ask.kind)) return { is: 'NOT_NEEDED' };
     // Two calls at the same moment make one request.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`approval:${ask.kind}:${ask.recordId}:${ask.action}`}, 0))`;
     if (await tx.filingApproval.count({ where: { ...sameThing(orgId, ask), status: 'USED', updatedAt: { gte: refusedAt } } }) > 0) return { is: 'NOT_NEEDED' };
-    const last = await tx.filingApproval.findFirst({ where: { ...sameThing(orgId, ask), status: { in: ['REQUESTED', 'APPROVED', 'RETURNED'] } }, orderBy: { requestedAt: 'desc' } });
+    const last = await tx.filingApproval.findFirst({ where: { ...sameThing(orgId, ask), ...counts(org), status: { in: ['REQUESTED', 'APPROVED', 'RETURNED'] } }, orderBy: { requestedAt: 'desc' } });
     if (last && last.contentHash === now.contentHash && now.warnings.every((w) => keysOf(last.warnings).includes(w.key))) {
       if (last.status === 'REQUESTED') return { is: 'WAITING' };
       if (last.status === 'RETURNED') return { is: 'SENT_BACK', note: last.note };

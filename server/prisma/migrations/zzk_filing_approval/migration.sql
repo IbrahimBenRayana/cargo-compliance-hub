@@ -5,6 +5,8 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE "organizations"
   ADD COLUMN "approval_scope" VARCHAR(8) NOT NULL DEFAULT 'OFF' CHECK ("approval_scope" IN ('OFF', 'ENTRIES', 'ALL')),
   ADD COLUMN "emergency_send" BOOLEAN NOT NULL DEFAULT false;
+-- What was asked for or approved before the last change of the scope does not count.
+ALTER TABLE "organizations" ADD COLUMN "approval_scope_since" TIMESTAMPTZ;
 ALTER TABLE "cbp_transmissions" ADD COLUMN "approval_id" UUID;
 
 CREATE TABLE "filing_approvers" (
@@ -19,7 +21,7 @@ CREATE TABLE "filing_approvers" (
   "ended_reason" VARCHAR(200),
   CONSTRAINT "filing_approvers_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "filing_approvers_org_id_fkey" FOREIGN KEY ("org_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE,
-  CONSTRAINT "filing_approvers_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE
+  CONSTRAINT "filing_approvers_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE NO ACTION ON UPDATE CASCADE
 );
 CREATE UNIQUE INDEX "filing_approvers_one_live" ON "filing_approvers"("org_id", "user_id") WHERE "ended_at" IS NULL;
 CREATE INDEX "filing_approvers_org_id_ended_at_idx" ON "filing_approvers"("org_id", "ended_at");

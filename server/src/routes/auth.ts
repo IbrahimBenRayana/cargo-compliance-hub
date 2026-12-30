@@ -10,6 +10,7 @@ import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
 import { authMiddleware, AuthRequest, REFRESH_COOKIE, verifyRefreshToken } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { endMembership } from '../services/approvals/team.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 import { sendWelcomeEmail, sendVerificationCodeEmail, sendPasswordResetEmail } from '../services/email.js';
 import { peekPasswordSetupToken, consumePasswordSetupToken, issuePasswordSetupToken, RESET_TOKEN_TTL_MS } from '../services/passwordSetup.js';
@@ -233,6 +234,9 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
     const result = await prisma.$transaction(async (tx) => {
       let org;
       let role = 'owner';
+      if (takeoverUserId) {
+        await endMembership(tx, existing!.orgId, takeoverUserId, { userId: takeoverUserId, ...getRequestMeta(req) }, 'Registered again', { lastHolder: true });
+      }
 
       if (invitation) {
         // Joining an existing org via invite
@@ -673,6 +677,7 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res: Response): Promi
       docExtraction: seesRollout(env.DOC_EXTRACTION, user.isPlatformAdmin),
       clientFiles: seesRollout(env.CLIENT_FILES, user.isPlatformAdmin),
       releaseFirst: seesRollout(env.RELEASE_FIRST, user.isPlatformAdmin),
+      approvals: seesRollout(env.APPROVALS, user.isPlatformAdmin) || user.organization.approvalScope !== 'OFF',
       fdaPga: seesRollout(env.FDA_PGA, user.isPlatformAdmin),
       fdaSuggest: seesRollout(env.FDA_SUGGEST, user.isPlatformAdmin),
     },

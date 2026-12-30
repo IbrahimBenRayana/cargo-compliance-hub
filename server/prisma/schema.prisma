@@ -31,6 +31,8 @@ model Organization {
   approvalScope       String   @default("OFF") @map("approval_scope") @db.VarChar(8)
   /// People may send without approval in an emergency, with a reason.
   emergencySend       Boolean  @default(false) @map("emergency_send")
+  /// What was asked for or approved before the last change of the scope does not count.
+  approvalScopeSince  DateTime? @map("approval_scope_since") @db.Timestamptz()
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -2313,7 +2315,8 @@ model FilingApprover {
   endedReason     String?   @map("ended_reason") @db.VarChar(200)
 
   organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Not deleted with the person: approvals point at the right they were given under.
+  user         User         @relation(fields: [userId], references: [id], onDelete: NoAction)
 
   /// One live right per person and organization: partial unique index in the migration.
   @@index([orgId, endedAt])
