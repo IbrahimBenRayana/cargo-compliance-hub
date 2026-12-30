@@ -29,6 +29,7 @@ import apiKeyRoutes from './routes/apiKeys.js';
 import webhookRoutes from './routes/webhooks.js';
 import publicApiRoutes from './routes/publicApi.js';
 import complianceRoutes from './routes/compliance.js';
+import fdaReferenceRoutes from './routes/fdaReference.js';
 import dashboardRoutes from './routes/dashboard.js';
 import filingRoutes from './routes/filings.js';
 import submissionLogRoutes from './routes/submissionLogs.js';
@@ -170,6 +171,7 @@ app.use('/api/v1/importer-profiles', importerProfilesRoutes);
 app.use('/api/v1/clients', clientRoutes);
 app.use('/api/v1/duty-calculation', dutyCalculationRoutes);
 app.use('/api/v1/compliance', complianceRoutes);
+app.use('/api/v1/fda', fdaReferenceRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/tracking', trackingRoutes);
 // Public, unauthenticated — marketing-site contact form. Rate-limited per IP
