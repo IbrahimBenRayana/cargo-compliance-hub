@@ -27,6 +27,10 @@ model Organization {
   ctpatStatus         String   @default("UNKNOWN") @map("ctpat_status") @db.VarChar(10)
   /// What nobody here may send despite: CLIENT, POWER, BOND (services/clients/readiness.ts).
   sendStops           String[] @default([]) @map("send_stops")
+  /// What needs an approval before it goes to CBP: OFF | ENTRIES | ALL (docs/specs/filing-approval.md).
+  approvalScope       String   @default("OFF") @map("approval_scope") @db.VarChar(8)
+  /// People may send without approval in an emergency, with a reason.
+  emergencySend       Boolean  @default(false) @map("emergency_send")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -62,6 +66,8 @@ model Organization {
   entryNumberBlocks EntryNumberBlock[]
   cbpTransmissions  CbpTransmission[]
   airHouseWaybills  AirHouseWaybill[]
+  filingApprovers   FilingApprover[]
+  filingApprovals   FilingApproval[]
 
   @@map("organizations")
   cbpConfig        OrgCbpConfig?
@@ -148,6 +154,7 @@ model User {
   clientsCreated          Client[]
   clientPowersCreated     ClientPowerOfAttorney[]
   clientChecksCreated     ClientImporterCheck[]
+  approverRights          FilingApprover[]
   clientBondsCreated      ClientBond[]
   clientSuppliersCreated  ClientSupplier[]
   pgaPartiesCreated       PgaParty[]
@@ -1808,6 +1815,8 @@ model CbpTransmission {
   priorState           Json?     @map("prior_state")
   /** The entry as it was sent, { payload, releaseRequested }: what CBP accepts is this, whatever the entry says by then. */
   payloadSnapshot      Json?     @map("payload_snapshot")
+  /** What let it go when approvals were on. No foreign key: a restore may bring the message back first. */
+  approvalId           String?   @map("approval_id") @db.Uuid
   /** CBP accepted this entry summary and its release; people have not been told, or the shipment billed, yet. */
   acceptanceOwed       Boolean   @default(false) @map("acceptance_owed")
   /** What the customer, and our staff, were last alerted about: UNKNOWN | ANSWER | RELEASE | NOT_SENT (services/cbp/unanswered). */
@@ -2286,4 +2295,71 @@ model PgaProductParty {
   @@id([productId, role])
   @@index([partyId])
   @@map("pga_product_parties")
+}
+
+// ─── Approval before sending (docs/specs/filing-approval.md) ─
+/// The right to approve, of one person in one organization. Ended, never
+/// deleted; naming the person again is a new right, so what was approved
+/// under the old one stays void.
+model FilingApprover {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  isLicenceHolder Boolean   @default(false) @map("is_licence_holder")
+  licenceNumber   String?   @map("licence_number") @db.VarChar(20)
+  namedById       String?   @map("named_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz()
+  endedReason     String?   @map("ended_reason") @db.VarChar(200)
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// One live right per person and organization: partial unique index in the migration.
+  @@index([orgId, endedAt])
+  @@map("filing_approvers")
+}
+
+/// One yes to one action on one record with one content. Stays when the record goes.
+model FilingApproval {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  /// filing | abi_document | inbond_filing | inbond_event | air_house_waybill. A release is an abi_document with action RELEASE.
+  entityType      String    @map("entity_type") @db.VarChar(32)
+  entityId        String    @map("entity_id") @db.Uuid
+  /// SEND | CORRECT | CANCEL | RELEASE | EVENT
+  action          String    @db.VarChar(8)
+  /// REQUESTED | OWN_SEND | EMERGENCY
+  kind            String    @db.VarChar(10)
+  /// REQUESTED | APPROVED | USED | RETURNED | CANCELLED
+  status          String    @db.VarChar(10)
+  contentHash     String    @map("content_hash") @db.VarChar(64)
+  /// The record's data as it was, for people to read.
+  content         Json
+  /// The warnings the approver saw: [{ key, message }].
+  warnings        Json      @default("[]")
+  requestedById   String?   @map("requested_by") @db.Uuid
+  requestedByName String    @map("requested_by_name") @db.VarChar(200)
+  requestedAt     DateTime  @default(now()) @map("requested_at") @db.Timestamptz()
+  decidedById     String?   @map("decided_by") @db.Uuid
+  decidedByName   String?   @map("decided_by_name") @db.VarChar(200)
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz()
+  /// The right it was approved under (filing_approvers).
+  approverId      String?   @map("approver_id") @db.Uuid
+  /// Why it was sent back, or sent in an emergency.
+  note            String?   @db.Text
+  /// Why a second filing for a bill is right.
+  duplicateReason String?   @map("duplicate_reason") @db.Text
+  /// An approver has looked at an emergency send.
+  reviewedById    String?   @map("reviewed_by") @db.Uuid
+  reviewedByName  String?   @map("reviewed_by_name") @db.VarChar(200)
+  reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  /// One live approval per record and action: partial unique index in the migration.
+  @@index([entityType, entityId])
+  @@index([orgId, status])
+  @@map("filing_approvals")
 }
