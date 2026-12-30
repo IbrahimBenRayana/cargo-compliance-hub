@@ -53,6 +53,8 @@ model Organization {
   clientChecks        ClientImporterCheck[]
   clientBonds         ClientBond[]
   clientSuppliers     ClientSupplier[]
+  pgaParties          PgaParty[]
+  pgaProducts         PgaProductProfile[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -147,6 +149,8 @@ model User {
   clientChecksCreated     ClientImporterCheck[]
   clientBondsCreated      ClientBond[]
   clientSuppliersCreated  ClientSupplier[]
+  pgaPartiesCreated       PgaParty[]
+  pgaProductsCreated      PgaProductProfile[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -2155,4 +2159,90 @@ model PgaStatusEvent {
   @@index([abiDocumentId, actionAt])
   @@index([orgId])
   @@map("pga_status_events")
+}
+
+/// A firm an organization names on agency (PGA) data, with the numbers the
+/// agency knows it by (docs/specs/fda-pga.md, New tables). Text is as long as
+/// PG19 to PG21 plus one PG60 continuation can carry.
+model PgaParty {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @map("org_id") @db.Uuid
+  name          String    @db.VarChar(100)
+  address1      String?   @db.VarChar(90)
+  address2      String?   @db.VarChar(100)
+  aptSuite      String?   @map("apt_suite") @db.VarChar(5)
+  city          String?   @db.VarChar(80)
+  stateProvince String?   @map("state_province") @db.VarChar(3)
+  country       String    @db.VarChar(2)
+  zip           String?   @db.VarChar(9)
+  /// [{ type, value }], one of each type (services/pga/parties.ts).
+  identifiers   Json      @default("[]")
+  contactName   String?   @map("contact_name") @db.VarChar(90)
+  contactPhone  String?   @map("contact_phone") @db.VarChar(15)
+  contactEmail  String?   @map("contact_email") @db.VarChar(100)
+  version       Int       @default(1)
+  lastEditor    String?   @map("last_editor") @db.VarChar(36)
+  /// Taken off the list: hidden, and kept.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById   String?   @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  products     PgaProductParty[]
+
+  @@unique([id, orgId])
+  @@index([orgId, name])
+  @@map("pga_parties")
+}
+
+/// What an organization told an agency about a product before, to fill the next
+/// shipment from after a person confirms it.
+model PgaProductProfile {
+  id                  String    @id @default(uuid()) @db.Uuid
+  orgId               String    @map("org_id") @db.Uuid
+  /// CBP agency code: FDA.
+  agency              String    @db.VarChar(3)
+  description         String    @db.VarChar(255)
+  sku                 String?   @db.VarChar(100)
+  htsNumber           String?   @map("hts_number") @db.VarChar(10)
+  program             String    @db.VarChar(3)
+  processing          String?   @db.VarChar(3)
+  productCode         String    @map("product_code") @db.VarChar(19)
+  intendedUseCode     String?   @map("intended_use_code") @db.VarChar(16)
+  tradeName           String?   @map("trade_name") @db.VarChar(100)
+  commonName          String?   @map("common_name") @db.VarChar(100)
+  countryOfProduction String?   @map("country_of_production") @db.VarChar(2)
+  /// [{ code, value?, role? }]: only what stays the same from one shipment to the next.
+  affirmations        Json      @default("[]")
+  version             Int       @default(1)
+  lastEditor          String?   @map("last_editor") @db.VarChar(36)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById         String?   @map("created_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  parties      PgaProductParty[]
+
+  @@unique([id, orgId])
+  @@index([orgId, htsNumber])
+  @@map("pga_product_profiles")
+}
+
+/// Which firm does what for a product (agency role code: MF, DEQ, FSV).
+model PgaProductParty {
+  productId String @map("product_id") @db.Uuid
+  role      String @db.VarChar(3)
+  partyId   String @map("party_id") @db.Uuid
+  orgId     String @map("org_id") @db.Uuid
+
+  product PgaProductProfile @relation(fields: [productId, orgId], references: [id, orgId], onDelete: Cascade)
+  party   PgaParty          @relation(fields: [partyId, orgId], references: [id, orgId], onDelete: Cascade)
+
+  @@id([productId, role])
+  @@index([partyId])
+  @@map("pga_product_parties")
 }

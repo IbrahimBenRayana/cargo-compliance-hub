@@ -397,7 +397,7 @@ const PG60_WIDTH = 73;
  * last space within reach, and the space starts the tail; with no space in
  * reach the cut is at the field width.
  */
-function splitForContinuation(
+export function splitForContinuation(
   value: string | undefined,
   width: number,
   field: string

@@ -36,6 +36,7 @@ describe('viewer role is read-only', () => {
     ['PATCH', '/api/v1/filings/f1'],
     ['DELETE', '/api/v1/filings/f1'],
     ['POST', '/api/v1/billing/setup-intent'],
+    ['POST', '/api/v1/pga/parties'],
   ])('refuses %s %s', async (method, url) => {
     const { status, next } = await call('viewer', method, url);
     expect(status).toHaveBeenCalledWith(403);
@@ -49,6 +50,8 @@ describe('viewer role is read-only', () => {
     ['POST', '/api/v1/auth/mfa/totp/enroll'],
     ['PATCH', '/api/v1/notifications/n1/read'],
     ['POST', '/api/v1/chat/messages'],
+    ['POST', '/api/v1/pga/parties/search'],
+    ['POST', '/api/v1/pga/products/search'],
   ])('allows %s %s', async (method, url) => {
     const { next } = await call('viewer', method, url);
     expect(next).toHaveBeenCalledOnce();

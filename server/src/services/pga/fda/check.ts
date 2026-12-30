@@ -52,9 +52,9 @@ const NON_FOOD_CONTACT_ROLES = new Set(['FD1', 'PK']);
 const DEVICE_LISTING_IUCS = new Set(['081.001', '081.002']);
 
 const AOC_BY_CODE = new Map(FDA_AOC_CODES.map((a) => [a.code, a]));
-const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+export const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 /** PG21 holds 15 characters; FDA's own examples are (713)555-8765 and (+65)9052-3529 (SG Table 6-15). */
-const PHONE = /^[0-9()+][0-9 ()+-]{6,14}$/;
+export const PHONE = /^[0-9()+][0-9 ()+-]{6,14}$/;
 /** Prior Notice parties whose registration number stands in for the street address (SG Tables 9-13, 9-14). */
 const PN_REGISTRATION_FOR_ADDRESS: Readonly<Record<string, string>> = { MF: 'PFR', FDC: 'CFR', PNS: 'SRN', PNT: 'TFR' };
 

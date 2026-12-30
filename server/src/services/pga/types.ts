@@ -51,9 +51,9 @@ export interface PgaEntryContext {
 }
 
 /** Identifier types a party may hold; each adapter maps them to its PG19 codes. */
-export type PgaIdentifierType = 'FEI' | 'DUNS' | 'FFR' | 'EIN';
+export type PgaIdentifierType = 'FEI' | 'DUNS' | 'FFR' | 'DEVICE_REG' | 'DRUG_REG' | 'EIN';
 
-/** A reusable party (the `PgaParty` book of task 5 holds these). */
+/** A party on a line. The party book (parties.ts) keeps them for the next one. */
 export interface PgaPartyData {
   name: string;
   address1?: string;

@@ -544,8 +544,8 @@ FDA panel shows them as "from the entry" and only asks for what the entry lacks.
 
 | Table | Holds | Why |
 |---|---|---|
-| `PgaParty` | An org's reusable FDA parties: name, address (PG19/PG20 limits), FEI, DUNS, food facility registration number, device or drug registration numbers, contact (name, phone, one email) | Brokers file the same manufacturers and shippers repeatedly; FEI and registrations are typed once and checked once. Same pattern as saved importers (PR #242). |
-| `PgaProductProfile` | An org's product memory: description or SKU, HTS, program, processing, product code, intended use, default AoC values, linked parties | Second shipment of the same product is filled from the first, after the user confirms. |
+| `PgaParty` | An org's reusable FDA parties: name, address (PG19/PG20 limits, with one PG60 continuation), DUNS, FEI, food facility, device or drug registration number (one of each, no EIN), contact (name, phone, one email) | Brokers file the same manufacturers and shippers repeatedly; FEI and registrations are typed once and checked once. Same pattern as saved importers (PR #242). |
+| `PgaProductProfile`, `PgaProductParty` | An org's product memory: description or SKU, HTS, program, processing, product code, intended use, default AoC values, and which party has which role. Never what changes per shipment (VES, VFT, CAN, RNO) or an unknown intended use | Second shipment of the same product is filled from the first, after the user confirms. |
 | `PgaFlagCache` | HTS-10 to CBP flag codes, source (`cbp-hts-query`, `cbp-hts-file`), as-of date, fetched at | Authoritative flag lookup (see Flags). |
 | `PgaStatusEvent` | Per entry: agency, program, CBP line and PGA line range, entry-level and line-level status, reason code, document code, hold type, message, SO72 comments, action date-time, raw record, source (SO or UC) | FDA status in the inbox; audit trail. |
 | `FdaReference*`, `FdaImportAlert*` | Known product codes, intended use codes, AoC codes, Import Alerts (see Reference data) | Pick lists, checks, AI candidates, screening. Not org-scoped; read-only to users. |
@@ -964,7 +964,7 @@ Order is by dependency. Each PR is at most about five files of logic plus tests.
 | 2 | FDA rules data: transcribe SG Tables 4-1, entity roles, IUC, AoC, PN test, per program, with table refs | none | 3-4 days |
 | 3 | `services/pga` shared engine (envelope, adapter registry, check runner) + FDA mapper; golden tests rebuilding 009, 083, 086, and 085 through a test-only NHTSA stub | 1, 2 | 4 days |
 | 4 | FDA pre-filing checks (`check.ts`) wired into the entry validator and transmit path | 2, 3 | 3-4 days |
-| 5 | Tables `PgaParty`, `PgaProductProfile`; routes; FEI and DUNS format checks | after PR #242 lands | 2-3 days |
+| 5 | Tables `PgaParty`, `PgaProductProfile`; routes under `/api/v1/pga`; FEI and DUNS format checks. **Built Dec 30 2026** (the foreign IOR rule shipped Dec 28, which replaced PR #242) | after PR #242 lands | 2-3 days |
 | 6 | Flags: `PgaFlagCache`, HTS query fetch over ABI, fallback to hint, staff refresh | C2 answer | 3 days |
 | 7 | Wizard per-line FDA panel: flag line, disclaim, program, product code picker, IUC, parties | 3-6 | 5-7 days |
 | 8 | Wizard: Prior Notice (in entry or already filed), FSVP, LACF/AF, packaging; pre-flight card | 7 | 4-5 days |
