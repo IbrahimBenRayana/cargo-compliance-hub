@@ -342,3 +342,15 @@ describe('packaging and affirmation limits', () => {
     expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.affirmations = [{ code: 'IBP', value: 'X'.repeat(31) }])))).toEqual(['FDA_AOC_QUALIFIER']);
   });
 });
+
+describe('data of the wrong shape', () => {
+  it.each([
+    ['identifiers', (d: any) => (d.parties[0].party.identifiers = 'DUNS')],
+    ['refusedBy', (d: any) => (d.refusedBy = 'CA')],
+    ['a number as text', (d: any) => (d.tradeName = 7)],
+    ['contact email', (d: any) => (d.parties[2].contact = { ...full, email: 5 })],
+    ['Prior Notice', (d: any) => (d.priorNotice = { kind: 'inEntry', containers: 'X' })],
+  ])('is refused, not a crash: %s', (_what, mutate) => {
+    expect(codes(run(BASES.COS(), mutate))).toEqual(['FDA_DATA_INVALID']);
+  });
+});

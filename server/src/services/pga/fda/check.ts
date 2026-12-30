@@ -6,6 +6,7 @@
  * The flag rules (P00, PL1, PR9, PU9, PCF) are agency-neutral and live in
  * the shared engine; this file holds what is FDA's own.
  */
+import { z } from 'zod';
 import {
   allowedIndustryCodes,
   FDA_AOC_CODES,
@@ -59,17 +60,38 @@ const PN_REGISTRATION_FOR_ADDRESS: Readonly<Record<string, string>> = { MF: 'PFR
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
-/** Shape check for data that arrives as JSON in the payload. */
+const text = z.string().optional();
+const texts = z.array(z.string()).optional();
+const lineDataSchema = z.object({
+  productCode: z.string().min(1),
+  intendedUseCode: text,
+  intendedUseDescription: text,
+  tradeName: text,
+  commonName: text,
+  countryOfProduction: z.string().min(1),
+  countryOfShipment: text,
+  refusedBy: texts,
+  parties: z.array(z.object({
+    role: z.string().min(1),
+    party: z.object({
+      name: z.string().min(1), country: z.string().min(1),
+      address1: text, address2: text, aptSuite: text, city: text, stateProvince: text, zip: text,
+      identifiers: z.array(z.object({ type: z.string(), value: z.string() })).optional(),
+    }),
+    contact: z.object({ name: text, phone: text, email: text }).optional(),
+    identifier: text,
+  })),
+  affirmations: z.array(z.object({ code: z.string().min(1), value: text, role: text })).optional(),
+  packaging: z.array(z.object({ quantityHundredths: z.number().int().nonnegative(), uom: z.string().min(1) })).optional(),
+  priorNotice: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('filed'), confirmationNumber: text }),
+    z.object({ kind: z.literal('inEntry'), vesselName: text, voyageNumber: text, carrierName: text, arrivalTime: text, railCars: texts, containers: texts }),
+  ]).optional(),
+});
+
+/** Shape check for data that arrives as JSON in the payload: what passes here is safe to read below. */
 export function isFdaLineData(data: unknown): data is FdaLineData {
-  if (typeof data !== 'object' || data === null) return false;
-  const d = data as Partial<FdaLineData>;
-  if (!str(d.productCode) || !str(d.countryOfProduction) || !Array.isArray(d.parties)) return false;
-  const partiesOk = d.parties.every(
-    (p) => typeof p === 'object' && p !== null && str(p.role) && typeof p.party === 'object' && p.party !== null && str(p.party.name) && str(p.party.country)
-  );
-  const affOk = (d.affirmations ?? []).every((a) => typeof a === 'object' && a !== null && str(a.code));
-  const packOk = (d.packaging ?? []).every((p) => Number.isInteger(p?.quantityHundredths) && p.quantityHundredths >= 0 && str(p.uom));
-  return partiesOk && affOk && packOk && Array.isArray(d.affirmations ?? []) && Array.isArray(d.packaging ?? []);
+  return lineDataSchema.safeParse(data).success;
 }
 
 export function priorNoticeInEntry(data: FdaLineData): boolean {
