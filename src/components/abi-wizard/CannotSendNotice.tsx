@@ -39,7 +39,11 @@ function CannotSendNotice({ title, subject, acknowledge, children }: { title: st
   );
 }
 
-export function AgencyGoodsNotice({ lines, outcomes }: { lines: RateLine[]; outcomes: Outcomes }) {
+export function AgencyGoodsNotice({ lines, outcomes, fdaAnswered }: {
+  lines: RateLine[]; outcomes: Outcomes;
+  /** Where FDA data can be entered: the lines that have it, or a disclaimer. */
+  fdaAnswered?: Set<number>;
+}) {
   const codes = [...new Set(lines.map((l) => l.hts).filter((h) => h.length >= 4))];
   const hints = useQueries({
     queries: codes.map((hts) => ({
@@ -49,14 +53,17 @@ export function AgencyGoodsNotice({ lines, outcomes }: { lines: RateLine[]; outc
     })),
   });
 
-  const rows = codes.flatMap((hts, i) => {
-    const on = lines.filter((l) => l.hts === hts);
+  const rows = codes.flatMap((hts, i) => [false, true].flatMap((answered) => {
+    const on = lines.filter((l) => l.hts === hts && !!fdaAnswered?.has(l.index) === answered);
+    const open = (f: { agency: string }) => !(answered && f.agency === 'FDA');
     // CBP itself is in the table for art and antiques; that is not agency data.
-    const table = (hints[i].data?.flags ?? []).filter((f) => f.agency !== 'CBP');
-    const flags = agenciesFromCodes([...new Set(on.flatMap((l) => answerFor(outcomes, l)?.pgaFlags ?? []))]);
+    const table = on.length > 0 ? (hints[i].data?.flags ?? []).filter((f) => f.agency !== 'CBP' && open(f)) : [];
+    const flags = agenciesFromCodes([...new Set(on.flatMap((l) => answerFor(outcomes, l)?.pgaFlags ?? []))]).filter(open);
     const agencies = [...new Set([...flags.map((f) => f.agency), ...table.map((f) => f.agency)])];
     return agencies.length > 0 ? [{ hts, on, table, flags, agencies }] : [];
-  });
+  }));
+  const fdaOpen = !!fdaAnswered && rows.some((r) => r.agencies.includes('FDA'));
+  const elsewhere = !fdaAnswered || rows.some((r) => r.agencies.some((a) => a !== 'FDA'));
   const failed = codes.filter((_, i) => hints[i].isError);
 
   return (
@@ -68,11 +75,13 @@ export function AgencyGoodsNotice({ lines, outcomes }: { lines: RateLine[]; outc
           acknowledge="I have checked what these goods need from each agency."
         >
           <p>
-            MyCargoLens cannot send agency (PGA) data yet. If these goods need it, CBP or the agency may hold or reject the entry.
+            {fdaOpen && 'FDA data goes on the Invoices step, under each line. '}
+            {elsewhere && `MyCargoLens cannot send ${fdaAnswered ? 'data for other agencies' : 'agency (PGA) data'} yet. `}
+            If these goods need it, CBP or the agency may hold or reject the entry.
           </p>
           <ul className="divide-y divide-amber-500/20 border-y border-amber-500/20">
             {rows.map((r) => (
-              <li key={r.hts} className="py-2">
+              <li key={`${r.hts}-${r.on[0].index}`} className="py-2">
                 <p>
                   {lineWords(r.on)}, <span className="font-mono">{formatHtsCode(r.hts)}</span>,{' '}
                   {r.flags.some((f) => f.required) ? 'is flagged as needing' : 'may need'} {list(r.agencies)} data.
@@ -91,7 +100,7 @@ export function AgencyGoodsNotice({ lines, outcomes }: { lines: RateLine[]; outc
       )}
       {failed.length > 0 && (
         <p className="text-xs text-soon">
-          Could not load the agency hints for {list(failed.map(formatHtsCode))}. Check yourself whether these goods need agency data; MyCargoLens cannot send it.
+          Could not load the agency hints for {list(failed.map(formatHtsCode))}. Check yourself whether these goods need agency data; MyCargoLens cannot send {fdaAnswered ? 'any but FDA data' : 'it'}.
         </p>
       )}
     </>

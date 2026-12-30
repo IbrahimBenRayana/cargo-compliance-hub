@@ -4,11 +4,11 @@ import type { FdaChoice, FdaProduct, Firm, PgaDeclaration } from '@/types/pga';
 import { choiceFor, clockOf, copyTo, firmsOnEntry, fromProduct, hhmmOf, kinds, leftToDo, linesOf, newDeclaration, refOf, toProduct, withKind } from '../lineData';
 
 const role = (code: string, need: 'required' | 'conditional' = 'required') => ({ code, description: code, need });
-const use = (processing: string[], code: string) => ({ processing, required: false, unkAllowed: true, codes: [{ code, description: code }] });
+const usage = (processing: string[], code: string) => ({ processing, required: false, unkAllowed: true, codes: [{ code, description: code }] });
 const CHOICES: FdaChoice[] = [
-  { id: 'COS', program: 'COS', processing: [], intendedUse: [use([], '980.000')], roles: [role('MF'), role('FD1')], affirmations: [{ code: 'ERR', description: 'Entry Review Requested', takesValue: false }] },
+  { id: 'COS', program: 'COS', processing: [], intendedUse: [usage([], '980.000')], roles: [role('MF'), role('FD1')], affirmations: [{ code: 'ERR', description: 'Entry Review Requested', takesValue: false }] },
   { id: 'FOO_PN', program: 'FOO', processing: [{ code: 'PRO', description: 'x' }, { code: 'CCW', description: 'x' }], intendedUse: [], roles: [role('PNS')], affirmations: [] },
-  { id: 'FOO_NON_PN', program: 'FOO', processing: [{ code: 'PRO', description: 'x' }, { code: 'CCW', description: 'x' }], intendedUse: [use(['PRO'], '260.000'), use(['CCW'], '980.000')], roles: [role('MF'), role('FD1'), role('FSV', 'conditional')], affirmations: [{ code: 'FSX', description: 'x', takesValue: false }] },
+  { id: 'FOO_NON_PN', program: 'FOO', processing: [{ code: 'PRO', description: 'x' }, { code: 'CCW', description: 'x' }], intendedUse: [usage(['PRO'], '260.000'), usage(['CCW'], '980.000')], roles: [role('MF'), role('FD1'), role('FSV', 'conditional')], affirmations: [{ code: 'FSX', description: 'x', takesValue: false }] },
 ];
 const FIRM: Firm = {
   id: 'f1', version: 3, name: 'Importer LLC', address1: '100 Market St', address2: null, aptSuite: null, city: 'Los Angeles', stateProvince: 'CA', zip: '90001', country: 'US',

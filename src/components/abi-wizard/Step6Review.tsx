@@ -25,6 +25,7 @@ import { readBills, vesselNameError } from './bills';
 import { quantityErrors, quantityLabel } from './quantities';
 import { iorStatusLabel } from './IorDeclarationFields';
 import { EntryTariffReview } from './EntryTariffReview';
+import { FdaReview } from './fda/FdaReview';
 
 export interface ValidationResult {
   valid: boolean;
@@ -271,6 +272,7 @@ export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
 
       {/* Estimated duties & fees — the number a filer signs for */}
       <DutyEstimateCard docId={doc?.id} />
+      <FdaReview draft={value} />
       <EntryTariffReview docId={doc?.id} value={value} onChange={onChange} />
 
       {/* Validation block */}

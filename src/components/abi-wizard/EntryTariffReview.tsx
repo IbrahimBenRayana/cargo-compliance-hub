@@ -11,7 +11,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useDutyEstimate } from '@/hooks/useAbiDocument';
 import { formatHtsCode } from '@/lib/htsFormat';
+import { useCurrentUser } from '@/hooks/useAuth';
 import { AgencyGoodsNotice, MetalCountriesNotice } from './CannotSendNotice';
+import { linesOf } from './fda/lineData';
 import { addNumber, compareLine, cottonFee, dotted, list, metalContentUnknown, type FailReason, type FoundNumber, type RateLine } from './tariffCheck';
 import { useTariffCheck } from './useTariffCheck';
 
@@ -125,6 +127,8 @@ export function EntryTariffReview({ docId, value, onChange }: {
   onChange: (patch: ABIDocumentDraft) => void;
 }) {
   const check = useTariffCheck(value);
+  const fdaOn = useCurrentUser().data?.features?.fdaPga === true;
+  const fdaAnswered = fdaOn ? new Set(linesOf(value).filter((l) => l.item.pga?.some((d) => d.agency === 'FDA')).map((l) => l.line)) : undefined;
   const estimate = useDutyEstimate(docId).data;
   const headings = useRef(new Map<number, HTMLElement | null>());
   const { lines, outcomes, ask, pending } = check;
@@ -217,7 +221,7 @@ export function EntryTariffReview({ docId, value, onChange }: {
       </Card>
 
       <MetalCountriesNotice lines={lines} outcomes={outcomes} />
-      <AgencyGoodsNotice lines={lines} outcomes={outcomes} />
+      <AgencyGoodsNotice lines={lines} outcomes={outcomes} fdaAnswered={fdaAnswered} />
     </>
   );
 }
