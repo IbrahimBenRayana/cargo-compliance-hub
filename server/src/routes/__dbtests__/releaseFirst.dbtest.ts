@@ -73,4 +73,31 @@ describe('a release before the summary', () => {
     await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'REJECTED', pendingAction: null } });
     expect(await call('PATCH', '', port('5301'))).toMatchObject({ status: 200 });
   });
+
+  it('lets the number, type and port go back, one by one, to what the release says', async () => {
+    const { id, call } = await setup();
+    const payload = (await prisma.abiDocument.findUniqueOrThrow({ where: { id } })).payload as Record<string, any>;
+    const port = (portOfEntry: string) => ({ payload: { location: { ...payload.location, portOfEntry } } });
+    await call('POST', '/release', SEND);
+    const { lastTransmissionId } = await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'REJECTED', pendingAction: null } });
+    expect(await call('PATCH', '', port('5301'))).toMatchObject({ status: 200 });
+    expect(await call('PATCH', '', { payload: { entryType: '11' } })).toMatchObject({ status: 200 });
+    // CBP had accepted it after all.
+    await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'ACCEPTED', cbpState: 'ON_FILE', acceptedVersion: { payload, transmissionId: lastTransmissionId } } });
+    expect(await call('PATCH', '', port('4601'))).toMatchObject({ status: 409 });
+    expect(await call('PATCH', '', port(payload.location.portOfEntry))).toMatchObject({ status: 200 });
+    expect(await call('PATCH', '', { payload: { entryType: '03' } })).toMatchObject({ status: 409 });
+    expect(await call('PATCH', '', { payload: { entryType: payload.entryType } })).toMatchObject({ status: 200 });
+  });
+
+  it('can be given up also when the feature is no longer shown', async () => {
+    const { id, call } = await setup();
+    await call('POST', '/release', SEND);
+    await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'REJECTED', pendingAction: null } });
+    await prisma.cbpTransmission.updateMany({ where: { application: 'SE' }, data: { status: 'REJECTED' } });
+    const { userId } = await prisma.abiDocument.findUniqueOrThrow({ where: { id } });
+    await prisma.user.update({ where: { id: userId! }, data: { isPlatformAdmin: false } });
+    expect(await call('POST', '/release', SEND)).toMatchObject({ status: 404 });
+    expect(await call('POST', '/release/give-up')).toMatchObject({ status: 200 });
+  });
 });

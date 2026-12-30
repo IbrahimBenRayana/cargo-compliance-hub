@@ -21,8 +21,7 @@ import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
-import { applyReleaseDate, applyReleaseVerdict, liveReleaseFor, repeatsRejection } from './releaseVerdicts.js';
-import { RELEASED } from './releaseLifecycle.js';
+import { applyReleaseDate, applyReleaseVerdict, liveReleaseFor, repeatsRejection, showsOnFile } from './releaseVerdicts.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
@@ -46,8 +45,8 @@ async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: Res
   if (summary.application !== 'SO') return;
   const release = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { abiDocumentId: true } });
   if (!release) return;
-  if (summary.notices?.some((n) => n.code === RELEASED)) {
-    // Released, so CBP has it, whether or not its answer reached us. Before the entry is locked, as everywhere.
+  if (showsOnFile(summary)) {
+    // CBP has it, whether or not its answer reached us. Before the entry is locked, as everywhere.
     await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['SENT', 'UNKNOWN', 'CONDITIONAL'] } }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
   }
   await applyEntryStatusNotice({ docId: release.abiDocumentId, summary });
@@ -61,6 +60,18 @@ async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: Res
  */
 const answeredAfterAll = (transmissionId: string, summary: ResponseSummary) =>
   ({ entityType: 'cbp_transmission', entityId: transmissionId, transmissionId, parsed: summary });
+
+/**
+ * The same for a release sent before its summary, but one CBP turns out to
+ * have is recorded as such: blocking the entry until somebody corrects it by
+ * hand helps nobody, and the summary must not ask for release again.
+ */
+async function lateAnswer(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary) {
+  if (tx.entityType !== 'cargo_release' || !tx.entityId || !(summary.verdict === 'ACCEPTED' || summary.application === 'SO')) return answeredAfterAll(tx.id, summary);
+  await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: 'NOT_RECEIVED' }, data: { lastError: ANSWERED_AFTER_ALL } });
+  await applyToRelease(row, tx, summary);
+  return { entityType: tx.entityType, entityId: tx.entityId, transmissionId: tx.id, parsed: summary };
+}
 
 const bare = (number: string | null | undefined) => number?.replace(/[^0-9A-Z]/gi, '') || null;
 /** Whether an answer names the filing we sent; null when it, or our record, has no number to tell by. */
@@ -115,7 +126,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
   await cbpHasIt(tx);
   if (ours === false || (ours === null && row.sharesTag)) return null;
   const about = await applyNotices(row, tx, summary);
-  if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
+  if (tx.status === 'NOT_RECEIVED') return lateAnswer(row, tx, summary);
   // CBP answers an entry twice: AX for the summary, SX for its release. Only
   // AX settles the send, or nobody would notice when that one never comes.
   const releaseOnly = tx.application === 'AE' && tx.entityType === 'abi_document' && summary.application === 'SX';
@@ -129,7 +140,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
         inbondNumber: tx.inbondNumber ?? summary.keys.inbondNumber,
       },
     });
-    if (count === 0) return answeredAfterAll(tx.id, summary); // marked so just now
+    if (count === 0) return lateAnswer(row, tx, summary); // marked so just now
     // The filing itself follows CBP's verdict (status, notify, webhook, billing).
     if (tx.entityType === 'filing' && tx.entityId) {
       await applyIsfVerdict({ filingId: tx.entityId, transmissionId: tx.id, filerCode: tx.filerCode, summary });
@@ -165,7 +176,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   });
   if (!tx || (entryNumber && await repeatsRejection(tx, entryNumber, summary))) return null;
   const about = await applyNotices(row, tx, summary);
-  if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
+  if (tx.status === 'NOT_RECEIVED') return lateAnswer(row, tx, summary);
   if (tx.entityType === 'cargo_release' && tx.entityId) {
     // It answers the send, though it does not carry our tag.
     if (summary.verdict !== 'INFO') {

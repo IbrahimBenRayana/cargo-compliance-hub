@@ -633,7 +633,8 @@ router.post('/:id/release', releaseFirst, ccApiLimiter, requireVerifiedEmail, re
   res.status(outcome.httpStatus).json(outcome.body);
 });
 
-router.post('/:id/release/give-up', releaseFirst, requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
+// Not behind the switch: turning that off must not leave an entry waiting for a release nobody can send.
+router.post('/:id/release/give-up', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const outcome = await giveUpRelease({ docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
   res.status(outcome.httpStatus).json(outcome.body);
 });

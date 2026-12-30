@@ -32,7 +32,8 @@ const INFORMAL_LIMIT = 2500;
 /** SE13 is letters, digits and spaces only. */
 const contactName = (name: string) => wireText(name).replace(/[^A-Z0-9 ]/g, ' ').replace(/ +/g, ' ').trim().slice(0, 40);
 
-function billGrouping(m: AbiManifest, mode: string, field: string, issues: ReleaseIssue[]): SeBillGrouping {
+/** Also what releaseDifferences.ts compares. */
+export function billGrouping(m: AbiManifest, mode: string, field: string, issues: ReleaseIssue[]): SeBillGrouping {
   const { bills, problems } = wireBills(m, mode);
   for (const message of problems) issues.push({ field: `${field}.bill`, message });
   const quantity = Number(m.quantity);

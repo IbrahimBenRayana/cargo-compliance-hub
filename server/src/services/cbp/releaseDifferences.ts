@@ -1,6 +1,7 @@
 /** How an entry's data compares with the release CBP accepted for it (docs/specs/release-first.md). Pure. */
 import type { AbiDocumentBody, AbiItem } from '../abi/types.js';
-import { entryBills } from './sameBill.js';
+import { wireText } from '../../abi-engine/payload/wireText.js';
+import { billGrouping } from './releaseInput.js';
 
 type Body = Partial<AbiDocumentBody> | null | undefined;
 
@@ -8,14 +9,17 @@ const flat = (v: unknown) => String(v ?? '').trim().toUpperCase();
 const bare = (v: unknown) => flat(v).replace(/[^A-Z0-9]/g, '');
 
 /** CBP finds the summary's release by these; there is no other link. */
-const keyOf = (b: Body) => [bare(b?.entryNumber), flat(b?.entryType), flat(b?.location?.portOfEntry)].join('|');
-export const changesReleaseKey = (was: Body, now: Body): boolean => keyOf(was) !== keyOf(now);
+const keyOf = (b: Body) => [bare(b?.entryNumber), flat(b?.entryType), flat(b?.location?.portOfEntry)];
+export const changesReleaseKey = (was: Body, now: Body): boolean => keyOf(was).some((v, i) => v !== keyOf(now)[i]);
+/** Whether a change of these leads anywhere but to what the release says. */
+export const leavesReleaseKey = (release: Body, was: Body, now: Body): boolean =>
+  keyOf(now).some((v, i) => v !== keyOf(was)[i] && v !== keyOf(release)[i]);
 
 const itemsOf = (b: Body): Array<Partial<AbiItem>> => (b?.manifest ?? []).flatMap((m) => m?.invoices ?? []).flatMap((inv) => inv?.items ?? []);
 const tariffsOf = (i: Partial<AbiItem>) => [i.htsNumber, ...(i.additionalHtsNumbers ?? [])].map(bare).filter(Boolean);
 const makerOf = (i: Partial<AbiItem>) => {
   const p = i.parties?.find((x) => x.type === 'manufacturer');
-  return [p?.name, p?.address, p?.city, p?.country].map(flat).filter(Boolean).join(', ');
+  return [p?.name, p?.address, p?.city, p?.country].map(wireText).filter(Boolean).join(', ');
 };
 const currencyOf = (i: Partial<AbiItem>) => flat(i.values?.currency) || 'USD';
 
@@ -41,10 +45,13 @@ function changedSet(what: string, was: string[], now: string[]): string[] {
 const changedOne = (what: string, was: unknown, now: unknown) =>
   bare(was) === bare(now) ? [] : [`${what} (release: ${flat(was) || 'none'}; now: ${flat(now) || 'none'})`];
 
+/** Each shipment's bills as a release names them, the master over its house. */
+const billsOf = (b: Body) => (b?.manifest ?? []).filter((m) => m?.bill?.mBOL || m?.bill?.hBOL)
+  .map((m) => billGrouping(m, b?.modeOfTransport ?? '', '', []).bills.map((x) => (x.issuerCode ?? '') + x.billNumber).join(' / '));
+
 /** What the release said that the entry now says differently, in words. Empty: nothing CBP would compare. */
 export function releaseDifferences(was: Body, now: Body): string[] {
   const [before, after] = [itemsOf(was), itemsOf(now)];
-  const billsOf = (b: Body) => entryBills(b && { ...b, manifest: (b.manifest ?? []).filter((m) => m?.bill) }).map((x) => (x.issuer && !x.number.startsWith(x.issuer) ? x.issuer : '') + x.number);
   const [total, totalNow] = [valueBy(before, currencyOf), valueBy(after, currencyOf)];
   const found = [
     ...changedOne('importer', was?.ior?.number, now?.ior?.number),

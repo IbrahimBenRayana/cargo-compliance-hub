@@ -61,13 +61,13 @@ export const canGiveUp = (r: ReleaseState | null): boolean =>
   isLive(r) && r.status === 'REJECTED' && r.cbpState === 'NOT_ON_FILE' && !r.pendingAction && !r.acceptedAt;
 
 /**
- * CBP's answer (SX) to the last send of the release. Null: it changes nothing.
- * An acceptance also counts after a rejection: a rejection can be a repeat of
- * an older one, and taking a release for rejected that CBP has files it twice.
+ * CBP's answer (SX) to a send of the release. Null: it changes nothing. An
+ * acceptance counts whatever we made of the send since (rejected, never left,
+ * not received): not knowing that CBP has a release is how it is filed twice.
  */
 export function afterAnswer(r: ReleaseState, verdict: 'ACCEPTED' | 'REJECTED', at: Date): Partial<ReleaseState> | null {
   if (r.cbpState !== 'NOT_ON_FILE') return null;
-  if (!r.pendingAction && !(verdict === 'ACCEPTED' && r.status === 'REJECTED')) return null;
+  if (!r.pendingAction && verdict === 'REJECTED') return null;
   return verdict === 'ACCEPTED'
     ? { status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, acceptedAt: r.acceptedAt ?? at }
     : { status: 'REJECTED', pendingAction: null };

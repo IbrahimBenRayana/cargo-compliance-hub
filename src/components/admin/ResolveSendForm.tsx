@@ -15,7 +15,7 @@ const CHOICES: { value: ResolveOutcome; label: string; effect: string }[] = [
 ];
 
 /** Our staff settle a send nobody knows whether CBP received. The server refuses while anything says CBP answered. */
-export function ResolveSendForm({ transmissionId }: { transmissionId: string }) {
+export function ResolveSendForm({ transmissionId, why = 'The connection failed while it was being sent. Check with CBP, then settle it here.' }: { transmissionId: string; why?: string }) {
   const [outcome, setOutcome] = useState<ResolveOutcome | null>(null);
   const [reason, setReason] = useState('');
   const [checkedWhere, setCheckedWhere] = useState('');
@@ -47,7 +47,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
     >
       <div>
         <h3 className="font-medium">Does CBP have this send?</h3>
-        <p className="mt-1 text-sm text-muted-foreground">The connection failed while it was being sent. Check with CBP, then settle it here.</p>
+        <p className="mt-1 text-sm text-muted-foreground">{why}</p>
       </div>
 
       <RadioGroup value={outcome ?? ''} onValueChange={(v) => setOutcome(v as ResolveOutcome)} aria-label="Does CBP have this send?">

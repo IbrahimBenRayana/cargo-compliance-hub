@@ -211,6 +211,7 @@ function TransmissionDetail({ id, onClose }: { id: string | null; onClose: () =>
           <div className="mt-4 space-y-4">
             {t.lastError && <p className="text-sm text-red-600">{t.lastError}</p>}
             {t.status === 'UNKNOWN' && <ResolveSendForm transmissionId={t.id} />}
+            {t.status === 'SENT' && t.application === 'SE' && <ResolveSendForm transmissionId={t.id} why="CBP has not answered this release. If it only repeated an earlier rejection without our tag, that may be the answer. Check with CBP, then settle it here." />}
             {t.resolution && (
               <div className="rounded-md border p-3 text-sm">
                 <p className="font-medium">{t.resolution.status === 'NOT_RECEIVED' ? 'Settled: CBP does not have it' : 'Settled: CBP has it'}</p>

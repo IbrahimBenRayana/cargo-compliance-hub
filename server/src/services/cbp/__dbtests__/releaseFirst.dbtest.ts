@@ -231,9 +231,10 @@ describe('a send that never left', () => {
     vi.spyOn(inboundJob, 'processInbound').mockResolvedValue({ ...EMPTIED, air: EMPTIED } as never);
     expect(await resolveSend({ id: tx!, outcome: 'NOT_RECEIVED', reason: 'not there', checkedWhere: 'ACE', reviewed: [], userId: d.userId })).toEqual({ ok: true, status: 'NOT_RECEIVED' });
     expect(await releaseNow(d.id)).toMatchObject({ status: 'NOT_SENT', pendingAction: null });
-    // CBP had it after all: staff are told, and nothing changes by itself.
-    expect(await says({ app: 'SX', verdict: 'ACCEPTED', entryNumber: d.bare })).toMatchObject({ entityType: 'cbp_transmission', entityId: tx });
-    expect(await releaseNow(d.id)).toMatchObject({ status: 'NOT_SENT' });
+    // CBP had it after all: staff are told, and it is on file, or the summary would ask for release again.
+    expect(await says({ app: 'SX', verdict: 'ACCEPTED', entryNumber: d.bare })).toMatchObject({ entityType: 'cargo_release', transmissionId: tx });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE' });
+    expect(await txNow(tx!)).toMatchObject({ status: 'NOT_RECEIVED', lastError: expect.any(String) });
   });
 });
 
@@ -485,15 +486,16 @@ describe('what a second look found', () => {
     expect((await releaseNow(d.id)).givenUpAt).not.toBeNull();
   });
 
-  it('nothing else goes once CBP accepted a release we took for not sent', async () => {
+  it('a release we took for not sent, and CBP accepted after all, is on file', async () => {
     const failed = await draft();
     const send = unsent();
     await transmitReleaseNative(failed.args);
     send.mockRestore();
     const { id: tx } = await prisma.cbpTransmission.findFirstOrThrow({ where: { orgId: failed.orgId } });
     await answers({ ...failed, tx }, 'ACCEPTED');
-    expect(await summary(failed)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+    expect(await releaseNow(failed.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', lastTransmissionId: tx });
     expect(await transmitReleaseNative(failed.args)).toMatchObject({ httpStatus: 409 });
+    expect(await summary(failed)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
   });
 
   it("a rejected release does not take another entry's messages once its number was changed", async () => {
@@ -678,5 +680,111 @@ describe('the summary after the release', () => {
     expect(await settle()).toEqual({ ok: true, status: 'NOT_RECEIVED' });
     expect(await entryNow(d.id)).toMatchObject({ status: 'DRAFT', pendingAction: null });
     expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', releaseDate: '20270301' });
+  });
+});
+
+describe('never two releases, and never stuck', () => {
+  const send = (d: Draft, over: Json = {}) => transmitEntryNative({ ...d.args, action: 'ADD', ...over });
+  const giveUp = (d: Draft) => giveUpRelease({ docId: d.id, orgId: d.orgId, userId: d.userId });
+  const REASON = { reason: 'BILL NOT ON FILE' };
+  const EMPTIED = { pull: { batches: [], received: 0, unreadable: 0, emptied: true, stored: 0, duplicates: 0, acked: 0, missing: 0 }, dispatch: { dispatched: 0, matched: 0, unmatched: 0, failed: 0 } };
+  const settle = async (id: string, userId: string, reviewed: string[] = []) => {
+    const [clock, queue] = [vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000), vi.spyOn(inboundJob, 'processInbound').mockResolvedValue({ ...EMPTIED, air: EMPTIED } as never)];
+    const out = await resolveSend({ id, outcome: 'NOT_RECEIVED', reason: 'not there', checkedWhere: 'ACE', reviewed, userId });
+    clock.mockRestore(); queue.mockRestore();
+    return out;
+  };
+  const unclear = async (go: () => Promise<unknown>) => {
+    const broken = vi.spyOn(cbpTransport, 'send').mockRejectedValue(new Error('timeout'));
+    await go();
+    broken.mockRestore();
+  };
+
+  it('a release staff took for not received, and CBP released after all, is on file', async () => {
+    for (const rejectedBefore of [false, true]) {
+      const d = await draft();
+      if (rejectedBefore) {
+        await transmitReleaseNative(d.args);
+        await answers({ ...d, tx: (await releaseNow(d.id)).lastTransmissionId! }, 'REJECTED', REASON);
+      }
+      await unclear(() => transmitReleaseNative(d.args));
+      const tx = (await releaseNow(d.id)).lastTransmissionId!;
+      expect(await settle(tx, d.userId)).toEqual({ ok: true, status: 'NOT_RECEIVED' });
+      await notices(d, RELEASED);
+      expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', releaseDate: '20270301', acceptedVersion: { transmissionId: tx } });
+      expect(await giveUp(d)).toMatchObject({ httpStatus: 409 });
+      expect(await send(d)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+      // Our staff still hear that they were wrong.
+      sendMail.mockClear();
+      await flagUnansweredTransmissions({ abi: true, air: true });
+      expect(await txNow(tx)).toMatchObject({ alertedFor: 'LATE' });
+    }
+  });
+
+  it('no release goes when CBP accepted a certified summary we took for lost, or only its release', async () => {
+    for (const how of ['FAILED', 'NOT_RECEIVED', 'AX REJECTED'] as const) {
+      const d = await draft();
+      if (how === 'FAILED') { const s = unsent(); await send(d); s.mockRestore(); }
+      else if (how === 'NOT_RECEIVED') { await unclear(() => send(d)); await settle((await entryNow(d.id)).lastTransmissionId!, d.userId); }
+      else await send(d);
+      const { userDataTag: tag } = await prisma.cbpTransmission.findFirstOrThrow({ where: { orgId: d.orgId } });
+      await says({ app: 'SX', verdict: 'ACCEPTED', entryNumber: d.bare, tag });
+      await says({ app: 'AX', verdict: how === 'AX REJECTED' ? 'REJECTED' : 'ACCEPTED', entryNumber: d.bare, tag });
+      expect(await transmitReleaseNative(d.args)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_NOT_ALLOWED' } });
+      expect(await prisma.cargoRelease.count({ where: { abiDocumentId: d.id } })).toBe(0);
+    }
+  });
+
+  it('a summary CBP plainly rejected leaves the way free for a release', async () => {
+    const d = await draft();
+    await send(d);
+    const { userDataTag: tag } = await txNow((await entryNow(d.id)).lastTransmissionId!);
+    await says({ app: 'SX', verdict: 'REJECTED', entryNumber: d.bare, tag, ...REASON });
+    await says({ app: 'AX', verdict: 'REJECTED', entryNumber: d.bare, tag, ...REASON });
+    expect(await transmitReleaseNative(d.args)).toMatchObject({ httpStatus: 202 });
+  });
+
+  it('no replace asks for release again once CBP has two filings', async () => {
+    const d = await sent();
+    await answers(d, 'REJECTED', REASON);
+    await giveUp(d);
+    await send(d);
+    await answers(d, 'ACCEPTED');
+    await says({ app: 'AX', verdict: 'ACCEPTED', entryNumber: d.bare, tag: (await txNow((await entryNow(d.id)).lastTransmissionId!)).userDataTag });
+    expect(await send(d, { action: 'REPLACE' })).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+  });
+
+  it('a late acceptance of the first send counts, while the second waits or after it was rejected', async () => {
+    for (const second of ['waiting', 'REJECTED', 'ACCEPTED too']) {
+      const d = await sent();
+      await answers(d, 'REJECTED', REASON);
+      await transmitReleaseNative(d.args);
+      const tx = (await releaseNow(d.id)).lastTransmissionId!;
+      if (second === 'REJECTED') await answers({ ...d, tx }, 'REJECTED', { reason: 'ALREADY ON FILE' });
+      await answers(d, 'ACCEPTED');
+      expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, acceptedVersion: { transmissionId: d.tx } });
+      // The second one's own answer still comes.
+      await answers({ ...d, tx }, second === 'ACCEPTED too' ? 'ACCEPTED' : 'REJECTED', { reason: 'ALREADY ON FILE' });
+      expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', acceptedVersion: { transmissionId: second === 'ACCEPTED too' ? tx : d.tx } });
+      expect(await send(d)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+    }
+  });
+
+  it('staff can settle a second send when all CBP sent is the first rejection again', async () => {
+    for (const status of ['UNKNOWN', 'SENT']) {
+      const d = await sent();
+      await answers(d, 'REJECTED', REASON);
+      if (status === 'UNKNOWN') await unclear(() => transmitReleaseNative(d.args));
+      else await transmitReleaseNative(d.args);
+      const tx = (await releaseNow(d.id)).lastTransmissionId!;
+      expect(await txNow(tx)).toMatchObject({ status });
+      if (status === 'SENT') expect(await settle(tx, d.userId)).toMatchObject({ ok: false, code: 'NOT_UNKNOWN' });
+      expect(await answers(d, 'REJECTED', { ...REASON, tag: null })).toBeNull();
+      const asked = await settle(tx, d.userId) as { code: string; messages: Array<{ id: string }> };
+      expect(asked).toMatchObject({ code: 'REVIEW_MESSAGES' });
+      expect(await settle(tx, d.userId, asked.messages.map((m) => m.id))).toEqual({ ok: true, status: 'NOT_RECEIVED' });
+      expect(await releaseNow(d.id)).toMatchObject({ status: 'REJECTED', pendingAction: null });
+      expect(await transmitReleaseNative(d.args)).toMatchObject({ httpStatus: 202 });
+    }
   });
 });

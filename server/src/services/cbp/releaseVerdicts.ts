@@ -8,7 +8,7 @@
 import type { CargoRelease, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { notifyIn } from '../notifications.js';
-import { afterAnswer, isLive, RELEASED, releaseDateFrom, type ReleaseState } from './releaseLifecycle.js';
+import { afterAnswer, isLive, releaseDateFrom, type ReleaseState } from './releaseLifecycle.js';
 import { formatCbpDate, type ResponseSummary } from './responses.js';
 import { summaryDueDate } from './summaryDue.js';
 
@@ -39,13 +39,20 @@ async function onRelease(releaseId: string, run: (tx: Tx, r: Held) => Promise<Ar
   for (const show of publish) show();
 }
 
-/** CBP's answer to the release that is waiting. One about an earlier send changes nothing. */
+/** CBP's answer to a send of the release. A rejection only counts for the one that is waiting; an acceptance always does. */
 export async function applyReleaseVerdict(opts: { releaseId: string; transmissionId: string; messageId: string; summary: ResponseSummary; at: Date }): Promise<void> {
   const { summary, transmissionId } = opts;
   const { verdict } = summary;
   if (verdict !== 'ACCEPTED' && verdict !== 'REJECTED') return;
   await onRelease(opts.releaseId, async (tx, r) => {
-    if (r.lastTransmissionId !== transmissionId) return [];
+    if (verdict === 'REJECTED' && r.lastTransmissionId !== transmissionId) return [];
+    const known = (r.acceptedVersion as { transmissionId?: string } | null)?.transmissionId;
+    if (r.cbpState === 'ON_FILE' && verdict === 'ACCEPTED' && r.lastTransmissionId === transmissionId && known !== transmissionId) {
+      // CBP took an earlier send first, and now the last one as well: this is what it has.
+      await tx.cargoRelease.update({ where: { id: r.id }, data: { acceptedVersion: await versionSent(tx, transmissionId) } });
+      return [];
+    }
+    if (r.abiDocument.status === 'CANCELLED') return [];
     const change = afterAnswer(r as unknown as ReleaseState, verdict, opts.at);
     if (!change) return [];
     if (verdict === 'REJECTED') {
@@ -55,44 +62,56 @@ export async function applyReleaseVerdict(opts: { releaseId: string; transmissio
       await tx.cargoRelease.update({ where: { id: r.id }, data: { ...change, lastError: JSON.stringify({ summary: summary.narrative ?? 'Rejected by CBP', errors: summary.conditions }) } });
       return [await tell(tx, r, 'entry_rejected', 'critical', 'CBP rejected the cargo release', `CBP rejected the cargo release of entry ${r.entryNumber}: ${reasons}.`, `${transmissionId}_rejected`)];
     }
-    const now = await accept(tx, r, change);
-    if (!now) return [await filedTwice(tx, r)];
+    const now = await accept(tx, r, transmissionId, change);
+    if (!now) return [await filedTwice(tx, r, transmissionId)];
     const accepted = await tell(tx, r, 'entry_accepted', 'info', 'CBP accepted the cargo release', `CBP accepted the cargo release of entry ${r.entryNumber}. The goods are not released until CBP says so.`, `${transmissionId}_accepted`);
     // Its release date can have come before we handled this.
     return [accepted, ...(await followDate(tx, now, opts.messageId))];
   });
 }
 
-/** Records that CBP has the last send. Null when the release was given up and the entry was filed together since. */
-async function accept(tx: Tx, r: Held, change: Partial<ReleaseState>): Promise<Held | null> {
-  const { abiDocument: entry, lastTransmissionId: transmissionId } = r;
-  if (r.givenUpAt && (entry.pendingAction || entry.cbpState !== 'NOT_ON_FILE' || !['DRAFT', 'REJECTED'].includes(entry.status))) return null;
-  const sent = await tx.cbpTransmission.findUnique({ where: { id: transmissionId! }, select: { payloadSnapshot: true } });
+async function versionSent(tx: Tx, transmissionId: string) {
+  const sent = await tx.cbpTransmission.findUnique({ where: { id: transmissionId }, select: { payloadSnapshot: true } });
   const { payload } = (sent?.payloadSnapshot ?? {}) as { payload?: Prisma.InputJsonValue };
-  const now = await tx.cargoRelease.update({ where: { id: r.id }, data: { ...change, lastError: null, givenUpAt: null, acceptedVersion: { payload: payload ?? null, transmissionId } } });
+  return { payload: payload ?? null, transmissionId };
+}
+
+/** Records that CBP has this send. Null when the entry was filed together with its release since. */
+async function accept(tx: Tx, r: Held, transmissionId: string, change: Partial<ReleaseState>): Promise<Held | null> {
+  const { abiDocument: entry } = r;
+  if ((entry.pendingAction || entry.cbpState !== 'NOT_ON_FILE' || !['DRAFT', 'REJECTED'].includes(entry.status))) return null;
+  const now = await tx.cargoRelease.update({
+    where: { id: r.id },
+    // While a later send waits, that stays the last one: its own answer still comes.
+    data: { ...change, lastError: null, givenUpAt: null, acceptedVersion: await versionSent(tx, transmissionId), ...(!r.pendingAction && { lastTransmissionId: transmissionId }) },
+  });
   return { ...r, ...now };
 }
 
-const filedTwice = (tx: Tx, r: Held) => tell(tx, r, 'entry_cbp_notice', 'critical', 'CBP has two filings for one entry',
-  `CBP accepted the separate cargo release of entry ${r.entryNumber} after it was given up and the entry was filed together with its release. Contact MyCargoLens support before you change this entry.`, `${r.lastTransmissionId}_twice`);
+const filedTwice = (tx: Tx, r: Held, transmissionId: string) => tell(tx, r, 'entry_cbp_notice', 'critical', 'CBP has two filings for one entry',
+  `CBP accepted the separate cargo release of entry ${r.entryNumber} although the entry was filed together with its release since. Contact MyCargoLens support before you change this entry.`, `${transmissionId}_twice`);
 
 /** A status notice about the release is stored: bring its release date, and the summary's due date, in line with all of them. */
 export const applyReleaseDate = (releaseId: string, messageId: string): Promise<void> =>
   onRelease(releaseId, (tx, r) => followDate(tx, r, messageId));
+
+/** A status notice that shows CBP has the release. A cancellation (23) says that it no longer does. */
+export const showsOnFile = (summary: ResponseSummary | null): boolean => !!summary?.notices?.some((n) => n.code !== '23');
 
 async function followDate(tx: Tx, held: Held, messageId: string): Promise<Array<() => void>> {
   let r = held;
   const stored = await tx.cbpInboundMessage.findMany({
     where: { matchedEntityType: 'cargo_release', matchedEntityId: r.id, application: 'SO' },
     orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }],
-    select: { parsed: true },
+    select: { parsed: true, transmissionId: true },
   });
   const notices = stored.flatMap((m) => (m.parsed as unknown as ResponseSummary | null)?.notices ?? []);
-  // CBP only releases what it has, so this also stands in for an answer that got lost.
-  const change = notices.some((n) => n.code === RELEASED) && r.lastTransmissionId ? afterAnswer(r as unknown as ReleaseState, 'ACCEPTED', new Date()) : null;
-  if (change) {
-    const now = await accept(tx, r, change);
-    if (!now) return [await filedTwice(tx, r)];
+  // CBP only writes about what it has, so this also stands in for an answer that got lost.
+  const about = stored.filter((m) => showsOnFile(m.parsed as unknown as ResponseSummary | null)).at(-1)?.transmissionId;
+  const change = about && r.abiDocument.status !== 'CANCELLED' ? afterAnswer(r as unknown as ReleaseState, 'ACCEPTED', new Date()) : null;
+  if (about && change) {
+    const now = await accept(tx, r, about, change);
+    if (!now) return [await filedTwice(tx, r, about)];
     r = now;
   }
   if (r.status !== 'ACCEPTED') return [];

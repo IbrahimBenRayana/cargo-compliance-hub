@@ -55,13 +55,13 @@ describe('afterAnswer', () => {
     expect(afterAnswer(waiting, 'ACCEPTED', AT)).toEqual({ status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, acceptedAt: AT });
     expect(afterAnswer(waiting, 'REJECTED', AT)).toEqual({ status: 'REJECTED', pendingAction: null });
   });
-  it('takes an acceptance over a rejection', () => {
-    expect(afterAnswer(rejected, 'ACCEPTED', AT)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE' });
+  it('takes an acceptance over whatever we thought', () => {
+    for (const r of [rejected, neverLeft, givenUp]) expect(afterAnswer(r, 'ACCEPTED', AT)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE' });
   });
   it('ignores a repeated answer, and one after a cancellation', () => {
     expect(afterAnswer(accepted, 'REJECTED', AT)).toBeNull();
     expect(afterAnswer(rejected, 'REJECTED', AT)).toBeNull();
-    expect(afterAnswer(neverLeft, 'ACCEPTED', AT)).toBeNull();
+    expect(afterAnswer(neverLeft, 'REJECTED', AT)).toBeNull();
     expect(afterAnswer({ ...cancelled, pendingAction: 'ADD' }, 'ACCEPTED', AT)).toBeNull();
   });
 });

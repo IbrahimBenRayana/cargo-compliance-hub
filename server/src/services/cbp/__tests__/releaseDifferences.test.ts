@@ -49,6 +49,29 @@ describe('releaseDifferences', () => {
   });
 });
 
+describe('bills and makers as CBP reads them', () => {
+  const vessel = (b: any, master: string, house: string) => { b.modeOfTransport = '11'; b.manifest[0].carrier.code = 'MAEU'; b.manifest[0].bill = { type: 'M', mBOL: master, hBOL: house, groupBOL: 'N', houseIssuerCode: 'ABCD' }; };
+  const pair = (was: (b: any) => void, now: (b: any) => void) => {
+    const [a, b] = [structuredClone(entryBody()) as any, structuredClone(entryBody()) as any];
+    was(a); now(b);
+    return releaseDifferences(a, b);
+  };
+  it('sees another master over the same house bill, by sea and by air', () => {
+    expect(pair((b) => vessel(b, 'MAEU11112222', 'H1'), (b) => vessel(b, 'MAEU33334444', 'H1'))).toEqual([expect.stringMatching(/^bills .*33334444/)]);
+    const air = (b: any, master: string) => { b.modeOfTransport = '40'; b.manifest[0].bill = { type: 'M', mBOL: master, hBOL: 'H1', groupBOL: 'N' }; };
+    expect(pair((b) => air(b, '16012345675'), (b) => air(b, '16099999995'))).toEqual([expect.stringMatching(/^bills/)]);
+  });
+  const truck = (b: any, bill: string, carrier: string) => { b.modeOfTransport = '30'; b.manifest[0].carrier.code = carrier; b.manifest[0].bill = { type: 'M', mBOL: bill, hBOL: bill, groupBOL: 'N' }; };
+  it('sees another truck carrier, and knows one bill typed two ways', () => {
+    expect(pair((b) => truck(b, '1234', 'ABCD'), (b) => truck(b, '1234', 'WXYZ'))).toEqual([expect.stringMatching(/^bills/)]);
+    expect(pair((b) => truck(b, 'ABCD1234', 'ABCD'), (b) => truck(b, '1234', 'ABCD'))).toEqual([]);
+  });
+  it('knows one maker typed two ways', () => {
+    const maker = (b: any, name: string, address: string) => Object.assign(item(b).parties.find((p: any) => p.type === 'manufacturer'), { name, address });
+    expect(pair((b) => maker(b, 'Société Générale', '8  INDUSTRIAL RD'), (b) => maker(b, 'SOCIETE GENERALE', '8 Industrial Rd'))).toEqual([]);
+  });
+});
+
 describe('changesReleaseKey', () => {
   const was = { ...(entryBody() as any), entryNumber: 'ABC-1234567-6' };
   it('is about the number, type and port only', () => {

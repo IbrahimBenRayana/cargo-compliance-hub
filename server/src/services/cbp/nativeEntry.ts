@@ -159,7 +159,7 @@ export async function buildNativeEntry(opts: {
 
   const allowed = canStartEntryAction(doc, opts.action);
   if (!allowed.ok) return { ok: false, httpStatus: 409, body: { error: allowed.reason, code: 'ENTRY_ACTION_NOT_ALLOWED' } };
-  const before = await releaseBefore(doc.id, opts.action === 'ADD');
+  const before = await releaseBefore(doc.id);
   if (!before.ok) return { ok: false, ...releaseFirst(before.reason) };
   const { released } = before;
   if (released && opts.action === 'DELETE') {
@@ -184,7 +184,7 @@ export async function buildNativeEntry(opts: {
 
   // An edit cannot change these (RELEASE_LOCKED); this is the last look before CBP.
   if (released && changesReleaseKey(released, body)) {
-    return { ok: false, httpStatus: 409, body: { error: 'The entry number, entry type and port of entry must be those of the release CBP accepted. Change them back first.', code: 'RELEASE_LOCKED' } };
+    return { ok: false, httpStatus: 409, body: { error: `The summary must have the entry number, type and port of the release CBP accepted: ${released.entryNumber}, type ${released.entryType}, port ${released.location?.portOfEntry}. Change them back first.`, code: 'RELEASE_LOCKED' } };
   }
 
   // Drafts save half-typed: every field, and the rules between them (lading
@@ -391,7 +391,7 @@ export async function transmitEntryNative(opts: {
         });
         if (claimed.count !== 1) return false;
         // The entry's row is ours now, so no release can be on its way unseen.
-        const before = await releaseBefore(doc.id, opts.action === 'ADD', tx);
+        const before = await releaseBefore(doc.id, tx);
         if (!before.ok) release = before.reason;
         else if (!!before.released !== built.releasedBefore) release = 'The release of this entry just changed, so nothing was sent. Reload the page.';
         return !release;

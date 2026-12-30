@@ -49,6 +49,9 @@ A release is live unless it was given up. Everything below that says "the entry 
 - An SX with our tag settles the release that sent it. An SX or SO without a tag goes to the entry's live release before `latestSend` looks for a send, so it can never land on a summary that CBP has not answered. Without a live release, the code of today handles it.
 - An SX or SO is no evidence that CBP has a summary sent without certification: staff resolve and the unanswered check leave them out for it.
 - An AX never touches the release. An SX never touches the summary.
+- An acceptance of any send of the release counts, also one we took for never sent, not received or rejected, and any status notice except a cancellation proves the same: the release is then on file with what that send said, and our staff are told. Only when the entry was filed together with its release since does nothing change: CBP then has two filings, the user is told, and nothing more goes for the entry until support has settled it.
+- No separate release goes when an earlier summary under the same number that asked for release was, or may have been, taken by CBP.
+- An untagged rejection that repeats an earlier one word for word is not taken for the answer to a later send. Staff can settle that send as not received after reading it.
 - `release_date` is worked out from all of CBP's notices on the release, in the order CBP sent them: 98 sets it from CBP's own Release Date field, 22 moves it, 99, 29 and a removed date clear it, with a notice. The due date is recomputed every time. A late or repeated message can then never bring back an older date.
 - SO 23 cancels the release and ends the entry in one transaction, also when its summary was accepted: the number is spent, nothing more can be sent, and the notice says so.
 - `SE` and `cargo_release` are added, each with a test, wherever the code lists applications or records: `isChange`, `unanswered`, `resolveSend`, `transmissionLog`, `applyNotices`, `unsentRollback`, `recordCopy`, `settleRestore`.
@@ -67,7 +70,7 @@ One shared test, "something of this entry was sent", covers the entry and its re
 
 ### What is locked
 
-While a release is waiting for CBP or on file, the entry number, filer code, entry type and port of entry cannot be edited. After a rejection they can: those are what CBP rejects most (conditions 007, 023, 055, 206). An entry that ever sent a release cannot be deleted. All else stays open: completing the summary is the point. When importer, bills, value, countries, tariff numbers or manufacturers differ from the accepted release, the app says so before the summary goes, and the sender acknowledges it.
+While a release is waiting for CBP or on file, the entry number, filer code, entry type and port of entry cannot be edited. Going back to what the release says is always possible. After a rejection they can be edited: those are what CBP rejects most (conditions 007, 023, 055, 206). An entry that ever sent a release cannot be deleted. All else stays open: completing the summary is the point. When importer, bills, value, countries, tariff numbers or manufacturers differ from the accepted release, the app says so before the summary goes, and the sender acknowledges it.
 
 ### The summary
 
