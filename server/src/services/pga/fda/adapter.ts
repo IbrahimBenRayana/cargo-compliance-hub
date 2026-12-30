@@ -8,7 +8,8 @@
 import type { PgaAffirmation, PgaDataSet, PgaEntity, PgaSourceCountry } from '../../../abi-engine/pga/builder.js';
 import type { PgaAdapter, PgaDeclaration, PgaEntryContext } from '../types.js';
 import type { FdaPartyRef } from './types.js';
-import { arrivalTimeOf, checkFda, FDA_IDENTIFICATION_CODES, isFdaLineData, MOT, sentIdentifier } from './check.js';
+import { arrivalTimeOf, checkFda, FDA_IDENTIFICATION_CODES, isFdaLineData, sentIdentifier } from './check.js';
+import { MOT } from './food.js';
 
 function entityFor(ref: FdaPartyRef): PgaEntity {
   const { party } = ref;
@@ -93,7 +94,12 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
         quantityHundredths: p.quantityHundredths,
         uom: p.uom,
       })),
+      // Who gave the lot its number goes on the first record only (SG Table 9-24).
+      lots: data.lotNumbers?.length
+        ? data.lotNumbers.map((lotNumber, i) => (i === 0 ? { lotQualifier: decl.processing === 'NSF' ? '3' as const : '1' as const, lotNumber } : { lotNumber }))
+        : undefined,
       containers: containers && containers.length > 0 ? containers : undefined,
+      dimensionsAndTracking: data.containerDimensions?.length ? { containerDimensions: data.containerDimensions } : undefined,
       // PG30: arrival from the entry; PN adds the Schedule D port, location code 2 (SG Table 9-30).
       arrival: ctx.arrival
         ? {

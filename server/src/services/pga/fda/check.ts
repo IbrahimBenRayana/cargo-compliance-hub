@@ -17,19 +17,11 @@ import {
   type FdaScenarioRules,
 } from '../../../data/fda/index.js';
 import type { PgaDeclaration, PgaEntryContext, PgaIssue } from '../types.js';
+import { checkCanned, checkFoodUnits, misformed, MOT } from './food.js';
 import type { FdaAffirmationData, FdaLineData, FdaPartyRef } from './types.js';
 
 /** Appendix PGA entity identification codes FDA takes in PG19 (SG Tables 5-14, 9-17). */
 export const FDA_IDENTIFICATION_CODES: Readonly<Record<string, string>> = { DUNS: '16', FEI: '47' };
-
-/** CBP modes of transportation, grouped for the Prior Notice rules. */
-export const MOT = {
-  water: new Set(['10', '11', '12']),
-  containerizedWater: new Set(['11']),
-  rail: new Set(['20', '21']),
-  road: new Set(['30', '31', '32', '33', '34']),
-  air: new Set(['40', '41']),
-};
 
 /** AoCs the mapper builds from the entry's facts on a PN line (SG Table 9-21). */
 export const PN_CONVEYANCE_AOCS = new Set(['VES', 'VFT', 'CAN', 'RNO']);
@@ -42,10 +34,6 @@ const FSVP_EXEMPT_INDUSTRIES = new Set(['16', '32']);
 const FSVP_STATES = new Set(
   'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR'.split(' ')
 );
-/** Process indicator codes for low-acid canned (F, E) and acidified (I) food (SG Table 10-20). */
-const LACF_PIC = new Set(['E', 'F', 'I']);
-/** The industries those indicators mean it for: 02-05, 07, 09, 12-18, 20-39, 41, 71, 72 (SG 9.13 and 10.11, Note 2). */
-const isLacfIndustry = (industry: string) => /^(0[234579]|1[2-8]|[23][0-9]|41|7[12])$/.test(industry);
 /** Roles FDA allows a PG21 on outside food (SG 5.10, 13.9). */
 const NON_FOOD_CONTACT_ROLES = new Set(['FD1', 'PK']);
 /** Device intended uses that need the DEV, DFE and LST affirmations (SG Table 11-18). */
@@ -84,7 +72,9 @@ const lineDataSchema = z.object({
     identifier: text,
   })),
   affirmations: z.array(z.object({ code: z.string().min(1), value: text, role: text })).optional(),
-  packaging: z.array(z.object({ quantityHundredths: z.number().int().nonnegative(), uom: z.string().min(1) })).optional(),
+  packaging: z.array(z.object({ quantityHundredths: z.number().int().nonnegative(), uom: z.string() })).optional(),
+  lotNumbers: texts,
+  containerDimensions: texts,
   priorNotice: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('filed'), confirmationNumber: text }),
     z.object({ kind: z.literal('inEntry'), vesselName: text, voyageNumber: text, carrierName: text, arrivalTime: text, railCars: texts, containers: texts }),
@@ -173,7 +163,8 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
   checkRoles(data, decl, scenario, at, error);
   checkParties(data, scenario, decl.processing, at, error);
   checkFsvp(data, decl, at, product?.industry, error);
-  checkAffirmations(data, decl, scenario, product, at, error, warn);
+  checkAffirmations(data, decl, scenario, at, error, warn);
+  if (scenario.program === 'FOO') checkCanned(data, product, priorNoticeInEntry(data), at, error);
 
   if (!str(data.countryOfProduction)) error('FDA_COUNTRY', `${at}.countryOfProduction`, 'Choose the country the goods were produced in (PG06).');
   if (!str(data.commonName)) error('FDA_COMMON_NAME', `${at}.commonName`, 'Add the common or usual name of the product (PG10).');
@@ -181,8 +172,13 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
     error('FDA_PACKAGING', `${at}.packaging`, 'Prior Notice needs the quantity from the largest container to the smallest package (PG26, 21 CFR 1.281(a)).');
   }
   const levels = data.packaging ?? [];
-  if (levels.some((p) => p.quantityHundredths === 0)) error('FDA_PACKAGING', `${at}.packaging`, 'Every packaging quantity must be more than zero (SG Table 6-20).');
-  if (new Set(levels.map((p) => p.uom)).size < levels.length) error('FDA_PACKAGING', `${at}.packaging`, 'Each packaging level needs its own unit; FDA takes a unit once per line (SG Table 6-20).');
+  levels.forEach((p, i) => {
+    if (p.quantityHundredths === 0) error('FDA_PACKAGING', `${at}.packaging[${i}].quantityHundredths`, 'Every packaging quantity must be more than zero (SG Table 6-20).');
+    if (p.uom === '') error('FDA_PACKAGING', `${at}.packaging[${i}].uom`, 'Choose the unit.');
+  });
+  if (scenario.program === 'FOO') checkFoodUnits(levels, at, error);
+  const units = levels.map((p) => p.uom).filter(Boolean);
+  if (new Set(units).size < units.length) error('FDA_PACKAGING', `${at}.packaging`, 'Each packaging level needs its own unit; FDA takes a unit once per line (SG Table 6-20).');
   if (levels.length > 6) error('FDA_PACKAGING', `${at}.packaging`, 'FDA takes at most six packaging levels.');
   // In-entry Prior Notice reports its own missing time (checkPriorNotice).
   if (!ctx.arrival) error('FDA_ARRIVAL', 'entry.dates.arrivalDate', 'FDA needs the arrival date on the entry (PG30).');
@@ -251,7 +247,7 @@ function checkPriorNotice(
   if (!foodForPn) return;
   if (!pn) {
     if (industry && isPriorNoticeProduct(data.productCode)) {
-      error('FDA_PN_REQUIRED', `${at}.priorNotice`, 'This product needs a Prior Notice (SG 9.4): give the confirmation number FDA gave for it.', 'FPS1');
+      error('FDA_PN_REQUIRED', `${at}.priorNotice`, 'This product needs a Prior Notice (SG 9.4): file it with this entry, or give the confirmation number FDA gave for it.', 'FPS1');
     }
     return;
   }
@@ -263,6 +259,7 @@ function checkPriorNotice(
   }
 
   // PN in the entry (SG ch. 9, 21 CFR 1.281(a)).
+  if (industry && !isPriorNoticeProduct(data.productCode)) warn('FDA_PN_NOT_NEEDED', `${at}.priorNotice`, 'FDA does not ask for a Prior Notice for this product code (SG 9.4). Check the code, or leave the Prior Notice out.');
   const mot = ctx.modeOfTransport ?? '';
   if (!str(data.countryOfShipment)) error('FDA_PN_COUNTRY_OF_SHIPMENT', `${at}.countryOfShipment`, 'Prior Notice needs the country of shipment (PG06 CSH, SG 9.5 Note 1).', 'FPE5');
   if (MOT.water.has(mot) && !str(pn.vesselName ?? ctx.vesselName)) error('FDA_PN_VESSEL', `${at}.priorNotice.vesselName`, 'Prior Notice by water needs the vessel name (AoC VES, SG Table 9-21).', 'FPN9');
@@ -277,13 +274,13 @@ function checkPriorNotice(
   if (!ctx.carrierCode && !str(pn.carrierName ?? ctx.carrierName)) {
     error('FDA_PN_CARRIER', `${at}.priorNotice.carrierName`, 'Prior Notice needs the carrier name when no SCAC or IATA code is on the entry (AoC CAN, SG Table 9-21).');
   }
-  if (MOT.containerizedWater.has(mot) && (pn.containers ?? ctx.containers ?? []).length === 0) {
-    error('FDA_PN_CONTAINERS', `${at}.priorNotice.containers`, 'Containerized food by water needs its container numbers (PG27, SG Table 9-28).', 'FPW5');
+  if (MOT.containerized.has(mot) && (pn.containers ?? ctx.containers ?? []).length === 0) {
+    error('FDA_PN_CONTAINERS', `${at}.priorNotice.containers`, 'Containerized food needs its container numbers, as on the bill (PG27, SG Table 9-28).', 'FPW5');
   }
   if (!str(ctx.portOfUnlading)) error('FDA_PN_ARRIVAL_PORT', 'entry.portOfUnlading', 'Prior Notice needs the port of arrival (PG30, SG Table 9-30).', 'FPT7');
   const time = arrivalTimeOf(data, ctx);
   if (!time || !ARRIVAL_TIME.test(time)) {
-    error('FDA_PN_ARRIVAL_TIME', `${at}.priorNotice.arrivalTime`, 'Prior Notice needs the anticipated arrival time, HHMM, with midnight as 2400 (21 CFR 1.281(a)).');
+    error('FDA_PN_ARRIVAL_TIME', `${at}.${pn.arrivalTime ? 'priorNotice.' : ''}arrivalTime`, 'Prior Notice needs the anticipated arrival time, HHMM, with midnight as 2400 (21 CFR 1.281(a)).');
   }
 
   // Timing (21 CFR 1.279(a)-(b)): a warning, never a block (spec Q7).
@@ -316,9 +313,10 @@ function checkRoles(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenar
   }
   for (const group of r.exactlyOneOf) {
     const present = group.filter((g) => seen.has(g.code));
-    if (present.length !== 1) {
-      error('FDA_ROLE_ONE_OF', `${at}.parties`, `Send exactly one of ${group.map((g) => `${g.code} (${g.description})`).join(', ')} (SG Table 9-14).`, present.length === 0 ? 'FPDL' : 'FPDM');
-    }
+    // Food in its natural state has a grower or a consolidator; other food has only its maker.
+    if (present.length === 0 && decl.processing !== 'NSF') error('FDA_ROLE_MISSING', `${at}.parties.MF`, 'Add the manufacturer (role MF, SG Table 9-14).', 'FPDL');
+    else if (present.length === 0) error('FDA_ROLE_ONE_OF', `${at}.parties`, 'Name the grower, or the consolidator when the grower is not known, or the manufacturer (SG Table 9-14).', 'FPDL');
+    else if (present.length > 1) error('FDA_ROLE_ONE_OF', `${at}.parties`, `Name only one of ${group.map((g) => `${g.code} (${g.description})`).join(', ')} (SG Table 9-14).`, 'FPDM');
   }
   // Grower (DFI) and consolidator (FDC) stand in for the manufacturer only for natural state food (SG Table 9-14).
   for (const role of ['DFI', 'FDC']) {
@@ -402,7 +400,6 @@ function checkAffirmations(
   data: FdaLineData,
   decl: PgaDeclaration,
   scenario: FdaScenarioRules,
-  product: FdaProductCodeParts | undefined,
   at: string,
   error: Report,
   warn: Report
@@ -420,6 +417,7 @@ function checkAffirmations(
     }
     if (def.qualifierRequired && !str(a.value)) error('FDA_AOC_QUALIFIER', `${aat}.value`, `Affirmation ${a.code} (${def.description}) needs its value.`);
     if ((a.value ?? '').length > 30) error('FDA_AOC_QUALIFIER', `${aat}.value`, `Affirmation ${a.code} takes at most 30 characters (SG Table 6-16).`);
+    else if (scenario.program === 'FOO' && str(a.value) && misformed(a.code, a.value)) error('FDA_AOC_FORM', `${aat}.value`, misformed(a.code, a.value)!);
     if (!inChapter.has(a.code)) warn('FDA_AOC_CHAPTER', `${aat}.code`, `Affirmation ${a.code} is not in the SG table for this line (${scenario.aoc.source}).`);
     if (pnInEntry && PN_CONVEYANCE_AOCS.has(a.code)) {
       error('FDA_AOC_FROM_ENTRY', `${aat}.code`, `${a.code} is built from the entry and the Prior Notice fields; set it there instead.`);
@@ -436,13 +434,7 @@ function checkAffirmations(
 
   // PN in the entry: the manufacturer's food facility registration or its exemption (SG Table 9-21).
   if (pnInEntry && data.parties.some((p) => p.role === 'MF') && !has('PFR', 'MF') && !has('FME', 'MF')) {
-    error('FDA_AOC_PFR', `${at}.affirmations`, "Add the manufacturer's food facility registration (PFR) or its exemption (FME), tied to role MF (SG Table 9-21).", 'FPN9');
-  }
-  // Low-acid canned or acidified food (SG Table 10-20; 21 CFR 1.73).
-  if (decl.program === 'FOO' && product && LACF_PIC.has(product.processIndicator) && isLacfIndustry(product.industry)) {
-    for (const code of ['FCE', 'SID', 'VOL']) {
-      if (!has(code)) error('FDA_AOC_LACF', `${at}.affirmations.${code}`, `Low-acid canned or acidified food needs affirmation ${code} (SG Table 10-20).`);
-    }
+    error('FDA_AOC_PFR', `${at}.affirmations.PFR`, "Add the manufacturer's food facility registration number, or the reason it has none (PFR or FME, tied to role MF, SG Table 9-21).", 'FPN9');
   }
   // Devices by intended use (SG Table 11-18; 21 CFR 1.76).
   if (decl.program === 'DEV' && DEVICE_LISTING_IUCS.has(data.intendedUseCode ?? '')) {

@@ -61,6 +61,10 @@ export function pgaEntryContext(body: AbiDocumentBody, opts: { flagsEnforced?: b
   };
 }
 
+/** "(SG Table 9-7)", "(role MF, SG Table 6-11)", "(PG10)": for whoever checks the rule, not for whoever fills in the form. */
+const CITATION = / ?\((?=[^()]*\b(?:SG|CFR|PG\d\d|AoC)\b)(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g;
+const plain = (message: string) => message.replace(CITATION, '');
+
 export interface EntryPgaResult {
   /** Issues with paths rooted at the AE line, e.g. 'lines[2].pga[0].data.productCode'. */
   issues: PgaIssue[];
@@ -83,7 +87,8 @@ export function entryPga(body: AbiDocumentBody, opts: { flagsEnforced?: boolean;
     if (declarations.length === 0) return;
     for (const issue of pgaEngine.check({ declarations }, ctx)) {
       // The app shows a full sentence without its path, so the message names the line.
-      issues.push(issue.path.startsWith('entry.') ? issue : { ...issue, path: `lines[${i}].${issue.path}`, message: `Line ${i + 1}: ${issue.message}` });
+      if (!issue.path.startsWith('entry.')) issues.push({ ...issue, path: `lines[${i}].${issue.path}`, message: `Line ${i + 1}: ${plain(issue.message)}` });
+      else if (!issues.some((said) => said.path === issue.path && said.code === issue.code)) issues.push({ ...issue, message: plain(issue.message) });
     }
   });
   if (issues.some((i) => i.severity === 'error')) return { issues, lines };
@@ -108,11 +113,10 @@ export interface DraftPgaIssue {
   message: string;
 }
 
-/** "(SG Table 9-7)", "(role MF, SG Table 6-11)", "(PG10)": for whoever checks the rule, not for whoever fills in the form. */
-const CITATION = / ?\((?=[^()]*\b(?:SG|CFR|PG\d\d|AoC)\b)(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g;
 /** Where a text the records refuse was typed. */
 const TYPED_IN: [RegExp, string][] = [
   [/tradeName/, 'data.tradeName'], [/commodityCharacteristicDescription/, 'data.commonName'], [/affirmation/, 'data.affirmations'],
+  [/lot/i, 'data.lotNumbers'], [/containerDimension/, 'data.containerDimensions'], [/container/, 'data.priorNotice.containers'], [/quantities/, 'data.packaging'],
   [/entities|entity|address|city|individualName|telephone|email/i, 'data.parties'],
 ];
 
@@ -129,7 +133,7 @@ export function checkDraftPga(body: AbiDocumentBody, opts: { now?: Date } = {}):
     const issues = pgaEngine.check({ declarations }, ctx);
     for (const { path, severity, code, message } of issues) {
       const [, declaration, field] = /^pga\[(\d+)\]\.?(.*)$/.exec(path) ?? [];
-      const said = { severity, code, message: message.replace(CITATION, '') };
+      const said = { severity, code, message: plain(message) };
       if (declaration !== undefined) found.push({ line, declaration: Number(declaration), field, ...said });
       else if (!found.some((f) => f.line === null && f.code === code)) found.push({ line: null, declaration: null, field: path, ...said });
     }

@@ -69,5 +69,9 @@ export interface FdaLineData {
   parties: FdaPartyRef[];
   affirmations?: FdaAffirmationData[];
   packaging?: FdaPackagingLevel[];
+  /** Lot numbers (PG25), given by the grower for natural state food, else by the manufacturer. */
+  lotNumbers?: string[];
+  /** Size of a can when its volume (AoC VOL) is not given (PG28): diameter and height, or width, height and length, each inches then sixteenths, '0307'. */
+  containerDimensions?: string[];
   priorNotice?: FdaPriorNotice;
 }

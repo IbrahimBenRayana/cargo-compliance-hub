@@ -42,3 +42,4 @@ export { FDA_COMMODITIES, allowedIndustryCodes } from './commodities.js';
 export { FDA_PRODUCT_CODE_PATTERN, parseFdaProductCode, isPriorNoticeProduct, type FdaProductCodeParts } from './productCode.js';
 export { FDA_AOC_CODES, isKnownAocCode } from './aocCodes.js';
 export { FDA_INDUSTRY_NAMES } from './industries.js';
+export { FDA_FOOD_BASE_UNITS, FDA_FOOD_CONTAINER_UNITS } from './foodUnits.js';
