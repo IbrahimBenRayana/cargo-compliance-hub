@@ -320,3 +320,15 @@ describe('low-acid canned and acidified food', () => {
     expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.productCode = '40LGE07')))).not.toContain('FDA_AOC_LACF');
   });
 });
+
+describe('voyage, flight or trip number (AoC VFT, SG Table 9-21)', () => {
+  const without = (d: FdaLineData) => (d.priorNotice = { kind: 'inEntry', vesselName: 'V', containers: ['MAEU1234567'], railCars: ['TTGX1'] });
+  it.each(['40', '30', '20'])('is needed by mode %s', (modeOfTransport) => {
+    expect(codes(run(BASES.FOO_PN(), without, { ...ctx, modeOfTransport, now: new Date('2026-08-19T00:00:00Z') }))).toEqual(['FDA_PN_VOYAGE']);
+  });
+  it('is asked for by water, where not every voyage has one', () => {
+    const issues = run(BASES.FOO_PN(), without);
+    expect(codes(issues)).toEqual([]);
+    expect(warnings(issues)).toEqual(['FDA_PN_VOYAGE']);
+  });
+});

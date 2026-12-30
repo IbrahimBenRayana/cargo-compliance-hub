@@ -94,6 +94,12 @@ describe('entry facts and checks', () => {
     });
   });
 
+  it('reads the vessel from the entry instead of asking again', () => {
+    const body = withPga([COSMETIC]);
+    body.manifest[0].carrier.vesselName = 'EVER GIVEN';
+    expect(pgaEntryContext(body).vesselName).toBe('EVER GIVEN');
+  });
+
   it('roots issue paths at the AE line, and entry-level ones at the entry', () => {
     const body = withPga([{ ...COSMETIC, data: { ...COSMETIC.data as object, commonName: undefined } }]);
     body.dates.arrivalDate = '';

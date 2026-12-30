@@ -51,6 +51,7 @@ export function pgaEntryContext(body: AbiDocumentBody, opts: { flagsEnforced?: b
     entryType: body.entryType,
     modeOfTransport: body.modeOfTransport,
     carrierCode: first?.carrier?.code || undefined,
+    vesselName: first?.carrier?.vesselName || undefined,
     portOfUnlading: first?.ports?.portOfUnlading || undefined,
     arrival: arrival ? { dateMMDDCCYY: arrival } : undefined,
     flagsEnforced: opts.flagsEnforced,

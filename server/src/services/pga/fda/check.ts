@@ -226,6 +226,11 @@ function checkPriorNotice(
   if (MOT.rail.has(mot) && (pn.railCars ?? ctx.railCars ?? []).length === 0) {
     error('FDA_PN_RAIL_CAR', `${at}.priorNotice.railCars`, "Prior Notice by rail needs the rail car numbers (AoC RNO); enter 'DOES NOT EXIST' if there is none (SG Table 9-21).");
   }
+  if (!str(pn.voyageNumber ?? ctx.voyageNumber)) {
+    const ask = "Prior Notice needs the voyage, flight or trip number (AoC VFT); enter 'DOES NOT EXIST' if there is none (SG Table 9-21).";
+    if (MOT.air.has(mot) || MOT.road.has(mot) || MOT.rail.has(mot)) error('FDA_PN_VOYAGE', `${at}.priorNotice.voyageNumber`, ask);
+    else if (MOT.water.has(mot)) warn('FDA_PN_VOYAGE', `${at}.priorNotice.voyageNumber`, 'Add the voyage number if the vessel has one (AoC VFT, SG Table 9-21).');
+  }
   if (!ctx.carrierCode && !str(pn.carrierName ?? ctx.carrierName)) {
     error('FDA_PN_CARRIER', `${at}.priorNotice.carrierName`, 'Prior Notice needs the carrier name when no SCAC or IATA code is on the entry (AoC CAN, SG Table 9-21).');
   }
