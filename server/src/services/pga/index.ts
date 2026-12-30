@@ -8,6 +8,7 @@
  * environment until our client rep confirms FDA authorization (spec C1).
  */
 import type { PgaLineInput } from '../../abi-engine/pga/builder.js';
+import { wireText } from '../../abi-engine/payload/wireText.js';
 import { env } from '../../config/env.js';
 import { seesRollout } from '../rollout.js';
 import type { AbiDocumentBody, AbiItem } from '../abi/types.js';
@@ -87,7 +88,7 @@ export function entryPga(body: AbiDocumentBody, opts: { flagsEnforced?: boolean;
   if (issues.some((i) => i.severity === 'error')) return { issues, lines };
   items.forEach((item, i) => {
     const declarations = (item.pga ?? []) as PgaDeclaration[];
-    const input = pgaEngine.toLineInput({ commercialDescription: (item.description ?? '').toUpperCase().slice(0, 70), declarations }, ctx);
+    const input = pgaEngine.toLineInput({ commercialDescription: wireText(item.description).slice(0, 70), declarations }, ctx);
     if (input) lines.set(i, input);
   });
   return { issues, lines };

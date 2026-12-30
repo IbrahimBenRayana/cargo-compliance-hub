@@ -5,6 +5,7 @@
  * adapter.
  */
 import type { PgaLineInput, PgaSet } from '../../abi-engine/pga/builder.js';
+import { wireText } from '../../abi-engine/payload/wireText.js';
 import type { PgaAdapter, PgaDeclaration, PgaEntryContext, PgaIssue, PgaRequirement } from './types.js';
 
 export interface PgaLineDeclarations {
@@ -31,6 +32,14 @@ export interface PgaEngine {
 }
 
 const LEVEL_RANK = { none: 0, may: 1, required: 2 } as const;
+
+/** Every text in the letters CBP reads: capitals, no accents. One with no plain form is left, and the codec refuses it. */
+function onWire<T>(v: T): T {
+  if (typeof v === 'string') return wireText(v) as T;
+  if (Array.isArray(v)) return v.map(onWire) as T;
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, onWire(x)])) as T;
+  return v;
+}
 
 export function createPgaEngine(adapters: readonly PgaAdapter[]): PgaEngine {
   const registry = new Map<string, PgaAdapter>();
@@ -147,7 +156,7 @@ export function createPgaEngine(adapters: readonly PgaAdapter[]): PgaEngine {
     // PGA line numbers restart per agency (builder), so keep each agency's sets together.
     const order = [...new Set(sets.map((s) => s.agencyCode))];
     sets.sort((a, b) => order.indexOf(a.agencyCode) - order.indexOf(b.agencyCode));
-    return { commercialDescription: line.commercialDescription, sets };
+    return { commercialDescription: wireText(line.commercialDescription), sets: sets.map((set) => ({ ...onWire(set), kind: set.kind }) as PgaSet) };
   }
 
   return { adapter: (agency) => registry.get(agency), requirement, check, toLineInput };

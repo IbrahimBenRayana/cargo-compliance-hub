@@ -144,6 +144,14 @@ describe('FDA adapter: checks the mapping relies on', () => {
 });
 
 describe('FDA adapter: mapping', () => {
+  it('sends what was typed in the letters CBP reads', () => {
+    const typed = { ...maker, name: 'Café São Paulo Ltda', city: 'São Paulo' };
+    const set = onlySet({ ...cosmetic, data: fdaData({ commonName: 'Lipstick “Rouge”', parties: [{ role: 'MF', party: typed }, ...fdaData().parties.slice(1)] }) });
+    expect(set.productName).toBe('LIPSTICK "ROUGE"');
+    expect(set.entities?.[0]).toMatchObject({ name: 'CAFE SAO PAULO LTDA', city: 'SAO PAULO' });
+    expect(engine.toLineInput({ commercialDescription: 'Crème', declarations: [cosmetic] }, ctx)?.commercialDescription).toBe('CREME');
+  });
+
   it('uses growth (262) for natural state food, then shipment and refusals', () => {
     const set = onlySet({ agency: 'FDA', program: 'FOO', processing: 'NSF', data: fdaData({ countryOfShipment: 'MX', refusedBy: ['CA', 'JP'] }) });
     expect(set.sources).toEqual([
