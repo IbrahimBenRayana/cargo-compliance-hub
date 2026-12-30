@@ -3,13 +3,16 @@
  * searching it for the wizard's product code picker (FDA PGA spec, "Where
  * FDA data enters the wizard", step 3). The org's own past codes come
  * first; results are limited to the industries SG Table 4-1 allows for the
- * line's program and processing. A typed code that is not in the table is
- * still offered when its structure and industry fit, marked not yet seen.
+ * line's program and processing. Products come from FDA's own list
+ * (productSearch.ts). A typed code is still offered when its structure and
+ * industry fit, saying whether FDA lists it.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { allowedIndustryCodes } from '../../../../data/fda/commodities.js';
 import { parseFdaProductCode } from '../../../../data/fda/productCode.js';
+import { isListedProductCode, productCodeName } from '../../../../data/fda/productCodeList.js';
 import { normalizeProductCode, type KnownCode, type KnownCodeSource } from './knownCodes.js';
+import { readCodePrefix, searchFdaProducts } from './productSearch.js';
 
 type Db = Pick<PrismaClient, 'fdaReferenceProductCode' | '$queryRaw' | '$transaction'>;
 
@@ -88,22 +91,32 @@ export interface ProductCodeHit {
   sources: string[];
 }
 
+/** `complete` when the product takes no middle letters, so its code is whole as it is. */
+export interface ProductHit {
+  code: string;
+  complete: boolean;
+  names: string[];
+  className: string;
+  industryName: string;
+}
+
 export interface ProductCodeSearch {
   /** Industries Table 4-1 allows for the program and processing; null when no program was given or the pair is unknown. */
   industries: string[] | null;
   /** Codes this org used before, latest first. */
   usedBefore: Array<ProductCodeHit & { lastUsedAt: string }>;
   known: ProductCodeHit[];
-  /** The query itself, when it is a whole 7-character code. */
-  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean };
+  /** Products in FDA's list, with "-" for the two middle letters the user then chooses. */
+  products: ProductHit[];
+  /** The query itself, when it is a whole 7-character code; `listed` when FDA's list has it. */
+  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean; listed: boolean; description: string | null };
 }
-
-const CODE_QUERY = /^\d{2}[A-Z0-9 -]*$/;
 
 /** What the user typed, read as a code prefix (starts with two digits) or as words. */
 function readQuery(q: string): { codePrefix?: string; words: string[] } {
+  const codePrefix = readCodePrefix(q);
+  if (codePrefix) return { codePrefix, words: [] };
   const t = q.trim().toUpperCase();
-  if (CODE_QUERY.test(t)) return { codePrefix: t.replace(/\s+/g, ''), words: [] };
   return { words: t.split(/\s+/).filter((w) => w.length > 1).slice(0, 6) };
 }
 
@@ -120,12 +133,14 @@ export async function searchProductCodes(
     ...(codePrefix && { code: { startsWith: codePrefix } }),
     ...(words.length > 0 && { AND: words.map((w) => ({ description: { contains: w, mode: 'insensitive' as const } })) }),
   };
-  const known = await db.fdaReferenceProductCode.findMany({
+  // Import Alerts write "--" for any packaging or process: FDA takes no such code on an entry, so those
+  // are left to the product list. Read a few more rows than asked for, to fill the page without them.
+  const known = (await db.fdaReferenceProductCode.findMany({
     where,
     orderBy: [{ refusalRows: 'desc' }, { code: 'asc' }],
-    take: limit,
+    take: limit * 5,
     select: { code: true, description: true, industry: true, sources: true },
-  });
+  })).filter((k) => isListedProductCode(k.code)).slice(0, limit);
 
   const used = await db.$queryRaw<Array<{ code: string; last: Date }>>`
     SELECT j.code #>> '{}' AS code, max(d.updated_at) AS last
@@ -146,7 +161,7 @@ export async function searchProductCodes(
     .map((u) => ({
       code: u.code,
       industry: u.code.slice(0, 2),
-      description: described.get(u.code)?.description ?? null,
+      description: described.get(u.code)?.description ?? productCodeName(u.code),
       sources: described.get(u.code)?.sources ?? [],
       lastUsedAt: u.last.toISOString(),
     }))
@@ -163,7 +178,13 @@ export async function searchProductCodes(
       industryFits: !!parts && (!industries || industries.includes(parts.industry)),
       known: known.some((k) => k.code === codePrefix) || described.has(codePrefix) ||
         !!(await db.fdaReferenceProductCode.findUnique({ where: { code: codePrefix }, select: { code: true } })),
+      listed: isListedProductCode(codePrefix),
+      description: productCodeName(codePrefix),
     };
   }
-  return { industries, usedBefore, known: known.filter((k) => !usedSet.has(k.code)), ...(typed && { typed }) };
+  const products = searchFdaProducts(opts.q ?? '', industries, limit).map(({ industry, classCode, product, names, className, industryName }) => {
+    const code = `${industry}${classCode}--${product}`;
+    return { code, complete: isListedProductCode(code), names, className, industryName };
+  });
+  return { industries, usedBefore, known: known.filter((k) => !usedSet.has(k.code)), products, ...(typed && { typed }) };
 }

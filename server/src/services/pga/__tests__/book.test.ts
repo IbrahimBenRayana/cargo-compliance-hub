@@ -51,13 +51,13 @@ describe('partySchema', () => {
   });
 });
 
-const PRODUCT = { description: 'Roasted seaweed snack', program: 'FOO', processing: 'PRO', productCode: '37KGT05', countryOfProduction: 'KR' };
+const PRODUCT = { description: 'Roasted seaweed snack', program: 'FOO', processing: 'PRO', productCode: '37KGT15', countryOfProduction: 'KR' };
 const ID = '7b0f3c1e-5b1c-4d38-9f0c-0d5f3f2a1b11';
 const product = (over: Json = {}) => productSchema.safeParse({ ...PRODUCT, ...over });
 
 describe('productSchema', () => {
   it('takes a product and writes its codes one way', () => {
-    expect(product({ htsNumber: '2008.99.61 00', productCode: ' 37kgt05 ', sku: 'SW-1' }).data).toMatchObject({ agency: 'FDA', htsNumber: '2008996100', productCode: '37KGT05', sku: 'SW-1', parties: [], affirmations: [] });
+    expect(product({ htsNumber: '2008.99.61 00', productCode: ' 37kgt15 ', sku: 'SW-1' }).data).toMatchObject({ agency: 'FDA', htsNumber: '2008996100', productCode: '37KGT15', sku: 'SW-1', parties: [], affirmations: [] });
   });
 
   it.each([

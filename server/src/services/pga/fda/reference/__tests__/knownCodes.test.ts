@@ -153,6 +153,12 @@ describe('searchProductCodes', () => {
     }));
   });
 
+  it('leaves out codes FDA does not take on an entry, such as an Import Alert\'s "--" for any packaging', async () => {
+    const row = (code: string) => ({ code, description: 'x', industry: code.slice(0, 2), sources: ['fda-import-alert'] });
+    db.fdaReferenceProductCode.findMany.mockResolvedValueOnce([row('16A--45'), row('16AEE45')]);
+    expect((await searchProductCodes(db as never, { orgId: 'org-1', q: 'tuna' })).known.map((k) => k.code)).toEqual(['16AEE45']);
+  });
+
   it('reads a query that starts with two digits as a code, spaces or not', async () => {
     await searchProductCodes(db as never, { orgId: 'org-1', q: '53 a' });
     expect(db.fdaReferenceProductCode.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { code: { startsWith: '53A' } } }));
@@ -160,18 +166,31 @@ describe('searchProductCodes', () => {
 
   it('offers a typed whole code it has not seen, saying whether it fits', async () => {
     const r = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '53A--99' });
-    expect(r.typed).toEqual({ code: '53A--99', valid: true, industryFits: true, known: false });
+    expect(r.typed).toEqual({ code: '53A--99', valid: true, industryFits: true, known: false, listed: false, description: expect.stringMatching(/Baby Products/) });
+    expect((await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '53GK-05' })).typed).toMatchObject({ known: false, listed: true });
     const wrong = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '16A--99' });
     expect(wrong.typed).toMatchObject({ valid: true, industryFits: false });
   });
 
-  it("puts the org's own past codes first, with FDA's wording, and keeps them out of the rest", async () => {
-    db.$queryRaw.mockResolvedValue([{ code: '53A--01', last: new Date('2026-12-01') }, { code: '16A--01', last: new Date('2026-11-01') }]);
-    db.fdaReferenceProductCode.findMany
-      .mockResolvedValueOnce([{ code: '53A--01', description: 'Lipstick', industry: '53', sources: ['fda-refusals'] }, { code: '53A--02', description: 'Lip gloss', industry: '53', sources: ['fda-refusals'] }])
-      .mockResolvedValueOnce([{ code: '53A--01', description: 'Lipstick', sources: ['fda-refusals'] }]);
+  it("finds products in FDA's own list, inside the program's industries", async () => {
+    const r = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: 'lipstick' });
+    expect(r.products[0]).toMatchObject({ code: '53G--05', complete: false });
+    expect((await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS' })).products).toEqual([]);
+  });
+
+  it("names a past code from FDA's list when no refusal or alert describes it", async () => {
+    db.$queryRaw.mockResolvedValue([{ code: '53GK-05', last: new Date('2026-12-01') }]);
     const r = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS' });
-    expect(r.usedBefore).toEqual([{ code: '53A--01', industry: '53', description: 'Lipstick', sources: ['fda-refusals'], lastUsedAt: '2026-12-01T00:00:00.000Z' }]);
-    expect(r.known.map((k) => k.code)).toEqual(['53A--02']);
+    expect(r.usedBefore[0].description).toMatch(/^Lipstick.* · Sticks$/);
+  });
+
+  it("puts the org's own past codes first, with FDA's wording, and keeps them out of the rest", async () => {
+    db.$queryRaw.mockResolvedValue([{ code: '53GK-05', last: new Date('2026-12-01') }, { code: '16A--01', last: new Date('2026-11-01') }]);
+    db.fdaReferenceProductCode.findMany
+      .mockResolvedValueOnce([{ code: '53GK-05', description: 'Lipstick', industry: '53', sources: ['fda-refusals'] }, { code: '53GK-01', description: 'Lip gloss', industry: '53', sources: ['fda-refusals'] }])
+      .mockResolvedValueOnce([{ code: '53GK-05', description: 'Lipstick', sources: ['fda-refusals'] }]);
+    const r = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS' });
+    expect(r.usedBefore).toEqual([{ code: '53GK-05', industry: '53', description: 'Lipstick', sources: ['fda-refusals'], lastUsedAt: '2026-12-01T00:00:00.000Z' }]);
+    expect(r.known.map((k) => k.code)).toEqual(['53GK-01']);
   });
 });

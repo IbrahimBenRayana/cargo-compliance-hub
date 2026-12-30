@@ -57,6 +57,29 @@ describe('GET /fda/product-codes', () => {
   });
 });
 
+describe('GET /fda/product-codes/:code', () => {
+  const read = (code: string) => {
+    const res = {
+      statusCode: 200, body: undefined as unknown,
+      status(c: number) { this.statusCode = c; return this; },
+      set() { return this; },
+      json(b: unknown) { this.body = b; return this; },
+    };
+    handler('/product-codes/:code')({ params: { code }, user: { id: 'u1', orgId: 'o1' } }, res, vi.fn());
+    return res;
+  };
+
+  it("names the code and gives the letters FDA allows, before they are chosen too", () => {
+    expect(read('16aee45').body).toMatchObject({ code: '16AEE45', detail: { listed: true, subclassName: 'Metal' } });
+    expect(read('16A--45').body).toMatchObject({ detail: { listed: false, subclassName: null } });
+  });
+
+  it('says when FDA does not list the product, and refuses what is no code', () => {
+    expect(read('16AEE00').body).toMatchObject({ detail: null });
+    expect(read('tuna').statusCode).toBe(400);
+  });
+});
+
 describe('POST /fda/product-code-suggestions (staff only)', () => {
   const RESULT = {
     status: 'suggested', chips: [{ code: '16A--04', description: 'Bass', evidence: ['SEABASS'], confidence: 'high' }], questions: [],
