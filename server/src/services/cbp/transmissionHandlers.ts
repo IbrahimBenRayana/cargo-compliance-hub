@@ -21,7 +21,7 @@ import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
-import { applyReleaseDate, applyReleaseVerdict, liveReleaseFor, repeatsRejection, showsOnFile } from './releaseVerdicts.js';
+import { applyReleaseDate, applyReleaseVerdict, heldSend, liveReleaseFor, oldNumberCancelled, repeatsRejection, showsOnFile } from './releaseVerdicts.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
@@ -44,13 +44,17 @@ async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: Res
   if (summary.application === 'SX') await applyReleaseVerdict({ releaseId, transmissionId: tx.id, messageId: row.id, summary, at: row.receivedAt ?? new Date() });
   if (summary.application !== 'SO') return;
   const release = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { abiDocumentId: true } });
-  if (!release) return;
+  if (!release || !tx.entryNumber) return;
   if (showsOnFile(summary)) {
     // CBP has it, whether or not its answer reached us. Before the entry is locked, as everywhere.
     await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['SENT', 'UNKNOWN', 'CONDITIONAL'] } }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
   }
-  await applyEntryStatusNotice({ docId: release.abiDocumentId, summary });
   await applyReleaseDate(releaseId, row.id);
+  // After a rejection the entry can get another number. What CBP then writes about the old one is not about the entry, unless that is the release it has.
+  const now = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { entryNumber: true, cbpState: true, abiDocument: { select: { entryNumber: true } } } });
+  const current = bare(now?.abiDocument.entryNumber)?.toUpperCase() === tx.entryNumber || (now?.cbpState !== 'NOT_ON_FILE' && now?.entryNumber === tx.entryNumber);
+  if (current) await applyEntryStatusNotice({ docId: release.abiDocumentId, summary });
+  else if (summary.notices?.some((n) => n.code === '23')) await oldNumberCancelled(releaseId, tx.entryNumber);
 }
 
 /**
@@ -169,7 +173,9 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   const aboutRelease = ['SX', 'SO'].includes(summary.application);
   // A release sent before the summary has these to itself, whatever was sent after it.
   const release = aboutRelease && entryNumber ? await liveReleaseFor(entryNumber) : null;
-  const ofRelease = release && await latestSend({ environment: row.environment, entryNumber, entityType: 'cargo_release', entityId: release.id });
+  // Notices are about what CBP has, not about a later send it may never have taken.
+  const held = summary.application === 'SO' ? heldSend(release) : undefined;
+  const ofRelease = held ? await prisma.cbpTransmission.findUnique({ where: { id: held } }) : release && await latestSend({ environment: row.environment, entryNumber, entityType: 'cargo_release', entityId: release.id });
   const tx = ofRelease || await latestSend({
     environment: row.environment,
     ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber, ...(!aboutRelease && { application: { not: 'SE' } }) }),
@@ -182,6 +188,8 @@ export const businessKeyHandler: InboundHandler = async (row) => {
     if (summary.verdict !== 'INFO') {
       await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { notIn: ['FAILED', 'NOT_RECEIVED', 'ACCEPTED', 'REJECTED'] } }, data: { status: summary.verdict, respondedAt: new Date() } });
     }
+    // Our staff may have settled it as not received just now.
+    if (await prisma.cbpTransmission.count({ where: { id: tx.id, status: 'NOT_RECEIVED' } })) return lateAnswer(row, tx, summary);
     await applyToRelease(row, tx, summary);
   }
   // A cargo release response (SX) may come without our tag.

@@ -83,7 +83,7 @@ export async function buildNativeRelease(opts: { docId: string; orgId: string; u
   const allowed = canSendRelease(doc, releaseState(release));
   if (!allowed.ok) return refuse(409, allowed.reason, 'RELEASE_NOT_ALLOWED');
   if (release && await cbpTookRelease(release.id)) return refuse(409, TAKEN_AFTER_ALL, 'RELEASE_NOT_ALLOWED');
-  if (await cbpTookSummary(doc.id, String((doc.payload as { entryNumber?: unknown } | null)?.entryNumber ?? ''))) return refuse(409, SUMMARY_TAKEN, 'RELEASE_NOT_ALLOWED');
+  if (await cbpTookSummary(doc.id)) return refuse(409, SUMMARY_TAKEN, 'RELEASE_NOT_ALLOWED');
 
   const body = doc.payload as unknown as AbiDocumentBody;
   const config = await loadOrgCbpConfig(opts.orgId);
@@ -205,7 +205,7 @@ export async function transmitReleaseNative(opts: {
         const now = await tx.abiDocument.findUnique({ where: { id: doc.id }, include: { cargoRelease: true } });
         // The entry as it was checked, and the release `prior` was read from.
         if (!now || now.version !== doc.version || now.cargoRelease?.updatedAt.getTime() !== seen?.updatedAt.getTime()) return false;
-        if (!canSendRelease(now, releaseState(now.cargoRelease)).ok || (seen && await cbpTookRelease(id, tx)) || await cbpTookSummary(doc.id, entryNumber, tx)) return false;
+        if (!canSendRelease(now, releaseState(now.cargoRelease)).ok || (seen && await cbpTookRelease(id, tx)) || await cbpTookSummary(doc.id, tx)) return false;
         const sending = { entryNumber, status: 'SENT', pendingAction: 'ADD', lastTransmissionId: transmissionId, lastError: null, givenUpAt: null };
         await tx.cargoRelease.upsert({ where: { id }, create: { id, orgId: doc.orgId, abiDocumentId: doc.id, ...sending }, update: sending });
         return true;

@@ -252,8 +252,10 @@ async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> 
   if (!CAN_SEND_AGAIN.includes(reason)) return true;
   // An entry and the release before it are one filing to the customer.
   const release = tx.entityId && (tx.entityType === 'cargo_release' || tx.entityType === 'abi_document')
-    ? await prisma.cargoRelease.findFirst({ where: tx.entityType === 'cargo_release' ? { id: tx.entityId } : { abiDocumentId: tx.entityId }, select: { id: true, abiDocumentId: true } })
+    ? await prisma.cargoRelease.findFirst({ where: tx.entityType === 'cargo_release' ? { id: tx.entityId } : { abiDocumentId: tx.entityId }, select: { id: true, abiDocumentId: true, cbpState: true } })
     : null;
+  // CBP took another send of this release: there is nothing to send again.
+  if (release && tx.entityType === 'cargo_release' && release.cbpState !== 'NOT_ON_FILE') return false;
   const same = release
     ? { OR: [{ entityType: 'cargo_release', entityId: release.id }, { entityType: 'abi_document', entityId: release.abiDocumentId }] }
     : { entityType: tx.entityType, entityId: tx.entityId };
@@ -352,7 +354,7 @@ const STAFF_WORDS: Record<Reason, string> = {
   UNKNOWN: 'delivery not confirmed, CBP may or may not have it. Do not send it again',
   NOT_SENT: 'interrupted before it left, can be sent again (the customer was not told)',
   NOT_RECEIVED: 'found not to be with CBP, can be sent again (the customer was not told)',
-  LATE: 'marked as not received, but CBP has now answered it. Check for a double filing before anything is sent again; nothing was changed',
+  LATE: 'marked as not received, but CBP has now answered it. Check for a double filing before anything is sent again. A cargo release that CBP accepted is on file now; nothing else was changed',
   UNCLEAR: 'CBP answered with neither yes nor no. Read its answer on the CBP traffic page',
 };
 const SILENCE_WORDS: Record<Silence, string> = {

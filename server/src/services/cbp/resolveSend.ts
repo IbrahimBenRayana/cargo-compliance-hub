@@ -19,7 +19,7 @@ import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { scopeWhere } from './dispatcher.js';
 import { answersRead, processInbound } from './inboundJob.js';
 import { isChange } from './latestSend.js';
-import { repeatsRejection } from './releaseVerdicts.js';
+import { heldSend, repeatsRejection } from './releaseVerdicts.js';
 import { summarizeResponse } from './responses.js';
 import { UNSOLICITED, couldBeAbout, isAir } from './unanswered.js';
 import { restore, type PriorState } from './unsentRollback.js';
@@ -72,8 +72,7 @@ async function decide(db: Prisma.TransactionClient, request: ResolveRequest, rea
   await db.$queryRaw`SELECT id FROM cbp_transmissions WHERE id = ${request.id}::uuid FOR UPDATE`;
   const tx = await db.cbpTransmission.findUnique({ where: { id: request.id } });
   if (!tx) return refuse('NOT_FOUND', 'Transmission not found.');
-  // A release that went out, when all CBP said since is an earlier rejection again: perhaps that is its answer.
-  const maybeRejected = tx.status === 'SENT' && tx.entityType === 'cargo_release' && request.outcome === 'NOT_RECEIVED' && (await repeats(db, tx)).size > 0;
+  const maybeRejected = request.outcome === 'NOT_RECEIVED' && await mayBeRejected(tx, db);
   if (tx.status !== 'UNKNOWN' && !maybeRejected) return refuse('NOT_UNKNOWN', `This send is ${tx.status}. Only one with an unknown outcome can be settled here.`);
 
   const started = tx.sendStartedAt ?? tx.createdAt;
@@ -141,6 +140,10 @@ async function repeats(db: Prisma.TransactionClient, tx: CbpTransmission): Promi
   return new Set(found.flat());
 }
 
+/** A release still waiting, while CBP repeated an earlier rejection: perhaps that is its answer. Our staff may settle it then. */
+export const mayBeRejected = async (tx: CbpTransmission, db: Prisma.TransactionClient = prisma): Promise<boolean> =>
+  tx.status === 'SENT' && tx.entityType === 'cargo_release' && (await repeats(db, tx)).size > 0;
+
 /** What CBP sent since: `answers` show, or may show once handled, that it has this send; `unclear` is for a person to read. */
 async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<{ answers: HeldMessage[]; unclear: HeldMessage[] }> {
   const air = isAir(tx);
@@ -178,11 +181,15 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
     && !!(await db.cargoRelease.findUnique({ where: { abiDocumentId: tx.entityId! }, select: { id: true } }));
 
   const again = await repeats(db, tx);
+  const release = tx.entityType === 'cargo_release' && tx.entityId ? await db.cargoRelease.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, acceptedVersion: true } }) : null;
+  const held = heldSend(release);
 
   /** Whether a message shows that CBP has this send; null when it is about something else. */
   function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
     // "Not on file", "deleted" or "not authorized", in answer to a status query.
     const notOnFile = air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText);
+    // About the send of this release that CBP does have.
+    if (held && held !== tx.id && row.transmissionId === held) return null;
     if (row.transmissionId && earlierIds.includes(row.transmissionId)) {
       // Refused then, or about the version before this change: that says nothing about this send.
       return change || notOnFile || refused(row.parsed) ? 'unclear' : 'has it';
@@ -239,8 +246,8 @@ async function recordExists(db: Prisma.TransactionClient, prior: PriorState, ent
     case 'cargo_release': {
       const release = await db.cargoRelease.findUnique({ where: { id: entityId }, select: { cbpState: true, acceptedVersion: true } });
       // CBP accepted an earlier send while this one waited: there is nothing to put back.
-      const settledByAnother = release?.cbpState === 'ON_FILE' && (release.acceptedVersion as { transmissionId?: string } | null)?.transmissionId !== sendId;
-      return !!release && !settledByAnother;
+      const held = heldSend(release);
+      return !!release && (!held || held === sendId);
     }
     case 'abi_document': return !!(await db.abiDocument.findUnique({ where: { id: entityId }, select: { id: true } }));
   }

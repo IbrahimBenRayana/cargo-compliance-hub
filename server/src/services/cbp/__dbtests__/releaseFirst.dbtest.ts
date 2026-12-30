@@ -787,4 +787,154 @@ describe('never two releases, and never stuck', () => {
       expect(await transmitReleaseNative(d.args)).toMatchObject({ httpStatus: 202 });
     }
   });
+
+  /** As the edit route does: the number is a column as well. */
+  const renumber = async (d: Draft) => {
+    const { entryNumber } = await makeEntry(d.orgId, d.userId, d.filerCode);
+    await prisma.abiDocument.deleteMany({ where: { orgId: d.orgId, entryNumber } });
+    await edit(d.id, (p) => { p.entryNumber = entryNumber; });
+    await prisma.abiDocument.update({ where: { id: d.id }, data: { entryNumber } });
+    return { ...d, bare: entryNumber!.replace(/-/g, '') };
+  };
+  const last = async (d: Draft) => (await releaseNow(d.id)).lastTransmissionId!;
+  const tagOf = async (d: Draft) => (await txNow((await entryNow(d.id)).lastTransmissionId!)).userDataTag;
+  /** Sent, and settled by our staff as not received. */
+  async function lost() {
+    const d = await draft();
+    await unclear(() => transmitReleaseNative(d.args));
+    const tx = await last(d);
+    await settle(tx, d.userId);
+    return { ...d, tx };
+  }
+  async function rejected() {
+    const d = await sent();
+    await answers(d, 'REJECTED', REASON);
+    return d;
+  }
+
+  it('a cancellation of a number the entry no longer has leaves the entry alone', async () => {
+    for (const start of [lost, async () => { const d = await rejected(); await giveUp(d); return d; }]) {
+      const old = await start();
+      const d = await renumber(old);
+      await send(d);
+      for (const app of ['SX', 'AX']) await says({ app, verdict: 'ACCEPTED', entryNumber: d.bare, tag: await tagOf(d) });
+      await notices(old, notice('23', '030527'), notice('26', '030527'));
+      expect(await entryNow(d.id)).toMatchObject({ status: 'ACCEPTED', cargoReleaseStatus: 'ACCEPTED' });
+      expect((await told(d.id)).join()).not.toMatch(/CBP cancelled entry/);
+      expect(await told(d.id)).toContain('CBP cancelled an entry number you no longer use');
+      expect(await send(d, { action: 'REPLACE' })).toMatchObject({ httpStatus: 202 });
+    }
+  });
+
+  it('a cancelled old number never comes back as the release', async () => {
+    const old = await rejected();
+    const d = await renumber(old);
+    await transmitReleaseNative(d.args);
+    await answers({ ...d, tx: await last(d) }, 'REJECTED', { reason: 'X' });
+    const { userDataTag: tag } = await txNow(old.tx);
+    await says({ app: 'SO', entryNumber: old.bare, tag, notices: [notice('25', '030127'), notice('23', '030527')] });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'REJECTED', cbpState: 'NOT_ON_FILE', entryNumber: d.bare });
+    expect(await entryNow(d.id)).toMatchObject({ status: 'DRAFT' });
+    expect(await giveUp(d)).toMatchObject({ httpStatus: 200 });
+    expect(await send(d)).toMatchObject({ httpStatus: 202, body: { releaseRequested: true } });
+  });
+
+  it('releases accepted under two numbers: the user is told, and nothing more goes', async () => {
+    for (const order of ['old first', 'new first', 'old by notice']) {
+      const old = await lost();
+      const d = await renumber(old);
+      await transmitReleaseNative(d.args);
+      const now = { ...d, tx: await last(d) };
+      const steps = [() => (order === 'old by notice' ? notices(old, RELEASED) : answers(old, 'ACCEPTED')), () => answers(now, 'ACCEPTED')];
+      if (order !== 'old first') steps.reverse();
+      await steps[0]();
+      if (order === 'old first') expect(await send(d)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } }); // the other is still out
+      await steps[1]();
+      expect(await told(d.id)).toContain('CBP has two filings for one entry');
+      expect(await releaseNow(d.id)).toMatchObject({ entryNumber: order === 'old first' ? old.bare : d.bare });
+      expect(await send(d)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+    }
+  });
+
+  it("follows the number CBP took: the release's notices stay the release's", async () => {
+    const old = await rejected();
+    const d = await renumber(old);
+    await transmitReleaseNative(d.args);
+    await answers({ ...d, tx: await last(d) }, 'REJECTED', { reason: 'X' });
+    await answers(old, 'ACCEPTED');
+    expect(await releaseNow(d.id)).toMatchObject({ entryNumber: old.bare, cbpState: 'ON_FILE' });
+    const number = ((await txNow(old.tx)).payloadSnapshot as Json).payload.entryNumber;
+    await edit(d.id, (p) => { p.entryNumber = number; });
+    await prisma.abiDocument.update({ where: { id: d.id }, data: { entryNumber: number } });
+    expect(await send(old)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+    expect(await notices(old, RELEASED)).toMatchObject({ entityType: 'cargo_release' });
+    expect(await releaseNow(d.id)).toMatchObject({ releaseDate: '20270301' });
+  });
+
+  it('nothing goes after an answer we could not place, but a plain late rejection leaves it free', async () => {
+    const d = await lost();
+    const { userDataTag: tag } = await txNow(d.tx);
+    expect(await says({ app: 'SX', verdict: 'ACCEPTED', entryNumber: 'ZZZ99999999', tag })).toBeNull();
+    expect(await send(d)).toMatchObject({ httpStatus: 409 });
+    const free = await lost();
+    await answers(free, 'REJECTED', REASON);
+    expect(await send(free)).toMatchObject({ httpStatus: 202, body: { releaseRequested: true } });
+  });
+
+  it('a notice put the wrong send on file: its rejection moves that to the one before, or is told', async () => {
+    const first = await lost();
+    await edit(first.id, (p) => { p.manifest[0].invoices[0].items[0].values.totalValueOfGoods += 500; });
+    await transmitReleaseNative(first.args);
+    const second = { ...first, tx: await last(first) };
+    await notices(first, notice('97', '030127'));
+    await answers(second, 'REJECTED', { reason: 'ALREADY ON FILE' });
+    expect(await releaseNow(first.id)).toMatchObject({ cbpState: 'ON_FILE', acceptedVersion: { transmissionId: first.tx } });
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect(await txNow(first.tx)).toMatchObject({ alertedFor: 'LATE' });
+
+    const only = await sent();
+    await notices(only, notice('97', '030127'));
+    await answers(only, 'REJECTED', REASON);
+    expect(await releaseNow(only.id)).toMatchObject({ cbpState: 'ON_FILE' });
+    expect(await told(only.id)).toContain('CBP contradicts itself about a release');
+  });
+
+  it('a new number is no way around a summary CBP may have', async () => {
+    const d = await draft();
+    await unclear(() => send(d));
+    const { lastTransmissionId } = await entryNow(d.id);
+    await settle(lastTransmissionId!, d.userId);
+    const { userDataTag: tag } = await txNow(lastTransmissionId!);
+    for (const app of ['SX', 'AX']) await says({ app, verdict: 'ACCEPTED', entryNumber: d.bare, tag });
+    expect(await transmitReleaseNative((await renumber(d)).args)).toMatchObject({ httpStatus: 409 });
+  });
+
+  it('settling a second send while the first is on file tells nobody to send again', async () => {
+    for (const start of [rejected, lost]) {
+      const d = await start();
+      await unclear(() => transmitReleaseNative(d.args));
+      const second = await last(d);
+      await answers(d, 'ACCEPTED');
+      expect(await settle(second, d.userId)).toEqual({ ok: true, status: 'NOT_RECEIVED' });
+      await flagUnansweredTransmissions({ abi: true, air: true });
+      expect((await told(d.id)).join()).not.toMatch(/did not receive|again/);
+      // The next notice is about the one CBP has.
+      expect(await notices(d, RELEASED)).toMatchObject({ transmissionId: d.tx });
+      await flagUnansweredTransmissions({ abi: true, air: true });
+      expect((await txNow(second)).alertedFor).not.toBe('LATE');
+    }
+  });
+
+  it('an untagged answer that crosses with our staff settling the send still alerts them', async () => {
+    const d = await sent();
+    const original = prisma.cbpTransmission.updateMany;
+    const crossing = vi.spyOn(prisma.cbpTransmission, 'updateMany').mockImplementationOnce((async (args: never) => {
+      await prisma.cbpTransmission.update({ where: { id: d.tx }, data: { status: 'NOT_RECEIVED' } });
+      return original(args);
+    }) as never);
+    await answers(d, 'ACCEPTED', { tag: null });
+    crossing.mockRestore();
+    expect(await txNow(d.tx)).toMatchObject({ status: 'NOT_RECEIVED', lastError: expect.any(String) });
+    expect(await releaseNow(d.id)).toMatchObject({ cbpState: 'ON_FILE' });
+  });
 });

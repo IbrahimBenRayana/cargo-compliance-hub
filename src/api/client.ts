@@ -1590,7 +1590,7 @@ export const cbpTrafficApi = {
     return apiFetch<{ transmissions: CbpTransmissionRow[] }>(`/api/v1/admin/cbp/transmissions${status ? `?status=${encodeURIComponent(status)}` : ''}`);
   },
   transmission(id: string) {
-    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; resolution: CbpResolution | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
+    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; /** A waiting release that CBP may have rejected (resolveSend.ts). */ mayBeRejected?: boolean; resolution: CbpResolution | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
       `/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}`,
     );
   },

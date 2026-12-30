@@ -39,6 +39,15 @@ describe('ResolveSendForm', () => {
     expect(screen.getByRole('radio', { name: 'CBP does not have it' })).toHaveAccessibleDescription(/double filing/);
   });
 
+  it('for a release that may be rejected, only offers what the server takes', async () => {
+    render(<QueryClientProvider client={new QueryClient()}><ResolveSendForm transmissionId="t1" mayBeRejected /></QueryClientProvider>);
+    expect(screen.queryByRole('radio')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Where did you check?'), { target: { value: 'ACE Portal' } });
+    fireEvent.change(screen.getByLabelText('What did you find?'), { target: { value: 'Rejected, not on file' } });
+    fireEvent.click(settle());
+    await waitFor(() => expect(api.resolve).toHaveBeenCalledWith('t1', expect.objectContaining({ outcome: 'NOT_RECEIVED' })));
+  });
+
   it('sends the decision', async () => {
     fill('CBP does not have it');
     fireEvent.click(settle());
