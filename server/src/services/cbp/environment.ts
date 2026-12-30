@@ -32,7 +32,9 @@ export const cbpEnvShape = {
   ),
   /** Internal URL of the mq-bridge sidecar (compose network only). */
   MQIPT_BRIDGE_URL: z.string().default('http://mq-bridge:8080'),
-  /** Shared secret sent to the bridge as X-Bridge-Token. */
+  /** Air Manifest's own mq-bridge, when CBP gives it a separate connection. Blank = air shares the one above. */
+  MQIPT_AIR_BRIDGE_URL: z.string().trim().default(''),
+  /** Shared secret sent to the bridges as X-Bridge-Token. */
   MQIPT_BRIDGE_TOKEN: z.string().default(''),
   /**
    * Our ABI transmitter identity for the batch A record (site code, id code,

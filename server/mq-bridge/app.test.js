@@ -51,8 +51,8 @@ function fakeMq({ fail = {}, queue = [], hangOpens = 0 } = {}) {
 
 async function withBridge(options, run) {
   const mq = fakeMq(options);
-  const channels = resolveChannels({ MQ_SEND_QUEUE: 'IN', MQ_RECEIVE_QUEUE: 'OUT' });
-  const { server } = createBridge({ mq, channels, log: () => {}, config: { browseBudgetMs: options.browseBudgetMs, browseTurnMs: options.browseTurnMs, token: 'secret', qmgr: 'QGC1', environment: 'CERT', recordDelimiter: 'lf', receiveQueue: 'OUT' } });
+  const channels = resolveChannels(options.queues ?? { MQ_SEND_QUEUE: 'IN', MQ_RECEIVE_QUEUE: 'OUT' });
+  const { server } = createBridge({ mq, channels, log: () => {}, config: { browseBudgetMs: options.browseBudgetMs, browseTurnMs: options.browseTurnMs, token: 'secret', qmgr: 'QGC1', environment: 'CERT', recordDelimiter: 'lf' } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = async (path, body, token = 'secret') => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
@@ -191,4 +191,14 @@ test('receive never passes off a message too big to read as an answer', () => wi
 test('the connectivity check names the reason CBP cannot be reached', () => withBridge({ fail: { connect: mqError(2538) } }, async ({ mq, post }) => {
   assert.equal(mq.calls.connect, 0);
   assert.match((await post('/verify', {})).detail, /MQRC 2538/);
+}));
+
+test('a bridge for air alone sends air and never touches MQ for an ABI call', () => withBridge({ queues: { MQ_AIR_SEND_QUEUE: 'AIR.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT' } }, async ({ post, mq }) => {
+  for (const [path, body] of [['/send', SEND], ['/receive', { timeoutMs: 0 }], ['/browse', {}]]) {
+    const refusal = await post(path, body);
+    assert.equal(refusal.status, 503);
+    assert.equal(refusal.code, 'CHANNEL_NOT_CONFIGURED');
+  }
+  assert.equal(mq.calls.connect, 0);
+  assert.equal((await post('/send', { channel: 'air', text: 'FSQ' })).status, 200);
 }));

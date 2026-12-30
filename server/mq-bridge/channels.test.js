@@ -29,6 +29,20 @@ test('half-configured or overlapping air queues refuse to start', () => {
   assert.equal(resolveChannels({ ...ABI, MQ_AIR_SEND_QUEUE: 'ABI.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT' }).problems.length, 1);
 });
 
+test('a bridge can serve air alone, when CBP gives air its own connection', () => {
+  const ch = resolveChannels({ MQ_AIR_SEND_QUEUE: 'AIR.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT' });
+  assert.deepEqual(ch.problems, []);
+  assert.equal(pickChannel(ch, 'air').channel.send, 'AIR.IN');
+  assert.equal(pickChannel(ch, undefined).status, 503);
+  assert.equal(pickChannel(ch, 'abi').code, 'CHANNEL_NOT_CONFIGURED');
+});
+
+test('no queues at all, or half of the ABI pair, refuses to start', () => {
+  assert.equal(resolveChannels({}).problems.length, 1);
+  assert.equal(resolveChannels({ MQ_SEND_QUEUE: 'ABI.IN' }).problems.length, 1);
+  assert.equal(resolveChannels({ MQ_SEND_QUEUE: 'ABI.IN', MQ_AIR_SEND_QUEUE: 'AIR.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT' }).problems.length, 1);
+});
+
 test('an unknown channel is a 400', () => {
   assert.equal(pickChannel(resolveChannels(ABI), 'ocean').status, 400);
 });

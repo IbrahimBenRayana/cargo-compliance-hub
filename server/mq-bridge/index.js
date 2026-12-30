@@ -23,7 +23,8 @@
  *   - A second business queue pair carries ACE Air Manifest (CAMIR-Air) when
  *     MQ_AIR_SEND_QUEUE and MQ_AIR_RECEIVE_QUEUE are set (channels.js). Callers
  *     pick it with channel: "air"; air messages travel as raw text. Without
- *     those variables every air call answers 503 and ABI is unchanged.
+ *     those variables every air call answers 503 and ABI is unchanged. A second
+ *     bridge can serve air alone: leave the two ABI queue variables out.
  */
 'use strict';
 
@@ -55,15 +56,13 @@ const CONFIG = {
   token: env('MQ_BRIDGE_TOKEN', ''),
   environment: cbp.environment,
   qmgr: cbp.qmgr,
-  sendQueue: env('MQ_SEND_QUEUE', ''),
-  receiveQueue: env('MQ_RECEIVE_QUEUE', ''),
   verifyPutQueue: env('MQ_VERIFY_PUT_QUEUE', 'TRADE.VERIFY.QR'),
   verifyGetQueue: env('MQ_VERIFY_GET_QUEUE', 'TRADE.VERIFY.QL'),
   keyRepository: env('MQ_KEY_REPOSITORY', ''),
   recordDelimiter: env('MQ_RECORD_DELIMITER', 'lf'),
 };
 
-const REQUIRED = ['qmgr', 'sendQueue', 'receiveQueue', 'keyRepository'];
+const REQUIRED = ['qmgr', 'keyRepository'];
 const missing = REQUIRED.filter((k) => !CONFIG[k]);
 if (missing.length > 0) {
   console.error(`mq-bridge: missing required config: ${missing.map((k) => 'MQ_' + k.replace(/[A-Z]/g, (c) => '_' + c).toUpperCase()).join(', ')}`);
@@ -84,7 +83,7 @@ const { server, session } = createBridge({ mq, config: CONFIG, channels: CHANNEL
 
 server.listen(CONFIG.port, () => {
   console.log(
-    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CONFIG.sendQueue} receive=${CONFIG.receiveQueue} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'}`
+    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CHANNELS.abi?.send ?? 'off'} receive=${CHANNELS.abi?.receive ?? 'off'} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'}`
   );
 });
 

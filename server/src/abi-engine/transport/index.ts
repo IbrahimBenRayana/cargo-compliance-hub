@@ -17,6 +17,8 @@ export interface TransportEnv {
   ABI_TRANSPORT?: string;
   /** Internal URL of the mq-bridge sidecar (e.g. http://mq-bridge:8080). */
   MQIPT_BRIDGE_URL?: string;
+  /** Air Manifest's own mq-bridge, when CBP gives it a separate connection; blank = the one above. */
+  MQIPT_AIR_BRIDGE_URL?: string;
   /** Optional shared secret sent as X-Bridge-Token. */
   MQIPT_BRIDGE_TOKEN?: string;
 }
@@ -25,7 +27,7 @@ export function createTransport(env: TransportEnv, channel: 'abi' | 'air' = 'abi
   const kind = (env.ABI_TRANSPORT ?? 'mock').toLowerCase();
   if (kind === 'mqipt') {
     return new MqiptTransport({
-      bridgeUrl: env.MQIPT_BRIDGE_URL ?? '',
+      bridgeUrl: (channel === 'air' && env.MQIPT_AIR_BRIDGE_URL) || (env.MQIPT_BRIDGE_URL ?? ''),
       token: env.MQIPT_BRIDGE_TOKEN,
       channel,
     });

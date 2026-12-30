@@ -148,17 +148,18 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     },
 
     'POST /receive': async (body) => {
+      const { receive } = channelOf('abi');
       const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 15000, 0), 60000);
       const max = Math.min(Math.max(Number(body.max) || 10, 1), 100);
       const batches = await withSession(async (s) => {
         const out = [];
         // Wait (up to timeoutMs) for the first message, then drain without waiting.
-        const first = await s.getWithTimeout(CONFIG.receiveQueue, timeoutMs);
+        const first = await s.getWithTimeout(receive, timeoutMs);
         if (first !== null) {
           out.push(messageToLines(first));
           while (out.length < max) {
             // What was read is already off the queue: a later failure must not lose it.
-            const next = await s.getOne(CONFIG.receiveQueue).catch((err) => { log('mq-bridge: receive stopped early:', err); return null; });
+            const next = await s.getOne(receive).catch((err) => { log('mq-bridge: receive stopped early:', err); return null; });
             if (next === null) break;
             out.push(messageToLines(next));
           }

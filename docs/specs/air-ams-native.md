@@ -176,8 +176,11 @@ has no echo field, so air responses are correlated by `awbKey`, not by tag.
   `/browse`, `/ack` and `/health`. Queue names come only from `MQ_AIR_SEND_QUEUE` and
   `MQ_AIR_RECEIVE_QUEUE`; unset means air routes answer 503 and ABI is untouched. Air messages
   travel as raw text (the whole Type-B message, CRLF kept), not as 80-column lines.
-- Same channel and queue manager as ABI, so the existing environment guard applies.
-  Whether CBP puts Air AMS queues on our existing channel is an open question to CBP.
+- Air either shares the ABI connection (set the two air queues on the existing bridge) or has its
+  own: a second bridge with only the air queues (`mq-bridge-air` in the compose file, profile
+  `mqipt-air`) and `MQIPT_AIR_BRIDGE_URL` on the server. Both need the same queue manager per
+  environment as ABI, so the environment guard applies. If CBP puts air on another queue manager,
+  `envCheck.js` and `services/cbp/environment.ts` have to learn it first; until then both refuse.
 - Server: `MqiptTransport` takes a channel; `cbpAirTransport` is the guarded air instance.
   `processInbound` pulls the air receive queue after the ABI queue when air is configured; air
   rows are stored with `application` = SMI and no tag.
