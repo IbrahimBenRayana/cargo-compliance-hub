@@ -15,6 +15,7 @@ import { TINT } from '@/components/dashboard/tones';
 import { EntryStatusPill, EntryStatusTile } from '@/components/entries/EntryStatus';
 import { shownStatus } from '@/components/entries/cbpErrors';
 import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
+import { AgencyStatusPill } from '@/components/entries/AgencyStatus';
 import { ENTRY_TABS, entryTabsWithCounts, isEntryTab } from '@/components/entries/status';
 import { usePortName } from '@/components/shipment-detail/usePortName';
 import {
@@ -239,7 +240,12 @@ export default function ABIDocumentsListPage() {
                   <td className="hidden truncate px-3 py-2.5 md:table-cell" title={doc.iorName ?? undefined}>{doc.iorName || <span className="text-muted-foreground">Not set</span>}</td>
                   <td className="hidden truncate px-3 py-2.5 font-mono text-[12.5px] lg:table-cell">{doc.mbolNumber || <span className="font-sans text-[13px] text-muted-foreground">Not set</span>}</td>
                   <td className="hidden px-3 py-2.5 xl:table-cell"><Port code={doc.portOfEntry} /></td>
-                  <td className="whitespace-nowrap px-3 py-2.5"><EntryStatusPill status={shownStatus(doc)} /></td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <EntryStatusPill status={shownStatus(doc)} />
+                      {doc.pgaSummary && <AgencyStatusPill summary={doc.pgaSummary} />}
+                    </span>
+                  </td>
                   <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground sm:table-cell">
                     {doc.createdAt && <time dateTime={doc.createdAt} title={new Date(doc.createdAt).toLocaleString()}>{ago(doc.createdAt, now)}</time>}
                   </td>

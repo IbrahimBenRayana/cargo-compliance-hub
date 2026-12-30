@@ -53,6 +53,8 @@ model Organization {
   clientChecks        ClientImporterCheck[]
   clientBonds         ClientBond[]
   clientSuppliers     ClientSupplier[]
+  pgaParties          PgaParty[]
+  pgaProducts         PgaProductProfile[]
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
@@ -147,6 +149,8 @@ model User {
   clientChecksCreated     ClientImporterCheck[]
   clientBondsCreated      ClientBond[]
   clientSuppliersCreated  ClientSupplier[]
+  pgaPartiesCreated       PgaParty[]
+  pgaProductsCreated      PgaProductProfile[]
   manifestQueries         ManifestQuery[]
   abiDocuments            AbiDocument[]
   emailVerificationTokens EmailVerificationToken[]
@@ -1275,6 +1279,9 @@ model AbiDocument {
   cargoReleaseStatus String? @map("cargo_release_status") @db.VarChar(20)
   /** The CBP message (cbp_inbound_messages) that set cargoReleaseStatus; null before this was kept. */
   releaseAnswerId    String? @map("release_answer_id") @db.Uuid
+  /// Partner government agency status, rolled up from pga_status_events for
+  /// the list chip: { state: ACTION | REVIEW | PROCEED, agencies: string[] }.
+  pgaSummary         Json?   @map("pga_summary")
 
   // Entry identifiers
   entryType       String  @map("entry_type") @db.VarChar(2) // 01 | 11
@@ -1347,6 +1354,7 @@ model AbiDocument {
   client         Client?         @relation(fields: [clientId, orgId], references: [id, orgId], onDelete: NoAction, onUpdate: NoAction)
   notifications  Notification[]
   shipmentCharge ShipmentCharge?
+  pgaStatusEvents PgaStatusEvent[]
 
   @@index([orgId, status])
   @@index([mbolNumber])
@@ -2084,4 +2092,157 @@ model AirWaybillEvent {
 
   @@index([waybillId, createdAt])
   @@map("air_waybill_events")
+}
+
+/// FDA product codes we know, with FDA's own description (docs/specs/fda-pga.md,
+/// Reference data). FDA publishes no code file: codes come from FDA's import
+/// refusal data and Import Alert product lines, plus codes on our users'
+/// accepted entries (code only). Not org-scoped; read-only to users.
+model FdaReferenceProductCode {
+  /// 7 characters, SG v2.6 Table 9-7.
+  code        String   @id @db.VarChar(7)
+  industry    String   @db.VarChar(2)
+  /// FDA's wording for the code, from refusal data first, else an Import Alert line.
+  description String?  @db.VarChar(200)
+  /// fda-refusals, fda-import-alert, filings.
+  sources     String[]
+  /// Refusal rows naming the code in the latest refusal file loaded: ranks common codes first.
+  refusalRows Int      @default(0) @map("refusal_rows")
+  firstSeenAt DateTime @map("first_seen_at") @db.Timestamptz()
+  lastSeenAt  DateTime @map("last_seen_at") @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([industry])
+  @@map("fda_reference_product_codes")
+}
+
+/// One partner government agency status grouping (SO70 with its SO71 and
+/// SO72 records) from a cargo release (SO) or entry summary (UC) status
+/// notification (docs/specs/fda-pga.md, "FDA status in the inbox"). Kept as
+/// CBP sent it; the entry's current status per line is the latest by action
+/// time (SO Note 8).
+model PgaStatusEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  orgId            String   @map("org_id") @db.Uuid
+  abiDocumentId    String   @map("abi_document_id") @db.Uuid
+  inboundMessageId String?  @map("inbound_message_id") @db.Uuid
+  /// SO or UC.
+  source           String   @db.VarChar(2)
+  agencyCode       String   @map("agency_code") @db.VarChar(3)
+  programCode      String?  @map("program_code") @db.VarChar(3)
+  /// CBP line range, and PGA line range ('000' when the agency reviewed without a message set).
+  cbpLineStart     Int?     @map("cbp_line_start")
+  cbpLineEnd       Int?     @map("cbp_line_end")
+  pgaLineStart     Int?     @map("pga_line_start")
+  pgaLineEnd       Int?     @map("pga_line_end")
+  lineStatusCode   String?  @map("line_status_code") @db.VarChar(2)
+  reasonCode       String?  @map("reason_code") @db.VarChar(2)
+  entryStatusCode  String?  @map("entry_status_code") @db.VarChar(2)
+  entryStatusText  String?  @map("entry_status_text") @db.VarChar(40)
+  documentTypeCode String?  @map("document_type_code") @db.VarChar(5)
+  /// 1 = hold set by CBP for the agency, 2 = set by the agency (SO70 Note 6).
+  holdType         String?  @map("hold_type") @db.VarChar(1)
+  /// CBP's status action date and time. CBP sends no time zone: stored as if UTC and shown as sent.
+  actionAt         DateTime @map("action_at") @db.Timestamptz()
+  /// SO71 records: reference qualifier and number, receipt time, sub-reason codes.
+  details          Json     @default("[]")
+  /// SO72 comments to trade, verbatim.
+  comments         Json     @default("[]")
+  /// SO71 qualifier 01: the Prior Notice confirmation number.
+  pnConfirmation   String?  @map("pn_confirmation") @db.VarChar(25)
+  /// Same entry, agency, lines, codes and action time: a repeated delivery.
+  dedupeKey        String   @unique @map("dedupe_key") @db.VarChar(200)
+  receivedAt       DateTime @default(now()) @map("received_at") @db.Timestamptz()
+
+  abiDocument AbiDocument @relation(fields: [abiDocumentId], references: [id], onDelete: Cascade)
+
+  @@index([abiDocumentId, actionAt])
+  @@index([orgId])
+  @@map("pga_status_events")
+}
+
+/// A firm an organization names on agency (PGA) data, with the numbers the
+/// agency knows it by (docs/specs/fda-pga.md, New tables). Text is as long as
+/// PG19 to PG21 plus one PG60 continuation can carry.
+model PgaParty {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @map("org_id") @db.Uuid
+  name          String    @db.VarChar(100)
+  address1      String?   @db.VarChar(90)
+  address2      String?   @db.VarChar(100)
+  aptSuite      String?   @map("apt_suite") @db.VarChar(5)
+  city          String?   @db.VarChar(80)
+  stateProvince String?   @map("state_province") @db.VarChar(3)
+  country       String    @db.VarChar(2)
+  zip           String?   @db.VarChar(9)
+  /// [{ type, value }], one of each type (services/pga/parties.ts).
+  identifiers   Json      @default("[]")
+  contactName   String?   @map("contact_name") @db.VarChar(90)
+  contactPhone  String?   @map("contact_phone") @db.VarChar(15)
+  contactEmail  String?   @map("contact_email") @db.VarChar(100)
+  version       Int       @default(1)
+  lastEditor    String?   @map("last_editor") @db.VarChar(36)
+  /// Taken off the list: hidden, and kept.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById   String?   @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  products     PgaProductParty[]
+
+  @@unique([id, orgId])
+  @@index([orgId, name])
+  @@map("pga_parties")
+}
+
+/// What an organization told an agency about a product before, to fill the next
+/// shipment from after a person confirms it.
+model PgaProductProfile {
+  id                  String    @id @default(uuid()) @db.Uuid
+  orgId               String    @map("org_id") @db.Uuid
+  /// CBP agency code: FDA.
+  agency              String    @db.VarChar(3)
+  description         String    @db.VarChar(255)
+  sku                 String?   @db.VarChar(100)
+  htsNumber           String?   @map("hts_number") @db.VarChar(10)
+  program             String    @db.VarChar(3)
+  processing          String?   @db.VarChar(3)
+  productCode         String    @map("product_code") @db.VarChar(19)
+  intendedUseCode     String?   @map("intended_use_code") @db.VarChar(16)
+  tradeName           String?   @map("trade_name") @db.VarChar(100)
+  commonName          String?   @map("common_name") @db.VarChar(100)
+  countryOfProduction String?   @map("country_of_production") @db.VarChar(2)
+  /// [{ code, value?, role? }]: only what stays the same from one shipment to the next.
+  affirmations        Json      @default("[]")
+  version             Int       @default(1)
+  lastEditor          String?   @map("last_editor") @db.VarChar(36)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById         String?   @map("created_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  parties      PgaProductParty[]
+
+  @@unique([id, orgId])
+  @@index([orgId, htsNumber])
+  @@map("pga_product_profiles")
+}
+
+/// Which firm does what for a product (agency role code: MF, DEQ, FSV).
+model PgaProductParty {
+  productId String @map("product_id") @db.Uuid
+  role      String @db.VarChar(3)
+  partyId   String @map("party_id") @db.Uuid
+  orgId     String @map("org_id") @db.Uuid
+
+  product PgaProductProfile @relation(fields: [productId, orgId], references: [id, orgId], onDelete: Cascade)
+  party   PgaParty          @relation(fields: [partyId, orgId], references: [id, orgId], onDelete: Cascade)
+
+  @@id([productId, role])
+  @@index([partyId])
+  @@map("pga_product_parties")
 }

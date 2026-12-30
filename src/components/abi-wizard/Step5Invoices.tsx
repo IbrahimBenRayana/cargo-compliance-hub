@@ -5,6 +5,7 @@
  * more items. Older drafts may hold metal percentages and exemption flags the
  * form no longer asks for (CBP never received them); they stay in the draft.
  */
+import { useRef } from 'react';
 import { Plus, Trash2, Users } from '@/components/icons';
 import type {
   ABIDocumentDraft,
@@ -43,6 +44,9 @@ import { AdCvdCasesEditor } from './AdCvdCasesEditor';
 import { QuantityField } from './QuantityField';
 import { chargesExpected, currencyDiffers } from './validators';
 import { Ch99Picker } from './Ch99Picker';
+import { FdaLinePanel } from './fda/FdaLinePanel';
+import type { DraftItem } from './fda/lineData';
+import { useFda } from './fda/useFda';
 
 interface Props {
   value: ABIDocumentDraft;
@@ -168,6 +172,13 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
     );
     updateInvoice(invIdx, { items: items as ABIItem[] });
   };
+
+  const fda = useFda(value);
+  /** The first line of each invoice, as CBP numbers them. */
+  const firstLine = (invIdx: number) => invoices.slice(0, invIdx).reduce((sum, inv) => sum + (inv?.items?.length ?? 0), 0);
+  // A firm can be loading while somebody types: change the lines of that moment.
+  const linesNow = useRef<(change: (item: DraftItem, line: number) => DraftItem) => void>(() => {});
+  linesNow.current = (change) => setInvoices(invoices.map((inv, i) => ({ ...inv, items: (inv?.items ?? []).map((item, k) => change(item as DraftItem, firstLine(i) + k)) as ABIItem[] })));
 
   const updateParty = (
     invIdx: number,
@@ -552,6 +563,8 @@ export default function Step5Invoices({ value, onChange, doc, errors = {}, htsUn
                             path={itemPath}
                           />
                         )}
+
+                        {fda.on && <FdaLinePanel draft={value} line={firstLine(invIdx) + itemIdx} item={item} fda={fda} onLines={(change) => linesNow.current(change)} />}
 
                         {/* Parties per item */}
                         <div className="border-t pt-3">

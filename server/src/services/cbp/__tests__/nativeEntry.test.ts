@@ -1,7 +1,7 @@
 /** Native entry transmission (native go-live 4.1). */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
+const { prisma, filer, engine, transmit, gate, cfg, flags } = vi.hoisted(() => ({
   prisma: {
     abiDocument: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     cbpInboundMessage: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
@@ -19,9 +19,14 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
   transmit: { transmitNative: vi.fn(), afterSend: async (_id: string, record: () => Promise<unknown>) => { await record(); } },
   gate: { iorDeclarationRequired: vi.fn((_env?: unknown, _at?: Date) => true) },
   cfg: { transport: 'mqipt', environment: 'CERT' },
+  flags: { FDA_PGA: 'off' as string, FDA_PGA_PROD_ENABLED: false },
 }));
 // Proven against a real database in routes/__dbtests__/sameBill.dbtest.ts.
 vi.mock('../sameBill.js', async (orig) => ({ ...(await orig<object>()), othersOnBill: vi.fn(async () => []), earlierSendUnknown: vi.fn(async () => false) }));
+vi.mock('../../../config/env.js', async (orig) => {
+  const real = (await orig<typeof import('../../../config/env.js')>()).env as unknown as Record<string, unknown>;
+  return { env: new Proxy(real, { get: (t, k: string) => (k in flags ? flags[k as keyof typeof flags] : t[k]) }) };
+});
 vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../filerIdentity.js', () => ({ ...filer, SIGMA_FILER_CODE: 'S7P' }));
 vi.mock('../../../abi-engine/payload/migrateV1.js', async (orig) => ({ ...(await orig<object>()), migrateV1ToV2: engine.migrateV1ToV2, htsNumbersOf: () => ['8507600030'] }));
@@ -41,6 +46,7 @@ vi.mock('../currency.js', async (orig) => ({
 }));
 
 import { transmitEntryNative } from '../nativeEntry.js';
+import { pgaSendWarnings } from '../../pga/index.js';
 import { convertInvoiceValuesToUsd } from '../currency.js';
 import { entryBody } from '../../__tests__/fixtures/entryBody.js';
 
@@ -405,5 +411,97 @@ describe('transmitEntryNative', () => {
     prisma.abiDocument.findUnique.mockResolvedValue({ version: 9 });
     expect(await transmitEntryNative(ARGS)).toMatchObject({ httpStatus: 409, body: { code: 'CHANGED_WHILE_SENDING' } });
     prisma.abiDocument.findUnique.mockReset();
+  });
+});
+
+describe('agency (PGA) data', () => {
+  const CONTACT = { name: 'A PERSON', phone: '2135550100', email: 'A@EXAMPLE.COM' };
+  const US = { name: 'IMPORTER LLC', address1: '1 MAIN ST', city: 'LOS ANGELES', stateProvince: 'CA', zip: '90001', country: 'US' };
+  const MAKER = { name: 'MAKER CO', address1: '8 INDUSTRIAL RD', city: 'SHENZHEN', country: 'CN' };
+  const cosmetic = (over: Record<string, unknown> = {}) => ({
+    agency: 'FDA',
+    program: 'COS',
+    data: {
+      productCode: '53A--01', intendedUseCode: '980.000', commonName: 'LIPSTICK', countryOfProduction: 'CN', arrivalTime: '1015',
+      parties: [{ role: 'MF', party: MAKER }, { role: 'DEQ', party: MAKER }, { role: 'FD1', party: US, contact: CONTACT }, { role: 'DP', party: US }],
+      ...over,
+    },
+  });
+  const [manifest] = PAYLOAD.manifest;
+  const [invoice] = manifest.invoices;
+  const withPga = (pga: unknown[]) => ({
+    ...DOC,
+    payload: { ...PAYLOAD, manifest: [{ ...manifest, invoices: [{ ...invoice, items: [{ ...invoice.items[0], description: 'LIPSTICK', pga }] }] }] },
+  });
+
+  beforeEach(() => {
+    flags.FDA_PGA = 'staff';
+    flags.FDA_PGA_PROD_ENABLED = false;
+    cfg.environment = 'CERT';
+    prisma.user.findUnique.mockResolvedValue({ firstName: 'Ibrahim', lastName: 'Rayana', isPlatformAdmin: true });
+    engine.toAeEntrySummaryInput.mockReturnValue({ districtPortOfEntry: '2704', lines: [{}] } as never);
+  });
+
+  it('puts the checked FDA set on the AE line', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue(withPga([cosmetic()]));
+    const out = await transmitEntryNative(ARGS);
+    expect(out.httpStatus).toBe(202);
+    const pga = engine.buildEntrySummary.mock.calls[0][0].lines[0].pga;
+    expect(pga.commercialDescription).toBe('LIPSTICK');
+    expect(pga.sets).toMatchObject([{ kind: 'data', agencyCode: 'FDA', programCode: 'COS', intendedUseCode: '980.000' }]);
+  });
+
+  it('asks before sending despite agency warnings, and records who saw them', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue(withPga([cosmetic({ intendedUseCode: 'UNK' })]));
+    const asked = await transmitEntryNative(ARGS);
+    expect(asked).toMatchObject({ httpStatus: 409, body: { code: 'CBP_WARNINGS_UNACKNOWLEDGED' } });
+    expect(asked.body.warnings).toEqual([{ code: 'FDA_INTENDED_USE_UNKNOWN', message: expect.stringMatching(/^Line 1: /) }]);
+    expect(transmit.transmitNative).not.toHaveBeenCalled();
+    const sent = await transmitEntryNative({ ...ARGS, acknowledgeWarnings: ['FDA_INTENDED_USE_UNKNOWN'] });
+    expect(sent.httpStatus).toBe(202);
+    expect(transmit.transmitNative.mock.calls[0][0].claim.audit.details).toMatchObject({ sentDespite: ['FDA_INTENDED_USE_UNKNOWN'] });
+  });
+
+  it('shows one warning per code, naming every line it is about', () => {
+    const w = (line: number, code: string) => ({ severity: 'warning' as const, code, path: '', message: `Line ${line}: check it.` });
+    expect(pgaSendWarnings([w(1, 'A'), w(2, 'A'), w(2, 'A'), w(3, 'B'), { ...w(4, 'C'), severity: 'error' }])).toEqual([
+      { code: 'A', message: 'Line 1: check it. Line 2: check it.' },
+      { code: 'B', message: 'Line 3: check it.' },
+    ]);
+  });
+
+  it('refuses PGA data while FDA_PGA is off for the user, before any claim', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue(withPga([cosmetic()]));
+    prisma.user.findUnique.mockResolvedValue({ firstName: 'A', lastName: 'B', isPlatformAdmin: false });
+    expect((await transmitEntryNative(ARGS)).body).toMatchObject({ code: 'PGA_NOT_ENABLED' });
+    flags.FDA_PGA = 'off';
+    prisma.user.findUnique.mockResolvedValue({ firstName: 'A', lastName: 'B', isPlatformAdmin: true });
+    expect((await transmitEntryNative(ARGS)).body).toMatchObject({ code: 'PGA_NOT_ENABLED' });
+    expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("keeps PGA data away from CBP's production environment until enabled", async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue(withPga([cosmetic()]));
+    cfg.environment = 'PROD';
+    expect((await transmitEntryNative(ARGS)).body).toMatchObject({ code: 'PGA_PROD_NOT_ENABLED' });
+    flags.FDA_PGA_PROD_ENABLED = true;
+    expect((await transmitEntryNative(ARGS)).httpStatus).toBe(202);
+  });
+
+  it('returns FDA errors with line paths before any claim', async () => {
+    prisma.abiDocument.findFirst.mockResolvedValue(withPga([cosmetic({ productCode: '33LGT07' })]));
+    const out = await transmitEntryNative(ARGS);
+    expect(out).toMatchObject({ httpStatus: 422, body: { code: 'ENTRY_DATA_INCOMPLETE' } });
+    expect((out.body as { issues: unknown[] }).issues).toEqual([
+      expect.objectContaining({ record: 'PGA', field: 'lines[0].pga[0].data.productCode', code: 'FDA_PRODUCT_INDUSTRY', severity: 'error' }),
+    ]);
+    expect(prisma.abiDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a delete carries no PGA data and needs no switch', async () => {
+    flags.FDA_PGA = 'off';
+    prisma.abiDocument.findFirst.mockResolvedValue({ ...withPga([cosmetic()]), cbpState: 'ON_FILE', status: 'ACCEPTED' });
+    const out = await transmitEntryNative({ ...ARGS, action: 'DELETE' });
+    expect(out.body).not.toMatchObject({ code: 'PGA_NOT_ENABLED' });
   });
 });

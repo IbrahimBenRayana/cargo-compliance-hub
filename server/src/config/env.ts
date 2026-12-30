@@ -147,10 +147,24 @@ const envSchema = z.object({
   // CBP's production environment until CBP certifies us.
   AIR_AMS_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
   AIR_AMS_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // FDA data on entries (docs/specs/fda-pga.md): off = no PGA data is saved or
+  // sent, staff = platform admins, all = every org. FDA_PGA_PROD_ENABLED keeps
+  // it away from CBP's production environment until our client rep confirms
+  // FDA authorization and Ibrahim says go.
+  FDA_PGA: z.enum(['off', 'staff', 'all']).default('off'),
+  FDA_PGA_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
   // shipping documents. off = the routes answer 404 and the wizard is unchanged,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.
   DOC_EXTRACTION: z.enum(['off', 'staff', 'all']).default('off'),
+  // FDA product code suggestions (docs/specs/fda-pga.md, "AI suggestions"):
+  // staff = platform admins only, and it stays there until the held-out gate
+  // passes and is recorded in the spec. Own model, second-pass model and
+  // daily call budget per user (one suggestion is three calls).
+  FDA_SUGGEST: z.enum(['off', 'staff', 'all']).default('off'),
+  FDA_AI_MODEL:             z.string().default(''),
+  FDA_AI_VERIFY_MODEL:      z.string().default(''),
+  FDA_AI_DAILY_CALLS:       z.coerce.number().int().positive().default(300),
   // Its allowance: one extraction is one set of documents read. About $0.04 of AI each.
   DOC_LIMIT_USER_DAILY:     z.coerce.number().int().positive().default(20),
   DOC_LIMIT_ORG_MONTHLY:    z.coerce.number().int().positive().default(100),

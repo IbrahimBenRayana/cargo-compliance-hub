@@ -15,6 +15,7 @@ const VIEWER_SELF_SERVICE = [
   /^\/api\/v1\/chat(\/|\?|$)/,
   // A search, not a write: importer numbers do not belong in an address.
   /^\/api\/v1\/clients\/search(\?|$)/,
+  /^\/api\/v1\/pga\/(parties|products)\/search(\?|$)/,
 ];
 function isViewerSelfService(url: string | undefined): boolean {
   return !!url && VIEWER_SELF_SERVICE.some((re) => re.test(url));
