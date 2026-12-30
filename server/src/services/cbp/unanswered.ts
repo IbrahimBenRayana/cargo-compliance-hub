@@ -35,7 +35,7 @@ const PAGE = 200;
 const UNPLACED_HOURS = 2;
 
 /** What CBP answers each send with. */
-export const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
+export const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], SE: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
 
 /** The notices that could be about a send whose CBP number we never learned. */
 const NOTICES: Record<string, string[]> = { SF: ['SA'], QP: ['NS'], WP: ['NS'] };
@@ -248,13 +248,14 @@ async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> 
   if (reason === 'RELEASE') return (await releaseIds(cutoff, null, tx.id)).length > 0;
   if (!(await prisma.cbpTransmission.findFirst({ where: { AND: [{ id: tx.id }, whereOf(reason, cutoff)] }, select: { id: true } }))) return false;
   if (reason === 'ANSWER' && tx.entityType === 'abi_document') return !(await prisma.abiDocument.findFirst({ where: { id: tx.entityId ?? '', status: 'CANCELLED' }, select: { id: true } }));
+  if (reason === 'ANSWER' && tx.entityType === 'cargo_release') return !(await prisma.cargoRelease.findFirst({ where: { id: tx.entityId ?? '', status: 'CANCELLED' }, select: { id: true } }));
   if (!CAN_SEND_AGAIN.includes(reason)) return true;
   const newer = await prisma.cbpTransmission.findFirst({ where: { entityType: tx.entityType, entityId: tx.entityId, createdAt: { gt: tx.createdAt }, ...(tx.application !== 'FSQ' && { application: { not: 'FSQ' } }) }, select: { id: true } });
   return !newer && (await targetOf(tx)).exists;
 }
 
 const WHAT: Record<string, string> = {
-  SF: 'ISF', AE: 'entry', HP: 'cargo release', QP: 'in-bond', WP: 'in-bond event',
+  SF: 'ISF', AE: 'entry', HP: 'cargo release', SE: 'cargo release', QP: 'in-bond', WP: 'in-bond event',
   FRI: 'air waybill', FRC: 'air waybill change', FRX: 'air waybill cancellation', FSQ: 'air waybill status query', CQ: 'bill lookup',
 };
 
@@ -321,6 +322,10 @@ async function targetOf(tx: CbpTransmission): Promise<{ exists: boolean; linkUrl
       return (await prisma.filing.findUnique(by)) ? { exists: true, linkUrl: `/shipments/${id}`, filingId: id } : { exists: false, linkUrl: '/shipments' };
     case 'abi_document':
       return (await prisma.abiDocument.findUnique(by)) ? { exists: true, linkUrl: `/abi-documents/${id}`, abiDocumentId: id } : { exists: false, linkUrl: '/abi-documents' };
+    case 'cargo_release': {
+      const release = await prisma.cargoRelease.findUnique({ where: { id }, select: { abiDocumentId: true } });
+      return release ? { exists: true, linkUrl: `/abi-documents/${release.abiDocumentId}`, abiDocumentId: release.abiDocumentId } : { exists: false, linkUrl: '/abi-documents' };
+    }
     case 'inbond_filing':
       return (await prisma.inbondFiling.findUnique(by)) ? { exists: true, linkUrl: `/inbond/${id}` } : { exists: false, linkUrl: '/inbond' };
     case 'inbond_event': {

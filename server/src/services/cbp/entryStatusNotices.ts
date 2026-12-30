@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
 import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
+import { cancelRelease } from './releaseVerdicts.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
 import { emitWebhook } from '../webhooks.js';
 import { cbpDate, formatCbpDate, type ResponseSummary, type StatusNotice } from './responses.js';
@@ -91,6 +92,7 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
       cancelled = true;
       const why = notices.filter((x) => x.code === '26' || x.code === '28').map((x) => x.narrative.toLowerCase());
       // Together: a cancelled entry is not announced again, so its notice must not get lost.
+      const lastError = `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`;
       const publish = await prisma.$transaction(async (tx) => {
         await tx.abiDocument.update({
           where: { id: doc.id },
@@ -98,9 +100,10 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
             cargoReleaseStatus: 'CANCELLED',
             status: 'CANCELLED',
             pendingAction: null,
-            lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
+            lastError,
           },
         });
+        await cancelRelease(tx, doc.id, lastError);
         return notifyIn(tx, notice(n, `CBP cancelled entry ${ref}`,
           `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`));
       });

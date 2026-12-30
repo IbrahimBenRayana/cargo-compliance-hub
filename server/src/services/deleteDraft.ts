@@ -8,10 +8,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { INBOND_EDITABLE_STATUSES } from './cbp/inbondLifecycle.js';
 
-/** `gateway`: it left through CustomsCity, which has no row in cbp_transmissions but usually one in submission_logs. */
+/** `gateway`: it left through CustomsCity, which has no row in cbp_transmissions but usually one in submission_logs. Or an entry's release went before it. */
 const KINDS = {
   filing: { table: 'filings', statuses: ['draft'], gateway: 'cc_filing_id IS NOT NULL OR submitted_at IS NOT NULL', action: 'filing.deleted' },
-  abi_document: { table: 'abi_documents', statuses: ['DRAFT'], gateway: 'cc_document_id IS NOT NULL OR sent_at IS NOT NULL', action: 'abi_document.deleted' },
+  abi_document: { table: 'abi_documents', statuses: ['DRAFT'], gateway: 'cc_document_id IS NOT NULL OR sent_at IS NOT NULL OR EXISTS (SELECT 1 FROM cargo_releases r WHERE r.abi_document_id = abi_documents.id)', action: 'abi_document.deleted' },
   inbond_filing: { table: 'inbond_filings', statuses: [...INBOND_EDITABLE_STATUSES], gateway: 'false', action: 'inbond.deleted' },
   air_house_waybill: { table: 'air_house_waybills', statuses: ['DRAFT'], gateway: 'false', action: 'air_hawb.deleted' },
 } as const;

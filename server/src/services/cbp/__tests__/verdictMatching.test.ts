@@ -61,6 +61,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     organization: { findUnique: vi.fn(async () => ({ phone: '(202) 341-7574' })) },
     htsRateLine: { findMany: vi.fn(async () => []) },
   };
+  prisma.cargoRelease = { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), updateMany: vi.fn(async () => ({ count: 0 })) };
   prisma.$queryRaw = vi.fn();
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
   return {

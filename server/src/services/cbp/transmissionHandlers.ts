@@ -21,19 +21,32 @@ import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
+import { applyReleaseDate, applyReleaseVerdict, liveReleaseFor } from './releaseVerdicts.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
-const store = (row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary) =>
+const store = (row: InboundRow, transmissionId: string, entityId: string, summary: ResponseSummary, entityType = 'abi_document') =>
   prisma.cbpInboundMessage.update({
     where: { id: row.id },
-    data: { matchedEntityType: 'abi_document', matchedEntityId: docId, transmissionId, parsed: JSON.parse(JSON.stringify(summary)) },
+    data: { matchedEntityType: entityType, matchedEntityId: entityId, transmissionId, parsed: JSON.parse(JSON.stringify(summary)) },
   });
 
 /** Returns the transmission the release turned out to be about. */
 async function storeAndApplyRelease(row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary): Promise<string> {
   await store(row, transmissionId, docId, summary);
   return (await applyCargoRelease({ docId, messageId: row.id })) ?? transmissionId;
+}
+
+/** The same for a release sent before its summary, which is a record of its own. */
+async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<void> {
+  const releaseId = tx.entityId!;
+  await store(row, tx.id, releaseId, summary, 'cargo_release');
+  if (summary.application === 'SX') await applyReleaseVerdict({ releaseId, transmissionId: tx.id, messageId: row.id, summary, at: row.receivedAt ?? new Date() });
+  if (summary.application !== 'SO') return;
+  const release = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { abiDocumentId: true } });
+  if (!release) return;
+  await applyEntryStatusNotice({ docId: release.abiDocumentId, summary });
+  await applyReleaseDate(releaseId, row.id);
 }
 
 /**
@@ -124,6 +137,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
       await applyInbondVerdict({ entityType: tx.entityType, entityId: tx.entityId, transmissionId: tx.id, summary });
     }
   }
+  if (tx.entityType === 'cargo_release' && tx.entityId) await applyToRelease(row, tx, summary);
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
@@ -136,10 +150,24 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   const summary = summarizeResponse(row.application, row.lines);
   const { isfTransactionNumber, entryNumber } = summary.keys;
   if (!isfTransactionNumber && !entryNumber) return null;
-  const tx = await latestSend({ environment: row.environment, ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber }) });
+  const aboutRelease = ['SX', 'SO'].includes(summary.application);
+  // A release sent before the summary has these to itself, whatever was sent after it.
+  const release = aboutRelease && entryNumber ? await liveReleaseFor(entryNumber) : null;
+  const ofRelease = release && await latestSend({ environment: row.environment, entryNumber, entityType: 'cargo_release', entityId: release.id });
+  const tx = ofRelease || await latestSend({
+    environment: row.environment,
+    ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber, ...(!aboutRelease && { application: { not: 'SE' } }) }),
+  });
   if (!tx) return null;
   const about = await applyNotices(row, tx, summary);
   if (tx.status === 'NOT_RECEIVED') return answeredAfterAll(tx.id, summary);
+  if (tx.entityType === 'cargo_release' && tx.entityId) {
+    // It answers the send, though it does not carry our tag.
+    if (summary.verdict !== 'INFO') {
+      await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { notIn: ['FAILED', 'NOT_RECEIVED', 'ACCEPTED', 'REJECTED'] } }, data: { status: summary.verdict, respondedAt: new Date() } });
+    }
+    await applyToRelease(row, tx, summary);
+  }
   // A cargo release response (SX) may come without our tag.
   let transmissionId = about;
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {

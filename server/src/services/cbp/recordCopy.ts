@@ -12,9 +12,11 @@ export interface RecordRow { table: string; row: Record<string, unknown> & { id:
 
 /** Where each kind of record is. An event belongs to its in-bond, and the send changes both. */
 const TABLES: Record<string, string> = {
-  filing: 'filings', abi_document: 'abi_documents', inbond_filing: 'inbond_filings', inbond_event: 'inbond_events',
+  filing: 'filings', abi_document: 'abi_documents', inbond_filing: 'inbond_filings', inbond_event: 'inbond_events', cargo_release: 'cargo_releases',
   manifest_query: 'manifest_queries', [AIR_ENTITY]: 'air_house_waybills',
 };
+/** What a record belongs to: it cannot come back without that. */
+const PARENT: Record<string, [table: string, link: string]> = { inbond_event: ['inbond_filings', 'filing_id'], cargo_release: ['abi_documents', 'abi_document_id'] };
 /** Links a record can do without: the other row may never have been sent, and be lost. */
 const OPTIONAL_LINKS: Record<string, Record<string, string>> = {
   filings: { client_id: 'clients' },
@@ -32,8 +34,9 @@ export async function readRecord(entityType: string, entityId: string, db: Prism
   const table = TABLES[entityType];
   if (!table) return []; // a test message: it is about no record
   const rows = await readRow(db, table, entityId);
-  const parent = entityType === 'inbond_event' ? rows[0]?.row.filing_id : undefined;
-  return parent ? [...(await readRow(db, 'inbond_filings', String(parent))), ...rows] : rows;
+  const [parentTable, link] = PARENT[entityType] ?? [];
+  const parent = link && rows[0]?.row[link];
+  return parent ? [...(await readRow(db, parentTable!, String(parent))), ...rows] : rows;
 }
 
 /** Puts the rows back as they were. Throws when the database cannot hold them, such as for a user or organization it does not know. Returns the drafts that had to give up their number. */

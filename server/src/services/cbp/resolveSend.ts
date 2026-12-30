@@ -212,6 +212,7 @@ async function recordExists(db: Prisma.TransactionClient, prior: PriorState, ent
     case 'filing': return !!(await db.filing.findUnique({ where: { id: entityId }, select: { id: true } }));
     case 'inbond': return !!(await db.inbondFiling.findUnique({ where: { id: prior.filingId }, select: { id: true } }));
     case 'air_house_waybill': return !!(await db.airHouseWaybill.findUnique({ where: { id: entityId }, select: { id: true } }));
+    case 'cargo_release': return !!(await db.cargoRelease.findUnique({ where: { id: entityId }, select: { id: true } }));
     case 'abi_document': return !!(await db.abiDocument.findUnique({ where: { id: entityId }, select: { id: true } }));
   }
 }

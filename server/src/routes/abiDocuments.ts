@@ -1,6 +1,10 @@
 import { acknowledged } from '../services/clients/readiness.js';
 import { notOurs } from '../services/clients/clients.js';
-import { Router, type Response } from 'express';
+import { Router, type NextFunction, type Response } from 'express';
+import { env } from '../config/env.js';
+import { seesRollout } from '../services/rollout.js';
+import { buildNativeRelease, giveUpRelease } from '../services/cbp/nativeRelease.js';
+import { sendReleaseToCBP } from '../services/releaseWrite.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
@@ -603,6 +607,35 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
   res.status(outcome.httpStatus).json(outcome.body);
 });
 
+// ── /:id/release — A cargo release before the summary (docs/specs/release-first.md) ──
+const releaseFirst = (req: AuthRequest, res: Response, next: NextFunction): void => {
+  if (seesRollout(env.RELEASE_FIRST, !!req.user?.isPlatformAdmin)) next();
+  else res.status(404).json({ error: 'Not found' });
+};
+
+/** Would it go, and with which warnings? Sends nothing. */
+router.post('/:id/release/preflight', releaseFirst, async (req: AuthRequest, res: Response): Promise<void> => {
+  const built = await buildNativeRelease({ docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, requireUsAttestation: true });
+  if (built.ok) res.json({ ready: true, filerCode: built.filerCode, conversions: built.conversions, warnings: built.warnings });
+  else if (built.httpStatus === 404) res.status(404).json(built.body);
+  else res.json({ ready: false, ...built.body });
+});
+
+router.post('/:id/release', releaseFirst, ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
+  const outcome = await sendReleaseToCBP({
+    docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id,
+    acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
+    duplicateReason: req.body?.duplicateReason,
+    opened: req.body,
+  });
+  res.status(outcome.httpStatus).json(outcome.body);
+});
+
+router.post('/:id/release/give-up', releaseFirst, requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
+  const outcome = await giveUpRelease({ docId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  res.status(outcome.httpStatus).json(outcome.body);
+});
+
 // ── POST /:id/cbp-action — Replace or delete the summary CBP holds ──
 //
 // Native entries only. REPLACE sends the entry's current data as an AE
@@ -640,6 +673,10 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     select: {
       id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true,
       entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, onFileUncertain: true,
+      // Sent before the summary; null for an entry filed together with its release.
+      cargoRelease: {
+        select: { id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true, lastError: true, acceptedAt: true, givenUpAt: true, releaseDate: true, summaryDue: true },
+      },
     },
   });
   if (!entry) {
@@ -647,7 +684,10 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     return;
   }
   const transmissions = await prisma.cbpTransmission.findMany({
-    where: { entityType: 'abi_document', entityId: entry.id, orgId: req.user!.orgId },
+    where: {
+      orgId: req.user!.orgId,
+      OR: [{ entityType: 'abi_document', entityId: entry.id }, ...(entry.cargoRelease ? [{ entityType: 'cargo_release', entityId: entry.cargoRelease.id }] : [])],
+    },
     orderBy: { createdAt: 'desc' },
     select: {
       id: true, environment: true, application: true, action: true, filerCode: true, status: true,

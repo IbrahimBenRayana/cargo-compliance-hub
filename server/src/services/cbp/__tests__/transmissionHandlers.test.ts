@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
-  prisma: { cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, inbondEvent: { findUnique: vi.fn() } },
+  prisma: { cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, inbondEvent: { findUnique: vi.fn() }, cargoRelease: { findMany: vi.fn(async () => []) } },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 const { summary, applyIsf } = vi.hoisted(() => ({ summary: vi.fn(), applyIsf: vi.fn() }));

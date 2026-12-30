@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, notify } = vi.hoisted(() => ({
-  prisma: { abiDocument: { findUnique: vi.fn(), update: vi.fn() }, $transaction: vi.fn() },
+  prisma: { abiDocument: { findUnique: vi.fn(), update: vi.fn() }, cargoRelease: { updateMany: vi.fn() }, $transaction: vi.fn() },
   notify: vi.fn(),
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));

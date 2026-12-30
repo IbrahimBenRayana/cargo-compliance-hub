@@ -37,6 +37,7 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody } from '../abi/types.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
 import { heldTransmissionId } from './entryVerdicts.js';
+import { summaryAfter, type ReleaseState } from './releaseLifecycle.js';
 import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
@@ -59,6 +60,29 @@ export interface EntryTransmitOutcome {
 }
 
 const upper = (v: string | undefined | null) => (v ?? '').trim().toUpperCase();
+
+/**
+ * Why this summary cannot go because of a release sent before it (docs/specs/release-first.md).
+ * Certified, it would ask CBP for the same release twice.
+ */
+async function heldByRelease(abiDocumentId: string, db: Prisma.TransactionClient = prisma): Promise<string | null> {
+  const release = await db.cargoRelease.findUnique({ where: { abiDocumentId } });
+  const after = summaryAfter(release as ReleaseState | null);
+  if (!after.ok) return after.reason;
+  return after.certify ? null : 'CBP already has the release of this entry. Sending its summary on its own is not available yet.';
+}
+const releaseFirst = (error: string) => ({ httpStatus: 409, body: { error, code: 'RELEASE_FIRST' } });
+
+/** What the client's file says about sending this entry, or its release. */
+export function aboutTheClient(sender: { orgId: string; userId: string }, doc: { clientId: string | null }, { ior, bond }: AbiDocumentBody): Promise<ClientWarning[]> {
+  return clientWarnings(sender, {
+    clientId: doc.clientId,
+    importerNumber: ior.number,
+    ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
+    ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
+    declaredUs: ior.usImporterOfRecord === true && iorDeclarationRequired(cbpTrafficConfig.environment),
+  });
+}
 
 type BuildOutcome =
   | {
@@ -142,6 +166,8 @@ export async function buildNativeEntry(opts: {
 
   const allowed = canStartEntryAction(doc, opts.action);
   if (!allowed.ok) return { ok: false, httpStatus: 409, body: { error: allowed.reason, code: 'ENTRY_ACTION_NOT_ALLOWED' } };
+  const held = await heldByRelease(doc.id);
+  if (held) return { ok: false, ...releaseFirst(held) };
 
   // A delete names what CBP holds, not what was typed into the entry since.
   const accepted = opts.action === 'DELETE' ? (doc.acceptedVersion as { payload?: unknown } | null)?.payload : undefined;
@@ -264,14 +290,7 @@ export async function buildNativeEntry(opts: {
     throw err;
   }
 
-  const { ior, bond } = body;
-  const aboutClient = opts.withoutClientFile ? [] : await clientWarnings(opts, {
-    clientId: doc.clientId,
-    importerNumber: ior.number,
-    ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
-    ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
-    declaredUs: ior.usImporterOfRecord === true && iorDeclarationRequired(cbpTrafficConfig.environment),
-  });
+  const aboutClient = opts.withoutClientFile ? [] : await aboutTheClient(opts, doc, body);
   const stop = stopped(aboutClient);
   if (stop) return { ok: false, ...stop };
   return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings: [...warnings, ...aboutClient] };
@@ -319,6 +338,7 @@ export async function transmitEntryNative(opts: {
   let others: SameBill[] = [];
   /** From before the organization left CustomsCity. */
   let again = false;
+  let release: string | null = null;
   const details: Record<string, unknown> = {
     releaseRequested, currencyConversions: conversions,
     ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
@@ -363,7 +383,10 @@ export async function transmitEntryNative(opts: {
             lastError: null,
           },
         });
-        return claimed.count === 1;
+        if (claimed.count !== 1) return false;
+        // The entry's row is ours now, so no release can be on its way unseen.
+        release = await heldByRelease(doc.id, tx);
+        return !release;
       },
       ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),
       prior: {
@@ -388,6 +411,7 @@ export async function transmitEntryNative(opts: {
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
+    if (release) return releaseFirst(release);
     const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
     if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };

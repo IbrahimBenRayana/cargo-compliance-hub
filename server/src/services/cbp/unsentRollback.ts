@@ -64,6 +64,15 @@ export type PriorState =
       releaseAnswerId: string | null;
       releaseRequested: boolean;
       lastError: string | null;
+    }
+  | {
+      /** A release sent before its summary. NOT_SENT when there was none: its row stays, and counts for nothing. */
+      kind: 'cargo_release';
+      status: string;
+      entryNumber: string;
+      lastTransmissionId: string | null;
+      lastError: string | null;
+      givenUpAt: string | null;
     };
 
 const toDate = (iso: string | null) => (iso ? new Date(iso) : null);
@@ -131,6 +140,20 @@ export async function restore(tx: Prisma.TransactionClient, row: { id: string; e
         lastErrors: prior.lastErrors ?? Prisma.DbNull,
         wireText: prior.wireText,
         sentAt: toDate(prior.sentAt),
+      },
+    });
+    if (count === 0) logMovedOn(row);
+    return { restored: count > 0, after: null };
+  }
+
+  if (prior.kind === 'cargo_release') {
+    // The entry's row first, as every send and answer does.
+    await tx.$queryRaw`SELECT id FROM abi_documents WHERE id = (SELECT abi_document_id FROM cargo_releases WHERE id = ${row.entityId}::uuid) FOR UPDATE`;
+    const { count } = await tx.cargoRelease.updateMany({
+      where,
+      data: {
+        status: prior.status, pendingAction: null, entryNumber: prior.entryNumber,
+        lastTransmissionId: prior.lastTransmissionId, lastError: prior.lastError, givenUpAt: toDate(prior.givenUpAt),
       },
     });
     if (count === 0) logMovedOn(row);

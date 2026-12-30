@@ -79,11 +79,11 @@ Ten working days after `release_date`: weekends and federal holidays do not coun
 
 ### Who can use it
 
-`RELEASE_FIRST` = off, staff or all, like the other staged features; off by default. Types 01, 03 and 11, by vessel, air, rail or truck. Refused, with the reason: a bond of type 9 without surety code and amount, and an entry port that is not the port the filer's code is set up for (it could count as remote filing, which needs a certified summary), until CERT shows otherwise. Staff only until the next spec: an accepted release with a mistake can today only be corrected in CBP's own portal (ACE), and the page says so. The app cannot tell which goods are under quota: CBP refuses those (condition 214), and the entry page then says to file them together with the summary.
+`RELEASE_FIRST` = off, staff or all, like the other staged features; off by default. Types 01, 03 and 11, by vessel, air, rail or truck. Refused, with the reason: a bond of type 9 without surety code and amount, and, under our own filer code, an entry port that is not the port that code is set up for (it could count as remote filing, which needs a certified summary), until CERT shows otherwise. For a client's own code we do not know its ports: CBP answers that one. Staff only until the next spec: an accepted release with a mistake can today only be corrected in CBP's own portal (ACE), and the page says so. The app cannot tell which goods are under quota: CBP refuses those (condition 214), and the entry page then says to file them together with the summary.
 
 ## Not in this spec
 
-Correcting or cancelling an accepted release (next spec), immediate delivery, split shipments, warehouse and zone entries, several releases on one summary, remote filing, combined entry and ISF, agency data. A line that needs agency data keeps today's warning.
+Correcting or cancelling an accepted release (next spec), immediate delivery, split shipments, warehouse and zone entries, several releases on one summary, remote filing, combined entry and ISF, agency data. A line that carries agency data is refused, because the release would drop it. Where a tariff chapter only hints that an agency may want data, the sender has to acknowledge a warning that names the line and the agency.
 
 ## Tasks
 

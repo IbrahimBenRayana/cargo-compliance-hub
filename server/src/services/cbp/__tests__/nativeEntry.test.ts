@@ -9,6 +9,7 @@ const { prisma, filer, engine, transmit, gate, cfg } = vi.hoisted(() => ({
     organization: { findUnique: vi.fn() },
     htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     cbpTransmission: { findUnique: vi.fn() },
+    cargoRelease: { findUnique: vi.fn(async () => null) },
   },
   filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn() },
   engine: {

@@ -34,7 +34,7 @@ import { notify } from './notifications.js';
 import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from './editRecord.js';
 import { answered, keepReason, leftUnknown, onItsWay, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
 import { earlierSendRefusal, earlierSendUnknown, entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
-import { getOrgEntitlements } from './entitlements.js';
+import { entryAccountRefusal } from './entryAccount.js';
 import { captureNativeShadow } from './abiShadow.js';
 import { pollABIDocumentStatus } from './abiPolling.js';
 import { emitWebhook } from './webhooks.js';
@@ -247,25 +247,8 @@ export async function sendAbiDocumentToCBP(params: {
 
   // Billing gate — a card must be on file before we transmit, since the entry
   // is charged the moment CBP accepts it.
-  const ent = await getOrgEntitlements(orgId);
-  if (!ent.canFile) {
-    return {
-      httpStatus: 402,
-      body: ent.billingHold
-        ? { error: 'Your account is on hold for an overdue invoice. Contact us to keep filing.', code: 'billing_hold' }
-        : ent.delinquent
-        ? { error: 'A previous charge failed — update your card to keep filing.', code: 'payment_required', upgradeUrl: '/settings?tab=billing' }
-        : { error: 'Add a payment method to submit entries.', code: 'card_required', upgradeUrl: '/settings?tab=billing' },
-    };
-  }
-  // Entries have no public price (pricing v2): each org's entry prices are set
-  // by MyCargoLens. Until they are, an accepted entry would go unbilled.
-  if (!ent.entryPricingSet) {
-    return {
-      httpStatus: 402,
-      body: { error: 'Entry pricing has not been set up for your account yet. Contact us to start filing entries.', code: 'entry_pricing_required' },
-    };
-  }
+  const unpaid = await entryAccountRefusal(orgId);
+  if (unpaid) return unpaid;
 
   const denorm = extractDenormFromPayload(doc.payload);
   if (!denorm.mbolNumber) {
