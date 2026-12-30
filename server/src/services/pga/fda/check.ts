@@ -63,12 +63,13 @@ const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const text = z.string().optional();
 const texts = z.array(z.string()).optional();
 const lineDataSchema = z.object({
-  productCode: z.string().min(1),
+  // May be blank on a draft: checkFda names each field that is.
+  productCode: z.string(),
   intendedUseCode: text,
   intendedUseDescription: text,
   tradeName: text,
   commonName: text,
-  countryOfProduction: z.string().min(1),
+  countryOfProduction: z.string(),
   countryOfShipment: text,
   arrivalTime: text,
   refusedBy: texts,
@@ -174,6 +175,7 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
   checkFsvp(data, decl, at, product?.industry, error);
   checkAffirmations(data, decl, scenario, product, at, error, warn);
 
+  if (!str(data.countryOfProduction)) error('FDA_COUNTRY', `${at}.countryOfProduction`, 'Choose the country the goods were produced in (PG06).');
   if (!str(data.commonName)) error('FDA_COMMON_NAME', `${at}.commonName`, 'Add the common or usual name of the product (PG10).');
   if (scenario.records.mandatory.includes('PG26') && (data.packaging ?? []).length === 0) {
     error('FDA_PACKAGING', `${at}.packaging`, 'Prior Notice needs the quantity from the largest container to the smallest package (PG26, 21 CFR 1.281(a)).');
@@ -193,6 +195,10 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
 type Report = (code: string, at: string, message: string, cbpCode?: string) => void;
 
 function checkProductCode(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenarioRules, at: string, error: Report) {
+  if (!str(data.productCode)) {
+    error('FDA_PRODUCT_CODE', `${at}.productCode`, 'Choose the FDA product code (PG02).');
+    return undefined;
+  }
   const parts = parseFdaProductCode(data.productCode);
   if (!parts || data.productCode !== data.productCode.toUpperCase()) {
     error('FDA_PRODUCT_CODE', `${at}.productCode`, 'An FDA product code is exactly 7 characters: 2-digit industry, class, subclass (letter or -), process indicator (letter or -), 2-character product (SG Table 9-7).');
@@ -306,7 +312,7 @@ function checkRoles(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenar
     if (!allowed.has(role)) error('FDA_ROLE_NOT_ALLOWED', `${at}.parties[${i}].role`, `Role ${role} is not allowed for this FDA line (${r.source}).`, 'FPDM');
   });
   for (const m of r.mandatory) {
-    if (!seen.has(m.code)) error('FDA_ROLE_MISSING', `${at}.parties`, `Add the ${m.description} (role ${m.code}, ${r.source}).`, 'FPDL');
+    if (!seen.has(m.code)) error('FDA_ROLE_MISSING', `${at}.parties.${m.code}`, `Add the ${m.description} (role ${m.code}, ${r.source}).`, 'FPDL');
   }
   for (const group of r.exactlyOneOf) {
     const present = group.filter((g) => seen.has(g.code));
@@ -379,7 +385,7 @@ function checkFsvp(data: FdaLineData, decl: PgaDeclaration, at: string, industry
     (data.affirmations ?? []).some((a) => a.code === 'FSX' || a.code === 'RNE');
   const i = data.parties.findIndex((p) => p.role === 'FSV');
   if (i < 0) {
-    if (!exempt) error('FDA_FSVP_MISSING', `${at}.parties`, 'Add the FSVP importer (role FSV), or the FSX or RNE affirmation when the line is exempt (SG Table 9-15, 21 CFR 1.509).');
+    if (!exempt) error('FDA_FSVP_MISSING', `${at}.parties.FSV`, 'Add the FSVP importer (role FSV), or the FSX or RNE affirmation when the line is exempt (SG Table 9-15, 21 CFR 1.509).');
     return;
   }
   const ref = data.parties[i];
@@ -435,13 +441,13 @@ function checkAffirmations(
   // Low-acid canned or acidified food (SG Table 10-20; 21 CFR 1.73).
   if (decl.program === 'FOO' && product && LACF_PIC.has(product.processIndicator) && isLacfIndustry(product.industry)) {
     for (const code of ['FCE', 'SID', 'VOL']) {
-      if (!has(code)) error('FDA_AOC_LACF', `${at}.affirmations`, `Low-acid canned or acidified food needs affirmation ${code} (SG Table 10-20).`);
+      if (!has(code)) error('FDA_AOC_LACF', `${at}.affirmations.${code}`, `Low-acid canned or acidified food needs affirmation ${code} (SG Table 10-20).`);
     }
   }
   // Devices by intended use (SG Table 11-18; 21 CFR 1.76).
   if (decl.program === 'DEV' && DEVICE_LISTING_IUCS.has(data.intendedUseCode ?? '')) {
     for (const code of ['DEV', 'DFE', 'LST']) {
-      if (!has(code)) error('FDA_AOC_DEVICE', `${at}.affirmations`, `Intended use ${data.intendedUseCode} needs affirmation ${code} (SG Table 11-18).`);
+      if (!has(code)) error('FDA_AOC_DEVICE', `${at}.affirmations.${code}`, `Intended use ${data.intendedUseCode} needs affirmation ${code} (SG Table 11-18).`);
     }
   }
 }

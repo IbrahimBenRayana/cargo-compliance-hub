@@ -16,6 +16,8 @@ export interface FdaPartyRef {
   contact?: PgaContactData;
   /** Which of the party's identifiers to send in PG19; default the first FDA can carry. */
   identifier?: PgaIdentifierType;
+  /** The party book record it was filled from (parties.ts). Never sent. */
+  partyId?: string;
 }
 
 /** One affirmation of compliance (PG23). With `role`, it rides that role's entity. */

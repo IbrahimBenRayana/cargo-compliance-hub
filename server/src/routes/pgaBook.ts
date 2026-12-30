@@ -8,10 +8,13 @@ import { z } from 'zod';
 import { CAPABILITIES } from '../config/plans.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
 import { requireCapability } from '../middleware/requireCapability.js';
+import { abiPgaDeclarationSchema } from '../schemas/abiDocument.js';
+import type { AbiDocumentBody } from '../services/abi/types.js';
 import type { Answer } from '../services/clients/clients.js';
 import { searchSchema, type pgaBook } from '../services/pga/book.js';
 import { products, productSchema } from '../services/pga/fda/products.js';
-import { pgaEnabledFor } from '../services/pga/index.js';
+import { FDA_CHOICES } from '../services/pga/fda/choices.js';
+import { checkDraftPga, pgaEnabledFor } from '../services/pga/index.js';
 import { parties, partySchema } from '../services/pga/parties.js';
 
 const router = Router();
@@ -32,6 +35,20 @@ function parse<T extends z.ZodTypeAny>(schema: T, req: AuthRequest, res: Respons
   return null;
 }
 const send = (res: Response, { httpStatus, body }: Answer) => { res.status(httpStatus).json(body); };
+
+/** Of an entry, only what the agency checks read. */
+const text = z.string().max(200).nullish().transform((v) => v ?? undefined);
+const part = <T extends z.ZodRawShape>(shape: T) => z.object(shape).nullish().transform((v) => v ?? undefined);
+const entryDraft = z.object({
+  entryType: text,
+  modeOfTransport: text,
+  dates: part({ arrivalDate: text }),
+  manifest: z.array(z.object({
+    carrier: part({ code: text, vesselName: text }),
+    ports: part({ portOfUnlading: text }),
+    invoices: z.array(z.object({ items: z.array(z.object({ pga: z.array(abiPgaDeclarationSchema).max(9).nullish() })).max(999).nullish() })).max(999).nullish(),
+  })).max(99).nullish(),
+});
 
 const editor = z.string().uuid().optional();
 function bookRoutes<S extends z.ZodTypeAny>(path: string, one: string, what: string, schema: S, book: ReturnType<typeof pgaBook<any, z.output<S>>>) {
@@ -63,6 +80,18 @@ function bookRoutes<S extends z.ZodTypeAny>(path: string, one: string, what: str
     send(res, await book.remove(req.user!, id(req)));
   });
 }
+/** What the FDA panel offers. It changes with a release, not during a day. */
+router.get('/fda/choices', (_req, res: Response): void => {
+  res.set('Cache-Control', 'private, max-age=3600').json({ choices: FDA_CHOICES });
+});
+
+/** A draft as the wizard holds it, saved or not. Nothing is kept. */
+const draft = z.object({ entry: entryDraft });
+router.post('/check', (req: AuthRequest, res: Response): void => {
+  const input = parse(draft, req, res);
+  if (input) res.json({ issues: checkDraftPga(input.entry as AbiDocumentBody) });
+});
+
 bookRoutes('/parties', 'party', 'Party', partySchema, parties);
 bookRoutes('/products', 'product', 'Product', productSchema, products);
 

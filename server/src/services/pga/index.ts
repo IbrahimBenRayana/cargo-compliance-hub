@@ -7,7 +7,8 @@
  * data; `FDA_PGA_PROD_ENABLED` keeps it away from CBP's production
  * environment until our client rep confirms FDA authorization (spec C1).
  */
-import type { PgaLineInput } from '../../abi-engine/pga/builder.js';
+import { buildPgaLine, type PgaLineInput } from '../../abi-engine/pga/builder.js';
+import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import { wireText } from '../../abi-engine/payload/wireText.js';
 import { env } from '../../config/env.js';
 import { seesRollout } from '../rollout.js';
@@ -92,6 +93,59 @@ export function entryPga(body: AbiDocumentBody, opts: { flagsEnforced?: boolean;
     if (input) lines.set(i, input);
   });
   return { issues, lines };
+}
+
+/** One thing to complete or correct, where the wizard shows it. */
+export interface DraftPgaIssue {
+  /** The entry line, from 0; null when it is about the entry itself. */
+  line: number | null;
+  /** Which of the line's declarations. */
+  declaration: number | null;
+  /** Inside the declaration: 'data.productCode', 'data.parties[0].party.city', 'data.parties.MF' (none yet), 'program'. */
+  field: string;
+  severity: PgaIssue['severity'];
+  code: string;
+  message: string;
+}
+
+/** "(SG Table 9-7)", "(role MF, SG Table 6-11)", "(PG10)": for whoever checks the rule, not for whoever fills in the form. */
+const CITATION = /\s*\((?=[^()]*\b(?:SG|CFR|PG\d\d|AoC)\b)(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g;
+/** Where a text the records refuse was typed. */
+const TYPED_IN: [RegExp, string][] = [
+  [/tradeName/, 'data.tradeName'], [/commodityCharacteristicDescription/, 'data.commonName'], [/affirmation/, 'data.affirmations'],
+  [/entities|entity|address|city|individualName|telephone|email/i, 'data.parties'],
+];
+
+/**
+ * The same checks as before a send, on a draft that may be half filled in,
+ * line by line: a line that is right is not held up by one that is not.
+ */
+export function checkDraftPga(body: AbiDocumentBody, opts: { now?: Date } = {}): DraftPgaIssue[] {
+  const ctx = pgaEntryContext(body, opts);
+  const found: DraftPgaIssue[] = [];
+  itemsOf(body).forEach((item, line) => {
+    const declarations = (item?.pga ?? []) as PgaDeclaration[];
+    if (declarations.length === 0) return;
+    const issues = pgaEngine.check({ declarations }, ctx);
+    for (const { path, severity, code, message } of issues) {
+      const [, declaration, field] = /^pga\[(\d+)\]\.?(.*)$/.exec(path) ?? [];
+      const said = { severity, code, message: message.replace(CITATION, '') };
+      if (declaration !== undefined) found.push({ line, declaration: Number(declaration), field, ...said });
+      else if (!found.some((f) => f.line === null && f.code === code)) found.push({ line: null, declaration: null, field: path, ...said });
+    }
+    if (issues.some((i) => i.severity === 'error')) return;
+    // What only the records can tell: a text that does not fit, or is not in the letters CBP reads.
+    declarations.forEach((d, declaration) => {
+      try {
+        const input = pgaEngine.toLineInput({ commercialDescription: 'GOODS', declarations: [d] }, ctx);
+        if (input) buildPgaLine(input);
+      } catch (err) {
+        if (!(err instanceof RecordCodecError)) throw err;
+        for (const i of err.issues) found.push({ line, declaration, field: TYPED_IN.find(([name]) => name.test(i.field))?.[1] ?? 'data', severity: 'error', code: 'PGA_TEXT', message: /exceeds|at most/.test(i.message) ? 'This is too long to send. Shorten it.' : i.message });
+      }
+    });
+  });
+  return found;
 }
 
 /** An agency warning in the shape of every other pre-send warning (services/clients/readiness.ts). */

@@ -169,3 +169,16 @@ describe('products', () => {
     expect(await b.call('POST', '/products', { id: randomUUID(), product: { ...SNACK, parties } })).toMatchObject({ status: 422, body: { issues: [{ field: 'product.parties.0.partyId' }] } });
   });
 });
+
+describe('the FDA panel of the entry wizard', () => {
+  it('gets its choices and an answer about a draft, and only where FDA data is on', async () => {
+    const b = await broker('operator');
+    const entry = { entryType: '01', ior: { number: '12-3456789' }, dates: { arrivalDate: null }, manifest: [{ carrier: null, invoices: [{ items: [{}, { pga: [{ agency: 'FDA', program: 'COS', data: { productCode: '', countryOfProduction: '', parties: [] } }] }] }] }] };
+    expect((await b.call('GET', '/fda/choices')).body.choices.map((c: Json) => c.id)).toEqual(['COS', 'FOO_PN', 'FOO_NON_PN', 'DEV', 'RAD']);
+    expect((await b.call('POST', '/check', { entry })).body.issues).toContainEqual(expect.objectContaining({ line: 1, declaration: 0, field: 'data.productCode', severity: 'error' }));
+    expect((await b.call('POST', '/check', { entry: { manifest: 'x' } })).status).toBe(422);
+    env.FDA_PGA = 'off';
+    expect((await b.call('GET', '/fda/choices')).status).toBe(404);
+    expect((await b.call('POST', '/check', { entry })).status).toBe(404);
+  });
+});

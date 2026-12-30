@@ -144,7 +144,7 @@ const abiAdCvdCaseSchema = z
  * envelope is checked here; `data` is checked by the agency's adapter at
  * preflight and transmit. Saved only while FDA_PGA is on for the user.
  */
-const abiPgaDeclarationSchema = z.object({
+export const abiPgaDeclarationSchema = z.object({
   agency: z.string().regex(/^[A-Z]{3}$/, 'Agency code is 3 letters, e.g. FDA'),
   program: z.string().regex(/^[A-Z0-9]{1,4}$/).optional(),
   processing: z.string().regex(/^[A-Z0-9]{1,4}$/).optional(),
