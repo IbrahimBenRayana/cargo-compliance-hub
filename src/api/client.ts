@@ -2724,7 +2724,7 @@ export interface FdaProductCodeSearch {
   /** Products in FDA's own list. The code has "--" for the two middle letters still to choose, unless `complete`. */
   products: Array<{ code: string; complete: boolean; names: string[]; className: string; industryName: string }>;
   /** The query itself, when it is a whole 7-character code; `listed` when FDA's list has it. */
-  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean; listed: boolean; description: string | null };
+  typed?: { code: string; valid: boolean; industryFits: boolean; listed: boolean; description: string | null };
 }
 
 /** One product code in FDA's words, and what its two middle letters may be. */

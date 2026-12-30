@@ -39,35 +39,40 @@ export function ProductCodeSearch({ program, processing, onPick, onProduct }: {
     return () => clearTimeout(t);
   }, [q]);
 
-  const { data, isError } = useQuery({
+  const { data, isError, isPlaceholderData } = useQuery({
     queryKey: ['fda-product-codes', debounced, program, processing],
     queryFn: () => fdaApi.productCodes({ q: debounced || undefined, program, processing }),
     placeholderData: (previous) => previous,
     staleTime: 5 * 60_000,
   });
 
-  const typed = data?.typed;
+  /** What is on screen answers earlier words: it stays to read, but Enter must not pick from it. */
+  const pending = isPlaceholderData || q.trim() !== debounced;
+  const pick = (code: string, origin: ProductCodeOrigin) => { if (!pending) onPick(code, origin); };
+  // A code already listed below needs no line of its own.
+  const typed = data?.typed && ![...data.usedBefore, ...data.known].some((h) => h.code === data.typed!.code) ? data.typed : undefined;
   const nothing = data && !typed && !data.usedBefore.length && !data.products.length && !data.known.length;
 
   return (
     <Command shouldFilter={false}>
       <CommandInput autoFocus value={q} onValueChange={setQ} placeholder="The product, such as tuna, or a code like 16A" />
-      <CommandList className="max-h-[320px]">
-        {!data && !isError && (
+      {/* One height, never more than the room there is: a list that grows would push the search box off the screen. */}
+      <CommandList className="h-72 max-h-[calc(var(--radix-popover-content-available-height)-6rem)]">
+        {((!data && !isError) || (nothing && pending)) && (
           <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> Searching
           </div>
         )}
         {isError && <p className="px-3 py-4 text-xs text-urgent">The search did not work. Try again in a moment.</p>}
-        {nothing && (
+        {nothing && !pending && (
           <p className="px-3 py-4 text-xs text-muted-foreground">
             {debounced ? "Nothing in FDA's list for this kind of product matches. Try a simpler word." : "Type what the product is to search FDA's list."}
           </p>
         )}
-        {typed && !typed.known && (
+        {typed && (
           <CommandGroup heading="Your code">
             {typed.valid && typed.industryFits ? (
-              <CommandItem value={`typed-${typed.code}`} onSelect={() => onPick(typed.code, 'typed')}>
+              <CommandItem value={`typed-${typed.code}`} onSelect={() => pick(typed.code, 'typed')}>
                 <Row code={typed.code} text={typed.description ?? decodeProductCode(typed.code) ?? typed.code} note={typed.listed ? undefined : "not in FDA's list"} />
               </CommandItem>
             ) : (
@@ -82,7 +87,7 @@ export function ProductCodeSearch({ program, processing, onPick, onProduct }: {
         {data && data.usedBefore.length > 0 && (
           <CommandGroup heading="Used before">
             {data.usedBefore.map((h) => (
-              <CommandItem key={h.code} value={`used-${h.code}`} onSelect={() => onPick(h.code, 'used-before')}>
+              <CommandItem key={h.code} value={`used-${h.code}`} onSelect={() => pick(h.code, 'used-before')}>
                 <Row code={h.code} text={h.description ?? 'No FDA description on file'} />
               </CommandItem>
             ))}
@@ -91,7 +96,7 @@ export function ProductCodeSearch({ program, processing, onPick, onProduct }: {
         {data && data.products.length > 0 && (
           <CommandGroup heading="FDA's product list">
             {data.products.map((p) => (
-              <CommandItem key={p.code} value={`product-${p.code}`} onSelect={() => (p.complete ? onPick(p.code, 'listed') : onProduct(p.code))}>
+              <CommandItem key={p.code} value={`product-${p.code}`} onSelect={() => (p.complete ? pick(p.code, 'listed') : !pending && onProduct(p.code))}>
                 <Row code={p.complete ? p.code : `${p.code.slice(0, 3)}··${p.code.slice(5)}`} text={p.names[0]} detail={[p.industryName, p.className].filter(Boolean).join(' · ')} />
               </CommandItem>
             ))}
@@ -100,7 +105,7 @@ export function ProductCodeSearch({ program, processing, onPick, onProduct }: {
         {data && data.known.length > 0 && (
           <CommandGroup heading="Seen in FDA refusals and Import Alerts">
             {data.known.map((h) => (
-              <CommandItem key={h.code} value={`known-${h.code}`} onSelect={() => onPick(h.code, 'known')}>
+              <CommandItem key={h.code} value={`known-${h.code}`} onSelect={() => pick(h.code, 'known')}>
                 <Row code={h.code} text={h.description ?? 'No FDA description on file'} />
               </CommandItem>
             ))}

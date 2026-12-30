@@ -166,8 +166,8 @@ describe('searchProductCodes', () => {
 
   it('offers a typed whole code it has not seen, saying whether it fits', async () => {
     const r = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '53A--99' });
-    expect(r.typed).toEqual({ code: '53A--99', valid: true, industryFits: true, known: false, listed: false, description: expect.stringMatching(/Baby Products/) });
-    expect((await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '53GK-05' })).typed).toMatchObject({ known: false, listed: true });
+    expect(r.typed).toEqual({ code: '53A--99', valid: true, industryFits: true, listed: false, description: expect.stringMatching(/Baby Products/) });
+    expect((await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '53GK-05' })).typed).toMatchObject({ listed: true });
     const wrong = await searchProductCodes(db as never, { orgId: 'org-1', program: 'COS', q: '16A--99' });
     expect(wrong.typed).toMatchObject({ valid: true, industryFits: false });
   });

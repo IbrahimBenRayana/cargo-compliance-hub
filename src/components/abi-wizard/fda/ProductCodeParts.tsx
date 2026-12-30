@@ -56,8 +56,10 @@ export function ProductCodeParts({ code, onUse, onBack }: { code: string; onUse:
       )}
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         <Button type="button" variant="ghost" size="sm" onClick={onBack}>Search for another product</Button>
-        <span className="ml-auto font-mono text-sm" aria-live="polite">{whole}</span>
-        <Button type="button" size="sm" disabled={!whole} onClick={() => whole && onUse(whole)}>Use this code</Button>
+        <div className="ml-auto flex items-center gap-3">
+          <span className="font-mono text-sm" aria-live="polite">{whole}</span>
+          <Button type="button" size="sm" disabled={!whole} onClick={() => whole && onUse(whole)}>Use this code</Button>
+        </div>
       </div>
     </div>
   );

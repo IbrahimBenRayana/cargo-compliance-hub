@@ -37,6 +37,7 @@ const LATER = new Set(terms('canned tinned jarred bottled packaged fresh frozen 
 
 /** The start of a code: "16", "16A", "16A--45". Null for words, even those that open with a number ("16 bean soup"). */
 export function readCodePrefix(q: string): string | null {
+  if (/\s[A-Z]{4,}(\s|$)/i.test(q)) return null;
   const code = q.toUpperCase().replace(/\s+/g, '');
   return /^\d{2}([A-Z0-9]([A-Z-]{0,2}|[A-Z-]{2}[A-Z0-9]{1,2}))?$/.test(code) ? code : null;
 }

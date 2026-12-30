@@ -84,6 +84,15 @@ export function buildProductList(t: PcbTables, readAt: string): ProductListFile 
     .filter(({ ind }) => [...names.keys()].some((k) => k.startsWith(ind)))
     .sort((a, b) => a.ind.localeCompare(b.ind));
 
+  // What is left out must have no codes, and what is kept must have been compared.
+  const compared = new Set(used.map((u) => u.ind));
+  for (const [ind, codes] of Object.entries(t.codes)) {
+    if (codes.length && !compared.has(ind)) throw new ProductListError(`Industry ${ind}: FDA lists ${codes.length} codes and no products.`);
+  }
+  for (const key of names.keys()) {
+    if (!compared.has(key.slice(0, 2))) throw new ProductListError(`Product ${key}: FDA's industry list has no ${key.slice(0, 2)}.`);
+  }
+
   const only: string[] = [];
   let count = 0;
   for (const { ind } of used) {

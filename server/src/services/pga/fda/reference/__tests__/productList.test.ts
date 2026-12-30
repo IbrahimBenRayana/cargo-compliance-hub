@@ -49,6 +49,12 @@ describe('buildProductList', () => {
     expect(() => buildProductList(tables({ codes: { '16': ['16AEE85', '16ACE85', '16AEE45', '16ACE45', '16ZEE45'], '76': ['76E--JL'] } }), '2026-12-30')).toThrow(/16/);
   });
 
+  it('refuses to leave an industry out that has codes, or to keep a product of an industry FDA does not name', () => {
+    const codes = { ...tables().codes, '99': ['99AEE01'] };
+    expect(() => buildProductList(tables({ codes }), '2026-12-30')).toThrow(/Industry 99/);
+    expect(() => buildProductList(tables({ products: [...tables().products, ['88', 9, 'Lost', 'A', '01']] }), '2026-12-30')).toThrow(/88/);
+  });
+
   it('refuses a name that would break the line format', () => {
     expect(() => buildProductList(tables({ classes: [['16', 'A', 'Fish|Eel'], ['76', 'E', 'x']] }), '2026-12-30')).toThrow(ProductListError);
   });

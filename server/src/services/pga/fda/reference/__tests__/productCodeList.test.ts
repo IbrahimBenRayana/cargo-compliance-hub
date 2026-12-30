@@ -107,8 +107,13 @@ describe('searchFdaProducts', () => {
     expect(find('16AEE4', null, 50).every((p) => p.startsWith('16A4'))).toBe(true);
   });
 
-  it('takes a name that opens with a number as words', () => {
-    expect(searchFdaProducts('16 bean soup', null, 3).every((p) => p.names.some((n) => /bean|soup/i.test(n)))).toBe(true);
+  it('takes a name that opens with a number as words, and a code written with spaces as a code', () => {
+    for (const [q, word] of [['16 bean soup', /bean|soup/i], ['16 bean', /bean/i], ['12 grain', /grain/i]] as const) {
+      const found = searchFdaProducts(q, null, 3);
+      expect(found.length).toBe(3);
+      expect(found.every((p) => p.names.some((n) => word.test(n)))).toBe(true);
+    }
+    expect(find('16 AEE 45')).toEqual(['16A45']);
   });
 
   it('has nothing to say to an empty search', () => {

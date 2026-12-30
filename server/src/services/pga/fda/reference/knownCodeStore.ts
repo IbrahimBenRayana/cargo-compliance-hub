@@ -109,7 +109,7 @@ export interface ProductCodeSearch {
   /** Products in FDA's list, with "-" for the two middle letters the user then chooses. */
   products: ProductHit[];
   /** The query itself, when it is a whole 7-character code; `listed` when FDA's list has it. */
-  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean; listed: boolean; description: string | null };
+  typed?: { code: string; valid: boolean; industryFits: boolean; listed: boolean; description: string | null };
 }
 
 /** What the user typed, read as a code prefix (starts with two digits) or as words. */
@@ -176,8 +176,6 @@ export async function searchProductCodes(
       code: codePrefix,
       valid: !!parts,
       industryFits: !!parts && (!industries || industries.includes(parts.industry)),
-      known: known.some((k) => k.code === codePrefix) || described.has(codePrefix) ||
-        !!(await db.fdaReferenceProductCode.findUnique({ where: { code: codePrefix }, select: { code: true } })),
       listed: isListedProductCode(codePrefix),
       description: productCodeName(codePrefix),
     };

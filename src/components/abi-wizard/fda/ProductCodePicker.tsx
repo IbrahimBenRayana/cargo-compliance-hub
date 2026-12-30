@@ -22,18 +22,17 @@ export function ProductCodePicker({ program, processing, value, onChange, error,
   id?: string;
 }) {
   const [open, setOpen] = useState(false);
-  /** The product whose middle letters are being chosen; undefined until the user moves between the steps. */
-  const [product, setProduct] = useState<string | null>();
+  /** The product whose middle letters are being chosen; null while searching for one. */
+  const [product, setProduct] = useState<string | null>(null);
   const now = useProductCode(value).data?.detail;
-  // A code already chosen opens on its packaging and process, where it has any.
-  const step = product === undefined && value && now && (now.subclasses.length || now.processes.length) ? value : product;
 
   const choose = (code: string, origin: ProductCodeOrigin) => {
     onChange(code, origin);
     show(false);
   };
   const show = (next: boolean) => {
-    setProduct(undefined);
+    // A code already chosen opens on its packaging and process, where it has any. Decided here, not when its names arrive.
+    if (next) setProduct(value && now && (now.subclasses.length || now.processes.length) ? value : null);
     setOpen(next);
   };
   const errorId = id ? `${id}-error` : undefined;
@@ -65,9 +64,9 @@ export function ProductCodePicker({ program, processing, value, onChange, error,
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden />
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[min(34rem,calc(100vw-2rem))] p-0" align="start">
-          {step
-            ? <ProductCodeParts key={step} code={step} onUse={(code) => choose(code, 'listed')} onBack={() => setProduct(null)} />
+        <PopoverContent className="max-h-[var(--radix-popover-content-available-height)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto p-0" align="start">
+          {product
+            ? <ProductCodeParts key={product} code={product} onUse={(code) => choose(code, 'listed')} onBack={() => setProduct(null)} />
             : <ProductCodeSearch program={program} processing={processing} onPick={choose} onProduct={setProduct} />}
         </PopoverContent>
       </Popover>

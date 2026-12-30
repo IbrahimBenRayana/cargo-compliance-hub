@@ -91,8 +91,9 @@ describe('ProductCodePicker', () => {
   });
 
   it("shows the chosen code in FDA's words, and opens on its packaging and process", async () => {
-    open({ value: '16AEE45' });
-    expect((await screen.findAllByText('Tuna · Metal · Commercially Sterile')).length).toBeGreaterThan(0);
+    show({ value: '16AEE45' });
+    expect(await screen.findByText('Tuna · Metal · Commercially Sterile')).toBeTruthy();
+    fireEvent.click(screen.getByRole('combobox'));
     expect(await screen.findByLabelText(/Packaging/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Search for another product' }));
     expect(await screen.findByText('Used before')).toBeTruthy();
@@ -115,14 +116,57 @@ describe('ProductCodePicker', () => {
   });
 
   it("offers a well-formed code FDA's list does not have, and says so", async () => {
-    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '53A--99', valid: true, industryFits: true, known: false, listed: false, description: null } });
+    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '53A--99', valid: true, industryFits: true, listed: false, description: null } });
     const onChange = open();
     fireEvent.click(await screen.findByText("not in FDA's list"));
     expect(onChange).toHaveBeenCalledWith('53A--99', 'typed');
   });
 
+  it('does not pick from the results of the words before, and says it is searching', async () => {
+    const onChange = open();
+    await screen.findByText('Used before');
+    let answer: (r: FdaProductCodeSearch) => void = () => {};
+    productCodes.mockReturnValue(new Promise((r) => { answer = r; }));
+    const input = screen.getByPlaceholderText(/The product/);
+    fireEvent.change(input, { target: { value: '16AEE45' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(productCodes).toHaveBeenCalledTimes(2));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).not.toHaveBeenCalled();
+    answer({ ...RESULT, usedBefore: [], known: [], products: [RESULT.products[1]] });
+    fireEvent.click(await screen.findByText('Syringe, Piston'));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('80F--MF', 'listed'));
+  });
+
+  it('does not say nothing matches before the answer is in', async () => {
+    const none = { ...RESULT, usedBefore: [], known: [], products: [] };
+    productCodes.mockResolvedValueOnce(none).mockReturnValue(new Promise(() => {}));
+    open();
+    await screen.findByText(/Type what the product is/);
+    fireEvent.change(screen.getByPlaceholderText(/The product/), { target: { value: 'tuna' } });
+    await waitFor(() => expect(productCodes).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Nothing in FDA/)).toBeNull();
+    expect(screen.getByText('Searching')).toBeTruthy();
+  });
+
+  it('always answers a whole code typed, even one seen before that this program does not take', async () => {
+    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '16AEE45', valid: true, industryFits: false, listed: true, description: 'Tuna' } });
+    open({ program: 'COS' });
+    expect(await screen.findByText('Industry 16 is not one FDA allows for this program.')).toBeTruthy();
+  });
+
+  it('stays on the search when the names of the chosen code arrive late', async () => {
+    let answer: (r: unknown) => void = () => {};
+    productCode.mockReturnValue(new Promise((r) => { answer = r; }));
+    open({ value: '16AEE45' });
+    fireEvent.change(await screen.findByPlaceholderText(/The product/), { target: { value: 'salmon' } });
+    answer({ code: '16AEE45', readAt: '2026-12-30', detail: { ...TUNA, listed: true, subclassName: 'Metal' } });
+    await screen.findByText('Tuna · Metal');
+    expect((screen.getByPlaceholderText(/The product/) as HTMLInputElement).value).toBe('salmon');
+  });
+
   it('says why a typed code cannot be used', async () => {
-    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '16A--99', valid: true, industryFits: false, known: false, listed: false, description: null } });
+    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '16A--99', valid: true, industryFits: false, listed: false, description: null } });
     open();
     expect(await screen.findByText('Industry 16 is not one FDA allows for this program.')).toBeTruthy();
   });
