@@ -382,7 +382,7 @@ function checkFsvp(data: FdaLineData, decl: PgaDeclaration, at: string, industry
     (data.affirmations ?? []).some((a) => a.code === 'FSX' || a.code === 'RNE');
   const i = data.parties.findIndex((p) => p.role === 'FSV');
   if (i < 0) {
-    if (!exempt) error('FDA_FSVP_MISSING', `${at}.parties.FSV`, 'Add the FSVP importer (role FSV), or the FSX or RNE affirmation when the line is exempt (SG Table 9-15, 21 CFR 1.509).');
+    if (!exempt) error('FDA_FSVP_MISSING', `${at}.parties.FSV`, 'Name the FSVP importer, or say that the FSVP rule does not apply (FSX or RNE, SG Table 9-15, 21 CFR 1.509).');
     return;
   }
   const ref = data.parties[i];
