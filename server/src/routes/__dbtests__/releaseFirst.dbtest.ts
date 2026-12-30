@@ -90,6 +90,19 @@ describe('a release before the summary', () => {
     expect(await call('PATCH', '', { payload: { entryType: payload.entryType } })).toMatchObject({ status: 200 });
   });
 
+  it('tells the entry page and the list where it stands, without the version CBP holds', async () => {
+    const { id, call } = await setup();
+    expect((await call('GET', '')).body).toMatchObject({ data: { cargoRelease: null } });
+    await call('POST', '/release', SEND);
+    expect((await call('GET', '')).body).toMatchObject({ data: { status: 'DRAFT', cargoRelease: { status: 'SENT', live: true, locksEntry: true, canGiveUp: false, entryType: null, summaryDaysLeft: null } } });
+    const { payload } = await prisma.abiDocument.findUniqueOrThrow({ where: { id } }) as { payload: Record<string, any> };
+    await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, releaseDate: '20200302', summaryDue: '20200316', acceptedVersion: { payload } } });
+    const { data } = (await call('GET', '')).body as { data: { cargoRelease: Record<string, unknown> } };
+    expect(data.cargoRelease).toMatchObject({ status: 'RELEASED', entryType: payload.entryType, portOfEntry: payload.location.portOfEntry });
+    expect(data.cargoRelease.summaryDaysLeft).toBeLessThan(0);
+    expect(data.cargoRelease).not.toHaveProperty('acceptedVersion');
+  });
+
   it('can be given up also when the feature is no longer shown', async () => {
     const { id, call } = await setup();
     await call('POST', '/release', SEND);

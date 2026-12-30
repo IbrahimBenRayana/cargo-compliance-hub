@@ -7,6 +7,7 @@
  * CATAIR Error Dictionary v58). A code that is not listed shows CBP's text as
  * CBP sent it, and nothing else: never guess what a code means.
  */
+import { releaseStatus } from './release';
 import type { ABIDocumentDraft, AbiDocument, CbpConditionView } from '@/api/client';
 
 export type EntryStepId = 'entry' | 'importer' | 'consignee' | 'manifest' | 'invoices';
@@ -306,12 +307,14 @@ export function explainCondition(c: CbpConditionView, payload?: ABIDocumentDraft
   const { where, step } = locate(c.pointers, payload);
   const help = c.source === 'entry-summary' ? ENTRY_SUMMARY_HELP[code] : undefined;
   const release = c.source === 'cargo-release' ? RELEASE_IOR_NEXT[code] : undefined;
+  // CBP does not release quota goods before their summary (19 CFR 142.13(b)(1)).
+  const quota = c.source === 'cargo-release' && code === '214' ? 'These goods are under quota. File the release and summary together.' : undefined;
   const stepId = operations ? undefined : release ? 'importer' : help ? help.step : step;
   return {
     code,
     cbpText: (c.narrative ?? '').trim(),
     what: help?.what ?? c.guidance ?? (operations ? 'CBP refused the message itself. This is about our connection, not your data. MyCargoLens has been alerted.' : null),
-    next: help?.next ?? release ?? null,
+    next: help?.next ?? release ?? quota ?? null,
     where,
     step: stepId ? STEP[stepId] : null,
     cbpExplanation: c.explanation?.trim() || null,
@@ -366,5 +369,6 @@ export function cbpSystemFailed(doc: Pick<AbiDocument, 'lastError'>): boolean {
 export function replacementRejected(doc: Pick<AbiDocument, 'status' | 'cbpState' | 'pendingAction' | 'onFileUncertain'>): boolean {
   return !!doc.onFileUncertain && !doc.pendingAction && doc.cbpState === 'ON_FILE' && doc.status !== 'CANCELLED';
 }
-/** The status to show: never a plain "Accepted" after a rejected replacement. */
-export const shownStatus = (doc: Parameters<typeof replacementRejected>[0]) => (replacementRejected(doc) ? 'REPLACEMENT_REJECTED' : doc.status);
+/** The status to show: never a plain "Accepted" after a rejected replacement, or "Draft" once its release has gone out. */
+export const shownStatus = (doc: Parameters<typeof replacementRejected>[0] & Parameters<typeof releaseStatus>[0]): string =>
+  (replacementRejected(doc) ? 'REPLACEMENT_REJECTED' : releaseStatus(doc) ?? doc.status);

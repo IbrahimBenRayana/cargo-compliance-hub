@@ -49,6 +49,10 @@ import type {
   HtsUnitsByNumber,
 } from '@/api/client';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
+import { RELEASE_GOES, canGoFirst, liveRelease, releaseErrors, releaseOnFile, type Filing } from '@/components/entries/release';
+import { tellReleaseSent } from '@/components/entries/releaseSent';
+import { SendChoice } from '@/components/entries/SendChoice';
+import { useAuthStore } from '@/hooks/useAuth';
 import { SendAnywayDialog } from '@/components/abi-wizard/SendAnywayDialog';
 import { seenCodes, warningsFrom, type SendWarning } from '@/lib/sendWarnings';
 import {
@@ -58,6 +62,7 @@ import {
   useDutyEstimate,
   useHtsUnits,
   useSendAbiDocument,
+  useSendRelease,
 } from '@/hooks/useAbiDocument';
 
 import { Button } from '@/components/ui/button';
@@ -103,6 +108,7 @@ type StepComponent = (p: {
   doc?: AbiDocument;
   errors?: Record<string, string>;
   htsUnits?: HtsUnitsByNumber;
+  releaseOnly?: boolean;
 }) => JSX.Element;
 
 const STEP_COMPONENTS: StepComponent[] = [
@@ -136,7 +142,7 @@ function mergeDraft(base: ABIDocumentDraft, patch: ABIDocumentDraft): ABIDocumen
 
 export default function ABIDocumentWizard() {
   const { id: paramId } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const fromManifest = searchParams.get('fromManifest') ?? undefined;
   const fromShipment = searchParams.get('fromShipment') ?? undefined;
   const navigate = useNavigate();
@@ -158,6 +164,7 @@ export default function ABIDocumentWizard() {
   const doc = query.data?.data;
   const createMut = useCreateAbiDocument();
   const sendMut = useSendAbiDocument();
+  const sendReleaseMut = useSendRelease();
   // Shares the Review card's query cache — no extra fetch; only enabled on
   // the terminal step so earlier steps never trigger pricing.
   const dutyEstimate = useDutyEstimate(docId, step === STEPS.length - 1);
@@ -185,6 +192,24 @@ export default function ABIDocumentWizard() {
   const replacing = !!doc && isOnFileAtCbp(doc);
   const resending = !!doc && isNativeResendable(doc);
   const [replacePending, setReplacePending] = useState(false);
+
+  // ── Release first, summary later. The choice is in the address, so it outlives a reload and the new draft's id.
+  const canReleaseFirst = useAuthStore((s) => !!s.user?.features?.releaseFirst);
+  const release = liveRelease(doc);
+  const mayChoose = canReleaseFirst && !release && !replacing && canGoFirst(draft);
+  const filing: Filing = searchParams.get('filing') === 'release' ? 'release' : 'together';
+  const releaseOnly = release ? release.status === 'REJECTED' : mayChoose && filing === 'release';
+  const afterRelease = !!release && releaseOnFile(release) && !replacing;
+  // Nothing to send while CBP has the release, or once it cancelled it.
+  const cannotSend = !!release && (release.status === 'SENT' || release.status === 'CANCELLED' || (releaseOnly && !canReleaseFirst));
+  const filingRef = useRef(filing);
+  filingRef.current = filing;
+  const chooseFiling = (v: Filing) => setSearchParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (v === 'release') next.set('filing', v);
+    else next.delete('filing');
+    return next;
+  }, { replace: true });
 
   // ── Stable onChange that merges + autosaves.
   // New-flow: if we don't have an id yet, lazy-create on first change.
@@ -244,7 +269,7 @@ export default function ABIDocumentWizard() {
                 // An earlier draft can come back: its entry type stands unless the filer just changed it.
                 setDraft((prev) => mergeDraft(saved, prev.entryType === next.entryType ? { ...prev, entryType: saved.entryType ?? prev.entryType } : prev));
               }
-              navigate(`/abi-documents/${newId}/edit`, { replace: true });
+              navigate(`/abi-documents/${newId}/edit${filingRef.current === 'release' ? '?filing=release' : ''}`, { replace: true });
             })
             .catch((err: any) => {
               creatingRef.current = false;
@@ -276,9 +301,13 @@ export default function ABIDocumentWizard() {
   // Next button can gate on it, but we only *show* the errors to the
   // user after they've tried to advance past this step — opening a
   // brand-new step shouldn't shout "Required" at every empty field.
+  const errorsOf = (i: number) => {
+    const errors = STEP_VALIDATORS[i]?.(draft, htsUnits, releaseOnly) ?? {};
+    return releaseOnly ? releaseErrors(errors) : errors;
+  };
   const stepErrors = useMemo(
-    () => STEP_VALIDATORS[step]?.(draft, htsUnits) ?? {},
-    [draft, step, htsUnits],
+    () => errorsOf(step),
+    [draft, step, htsUnits, releaseOnly], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const stepErrorCount = Object.keys(stepErrors).length;
   const canAdvance = stepErrorCount === 0;
@@ -305,7 +334,10 @@ export default function ABIDocumentWizard() {
       return;
     }
     try {
-      if (replacing) {
+      if (releaseOnly) {
+        const { outcome } = await sendReleaseMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings });
+        tellReleaseSent(outcome);
+      } else if (replacing) {
         setReplacePending(true);
         await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings, openedAs(docId));
         queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
@@ -435,7 +467,7 @@ export default function ABIDocumentWizard() {
           current={step}
           onSelect={goTo}
           anyStep={isEdit}
-          isDone={isEdit ? (i) => i < STEPS.length - 1 && Object.keys(STEP_VALIDATORS[i](draft, htsUnits)).length === 0 : undefined}
+          isDone={isEdit ? (i) => i < STEPS.length - 1 && Object.keys(errorsOf(i)).length === 0 : undefined}
         />
         <div className="border-b border-border/70 px-5 pb-4 pt-5 sm:px-6">
           <p className="text-[12.5px] tabular-nums text-muted-foreground md:hidden">Step {step + 1} of {STEPS.length}</p>
@@ -443,7 +475,18 @@ export default function ABIDocumentWizard() {
           <p className="text-[13.5px] text-muted-foreground">{STEPS[step].desc}</p>
         </div>
         <div className="px-5 py-6 sm:px-6">
-          <StepComponent value={draft} onChange={onChange} doc={doc} errors={visibleStepErrors} htsUnits={htsUnits} />
+          {mayChoose && step === STEPS.length - 1 && <div className="mb-6"><SendChoice value={filing} onChange={chooseFiling} /></div>}
+          <StepComponent value={draft} onChange={onChange} doc={doc} errors={visibleStepErrors} htsUnits={htsUnits} releaseOnly={releaseOnly} />
+          {mayChoose && step === 0 && (
+            <div className="mt-6 border-t border-border/70 pt-6">
+              <SendChoice value={filing} onChange={chooseFiling} />
+              {releaseOnly && (
+                <p className="mt-2 text-[12.5px] text-muted-foreground">
+                  The release goes without the dates, destination state, FIRMS code, payment, ports of lading and unlading, invoice details, tariff quantities and weights. You can leave those empty now and fill them in for the summary.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
       {/* Nav bar */}
@@ -472,21 +515,28 @@ export default function ABIDocumentWizard() {
               <Button variant="outline" onClick={handleSaveDraft}>
                 Save Draft
               </Button>
+              {cannotSend ? (
+                <p className="max-w-sm text-[13px] text-muted-foreground">
+                  {release?.status === 'SENT' ? 'You can send the summary once CBP accepts the release.'
+                    : release?.status === 'CANCELLED' ? 'CBP cancelled the release. File a new entry.'
+                    : 'Open the entry to file the release and summary together.'}
+                </p>
+              ) : (
               <AlertDialog open={transmitOpen} onOpenChange={setTransmitOpen}>
                 <AlertDialogTrigger asChild>
                   <Button
                    
-                    disabled={!validation.valid || !docId || sendMut.isPending || replacePending || autosave.isSaving}
+                    disabled={(!releaseOnly && !validation.valid) || !docId || sendReleaseMut.isPending || sendMut.isPending || replacePending || autosave.isSaving}
                     className="min-w-[200px]"
                   >
-                    {sendMut.isPending || replacePending ? (
+                    {sendReleaseMut.isPending || sendMut.isPending || replacePending ? (
                       <>
                         <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Transmitting…
                       </>
                     ) : (
                       <>
                         <Send className="icon-send h-4 w-4 mr-2" />
-                        {replacing ? 'Send replacement to CBP' : resending ? 'Send again to CBP' : 'Transmit to CBP'}
+                        {releaseOnly ? (release ? 'Send release again to CBP' : 'Send release to CBP') : afterRelease ? 'Send summary to CBP' : replacing ? 'Send replacement to CBP' : resending ? 'Send again to CBP' : 'Transmit to CBP'}
                       </>
                     )}
                   </Button>
@@ -495,9 +545,10 @@ export default function ABIDocumentWizard() {
                   <AlertDialogHeader>
                     <AlertDialogTitle className="flex items-center gap-2">
                       <CheckCircle2 className="h-5 w-5 text-primary" />
-                      {replacing ? 'Send a replacement to CBP?' : 'Transmit Entry Summary to CBP?'}
+                      {releaseOnly ? 'Send the release to CBP?' : replacing ? 'Send a replacement to CBP?' : 'Transmit Entry Summary to CBP?'}
                     </AlertDialogTitle>
                     <AlertDialogDescription>
+                      {releaseOnly ? RELEASE_GOES : (<>
                       This filing will be submitted to U.S. Customs and Border Protection.
                       {estimatedTotalCents !== null && (
                         <>
@@ -514,6 +565,7 @@ export default function ABIDocumentWizard() {
                       {replacing
                         ? 'CBP replaces the entry summary it holds with this version. If CBP rejects the replacement, the version on file stays.'
                         : 'After CBP accepts it, you can still replace or delete it at CBP while CBP allows it. Check the summary before you send.'}
+                      </>)}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <EntrySendFacts entryNumber={draft.entryNumber} importer={draft.ior?.name} />
@@ -525,6 +577,7 @@ export default function ABIDocumentWizard() {
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
+              )}
               <SendAnywayDialog
                 warnings={sendWarnings}
                 onCancel={() => setSendWarnings(null)}

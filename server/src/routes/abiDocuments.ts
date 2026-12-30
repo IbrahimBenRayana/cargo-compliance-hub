@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
 import { buildNativeRelease, giveUpRelease } from '../services/cbp/nativeRelease.js';
 import { editBreaksRelease, RELEASE_LOCKED } from '../services/cbp/releaseHold.js';
+import { RELEASE_FIELDS, releaseView } from '../services/cbp/releaseView.js';
 import { sendReleaseToCBP } from '../services/releaseWrite.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
@@ -152,12 +153,13 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
       take,
       include: {
         user: { select: { firstName: true, lastName: true, email: true } },
+        cargoRelease: { select: RELEASE_FIELDS },
       },
     }),
   ]);
 
   res.json({
-    data: docs,
+    data: docs.map((d) => ({ ...d, cargoRelease: releaseView(d.cargoRelease) })),
     pagination: { total, skip, take, totalPages: Math.ceil(total / take) },
   });
 });
@@ -253,6 +255,7 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       user: { select: { firstName: true, lastName: true, email: true } },
       filing: { select: { id: true, masterBol: true, filingType: true, status: true } },
       manifestQuery: { select: { id: true, bolNumber: true, status: true } },
+      cargoRelease: { select: RELEASE_FIELDS },
     },
   });
 
@@ -261,7 +264,7 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
 
-  res.json({ data: doc });
+  res.json({ data: { ...doc, cargoRelease: releaseView(doc.cargoRelease) } });
 });
 
 // ── PATCH /:id — Update DRAFT ──────────────────────────
@@ -677,9 +680,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
       id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true,
       entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, onFileUncertain: true,
       // Sent before the summary; null for an entry filed together with its release.
-      cargoRelease: {
-        select: { id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true, lastError: true, acceptedAt: true, givenUpAt: true, releaseDate: true, summaryDue: true },
-      },
+      cargoRelease: { select: RELEASE_FIELDS },
     },
   });
   if (!entry) {
@@ -700,7 +701,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
   });
   // A cancelled entry is no longer waiting for an answer.
   const live = entry.status !== 'CANCELLED';
-  res.json({ entry, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t), answeredAfterAll: answeredAfterAll(t) })) });
+  res.json({ entry: { ...entry, cargoRelease: releaseView(entry.cargoRelease) }, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t), answeredAfterAll: answeredAfterAll(t) })) });
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────

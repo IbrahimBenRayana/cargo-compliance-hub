@@ -1,13 +1,16 @@
 /** Moving around the entry wizard: ?step= links, jumping between steps, and what Review says. */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { abiDocumentsApi, type AbiDocument } from '@/api/client';
+import { useAuthStore } from '@/hooks/useAuth';
+import type { User } from '@/types/auth';
 import ABIDocumentWizard from '../ABIDocumentWizard';
 
 const flush = vi.hoisted(() => vi.fn(async () => undefined));
 const create = vi.hoisted(() => vi.fn());
+const sendRelease = vi.hoisted(() => vi.fn(async () => ({ outcome: 'SENT' })));
 const doc = {
   id: 'e1', status: 'DRAFT', updatedAt: '2026-12-01T10:00:00.000Z',
   payload: {
@@ -41,6 +44,7 @@ vi.mock('@/hooks/useAbiDocument', () => ({
   useAbiDocumentAutosave: () => ({ save: vi.fn(), flush, isSaving: false, error: null }),
   useCreateAbiDocument: () => ({ mutateAsync: create }),
   useSendAbiDocument: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSendRelease: () => ({ mutateAsync: sendRelease, isPending: false }),
   useDutyEstimate: () => ({ data: undefined, isLoading: false, isError: false, isFetching: false, refetch: vi.fn() }),
   useHtsUnits: () => ({}),
 }));
@@ -195,4 +199,74 @@ it('sending a replacement refreshes the entry, so its page looks for the new ans
     for (const k of Object.keys(doc)) delete (doc as unknown as Record<string, unknown>)[k];
     Object.assign(doc, before); send.mockRestore(); refresh.mockRestore();
   }
+});
+
+describe('release first, summary later', () => {
+  const before = { ...doc };
+  /** Everything a release needs, and nothing that only the summary does. */
+  const forRelease = structuredClone(COMPLETE) as Record<string, any>;
+  delete forRelease.dates; delete forRelease.payment; delete forRelease.firms;
+  delete forRelease.manifest[0].ports;
+  delete forRelease.manifest[0].invoices[0].invoiceNumber;
+  const live = { live: true, locksEntry: true, canGiveUp: false, status: 'SENT', cbpState: 'NOT_ON_FILE', pendingAction: 'ADD', entryNumber: 'ZZZ12345678', entryType: null, portOfEntry: null, releaseDate: null, summaryDue: null, summaryDaysLeft: null };
+  const staff = (on: boolean) => useAuthStore.setState({ user: { features: { releaseFirst: on } } as unknown as User });
+  beforeEach(() => { sendRelease.mockClear(); staff(true); Object.assign(doc, { payload: forRelease }); });
+  afterEach(() => {
+    staff(false);
+    for (const k of Object.keys(doc)) delete (doc as unknown as Record<string, unknown>)[k];
+    Object.assign(doc, before);
+  });
+
+  it('is not offered while the feature is off, also not by its address', () => {
+    staff(false);
+    open('/abi-documents/e1/edit?step=review&filing=release');
+    expect(screen.queryByText('How do you want to file?')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Transmit to CBP' })).toBeDisabled();
+  });
+
+  it('sends the release although the summary is not complete, and says what is left for it', async () => {
+    open('/abi-documents/e1/edit?step=review');
+    expect(screen.getByRole('button', { name: 'Transmit to CBP' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Release first, summary later' }));
+    expect(screen.getByText(/For the summary later:/).parentElement?.textContent).toContain('Entry Date');
+    fireEvent.click(screen.getByRole('button', { name: 'Send release to CBP' }));
+    expect(screen.getByRole('alertdialog').textContent).toContain('Only the cargo release goes.');
+    fireEvent.click(screen.getByRole('button', { name: 'Transmit now' }));
+    await waitFor(() => expect(sendRelease).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' })));
+  });
+
+  it('counts a step as done when only summary data is missing', () => {
+    open('/abi-documents/e1/edit?step=review&filing=release');
+    expect(stepButton('Entry').getAttribute('aria-label')).toBe('Step 1: Entry, done');
+    expect(stepButton('Invoices').getAttribute('aria-label')).toBe('Step 5: Invoices, done');
+  });
+
+  it('is not offered for a type or transport that cannot go first', () => {
+    Object.assign(doc, { payload: { ...forRelease, modeOfTransport: '50' } });
+    open('/abi-documents/e1/edit?step=review');
+    expect(screen.queryByText('How do you want to file?')).toBeNull();
+  });
+
+  it('cannot send the summary while the release waits, and locks what CBP knows the release by', () => {
+    Object.assign(doc, { entryNumber: 'ZZZ12345678', entryType: '01', portOfEntry: '2704', payload: COMPLETE, cargoRelease: live });
+    open('/abi-documents/e1/edit?step=review');
+    expect(screen.getByText('You can send the summary once CBP accepts the release.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /to CBP$/ })).toBeNull();
+    fireEvent.click(stepButton('Entry'));
+    expect(screen.getByRole('textbox', { name: /Entry Number/ })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: /Port of Entry/ })).toBeDisabled();
+  });
+
+  it('lets a type that was changed go back to the one CBP accepted', () => {
+    Object.assign(doc, { entryNumber: 'ZZZ12345678', entryType: '03', portOfEntry: '2704', payload: COMPLETE, cargoRelease: { ...live, status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, entryType: '01', portOfEntry: '2704' } });
+    open('/abi-documents/e1/edit');
+    expect(screen.getByRole('combobox', { name: /Entry Type/ })).toBeEnabled();
+  });
+
+  it('sends the summary once CBP has the release', () => {
+    Object.assign(doc, { payload: COMPLETE, cargoRelease: { ...live, status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null } });
+    open('/abi-documents/e1/edit?step=review');
+    expect(screen.queryByText('How do you want to file?')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send summary to CBP' })).toBeEnabled();
+  });
 });

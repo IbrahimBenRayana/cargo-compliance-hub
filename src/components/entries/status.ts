@@ -1,7 +1,8 @@
 /**
  * Entry states in the app's words and colours: an entry that has gone out is
  * "Sent" whatever CBP has or has not answered, as with ISFs. An accepted
- * entry is accepted, never cleared or released: the app does not see a release.
+ * entry is accepted, never cleared or released. "Released" needs CBP's own
+ * release date, on a cargo release that went before the summary (release.ts).
  */
 import type { IconType } from '@/components/icons';
 import { Ban, CheckCircle2, FilePen, Send, XCircle } from '@/components/icons';
@@ -16,6 +17,12 @@ export const ENTRY_STATUS: Record<string, { word: string; tone: Tone; icon: Icon
   REJECTED: { word: 'Rejected', tone: 'urgent', icon: XCircle },
   REPLACEMENT_REJECTED: { word: 'Replacement rejected', tone: 'urgent', icon: XCircle },
   CANCELLED: { word: 'Cancelled', tone: 'calm', icon: Ban },
+  NOT_SENT: { word: 'Not sent', tone: 'calm', icon: FilePen },
+  RELEASED: { word: 'Released', tone: 'done', icon: CheckCircle2 },
+  RELEASE_SENT: { word: 'Release sent', tone: 'info', icon: Send },
+  RELEASE_ACCEPTED: { word: 'Release accepted', tone: 'done', icon: CheckCircle2 },
+  RELEASE_REJECTED: { word: 'Release rejected', tone: 'urgent', icon: XCircle },
+  RELEASE_CANCELLED: { word: 'Release cancelled', tone: 'urgent', icon: Ban },
 };
 
 export const entryStatusOf = (status: string) => ENTRY_STATUS[status] ?? { word: status, tone: 'calm' as Tone, icon: FilePen };

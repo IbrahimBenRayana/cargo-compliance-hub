@@ -179,9 +179,11 @@ interface Props {
   onChange: (patch: ABIDocumentDraft) => void;
   doc?: AbiDocument;
   htsUnits?: HtsUnitsByNumber;
+  /** Only the cargo release goes now: what the summary still needs can wait. */
+  releaseOnly?: boolean;
 }
 
-export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
+export default function Step6Review({ value, onChange, doc, htsUnits, releaseOnly = false }: Props) {
   const validation = validateAbiDraft(value, htsUnits);
   const estimate = useDutyEstimate(doc?.id).data;
   const manifest = value.manifest?.[0];
@@ -209,9 +211,9 @@ export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
       <SectionHeader
         icon={<FileCheck className="h-4 w-4 text-primary" />}
         title="Review & transmit"
-        description="Verify the summary below, then save as draft or transmit to CBP."
+        description={releaseOnly ? 'Check the release, then send it. The summary goes later.' : 'Verify the summary below, then save as draft or transmit to CBP.'}
       />
-      {doc?.id && <CbpPreflightCard docId={doc.id} />}
+      {doc?.id && <CbpPreflightCard docId={doc.id} release={releaseOnly} />}
 
       {/* Totals grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -274,7 +276,14 @@ export default function Step6Review({ value, onChange, doc, htsUnits }: Props) {
       <EntryTariffReview docId={doc?.id} value={value} onChange={onChange} />
 
       {/* Validation block */}
-      {validation.valid ? (
+      {releaseOnly ? (
+        !validation.valid && (
+          <p className="rounded-lg border px-4 py-3 text-[13px]">
+            <span className="font-semibold">For the summary later: {validation.missing.length} field{validation.missing.length === 1 ? '' : 's'} to fill in.</span>{' '}
+            {validation.missing.slice(0, 8).join(', ')}{validation.missing.length > 8 ? ` and ${validation.missing.length - 8} more` : ''}.
+          </p>
+        )
+      ) : validation.valid ? (
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 flex items-start gap-3">
           <CheckCircle2 className="h-5 w-5 text-done mt-0.5 shrink-0" />
           <div>

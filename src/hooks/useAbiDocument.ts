@@ -100,6 +100,15 @@ export function useSendAbiDocument() {
   });
 }
 
+/** Sends the cargo release alone, before the summary. */
+export function useSendRelease() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[] }) => abiDocumentsApi.sendRelease(args.id, args.acknowledgeWarnings, shownAs(args)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['abi-documents'] }),
+  });
+}
+
 export function useDeleteAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({

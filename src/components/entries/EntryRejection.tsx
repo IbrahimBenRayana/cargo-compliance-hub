@@ -38,8 +38,10 @@ function Issue({ issue, onFix }: { issue: EntryIssue; onFix?: (step: EntryStepId
   );
 }
 
-export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
+export function EntryRejection({ doc, onFix, onReopen, reopening = false, release = false }: {
   doc: AbiDocument;
+  /** It is about the cargo release that went before the summary. */
+  release?: boolean;
   /** Opens the entry form on the step that holds the data. */
   onFix: (step: EntryStepId) => void;
   /** Puts the rejected replacement back in the form. */
@@ -69,7 +71,7 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
   let title: string;
   let detail: string | null = null;
   if (error?.kind === 'text') {
-    title = doc.pendingAction ? 'We could not confirm that CBP received this' : 'The last send did not go through';
+    title = doc.pendingAction ? 'We could not confirm that CBP received this' : release && /^CBP cancelled/.test(error.text) ? 'CBP has no release of this entry' : 'The last send did not go through';
     detail = !TECHNICAL.test(error.text) ? error.text
       : doc.pendingAction ? "CBP's answer will show here when it arrives." : 'We could not reach CBP. Try again in a few minutes.';
     if (uncertain) detail += ` ${MAY_BE_GONE}`;
@@ -86,7 +88,7 @@ export function EntryRejection({ doc, onFix, onReopen, reopening = false }: {
   } else if (cbpSystemFailed(doc)) {
     title = "CBP's system failed";
   } else {
-    title = errors.length > 0 ? `CBP found ${errors.length} error${errors.length === 1 ? '' : 's'} to fix` : 'CBP rejected this entry';
+    title = errors.length > 0 ? `CBP found ${errors.length} error${errors.length === 1 ? '' : 's'} to fix` : release ? 'CBP rejected the release' : 'CBP rejected this entry';
     if (errors.length === 0 && error?.kind === 'cbp') detail = error.summary;
   }
 
