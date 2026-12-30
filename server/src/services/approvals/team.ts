@@ -9,10 +9,11 @@ import { prisma } from '../../config/database.js';
 export type Scope = 'OFF' | 'ENTRIES' | 'ALL';
 export interface By { userId: string; ipAddress?: string; userAgent?: string }
 
+/** What the caller is told instead of doing it: of the team here, of requests in decisions.ts. */
 export class TeamRefusal extends Error {
   constructor(readonly httpStatus: number, readonly code: string, message: string) { super(message); }
 }
-const refuse = (httpStatus: number, code: string, message: string): never => { throw new TeamRefusal(httpStatus, code, message); };
+export const refuse = (httpStatus: number, code: string, message: string): never => { throw new TeamRefusal(httpStatus, code, message); };
 
 type Tx = Prisma.TransactionClient;
 
@@ -30,10 +31,12 @@ const rights = (tx: Tx, orgId: string) => tx.filingApprover.findMany({
 });
 type Right = Awaited<ReturnType<typeof rights>>[number];
 
-const record = (tx: Tx, orgId: string, by: By, action: string, entityId: string, oldValue: unknown, newValue: unknown) =>
+/** `about`: a person of the team, or a filing. */
+export const record = (tx: Tx, orgId: string, by: By, action: string, about: string | { type: string; id: string }, oldValue: unknown, newValue: unknown) =>
   tx.auditLog.create({
     data: {
-      orgId, userId: by.userId, action, entityType: action === 'approvals.settings_changed' ? 'organization' : 'user', entityId,
+      orgId, userId: by.userId, action,
+      ...(typeof about === 'string' ? { entityType: action === 'approvals.settings_changed' ? 'organization' : 'user', entityId: about } : { entityType: about.type, entityId: about.id }),
       oldValue: (oldValue ?? undefined) as Prisma.InputJsonValue | undefined, newValue: (newValue ?? undefined) as Prisma.InputJsonValue | undefined,
       ipAddress: by.ipAddress ?? null, userAgent: by.userAgent ?? null,
     },

@@ -15,7 +15,7 @@ import { transmitIsfNative } from './cbp/nativeIsf.js';
 import { isfFilingDeadline } from './isfDeadline.js';
 import type { Filing } from '@prisma/client';
 import { prisma } from '../config/database.js';
-import type { SendAs } from './approvals/gate.js';
+import { NOTHING_TO_ASK, type SendAs } from './approvals/gate.js';
 import { abiGateway } from './abi/gateway.js';
 import { mapFilingToCCPayload } from './customscity.js';
 import { validateFiling, isValidTransition, getAllowedTransitions } from './validation.js';
@@ -181,6 +181,8 @@ export async function submitFilingToCBP(params: {
     });
     return { httpStatus: 200, body: { filing: updated, native: native.body, ...lateWarning } };
   }
+
+  if (params.sendAs?.ask) return NOTHING_TO_ASK;
 
   // Taken and logged before anything leaves (customsCityClaim.ts).
   if (filing.status === 'amended') return { httpStatus: 409, body: { error: 'CBP already has this ISF. Amend it instead of sending it again.', code: 'ISF_ACTION_NOT_ALLOWED' } };

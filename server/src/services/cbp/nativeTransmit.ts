@@ -25,7 +25,7 @@ import logger from '../../config/logger.js';
 import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 import { CbpEnvironmentMismatchError, CbpTransportUnavailableError } from './guardedTransport.js';
 import { BRIDGE_REFUSED } from '../../abi-engine/transport/mqiptTransport.js';
-import { letGo, lockApprovals, NotApproved, requestApproval, type ApprovalAsk, type LetGo } from '../approvals/gate.js';
+import { letGo, lockApprovals, NotApproved, REASON_NEEDED, requestApproval, waitTurn, type ApprovalAsk, type LetGo } from '../approvals/gate.js';
 import { copyOffsite, OffsiteCopyError } from '../offsiteCopy.js';
 import { readApproval, readRecord } from './recordCopy.js';
 import { undoUnsent, withRetry, type PriorState } from './unsentRollback.js';
@@ -117,11 +117,14 @@ class NotClaimed extends Error {}
 
 const NEVER_STARTED = 'The send could not be started. Nothing was transmitted.';
 
-/** By key there is nobody to ask, so the request is made here: after the refused send is undone, on its own. */
+/** By key there is nobody to ask, so the request is made here, as it is when a person asks: after the refused send is undone, on its own. */
 async function notApproved(refused: NotApproved, refusedAt: Date): Promise<NonNullable<NativeTransmitResult['refusal']>> {
   const say = (code: string, error: string) => ({ httpStatus: 409, body: { error, code } });
-  if (refused.ask.sendAs?.by !== 'API' || refused.code === 'NO_LICENCE_HOLDER') return say(refused.code, refused.message);
+  const { sendAs } = refused.ask;
+  if (!(sendAs?.by === 'API' || sendAs?.ask) || ['NO_LICENCE_HOLDER', 'APPROVAL_NOT_NEEDED', REASON_NEEDED].includes(refused.code)) return say(refused.code, refused.message);
   const request = await requestApproval(refused.orgId, refused.ask, refused.under, refusedAt);
+  if (sendAs.ask && request.is === 'WAITING') return say('APPROVAL_REQUESTED', 'Approval was asked for. Nothing was sent to CBP yet.');
+  if (sendAs.ask && request.is === 'APPROVED') return say('ALREADY_APPROVED', 'This is approved already, so it can be sent. Nothing was sent yet.');
   switch (request.is) {
     case 'WAITING': return say('APPROVAL_NEEDED', 'This filing needs approval before it goes to CBP. Nothing was sent. It is in the approval queue: send it again once it is approved.');
     case 'APPROVED': return say('APPROVAL_NEEDED', 'This filing was approved just now. Nothing was sent yet: send it again.');
@@ -160,12 +163,14 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
   const { claim } = input;
   const startedAt = new Date();
   let approval: LetGo | null = null;
+  const afterwards: Array<() => void> = [];
   try {
     approval = await prisma.$transaction(async (tx) => {
       const org = claim && await lockApprovals(tx, input.orgId!);
+      if (claim && org) await waitTurn(tx, org, claim.approval());
       // Thrown, not returned: a claim refused halfway must leave no trace.
       if (claim && !(await claim.take(tx, id))) throw new NotClaimed();
-      const passed = org ? await letGo(tx, org, claim.approval(), input) : null;
+      const passed = org ? await letGo(tx, org, claim.approval(), input, afterwards) : null;
       await tx.cbpTransmission.create({
         data: { ...row, sendProtocol: 2, ...(passed && { approvalId: passed.id }), ...(claim && { priorState: claim.prior as unknown as Prisma.InputJsonValue }) },
       });
@@ -185,6 +190,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
     if (err instanceof NotClaimed) return { id, userDataTag, status: 'NOT_CLAIMED' };
     throw err;
   }
+  afterwards.forEach((tell) => tell());
 
   try {
     // With the record as it is now: after a restore it can be put back, also one made after the backup.

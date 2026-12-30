@@ -28,6 +28,7 @@ import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { AWB_PREFIX, AWB_SERIAL, normaliseHawb } from '../abi-engine/airAms/awb.js';
 import { allowedHouseActions, type HouseAction, type HouseState, type HouseStatus } from '../abi-engine/airAms/status.js';
 import { airAmsVisible, buildForAction, transmitAirHouse } from '../services/cbp/nativeAirAms.js';
+import { sendAsOf } from './sendAs.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -265,7 +266,7 @@ router.post('/:id/send', requireVerifiedEmail, requireMfaEnrolled, async (req: A
     return;
   }
   const out = await transmitAirHouse(
-    { waybillId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, isPlatformAdmin: !!req.user!.isPlatformAdmin, sendAs: { by: 'APP' } },
+    { waybillId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, isPlatformAdmin: !!req.user!.isPlatformAdmin, sendAs: sendAsOf(req) },
     parsed.data.action,
     { amendment: parsed.data.amendment, fsqCode: parsed.data.fsqCode },
   );

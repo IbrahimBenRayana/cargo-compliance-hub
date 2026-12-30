@@ -28,6 +28,11 @@ export type NotificationKind =
   | 'summary_due'
   // FDA or another agency needs the filer on an entry
   | 'pga_status'
+  // Approval before sending
+  | 'approval_needed'
+  | 'approval_given'
+  | 'approval_returned'
+  | 'approval_emergency'
   // In-bond (7512)
   | 'inbond_accepted'
   | 'inbond_rejected'

@@ -38,6 +38,7 @@ import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
+import { sendAsOf } from './sendAs.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -379,7 +380,7 @@ const caller = (req: AuthRequest) => ({
   orgId: req.user!.orgId,
   userId: req.user!.id,
   isPlatformAdmin: !!req.user!.isPlatformAdmin,
-  sendAs: { by: 'APP' } as const,
+  sendAs: sendAsOf(req),
 });
 
 async function audit(req: AuthRequest, action: string, status: number) {

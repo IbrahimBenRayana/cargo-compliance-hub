@@ -17,7 +17,7 @@
  */
 import { Prisma, type AirHouseWaybill } from '@prisma/client';
 import { prisma } from '../../config/database.js';
-import type { SendAs } from '../approvals/gate.js';
+import { NOTHING_TO_ASK, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import {
   AirAmsValidationError,
@@ -176,6 +176,9 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
       },
     };
   }
+
+  // A question to CBP, not a filing.
+  if (action === 'FSQ' && caller.sendAs?.ask) return NOTHING_TO_ASK;
 
   const built = buildForAction(bill, action, opts);
   if (isOutcome(built)) return built;

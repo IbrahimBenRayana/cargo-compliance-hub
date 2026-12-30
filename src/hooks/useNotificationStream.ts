@@ -104,6 +104,7 @@ function humanizeKind(kind: string): string {
     entry_cbp_notice:       'CBP Notice',
     summary_due:            'Entry Summary Due',
     pga_status:             'FDA Status',
+    approval_emergency:     'Sent Without Approval',
     inbond_rejected:        'In-Bond Rejected',
     billing_payment_failed: 'Payment Failed',
     api_error:              'API Connection Error',

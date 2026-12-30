@@ -33,8 +33,8 @@ interface KindMeta {
 interface Group {
   id: string;
   title: string;
-  /** Shown only to those who see client records. */
-  clientFiles?: boolean;
+  /** Shown only to those who see this feature. */
+  feature?: 'clientFiles' | 'approvals';
   desc: string;
   kinds: KindMeta[];
 }
@@ -67,7 +67,7 @@ const GROUPS: Group[] = [
     id: 'clients',
     title: 'Clients',
     desc: 'What runs out in your client records.',
-    clientFiles: true,
+    feature: 'clientFiles',
     kinds: [
       { kind: 'poa_expiring', label: 'Power of attorney ending', desc: '60, 30 and 7 days before one ends, and when it has.' },
     ],
@@ -83,6 +83,17 @@ const GROUPS: Group[] = [
       { kind: 'entry_cbp_notice', label: 'CBP status notices', desc: 'CBP will cancel or has cancelled an entry, holds the cargo, or needs a document.', critical: true },
       { kind: 'summary_due', label: 'Entry summary due', desc: '5, 2 and 0 working days before the summary of a released entry is due, then daily while it is late.', critical: true, releaseFirst: true },
       { kind: 'pga_status',      label: 'FDA status changes', desc: 'FDA or another agency needs something: documents, an exam, a hold or a refusal.', critical: true },
+    ],
+  },
+  {
+    id: 'approvals',
+    title: 'Approval before sending',
+    desc: 'When a licence holder checks filings before they go to CBP. Approvers are always told about an emergency send.',
+    feature: 'approvals',
+    kinds: [
+      { kind: 'approval_needed', label: 'Waiting for your approval', desc: 'Somebody asks you to approve a filing.' },
+      { kind: 'approval_given', label: 'Approved', desc: 'A filing you asked about was approved and can be sent.' },
+      { kind: 'approval_returned', label: 'Sent back', desc: 'A filing you asked about needs changes first.' },
     ],
   },
   {
@@ -208,7 +219,7 @@ export function NotificationPreferencesPanel() {
 
       {/* ── Groups ── */}
       <div className="divide-y divide-border/70">
-        {GROUPS.filter(g => !g.clientFiles || user?.features?.clientFiles).map(group => (
+        {GROUPS.filter(g => !g.feature || user?.features?.[g.feature]).map(group => (
           <section key={group.id} aria-labelledby={`notif-${group.id}`} className="py-4 first:pt-0">
             <h3 id={`notif-${group.id}`} className="text-[14px] font-semibold">{group.title}</h3>
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{group.desc}</p>

@@ -22,6 +22,7 @@ import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.j
 import { createABIDocumentSchema } from '../schemas/abiDocument.js';
 import { createAbiDocumentForOrg, sendAbiDocumentToCBP } from '../services/abiWrite.js';
 import { pgaSaveRefusal } from '../services/pga/index.js';
+import { sendAsOf } from './sendAs.js';
 
 const router = Router();
 // XML content-negotiation (Plan B Phase 1): parse XML request bodies and emit
@@ -98,7 +99,7 @@ router.post('/shipments/:id/submit', requireScope('filings:write'), async (req: 
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
-    sendAs: { by: 'API' },
+    sendAs: sendAsOf(req, 'API'),
     // What the client's file says against it answers 409 CBP_WARNINGS_UNACKNOWLEDGED, as for an entry.
     acknowledgeWarnings: acknowledged(req),
     duplicateReason: req.body?.duplicateReason,
@@ -156,7 +157,7 @@ router.post('/entries/:id/send', requireScope('entries:write'), async (req: ApiR
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
-    sendAs: { by: 'API' },
+    sendAs: sendAsOf(req, 'API'),
     // CTPAT warnings (foreign IOR rule) and the client's file answer 409 CBP_WARNINGS_UNACKNOWLEDGED
     // until the caller resends with acknowledgeWarnings: true.
     acknowledgeWarnings: acknowledged(req),

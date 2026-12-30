@@ -33,6 +33,8 @@ import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
 import logger from '../config/logger.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
+import { NOTHING_TO_ASK } from '../services/approvals/gate.js';
+import { sendAsOf } from './sendAs.js';
 
 const router = Router();
 
@@ -500,7 +502,7 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     duplicateReason: req.body?.duplicateReason,
     acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     opened: req.body,
-    sendAs: { by: 'APP' },
+    sendAs: sendAsOf(req),
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -573,8 +575,13 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings), checkedVersion: filing.version, sendAs: { by: 'APP' } });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings), checkedVersion: filing.version, sendAs: sendAsOf(req) });
     res.status(out.httpStatus).json(out.body);
+    return;
+  }
+
+  if (sendAsOf(req).ask) {
+    res.status(NOTHING_TO_ASK.httpStatus).json(NOTHING_TO_ASK.body);
     return;
   }
 
@@ -712,8 +719,13 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
   // only becomes 'cancelled' once CBP accepts the delete. A draft that never
   // reached CBP is simply discarded below.
   if (filing.cbpState === 'ON_FILE' && ((await loadOrgCbpConfig(req.user!.orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'DELETE', sendAs: { by: 'APP' } });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'DELETE', sendAs: sendAsOf(req) });
     res.status(out.httpStatus).json(out.body);
+    return;
+  }
+
+  if (sendAsOf(req).ask) {
+    res.status(NOTHING_TO_ASK.httpStatus).json(NOTHING_TO_ASK.body);
     return;
   }
 
@@ -1428,7 +1440,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
     for (const filing of filings) {
       const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
       try {
-        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor }, sendAs: { by: 'BULK' } });
+        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor }, sendAs: sendAsOf(req, 'BULK') });
         const body = outcome.body as {
           filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown; warnings?: unknown;
           issues?: Array<{ field: string; message: string }>;

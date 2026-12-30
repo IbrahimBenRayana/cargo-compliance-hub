@@ -62,6 +62,7 @@ describe('an emergency send', () => {
   it('needs a reason', () => {
     expect(code({ emergency: { allowed: true, reason: '   ' } })).toBe('APPROVAL_NEEDED');
     expect(code({ emergency: { allowed: true, reason: null } })).toBe('APPROVAL_NEEDED');
+    expect(code({ emergency: { allowed: true, reason: ' ok ' } })).toBe('EMERGENCY_REASON');
   });
   it('never cancels a filing', () => expect(code({ emergency, action: 'CANCEL' })).toBe('EMERGENCY_NOT_ALLOWED'));
   it('is never used by key or in bulk', () => {

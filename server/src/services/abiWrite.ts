@@ -16,7 +16,7 @@ import { checkEntryFiler, loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import { prisma } from '../config/database.js';
-import { legacyRefusal, type SendAs } from './approvals/gate.js';
+import { legacyRefusal, NOTHING_TO_ASK, type SendAs } from './approvals/gate.js';
 import { abiGateway } from './abi/gateway.js';
 import {
   prefillFromFiling,
@@ -215,6 +215,7 @@ export async function sendAbiDocumentToCBP(params: {
   const nativeResend = isNativeResendable(doc);
   // Idempotency — already transmitted / in-flight → return current state.
   if (!nativeResend && (doc.status === 'SENDING' || doc.status === 'SENT' || doc.status === 'ACCEPTED' || doc.status === 'REJECTED')) {
+    if (params.sendAs?.ask) return NOTHING_TO_ASK;
     return { httpStatus: 200, body: { data: doc, note: `Already in status ${doc.status}` } };
   }
   if (doc.status !== 'DRAFT' && !nativeResend) {
@@ -276,6 +277,8 @@ export async function sendAbiDocumentToCBP(params: {
     const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } }).catch(() => ({ ...doc, status: 'SENT' }));
     return { httpStatus: 200, body: { data: updated, native: native.body } };
   }
+
+  if (params.sendAs?.ask) return NOTHING_TO_ASK;
 
   // CustomsCity has no fields for ch.99 numbers, trade program claims or
   // AD/CVD cases, so they would silently not reach CBP (audit MHT-06).

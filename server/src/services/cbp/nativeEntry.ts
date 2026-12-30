@@ -21,7 +21,7 @@ import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
-import type { SendAs } from '../approvals/gate.js';
+import { approvedReason, REASON_NEEDED, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { htsNumbersOf, migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
 import { iorDeclarationFrom } from '../../abi-engine/payload/iorDeclaration.js';
@@ -379,7 +379,8 @@ export async function transmitEntryNative(opts: {
   const started = entryStateOnStart(doc, opts.action);
   const held = (doc.acceptedVersion as { payload?: unknown } | null)?.payload;
   const bills = opts.action === 'ADD' ? entryBills(doc.payload) : opts.action === 'REPLACE' && held ? newBills(entryBills(doc.payload), entryBills(held)) : [];
-  const reason = typedReason(opts.duplicateReason);
+  const typed = typedReason(opts.duplicateReason);
+  let reason = typed;
   let others: SameBill[] = [];
   /** From before the organization left CustomsCity. */
   let again = false;
@@ -405,6 +406,8 @@ export async function transmitEntryNative(opts: {
       take: async (tx, transmissionId) => {
         others = await othersOnBill(tx, 'abi_document', doc, bills);
         again = opts.action === 'ADD' && await earlierSendUnknown(tx, 'abi_document', doc.id);
+        // Asking again, it is typed again.
+        if (!opts.sendAs?.ask) reason ??= await approvedReason(tx, { orgId: opts.orgId, kind: 'abi_document', recordId: doc.id, action: APPROVAL_ACTION[opts.action] }, others, again);
         if ((others.length > 0 || again) && !reason) return false;
         if (others.length > 0 || again) details.sameBill = { reason, others: others.map((o) => o.id), ...(again && { earlierSendUnknown: true }) };
         const claimed = await tx.abiDocument.updateMany({
@@ -455,12 +458,13 @@ export async function transmitEntryNative(opts: {
       approval: () => ({
         kind: 'abi_document', recordId: doc.id, action: APPROVAL_ACTION[opts.action], lines, port: processingPort, clientId: doc.clientId,
         // A deletion is of what CBP holds, not of edits made since.
-        content: { payload: opts.action === 'DELETE' ? body : doc.payload, releaseRequested, currencyConversions: conversions }, warnings: built.warnings, sameBill: others, earlierSendUnknown: again, duplicateReason: reason || null,
+        content: { payload: opts.action === 'DELETE' ? body : doc.payload, releaseRequested, currencyConversions: conversions }, warnings: built.warnings, sameBill: others, earlierSendUnknown: again, duplicateReason: reason || null, reasonFromApproval: !!reason && !typed,
         userId: opts.userId, sendAs: opts.sendAs,
       }),
     },
   });
 
+  if (result.refusal?.body.code === REASON_NEEDED) return again ? earlierSendRefusal('entry', others) : sameBillRefusal('entry', others);
   if (result.refusal) return result.refusal;
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('entry', others);

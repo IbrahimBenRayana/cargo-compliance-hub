@@ -39,6 +39,7 @@ const REFUSALS = {
   APPROVAL_NEW_WARNING: 'There is a warning the approver has not seen. Nothing was sent. Ask for approval again.',
   APPROVAL_VOID: 'The person who approved this can no longer approve filings. Nothing was sent. Ask for approval again.',
   EMERGENCY_NOT_ALLOWED: 'This cannot be sent without approval. Nothing was sent.',
+  EMERGENCY_REASON: 'Say in a few words why this cannot wait for approval. Nothing was sent.',
 } as const;
 
 export type Decision =
@@ -61,7 +62,8 @@ export function decide(q: Question): Decision {
 
   if (q.senderMayApprove && q.by === 'APP') return { ok: true, use: 'OWN_SEND' };
   if (q.emergency.reason?.trim()) {
-    return q.emergency.allowed && q.by === 'APP' && q.action !== 'CANCEL' ? { ok: true, use: 'EMERGENCY' } : refuse('EMERGENCY_NOT_ALLOWED');
+    if (!q.emergency.allowed || q.by !== 'APP' || q.action === 'CANCEL') return refuse('EMERGENCY_NOT_ALLOWED');
+    return q.emergency.reason.trim().length >= 5 ? { ok: true, use: 'EMERGENCY' } : refuse('EMERGENCY_REASON');
   }
   return refuse(problem ?? 'APPROVAL_NEEDED');
 }
