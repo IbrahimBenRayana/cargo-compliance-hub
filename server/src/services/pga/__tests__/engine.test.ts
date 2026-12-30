@@ -9,8 +9,8 @@ import { nhtsaStubAdapter } from './nhtsaStub.js';
 const engine = createPgaEngine([fdaAdapter, nhtsaStubAdapter]);
 const ctx: PgaEntryContext = { entryType: '01', modeOfTransport: '11', arrival: { dateMMDDCCYY: '08202026' } };
 
-const maker = { name: 'MAKER', city: 'SHENZHEN', country: 'CN' };
-const importer = { name: 'IMPORTER', city: 'LOS ANGELES', stateProvince: 'CA', zip: '90001', country: 'US' };
+const maker = { name: 'MAKER', address1: '8 INDUSTRIAL RD', city: 'SHENZHEN', country: 'CN' };
+const importer = { name: 'IMPORTER', address1: '1 MAIN ST', city: 'LOS ANGELES', stateProvince: 'CA', zip: '90001', country: 'US' };
 /** A cosmetic line that passes every FDA check. */
 function fdaData(over: Partial<FdaLineData> = {}): FdaLineData {
   return {

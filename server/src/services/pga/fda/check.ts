@@ -49,7 +49,10 @@ const DEVICE_LISTING_IUCS = new Set(['081.001', '081.002']);
 
 const AOC_BY_CODE = new Map(FDA_AOC_CODES.map((a) => [a.code, a]));
 const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
-const PHONE = /^\+?[0-9][0-9 ()-]{6,24}$/;
+/** PG21 holds 15 characters; FDA's own examples are (713)555-8765 and (+65)9052-3529 (SG Table 6-15). */
+const PHONE = /^[0-9()+][0-9 ()+-]{6,14}$/;
+/** Prior Notice parties whose registration number stands in for the street address (SG Tables 9-13, 9-14). */
+const PN_REGISTRATION_FOR_ADDRESS: Readonly<Record<string, string>> = { MF: 'PFR', FDC: 'CFR', PNS: 'SRN', PNT: 'TFR' };
 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
@@ -277,6 +280,12 @@ function checkParties(data: FdaLineData, scenario: FdaScenarioRules, processing:
   data.parties.forEach((ref, i) => {
     const pat = `${at}.parties[${i}]`;
     const { party } = ref;
+    const registration = scenario.id === 'FOO_PN' ? PN_REGISTRATION_FOR_ADDRESS[ref.role] : undefined;
+    const registered = registration !== undefined && (data.affirmations ?? []).some((a) => a.code === registration && a.role === ref.role);
+    // The FSVP importer's address has its own rule (checkFsvp).
+    if (!str(party.address1) && !registered && ref.role !== 'FSV') {
+      error('FDA_PARTY_ADDRESS', `${pat}.party.address1`, `${ref.role}: FDA needs the street address (PG19).`);
+    }
     if (!str(party.city)) error('FDA_PARTY_ADDRESS', `${pat}.party.city`, `${ref.role}: FDA needs the city (PG20).`);
     if ((party.country === 'US' || party.country === 'CA') && (!str(party.stateProvince) || !str(party.zip))) {
       error('FDA_PARTY_ADDRESS', `${pat}.party`, `${ref.role}: a US or Canadian address needs the state or province and the postal code (SG Table 5-15).`);
@@ -298,7 +307,7 @@ function checkParties(data: FdaLineData, scenario: FdaScenarioRules, processing:
     }
     if (ref.role !== 'FSV') {
       if (!str(c.name)) error('FDA_CONTACT', `${pat}.contact.name`, `${ref.role} contact: add the name (SG 9.12).`);
-      if (!str(c.phone) || !PHONE.test(c.phone)) error('FDA_CONTACT', `${pat}.contact.phone`, `${ref.role} contact: add a phone number (SG 9.12).`, 'FPI9');
+      if (!str(c.phone) || !PHONE.test(c.phone)) error('FDA_CONTACT', `${pat}.contact.phone`, `${ref.role} contact: add a phone number of 7 to 15 characters (SG 9.12).`, 'FPI9');
     }
     if (c.email !== undefined && !EMAIL.test(c.email)) error('FDA_CONTACT', `${pat}.contact.email`, `${ref.role} contact: one plain email address, like NAME@EXAMPLE.COM.`);
   });

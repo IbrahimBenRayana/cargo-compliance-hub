@@ -417,7 +417,7 @@ describe('transmitEntryNative', () => {
 describe('agency (PGA) data', () => {
   const CONTACT = { name: 'A PERSON', phone: '2135550100', email: 'A@EXAMPLE.COM' };
   const US = { name: 'IMPORTER LLC', address1: '1 MAIN ST', city: 'LOS ANGELES', stateProvince: 'CA', zip: '90001', country: 'US' };
-  const MAKER = { name: 'MAKER CO', city: 'SHENZHEN', country: 'CN' };
+  const MAKER = { name: 'MAKER CO', address1: '8 INDUSTRIAL RD', city: 'SHENZHEN', country: 'CN' };
   const cosmetic = (over: Record<string, unknown> = {}) => ({
     agency: 'FDA',
     program: 'COS',

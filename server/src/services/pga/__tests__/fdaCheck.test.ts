@@ -290,3 +290,26 @@ describe('line facts', () => {
     expect(codes(issues)).toEqual(['FDA_DATA_INVALID']);
   });
 });
+
+describe('parties, against the PG19 and PG21 tables', () => {
+  it.each(['COS', 'DEV', 'RAD', 'CCW', 'FOO_FILED_PN'])('%s: every party needs its street address (SG Tables 6-10, 10-11, 11-10, 13-11)', (name) => {
+    const issues = run(BASES[name](), (d) => (role(d, 'MF').party = { ...maker, address1: undefined }));
+    expect(errors(issues).map((i) => [i.code, i.path])).toEqual([['FDA_PARTY_ADDRESS', 'pga[0].data.parties[0].party.address1']]);
+  });
+  it('Prior Notice: a registration number stands in for the address of the maker, submitter and transmitter only (SG Tables 9-13, 9-14)', () => {
+    const without = (r: string) => (d: FdaLineData) => (role(d, r).party = { ...role(d, r).party, address1: undefined });
+    expect(codes(run(BASES.FOO_PN(), without('MF')))).toEqual([]); // PFR is on the baseline
+    expect(codes(run(BASES.FOO_PN(), without('DEQ')))).toEqual(['FDA_PARTY_ADDRESS']);
+    expect(codes(run(BASES.FOO_PN(), without('PNS')))).toEqual(['FDA_PARTY_ADDRESS']);
+    expect(codes(run(BASES.FOO_PN(), (d) => {
+      without('PNS')(d);
+      d.affirmations!.push({ code: 'SRN', value: '12345678901', role: 'PNS' });
+    }))).toEqual([]);
+  });
+  it.each(['(713)555-8765', '(+65)9052-3529', '2135550100'])("accepts the phone number %s, FDA's own examples included (SG Table 6-15)", (phone) => {
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'FD1').contact = { ...full, phone })))).toEqual([]);
+  });
+  it('refuses a phone number longer than its 15 characters', () => {
+    expect(codes(run(BASES.COS(), (d) => (role(d, 'FD1').contact = { ...full, phone: '+1 (213) 555-0100' })))).toEqual(['FDA_CONTACT']);
+  });
+});
