@@ -17,7 +17,9 @@ export const MOT = {
 };
 
 /** Trip facts the entry has no field for, by mode (SG Tables 9-3, 9-21, 9-28). */
-export const PN_FACTS: readonly { fact: 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[] }[] = [
+export const PN_FACTS: readonly { fact: 'vesselName' | 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[] }[] = [
+  // CBP takes the vessel of an entry for the other two water modes.
+  { fact: 'vesselName', label: 'Vessel name', modes: ['12'] },
   { fact: 'voyageNumber', label: 'Voyage number', modes: [...MOT.water] },
   { fact: 'voyageNumber', label: 'Flight number', modes: [...MOT.air] },
   { fact: 'voyageNumber', label: 'Trip number', modes: [...MOT.rail, ...MOT.road] },

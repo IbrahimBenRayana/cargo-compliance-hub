@@ -19,17 +19,28 @@ export interface FdaPartyRef {
 }
 export interface FdaAffirmation { code: string; value?: string; role?: string }
 
+/** One level of packaging, outermost first. The quantity is in hundredths. */
+export interface FdaPackagingLevel { quantityHundredths: number; uom: string }
+/** What a Prior Notice in the entry says of the trip, where the entry has no field for it. */
+export interface TripFacts { vesselName?: string; voyageNumber?: string; carrierName?: string; railCars?: string[]; containers?: string[]; arrivalTime?: string }
+export type FdaPriorNotice = { kind: 'filed'; confirmationNumber: string } | ({ kind: 'inEntry' } & TripFacts);
+
 export interface FdaLineData {
   productCode: string;
   intendedUseCode?: string;
   tradeName?: string;
   commonName?: string;
   countryOfProduction: string;
+  countryOfShipment?: string;
   /** HHMM; midnight is 2400. */
   arrivalTime?: string;
   parties: FdaPartyRef[];
   affirmations?: FdaAffirmation[];
-  priorNotice?: { kind: 'filed'; confirmationNumber: string } | { kind: 'inEntry'; [fact: string]: unknown };
+  packaging?: FdaPackagingLevel[];
+  lotNumbers?: string[];
+  /** Size of a can, each side in inches then sixteenths: '0307'. */
+  containerDimensions?: string[];
+  priorNotice?: FdaPriorNotice;
   [other: string]: unknown;
 }
 
@@ -42,6 +53,8 @@ export interface PgaDeclaration {
   data?: FdaLineData;
 }
 
+export interface CodeName { code: string; description: string }
+
 /** What FDA takes for one kind of product, from the server's rule tables. */
 export interface FdaChoice {
   id: string;
@@ -49,7 +62,12 @@ export interface FdaChoice {
   processing: { code: string; description: string }[];
   intendedUse: { processing: string[]; required: boolean; unkAllowed: boolean; codes: { code: string; description: string }[] }[];
   roles: { code: string; description: string; need: 'required' | 'oneOf' | 'conditional' | 'optional' }[];
-  affirmations: { code: string; description: string; takesValue: boolean }[];
+  /** role: the firm it is about. values: the only ones it takes. */
+  affirmations: { code: string; description: string; takesValue: boolean; role?: string; values?: CodeName[] }[];
+  /** Food only: containers it is packed in, and the amount in the smallest one. */
+  units?: { containers: CodeName[]; base: CodeName[] };
+  /** Prior Notice in the entry only: what it needs of the trip, by CBP mode of transport. */
+  facts?: { fact: 'vesselName' | 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[] }[];
 }
 
 /** One thing to complete or correct. `field` is inside the declaration: 'data.productCode', 'data.parties.MF' (none chosen yet). */
