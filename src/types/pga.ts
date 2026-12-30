@@ -61,13 +61,13 @@ export interface FdaChoice {
   program: string;
   processing: { code: string; description: string }[];
   intendedUse: { processing: string[]; required: boolean; unkAllowed: boolean; codes: { code: string; description: string }[] }[];
-  roles: { code: string; description: string; need: 'required' | 'oneOf' | 'conditional' | 'optional' }[];
+  roles: { code: string; description: string; need: 'required' | 'oneOf' | 'conditional' | 'optional'; /** Only for these. */ processing?: string[] }[];
   /** role: the firm it is about. values: the only ones it takes. */
   affirmations: { code: string; description: string; takesValue: boolean; role?: string; values?: CodeName[] }[];
   /** Food only: containers it is packed in, and the amount in the smallest one. */
   units?: { containers: CodeName[]; base: CodeName[] };
   /** Prior Notice in the entry only: what it needs of the trip, by CBP mode of transport. */
-  facts?: { fact: 'vesselName' | 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[] }[];
+  facts?: { fact: 'vesselName' | 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[]; optional?: boolean }[];
 }
 
 /** One thing to complete or correct. `field` is inside the declaration: 'data.productCode', 'data.parties.MF' (none chosen yet). */

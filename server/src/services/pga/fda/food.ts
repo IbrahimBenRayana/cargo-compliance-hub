@@ -17,15 +17,18 @@ export const MOT = {
 };
 
 /** Trip facts the entry has no field for, by mode (SG Tables 9-3, 9-21, 9-28). */
-export const PN_FACTS: readonly { fact: 'vesselName' | 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[] }[] = [
+export const PN_FACTS: readonly { fact: 'vesselName' | 'voyageNumber' | 'railCars' | 'containers'; label: string; modes: string[]; optional?: true }[] = [
   // CBP takes the vessel of an entry for the other two water modes.
   { fact: 'vesselName', label: 'Vessel name', modes: ['12'] },
-  { fact: 'voyageNumber', label: 'Voyage number', modes: [...MOT.water] },
+  { fact: 'voyageNumber', label: 'Voyage number', modes: [...MOT.water], optional: true },
   { fact: 'voyageNumber', label: 'Flight number', modes: [...MOT.air] },
   { fact: 'voyageNumber', label: 'Trip number', modes: [...MOT.rail, ...MOT.road] },
   { fact: 'railCars', label: 'Rail car numbers', modes: [...MOT.rail] },
   { fact: 'containers', label: 'Container numbers', modes: [...MOT.containerized] },
 ];
+
+/** Stand in for the manufacturer of food in its natural state only (SG Table 9-14). */
+export const NATURAL_STATE_MAKERS: ReadonlySet<string> = new Set(['DFI', 'FDC']);
 
 /** Why a maker has no food facility registration (AoC FME, SG Appendix B). */
 export const NO_REGISTRATION_REASONS = [

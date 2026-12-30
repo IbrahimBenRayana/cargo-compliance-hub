@@ -11,7 +11,7 @@ const FSX = { code: 'FSX', description: 'x', takesValue: false };
 const CHOICES: FdaChoice[] = [
   { id: 'COS', program: 'COS', processing: [], intendedUse: [], roles: [role('MF')], affirmations: [] },
   {
-    id: 'FOO_PN', program: 'FOO', processing, intendedUse: [], roles: [role('PNS'), role('UC'), role('DEQ'), role('MF', 'oneOf'), role('DFI', 'oneOf'), role('FSV', 'conditional')],
+    id: 'FOO_PN', program: 'FOO', processing, intendedUse: [], roles: [role('PNS'), role('UC'), role('DEQ'), role('MF', 'oneOf'), { ...role('DFI', 'oneOf'), processing: ['NSF'] }, role('FSV', 'conditional')],
     affirmations: [
       { code: 'FME', description: 'x', takesValue: true, role: 'MF', values: [{ code: 'C', description: 'Restaurant' }] },
       { code: 'PFR', description: 'x', takesValue: true, role: 'MF' }, { code: 'GFR', description: 'x', takesValue: true, role: 'DFI' }, { code: 'SFR', description: 'x', takesValue: true, role: 'DEQ' }, FSX,
@@ -63,6 +63,12 @@ describe('how the Prior Notice is filed', () => {
     expect(items[1].pga![1].data!.priorNotice).toEqual({ kind: 'inEntry', containers: ['X'] });
     expect(items[2]).toEqual({});
   });
+});
+
+it('keeps a grower for food in its natural state only', () => {
+  const grown = inEntry({ parties: [party('DFI')] });
+  expect(withKind(grown, 'FOO/NSF', CHOICES).data!.parties).toHaveLength(1);
+  expect(withKind(grown, 'FOO/PRO', CHOICES).data!.parties).toEqual([]);
 });
 
 describe('the registration of whoever made the food', () => {

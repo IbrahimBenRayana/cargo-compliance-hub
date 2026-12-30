@@ -36,6 +36,8 @@ export function kinds(choices: FdaChoice[]): { value: string; label: string }[] 
 /** The rules a declaration is under. Food has two chapters: with Prior Notice in the entry, and without. */
 export const choiceFor = (choices: FdaChoice[], d: PgaDeclaration) =>
   choices.find((c) => c.program === d.program && (c.program !== 'FOO' || (c.id === 'FOO_PN') === (d.data?.priorNotice?.kind === 'inEntry')));
+/** The roles of firms FDA takes on this declaration. */
+export const rolesFor = (choice: FdaChoice, d: Pick<PgaDeclaration, 'processing'>) => choice.roles.filter((r) => !r.processing || r.processing.includes(d.processing ?? ''));
 export const intendedUseFor = (choice: FdaChoice | undefined, d: PgaDeclaration) =>
   choice?.intendedUse.find((r) => r.processing.length === 0 || r.processing.includes(d.processing ?? ''));
 export const takesPriorNotice = (d: Pick<PgaDeclaration, 'program' | 'processing'>) => d.program === 'FOO' && d.processing !== 'CCW';
@@ -82,7 +84,7 @@ export function fitted(d: PgaDeclaration, choices: FdaChoice[]): PgaDeclaration 
   const use = intendedUseFor(choice, next);
   if (data.intendedUseCode && !use?.codes.some((c) => c.code === data.intendedUseCode) && !(data.intendedUseCode === 'UNK' && use?.unkAllowed)) delete data.intendedUseCode;
   if (!choice.units) { delete data.packaging; delete data.lotNumbers; delete data.containerDimensions; }
-  const takes = (role: string) => choice.roles.some((r) => r.code === role);
+  const takes = (role: string) => rolesFor(choice, next).some((r) => r.code === role);
   data.parties = data.parties.flatMap(({ contact, ...p }) => {
     const other = SAME_ROLE[p.role];
     const role = takes(p.role) ? p.role : other && takes(other) && !d.data!.parties.some((x) => x.role === other) ? other : undefined;
@@ -104,6 +106,9 @@ export function withKind(d: PgaDeclaration, kind: string, choices: FdaChoice[], 
   else if (!data.priorNotice && !takesPriorNotice(d)) Object.assign(data, { priorNotice: { kind: 'inEntry', ...trip.facts } }, filled({ countryOfShipment: trip.countryOfShipment }));
   return fitted({ ...next, data }, choices);
 }
+
+/** Affirmations that say the FSVP rule does not apply. */
+export const FSVP_EXEMPTIONS: Record<string, string> = { FSX: 'No, these goods are exempt', RNE: 'No, they are for research or evaluation' };
 
 /** Who makes the food: FDA asks for the registration of these. */
 const MAKERS = new Set(['MF', 'DFI', 'FDC']);

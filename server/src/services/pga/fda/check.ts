@@ -17,7 +17,7 @@ import {
   type FdaScenarioRules,
 } from '../../../data/fda/index.js';
 import type { PgaDeclaration, PgaEntryContext, PgaIssue } from '../types.js';
-import { checkCanned, checkFoodUnits, misformed, MOT } from './food.js';
+import { checkCanned, checkFoodUnits, misformed, MOT, NATURAL_STATE_MAKERS } from './food.js';
 import type { FdaAffirmationData, FdaLineData, FdaPartyRef } from './types.js';
 
 /** Appendix PGA entity identification codes FDA takes in PG19 (SG Tables 5-14, 9-17). */
@@ -318,8 +318,7 @@ function checkRoles(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenar
     else if (present.length === 0) error('FDA_ROLE_ONE_OF', `${at}.parties`, 'Name the grower, or the consolidator when the grower is not known, or the manufacturer (SG Table 9-14).', 'FPDL');
     else if (present.length > 1) error('FDA_ROLE_ONE_OF', `${at}.parties`, `Name only one of ${group.map((g) => `${g.code} (${g.description})`).join(', ')} (SG Table 9-14).`, 'FPDM');
   }
-  // Grower (DFI) and consolidator (FDC) stand in for the manufacturer only for natural state food (SG Table 9-14).
-  for (const role of ['DFI', 'FDC']) {
+  for (const role of NATURAL_STATE_MAKERS) {
     if (seen.has(role) && decl.processing !== 'NSF') error('FDA_ROLE_NATURAL_STATE', `${at}.parties`, `Role ${role} is only for natural state food (NSF); send the manufacturer (MF).`);
   }
 }

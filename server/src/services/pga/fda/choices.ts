@@ -5,15 +5,15 @@
  */
 import { FDA_AOC_CODES, FDA_FOOD_BASE_UNITS, FDA_FOOD_CONTAINER_UNITS, FDA_SCENARIOS, type CodeEntry, type FdaScenarioId, type RoleEntry } from '../../../data/fda/index.js';
 import { PN_CONVEYANCE_AOCS } from './check.js';
-import { AOC_ROLE, NO_REGISTRATION_REASONS, PN_FACTS } from './food.js';
+import { AOC_ROLE, NATURAL_STATE_MAKERS, NO_REGISTRATION_REASONS, PN_FACTS } from './food.js';
 
 export interface FdaChoice {
   id: FdaScenarioId;
   program: string;
   processing: { code: string; description: string }[];
   intendedUse: { processing: string[]; required: boolean; unkAllowed: boolean; codes: { code: string; description: string }[] }[];
-  /** oneOf: exactly one of the roles marked so. */
-  roles: { code: string; description: string; need: 'required' | 'oneOf' | 'conditional' | 'optional' }[];
+  /** oneOf: exactly one of the roles marked so. processing: only for these. */
+  roles: { code: string; description: string; need: 'required' | 'oneOf' | 'conditional' | 'optional'; processing?: string[] }[];
   /** role: the firm it is about. values: the only ones it takes. */
   affirmations: { code: string; description: string; takesValue: boolean; role?: string; values?: readonly CodeEntry[] }[];
   /** How food is packed: containers, and the amount in the smallest one. */
@@ -25,7 +25,8 @@ export interface FdaChoice {
 const NEEDS_VALUE = new Set(FDA_AOC_CODES.filter((a) => a.qualifierRequired).map((a) => a.code));
 
 export const FDA_CHOICES: readonly FdaChoice[] = FDA_SCENARIOS.map((s) => {
-  const roles = (list: RoleEntry[], need: FdaChoice['roles'][number]['need']) => list.map(({ code, description }) => ({ code, description, need }));
+  const roles = (list: RoleEntry[], need: FdaChoice['roles'][number]['need']) =>
+    list.map(({ code, description }) => ({ code, description, need, ...(s.program === 'FOO' && NATURAL_STATE_MAKERS.has(code) && { processing: ['NSF'] }) }));
   const { mandatory, exactlyOneOf, conditional, optional } = s.entityRoles;
   const held = new Set([...mandatory, ...exactlyOneOf.flat(), ...conditional, ...optional].map((r) => r.code));
   return {
