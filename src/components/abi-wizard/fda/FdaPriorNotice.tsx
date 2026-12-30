@@ -1,11 +1,11 @@
 /** How FDA hears of the food before it arrives: with this entry, or from a Prior Notice filed before. */
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import type { FdaChoice, FdaLineData, FdaPriorNotice as Notice, PgaDeclaration, PgaDraftIssue, TripFacts } from '@/types/pga';
 import { ComboboxField, COUNTRIES, TextField } from '../shared';
 import type { Trip } from './lineData';
 import { ListField } from './ListField';
-import { withNotice, type Filing } from './priorNotice';
+import { leftBehind, withNotice, type Filing, type Left } from './priorNotice';
 
 const WAYS: { value: Filing; label: string; about: string }[] = [
   { value: 'inEntry', label: 'File it with this entry', about: 'FDA gets it when CBP passes the entry on.' },
@@ -27,13 +27,21 @@ export function FdaPriorNotice({ declaration, choices, choice, trip, mode, issue
   const id = useId();
   const data = declaration.data!;
   const notice = data.priorNotice;
+  const filing: Filing = notice?.kind ?? 'none';
+  const left = useRef<Partial<Record<Filing, Left>>>({});
+  const file = (way: Filing) => {
+    const back = left.current[way];
+    left.current[filing] = leftBehind(declaration, withNotice(declaration, way, choices, trip, back));
+    onChange((now) => withNotice(now, way, choices, trip, back));
+  };
   const inEntry = notice?.kind === 'inEntry' ? notice : undefined;
   const mine = issues.filter((i) => i.field.startsWith('data.priorNotice') || i.field === 'data.countryOfShipment');
   const error = (field: string, value: unknown) => (value || showBlank ? mine.find((i) => i.severity === 'error' && i.field.startsWith(field))?.message : undefined);
   const facts = inEntry && mode ? (choice?.facts ?? []).filter((f) => f.modes.includes(mode)) : [];
   const carrier = inEntry && (inEntry.carrierName !== undefined || mine.some((i) => i.field === 'data.priorNotice.carrierName'));
   const boxes = new Set(['data.countryOfShipment', 'data.priorNotice.confirmationNumber', ...facts.map((f) => `data.priorNotice.${f.fact}`), ...(carrier ? ['data.priorNotice.carrierName'] : [])]);
-  const loose = mine.filter((i) => !boxes.has(i.field) || i.severity === 'warning');
+  const loose = mine.filter((i) => !boxes.has(i.field));
+  const warning = (field: string) => mine.find((i) => i.severity === 'warning' && i.field === field)?.message;
   const set = (patch: Partial<FdaLineData>) => onChange((now) => ({ ...now, data: { ...now.data!, ...patch } }));
 
   return (
@@ -43,8 +51,8 @@ export function FdaPriorNotice({ declaration, choices, choice, trip, mode, issue
         <p className="text-xs text-muted-foreground">FDA must know of most food before it arrives.</p>
       </div>
       <RadioGroup
-        value={notice?.kind ?? 'none'} aria-labelledby={`${id}-title`} className="grid-cols-1 gap-2 md:grid-cols-3"
-        onValueChange={(way) => onChange((now) => withNotice(now, way as Filing, choices, trip))}
+        value={filing} aria-labelledby={`${id}-title`} className="grid-cols-1 gap-2 md:grid-cols-3"
+        onValueChange={(way) => file(way as Filing)}
       >
         {WAYS.map((w) => (
           <label key={w.value} className="flex cursor-pointer items-start gap-2 text-sm">
@@ -53,7 +61,7 @@ export function FdaPriorNotice({ declaration, choices, choice, trip, mode, issue
           </label>
         ))}
       </RadioGroup>
-      {loose.filter((i) => i.severity === 'error' && (showBlank || !!inEntry)).map((i) => <p key={i.message} className="text-xs text-urgent">{i.message}</p>)}
+      {loose.filter((i) => i.severity === 'error' && (showBlank || !!inEntry)).map((i) => <p key={i.message} className="text-xs text-urgent">{i.message}{i.field === 'data.priorNotice.vesselName' && ' Add it on the Manifest step.'}</p>)}
       {loose.filter((i) => i.severity === 'warning').map((i) => <p key={i.message} className="text-xs text-soon">{i.message}</p>)}
       {notice?.kind === 'filed' && (
         <TextField
@@ -72,7 +80,7 @@ export function FdaPriorNotice({ declaration, choices, choice, trip, mode, issue
               const field = { label, required: !optional, error: error(`data.priorNotice.${fact}`, inEntry[fact]) };
               return fact === 'containers' || fact === 'railCars'
                 ? <ListField key={fact} {...field} value={inEntry[fact]} clean={fact === 'containers' ? plate : upper} note={`As on the bill, with commas between.${fact === 'railCars' ? ' If there is none, type DOES NOT EXIST.' : ''}`} onChange={(list) => onTrip({ [fact]: list })} />
-                : <TextField key={fact} {...field} value={inEntry[fact] ?? ''} maxLength={30} note={fact === 'voyageNumber' && !optional ? 'If there is none, type DOES NOT EXIST.' : undefined} onChange={(v) => onTrip({ [fact]: upper(v) || undefined })} />;
+                : <TextField key={fact} {...field} value={inEntry[fact] ?? ''} maxLength={30} note={warning(`data.priorNotice.${fact}`) ?? (fact === 'voyageNumber' && !optional ? 'If there is none, type DOES NOT EXIST.' : undefined)} onChange={(v) => onTrip({ [fact]: upper(v) || undefined })} />;
             })}
             {carrier && <TextField label="Carrier name" required value={inEntry.carrierName ?? ''} maxLength={30} note="Needed while the entry has no carrier code." error={error('data.priorNotice.carrierName', inEntry.carrierName)} onChange={(v) => onTrip({ carrierName: v || undefined })} />}
           </div>

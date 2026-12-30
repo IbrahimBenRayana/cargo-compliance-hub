@@ -1,7 +1,7 @@
 /** Prior Notice on a line's FDA data: how it is filed, and what the entry's lines share of the trip. */
 import type { ABIDocumentDraft } from '@/api/client';
-import type { FdaChoice, FdaPackagingLevel, PgaDeclaration, TripFacts } from '@/types/pga';
-import { fitted, linesOf, type DraftItem, type Trip } from './lineData';
+import type { FdaAffirmation, FdaChoice, FdaPackagingLevel, FdaPartyRef, PgaDeclaration, TripFacts } from '@/types/pga';
+import { fitted, linesOf, SAME_ROLE, type DraftItem, type Trip } from './lineData';
 
 /** What another line already says of the trip; else the country its invoice was exported from. */
 export function tripOf(draft: ABIDocumentDraft, line: number): Trip {
@@ -15,12 +15,36 @@ export function tripOf(draft: ABIDocumentDraft, line: number): Trip {
 
 export type Filing = 'inEntry' | 'filed' | 'none';
 
-/** Files the Prior Notice another way. The two ways ask for different firms, so those that no longer fit go. */
-export function withNotice(d: PgaDeclaration, filing: Filing, choices: FdaChoice[], trip: Trip): PgaDeclaration {
+/** What a line loses when its Prior Notice is filed another way. */
+export interface Left { parties: FdaPartyRef[]; codes: { code: FdaAffirmation; firm: string | undefined }[]; confirmationNumber?: string; trip?: Trip }
+const firmIn = (parties: FdaPartyRef[], role?: string) => JSON.stringify(parties.find((p) => p.role === role)?.party);
+
+export function leftBehind(was: PgaDeclaration, now: PgaDeclaration): Left {
+  const [a, b] = [was.data!, now.data!];
+  const { kind, ...said } = a.priorNotice ?? { kind: 'none' as const };
+  return {
+    parties: a.parties.filter((p) => !b.parties.some((q) => q.role === p.role || q.role === SAME_ROLE[p.role])),
+    codes: (a.affirmations ?? []).filter((x) => !b.affirmations?.some((y) => y.code === x.code)).map((code) => ({ code, firm: firmIn(a.parties, code.role) })),
+    ...(a.priorNotice?.kind === 'filed' && { confirmationNumber: a.priorNotice.confirmationNumber }),
+    ...(kind === 'inEntry' && { trip: { facts: said as TripFacts, countryOfShipment: a.countryOfShipment } }),
+  };
+}
+
+/**
+ * Files the Prior Notice another way. The two ways ask for different firms, so those that no longer fit go.
+ * `left` is what went when this way was left before, so a wrong click loses nothing; a firm's number comes back
+ * only while that firm is the same.
+ */
+export function withNotice(d: PgaDeclaration, filing: Filing, choices: FdaChoice[], trip: Trip, left?: Left): PgaDeclaration {
   const { priorNotice: _was, ...rest } = d.data!;
+  if (left) {
+    rest.parties = [...rest.parties, ...left.parties.filter((p) => !rest.parties.some((q) => q.role === p.role))];
+    const codes = left.codes.filter((c) => firmIn(rest.parties, c.code.role) === c.firm && !rest.affirmations?.some((a) => a.code === c.code.code)).map((c) => c.code);
+    rest.affirmations = [...(rest.affirmations ?? []), ...codes];
+  }
   const data =
-    filing === 'inEntry' ? { ...rest, priorNotice: { kind: filing, ...trip.facts }, countryOfShipment: rest.countryOfShipment ?? trip.countryOfShipment }
-      : filing === 'filed' ? { ...rest, priorNotice: { kind: filing, confirmationNumber: '' } }
+    filing === 'inEntry' ? { ...rest, priorNotice: { kind: filing, ...left?.trip?.facts, ...trip.facts }, countryOfShipment: left?.trip?.countryOfShipment ?? trip.countryOfShipment }
+      : filing === 'filed' ? { ...rest, priorNotice: { kind: filing, confirmationNumber: left?.confirmationNumber ?? '' } }
         : rest;
   return fitted({ ...d, data }, choices);
 }

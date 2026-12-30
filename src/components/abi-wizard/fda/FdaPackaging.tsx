@@ -25,7 +25,9 @@ export function FdaPackaging({ units, data, item, required, issues, showBlank, o
   const levels = given.length > 0 ? given : [BLANK];
   const onLine = given.length === 0 ? unitsOn(item.quantity1, units) : undefined;
   const nameOf = (uom: string) => units.containers.find((u) => u.code === uom)?.description.split(',')[0].toLowerCase();
-  const about = errors.filter((i) => i.field === 'data.packaging' && (given.length > 0 || showBlank));
+  const about = errors.filter((i) => i.field === 'data.packaging');
+  // Nothing given yet: said at the first box.
+  const none = given.length === 0 && showBlank ? about[0]?.message : undefined;
 
   const change = (at: number, patch: Partial<FdaPackagingLevel>) => {
     const next = levels.map((l, i) => (i === at ? { ...l, ...patch } : l));
@@ -52,7 +54,7 @@ export function FdaPackaging({ units, data, item, required, issues, showBlank, o
               <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2 md:max-w-xl">
                 <Quantity
                   label={inside ? `In each ${inside}` : 'How many, or how much'} required={required} value={level.quantityHundredths}
-                  error={error(`data.packaging[${i}].quantityHundredths`, level.quantityHundredths)} onChange={(quantityHundredths) => change(i, { quantityHundredths })}
+                  error={none ?? error(`data.packaging[${i}].quantityHundredths`, level.quantityHundredths)} onChange={(quantityHundredths) => change(i, { quantityHundredths })}
                 />
                 <ComboboxField
                   label={i === 0 ? 'Unit' : `Unit ${i + 1}`} required={required} value={level.uom} placeholder="Choose a unit" searchPlaceholder="Such as case, bottle or kilograms"
@@ -64,7 +66,7 @@ export function FdaPackaging({ units, data, item, required, issues, showBlank, o
           );
         })}
       </ol>
-      {about.map((i) => <p key={i.message} className="text-xs text-urgent">{i.message}</p>)}
+      {given.length > 0 && about.map((i) => <p key={i.message} className="text-xs text-urgent">{i.message}</p>)}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <ListField
           label="Lot numbers" required={errors.some((i) => i.field === 'data.lotNumbers')} value={data.lotNumbers} note="With commas between. Needed for canned food and infant formula."

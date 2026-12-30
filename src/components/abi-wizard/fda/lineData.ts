@@ -72,7 +72,7 @@ export function newDeclaration(draft: ABIDocumentDraft, item: DraftItem): PgaDec
 export interface Trip { facts: TripFacts; countryOfShipment?: string }
 
 /** FDA's two names for who the goods go to: with Prior Notice in the entry, and without. */
-const SAME_ROLE: Record<string, string> = { DP: 'UC', UC: 'DP' };
+export const SAME_ROLE: Record<string, string> = { DP: 'UC', UC: 'DP' };
 
 /** What FDA does not take under the declaration's rules goes, the rest stays. */
 export function fitted(d: PgaDeclaration, choices: FdaChoice[]): PgaDeclaration {

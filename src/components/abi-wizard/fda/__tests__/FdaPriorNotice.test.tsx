@@ -112,13 +112,16 @@ describe('Prior Notice', () => {
     expect(screen.queryByLabelText(/Container numbers/)).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /not need one/ }));
     expect(data()).not.toHaveProperty('priorNotice');
+    // A wrong click: what was typed is still there.
+    fireEvent.click(screen.getByRole('radio', { name: /Already filed/ }));
+    expect(data().priorNotice).toEqual({ kind: 'filed', confirmationNumber: '123456789012' });
   });
 
   it('warns about the timing without blocking, and says a problem that has no box here', async () => {
     api.check.mockResolvedValue({ issues: [issue('data.priorNotice', 'Arrival is in 3 hours.', { severity: 'warning' }), issue('data.priorNotice.vesselName', 'Prior Notice by water needs the vessel name.')] });
     await open([{ ...LINE, pga: [food()] }]);
     expect(await screen.findByText('Arrival is in 3 hours.')).toBeTruthy();
-    expect(screen.getByText('Prior Notice by water needs the vessel name.')).toBeTruthy();
+    expect(screen.getByText('Prior Notice by water needs the vessel name. Add it on the Manifest step.')).toBeTruthy();
   });
 
   it('is on the review with how it is filed, and its warning', async () => {
@@ -195,6 +198,13 @@ describe('packaging', () => {
     expect(data().packaging).toEqual([{ quantityHundredths: 100000, uom: 'CS' }, { quantityHundredths: 2450, uom: 'KG' }]);
     press('Remove level 1');
     expect(data().packaging).toEqual([{ quantityHundredths: 2450, uom: 'KG' }]);
+  });
+
+  it('says at its first box that nothing is given', async () => {
+    api.check.mockResolvedValue({ issues: [issue('data.packaging', 'Add the packaging.')] });
+    await open([{ ...LINE, pga: [food()] }]);
+    expect(await screen.findByText('Add the packaging.')).toBeTruthy();
+    expect(screen.getByLabelText(/How many/).getAttribute('aria-invalid')).toBe('true');
   });
 
   it('keeps lot numbers as a list', async () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, FdaProduct, Firm, PgaDeclaration } from '@/types/pga';
 import { copyTo, fromProduct, seat, stillStands, toProduct, unseat, withFirm, withKind } from '../lineData';
-import { listOf, onEveryNotice, tripOf, unitsOn, withNotice } from '../priorNotice';
+import { leftBehind, listOf, onEveryNotice, tripOf, unitsOn, withNotice } from '../priorNotice';
 
 const role = (code: string, need: 'required' | 'oneOf' | 'conditional' = 'required') => ({ code, description: code, need });
 const processing = [{ code: 'NSF', description: 'x' }, { code: 'PRO', description: 'x' }];
@@ -53,6 +53,23 @@ describe('how the Prior Notice is filed', () => {
     expect(back.data!.priorNotice).toEqual({ kind: 'filed', confirmationNumber: '' });
     expect(back.data).not.toHaveProperty('countryOfShipment');
     expect(withNotice(now, 'none', CHOICES, { facts: {} }).data).not.toHaveProperty('priorNotice');
+  });
+
+  it('puts back what a wrong click took, but not a number of another maker', () => {
+    const was = inEntry({ parties: [party('PNS'), party('MF'), party('UC', 'f2')], affirmations: [{ code: 'PFR', value: '12345678901', role: 'MF' }] });
+    const trip = { facts: { voyageNumber: '82E' }, countryOfShipment: 'GB' };
+    const filed = withNotice(was, 'filed', CHOICES, trip);
+    const left = leftBehind(was, filed);
+    const back = withNotice(filed, 'inEntry', CHOICES, { facts: { voyageNumber: '83E' }, countryOfShipment: 'BE' }, left).data!;
+    // Another line may say more of the trip by now; the rest is as it was.
+    expect(back.priorNotice).toEqual({ kind: 'inEntry', voyageNumber: '83E', containers: ['MAEU1234567'] });
+    expect(back.countryOfShipment).toBe('GB');
+    expect(back.parties.map((p) => p.role).sort()).toEqual(['MF', 'PNS', 'UC']);
+    expect(back.affirmations).toEqual([{ code: 'PFR', value: '12345678901', role: 'MF' }]);
+    const other = { ...filed, data: { ...filed.data!, parties: [party('MF', 'f9'), party('DP', 'f3')] } };
+    const changed = withNotice(other, 'inEntry', CHOICES, trip, left).data!;
+    expect(changed.affirmations).toEqual([]);
+    expect(changed.parties.find((p) => p.role === 'UC')?.partyId).toBe('f3');
   });
 
   it('says one thing of the trip on every line that carries a Prior Notice', () => {
