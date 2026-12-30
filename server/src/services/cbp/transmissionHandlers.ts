@@ -22,6 +22,14 @@ import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
+import { recordPgaStatuses } from './pgaStatus.js';
+
+/** SO and UC carry agency (PGA) statuses for an entry: store them on it (docs/specs/fda-pga.md). */
+async function recordEntryAgencyStatus(row: InboundRow, tx: { entityType: string | null; entityId: string | null; entryNumber: string | null }): Promise<void> {
+  const app = (row.application ?? '').trim();
+  if ((app !== 'SO' && app !== 'UC') || tx.entityType !== 'abi_document' || !tx.entityId) return;
+  await recordPgaStatuses({ docId: tx.entityId, inboundMessageId: row.id, application: app, lines: row.lines, entryNumber: tx.entryNumber ?? undefined });
+}
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
 const store = (row: InboundRow, transmissionId: string, docId: string, summary: ResponseSummary) =>
@@ -124,6 +132,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
       await applyInbondVerdict({ entityType: tx.entityType, entityId: tx.entityId, transmissionId: tx.id, summary });
     }
   }
+  await recordEntryAgencyStatus(row, { ...tx, entryNumber: tx.entryNumber ?? summary.keys.entryNumber ?? null });
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
@@ -145,6 +154,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     transmissionId = await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
   }
+  await recordEntryAgencyStatus(row, { ...tx, entryNumber: entryNumber ?? null });
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
