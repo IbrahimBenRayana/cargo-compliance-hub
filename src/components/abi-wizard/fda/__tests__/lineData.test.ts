@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, FdaProduct, Firm, PgaDeclaration } from '@/types/pga';
-import { choiceFor, clockOf, copyTo, firmsOnEntry, fromProduct, hhmmOf, kinds, leftToDo, linesOf, newDeclaration, refOf, toProduct, withKind } from '../lineData';
+import { choiceFor, clockOf, copyTo, firmsOnEntry, fromProduct, hhmmOf, kinds, leftToDo, linesOf, newDeclaration, refOf, stillStands, toProduct, withKind } from '../lineData';
 
 const role = (code: string, need: 'required' | 'conditional' = 'required') => ({ code, description: code, need });
 const usage = (processing: string[], code: string) => ({ processing, required: false, unkAllowed: true, codes: [{ code, description: code }] });
@@ -88,4 +88,17 @@ it('writes midnight as 2400', () => {
 it('counts a firm with two gaps once', () => {
   const issue = (field: string, severity: 'error' | 'warning' = 'error') => ({ line: 0, declaration: 0, field, severity, code: '', message: '' });
   expect(leftToDo([issue('data.parties[0].party.city'), issue('data.parties[0].party.zip'), issue('data.parties.DP'), issue('data.x', 'warning')])).toBe(2);
+});
+
+it('drops what a check said once the thing it was about changed', () => {
+  const then = food({ parties: [refOf('MF', FIRM, food())] });
+  const now = (over: object) => ({ ...then, data: { ...then.data!, ...over } });
+  expect(stillStands('data.commonName', then, now({ productCode: '1' }))).toBe(true);
+  expect(stillStands('data.commonName', then, now({ commonName: 'x' }))).toBe(false);
+  expect(stillStands('data.parties.DP', then, now({}))).toBe(true);
+  expect(stillStands('data.parties.DP', then, now({ parties: [...then.data!.parties, refOf('DP', FIRM, food())] }))).toBe(false);
+  expect(stillStands('data.parties[0].party.city', then, now({ parties: [...then.data!.parties, refOf('DP', FIRM, food())] }))).toBe(true);
+  expect(stillStands('data.parties[0].party.city', then, now({ parties: [] }))).toBe(false);
+  expect(stillStands('program', then, { ...then, program: 'COS' })).toBe(false);
+  expect(stillStands('data.commonName', then, undefined)).toBe(false);
 });

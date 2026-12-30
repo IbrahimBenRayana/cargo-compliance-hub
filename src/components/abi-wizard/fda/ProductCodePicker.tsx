@@ -92,7 +92,7 @@ export function ProductCodePicker({
                   <span className="truncate text-[11px] text-muted-foreground">{description ?? decodeProductCode(value)}</span>
                 </>
               ) : (
-                'Search by product or code'
+                <span className="truncate">Search by product or code</span>
               )}
             </span>
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden />

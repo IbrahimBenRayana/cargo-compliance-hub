@@ -219,7 +219,7 @@ function checkIntendedUse(data: FdaLineData, decl: PgaDeclaration, scenario: Fda
     return;
   }
   if (!code) {
-    if (rule.required) error('FDA_INTENDED_USE', `${at}.intendedUseCode`, `FDA requires an intended use code for ${scenario.program}${decl.processing ? `/${decl.processing}` : ''} (${rule.source}).`);
+    if (rule.required) error('FDA_INTENDED_USE', `${at}.intendedUseCode`, `Choose the intended use: FDA requires it for these goods (${rule.source}).`);
     return;
   }
   if (code === 'UNK') {
@@ -251,7 +251,7 @@ function checkPriorNotice(
   if (!foodForPn) return;
   if (!pn) {
     if (industry && isPriorNoticeProduct(data.productCode)) {
-      error('FDA_PN_REQUIRED', `${at}.priorNotice`, 'This product code is subject to Prior Notice (SG 9.4): file it in this entry, or give the confirmation number of the one already filed.', 'FPS1');
+      error('FDA_PN_REQUIRED', `${at}.priorNotice`, 'This product needs a Prior Notice (SG 9.4): give the confirmation number FDA gave for it.', 'FPS1');
     }
     return;
   }
@@ -373,7 +373,7 @@ function checkParties(data: FdaLineData, scenario: FdaScenarioRules, processing:
     if (i < 0) continue; // the missing role is reported by checkRoles
     const c = data.parties[i].contact;
     if (!c || !str(c.name) || !str(c.phone) || !str(c.email)) {
-      error('FDA_CONTACT_MISSING', `${at}.parties[${i}].contact`, `FDA needs a ${role} contact with name, phone and email (PG21).`, 'FPI9');
+      error('FDA_CONTACT_MISSING', `${at}.parties[${i}].contact`, `${role}: add a contact person with name, phone and email (PG21).`, 'FPI9');
     }
   }
 }

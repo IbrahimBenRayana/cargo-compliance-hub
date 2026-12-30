@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { pgaApi, type ABIDocumentDraft } from '@/api/client';
 import { useCurrentUser } from '@/hooks/useAuth';
 import type { PgaDraftIssue } from '@/types/pga';
+import { linesOf, stillStands } from './lineData';
 
 /** Of the entry, only what the agency checks read. */
 const partToCheck = (draft: ABIDocumentDraft) => ({
@@ -28,14 +29,20 @@ export function useFda(draft: ABIDocumentDraft): Fda {
   }, [now]);
   const { data, isError, isPlaceholderData, refetch } = useQuery({
     queryKey: ['pga-check', asked],
-    queryFn: () => pgaApi.check(JSON.parse(asked)),
+    queryFn: async () => { const entry = JSON.parse(asked) as ABIDocumentDraft; return { issues: (await pgaApi.check(entry)).issues, of: linesOf(entry) }; },
     enabled: asked !== '',
     placeholderData: keepPreviousData,
     staleTime: Infinity,
     gcTime: 60_000,
   });
   const state: CheckState = asked === now && isError ? 'failed' : asked !== now || !data || isPlaceholderData ? 'checking' : 'checked';
-  return { on, state, issues: (used && data?.issues) || [], retry: () => void refetch() };
+  const issues = useMemo(() => {
+    if (!used || !data) return [];
+    const lines = linesOf(draft);
+    const declared = (of: typeof lines, i: PgaDraftIssue) => of[i.line!]?.item.pga?.[i.declaration!];
+    return data.issues.filter((i) => i.line === null || stillStands(i.field, declared(data.of, i), declared(lines, i)));
+  }, [used, data, draft]);
+  return { on, state, issues, retry: () => void refetch() };
 }
 
 export function useFdaChoices(enabled: boolean) {

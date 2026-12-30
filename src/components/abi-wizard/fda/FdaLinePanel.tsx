@@ -75,7 +75,7 @@ export function FdaLinePanel({ draft, line, item, fda, onLines }: {
         </div>
       </div>
       {mine.length === 0 && hint && <p className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">May be FDA-regulated</span> (our hint from the HTS number, not CBP&apos;s flag).</p>}
-      {mine.length > 0 && withData.length === 0 && <p className="mt-1 text-xs text-muted-foreground">You told FDA that it does not regulate these goods.</p>}
+      {mine.length > 0 && withData.length === 0 && <p className="mt-1 text-xs text-muted-foreground">This entry will tell FDA that it does not regulate these goods.</p>}
       {mine.length > 0 && fda.state === 'failed' && (
         <p role="alert" className="mt-1 text-xs text-soon">We could not check this line. <button type="button" className="rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={fda.retry}>Try again</button></p>
       )}
@@ -84,22 +84,22 @@ export function FdaLinePanel({ draft, line, item, fda, onLines }: {
           {choices.isError && <p role="alert" className="text-xs text-urgent">Could not load FDA&apos;s choices. <button type="button" className="font-medium underline underline-offset-2" onClick={() => void choices.refetch()}>Try again</button></p>}
           {choices.isPending && <p role="status" className="text-xs text-muted-foreground">Loading FDA&apos;s choices</p>}
           {choices.data && withData.map(({ d, at }, n) => (
-            <div key={at} className="rounded-md border bg-background p-3 sm:p-4">
+            <div key={at} className="border-t pt-3 sm:rounded-md sm:border sm:bg-background sm:p-4">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-muted-foreground">{withData.length > 1 ? `Product ${n + 1} of ${withData.length}` : 'Data for FDA'}</p>
+                <p className="min-w-0 text-xs font-medium text-muted-foreground">{withData.length > 1 ? `Product ${n + 1} of ${withData.length}` : 'Data for FDA'}</p>
                 <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-destructive" onClick={() => remove(at)}><Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden /> Remove</Button>
               </div>
               <FdaDataForm
                 declaration={d} choices={choices.data} draft={draft} item={item} issues={issues.filter((i) => i.declaration === at)} startsFilled={startsFilled}
                 onChange={(to) => change(at, to)} onArrival={arrival}
               />
-              {ready && JSON.stringify(d) !== kept && <Button type="button" variant="outline" size="sm" className="mt-4" disabled={saveProduct.isPending} onClick={() => saveProduct.mutate(d)}>{saveProduct.isPending ? 'Saving…' : 'Save this product for next time'}</Button>}
+              {ready && JSON.stringify(d) !== kept && <Button type="button" variant="outline" size="sm" className="mt-4 h-auto min-h-8 max-w-full whitespace-normal text-left" disabled={saveProduct.isPending} onClick={() => saveProduct.mutate(d)}>{saveProduct.isPending ? 'Saving…' : 'Save this product for next time'}</Button>}
             </div>
           ))}
-          <div className="flex flex-wrap gap-2">
-            {all.length < MOST && <Button type="button" variant="ghost" size="sm" onClick={add}><Plus className="mr-1 h-3.5 w-3.5" aria-hidden /> Add another product on this line</Button>}
-            {same.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => setCopying(true)}><Copy className="mr-1 h-3.5 w-3.5" aria-hidden /> Copy to other lines</Button>}
-          </div>
+          {withData.every(({ d }) => d.program) && <div className="flex flex-wrap gap-2">
+            {all.length < MOST && <Button type="button" variant="ghost" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-left" onClick={add}><Plus className="mr-1 h-3.5 w-3.5" aria-hidden /> Add another product on this line</Button>}
+            {same.length > 0 && <Button type="button" variant="ghost" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-left" onClick={() => setCopying(true)}><Copy className="mr-1 h-3.5 w-3.5" aria-hidden /> Copy to other lines</Button>}
+          </div>}
         </div>
       )}
       {copying && <FdaCopyDialog line={line} targets={same} onClose={() => setCopying(false)} onCopy={(to) => onLines((it, l) => (to.includes(l) ? { ...it, pga: copyTo(item, it) } : it))} />}

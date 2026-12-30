@@ -7,7 +7,7 @@ import type { DraftItem } from './lineData';
 
 export function FdaCopyDialog({ line, targets, onCopy, onClose }: { line: number; targets: { line: number; item: DraftItem }[]; onCopy: (lines: number[]) => void; onClose: () => void }) {
   const has = (item: DraftItem) => (item.pga ?? []).some((d) => d.agency === 'FDA');
-  const [ticked, setTicked] = useState(() => targets.filter((t) => !has(t.item)).map((t) => t.line));
+  const [ticked, setTicked] = useState<number[]>([]);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
@@ -30,7 +30,7 @@ export function FdaCopyDialog({ line, targets, onCopy, onClose }: { line: number
         </ul>
         <DialogFooter className="gap-2 sm:gap-0">
           <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
-          <Button type="button" size="sm" disabled={ticked.length === 0} onClick={() => { onCopy(ticked); onClose(); }}>Copy to {ticked.length} {ticked.length === 1 ? 'line' : 'lines'}</Button>
+          <Button type="button" size="sm" disabled={ticked.length === 0} onClick={() => { onCopy(ticked); onClose(); }}>{ticked.length === 0 ? 'Copy' : `Copy to ${ticked.length} ${ticked.length === 1 ? 'line' : 'lines'}`}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -198,7 +198,11 @@ it('copies to the ticked lines of the same HTS number', async () => {
   press('Open', panel(0));
   fireEvent.click(await screen.findByRole('button', { name: 'Copy to other lines' }));
   const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+  // The same number can be another product, so nothing is ticked for them.
+  const boxes = within(dialog).getAllByRole('checkbox');
+  expect(boxes.map((c) => c.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+  expect((within(dialog).getByRole('button', { name: 'Copy' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(boxes[0]);
   expect(within(dialog).getByText('Its FDA data will be replaced.')).toBeTruthy();
   press('Copy to 1 line', dialog);
   expect(pga(1)).toEqual([cosmetic()]);

@@ -54,26 +54,27 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
   });
 
   const lines = [...new Map(others.filter((o) => o.partyId !== value?.partyId).map((o) => [o.partyId ?? o.party.name, o])).values()];
+  const named = onEntry.filter((f) => !lines.some((o) => sameName(o.party.name, f.firm.name)));
   const late = saved.isPending || typed.trim() !== search;
   const rows = late ? [] : saved.data ?? [];
   const wrong = problems.length > 0;
   return (
     <div className="space-y-1.5">
       <HintLabel label={label} required={required} htmlFor={id} labelExtra={<span className="font-mono text-[11px] text-muted-foreground">{code}</span>} />
-      <div className="flex items-stretch gap-1.5">
+      <div className="flex flex-wrap items-stretch gap-1.5 sm:flex-nowrap">
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button
               id={id} type="button" variant="outline" role="combobox" aria-expanded={open} disabled={busy}
               aria-invalid={wrong || undefined} aria-describedby={wrong ? `${id}-error` : undefined}
-              className={cn('h-auto min-h-9 min-w-0 flex-1 justify-between px-3 py-1.5 text-left font-normal hover:bg-muted/60 hover:text-foreground', !value && 'text-muted-foreground', wrong && 'border-urgent')}
+              className={cn('h-auto min-h-9 min-w-0 flex-1 basis-full justify-between px-3 py-1.5 text-left font-normal sm:basis-0 hover:bg-muted/60 hover:text-foreground', !value && 'text-muted-foreground', wrong && 'border-urgent')}
             >
               {value ? (
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate text-sm">{value.party.name}</span>
                   <span className="truncate text-[11px] text-muted-foreground">{where(value.party)}</span>
                 </span>
-              ) : busy ? 'Loading' : 'Choose a firm'}
+              ) : <span className="truncate">{busy ? 'Loading' : 'Choose a firm'}</span>}
               <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden />
             </Button>
           </PopoverTrigger>
@@ -86,9 +87,9 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
                     {lines.map((o) => <CommandItem key={o.role} value={`line-${o.role}`} onSelect={() => copy(o)}><Row name={o.party.name} about={where(o.party)} /></CommandItem>)}
                   </CommandGroup>
                 )}
-                {!typed && onEntry.length > 0 && (
+                {!typed && named.length > 0 && (
                   <CommandGroup heading="Named on this entry">
-                    {onEntry.map((f) => <CommandItem key={f.as + f.firm.name} value={`entry-${f.as}`} onSelect={() => fromEntry(f)}><Row name={f.firm.name} about={`The ${f.as}`} /></CommandItem>)}
+                    {named.map((f) => <CommandItem key={f.as + f.firm.name} value={`entry-${f.as}`} onSelect={() => fromEntry(f)}><Row name={f.firm.name} about={`The ${f.as}`} /></CommandItem>)}
                   </CommandGroup>
                 )}
                 <CommandGroup heading="Saved firms">

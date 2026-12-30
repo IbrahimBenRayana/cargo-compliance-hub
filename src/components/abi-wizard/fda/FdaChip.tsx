@@ -9,7 +9,8 @@ import type { CheckState } from './useFda';
 export function FdaChip({ declarations, issues, state }: { declarations: PgaDeclaration[]; issues: PgaDraftIssue[]; state: CheckState }) {
   const left = leftToDo(issues);
   const [text, tone, Icon]: [string, Tone, typeof CheckCircle2 | null] =
-    state === 'failed' ? ['Not checked', 'soon', AlertTriangle]
+    declarations.some((d) => d.data && !d.program) ? ['Not filled in', 'soon', AlertTriangle]
+      : state === 'failed' ? ['Not checked', 'soon', AlertTriangle]
       : left > 0 ? [`Needs ${left} ${left === 1 ? 'field' : 'fields'}`, 'soon', AlertTriangle]
         : state === 'checking' ? ['Checking', 'calm', null]
           : declarations.every((d) => d.disclaimer) ? ['Disclaimed', 'calm', null]

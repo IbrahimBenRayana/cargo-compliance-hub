@@ -37,9 +37,11 @@ export function FdaDataForm({ declaration, choices, draft, item, issues, startsF
   const messages = (field: string, severity: 'error' | 'warning') => issues.find((i) => i.severity === severity && i.field.startsWith(field))?.message;
   /** Wrong is said at once, blank only once asked. */
   const problem = (field: string, value: string | undefined) => (value || showBlank ? messages(field, 'error') : undefined);
-  const blank = !showBlank && errors.some((i) => !PLACED.test(i.field) || /^(program|data\.(productCode|intendedUseCode|commonName|countryOfProduction|arrivalTime|parties\.))/.test(i.field));
+  const blank = !!program && !showBlank && errors.some((i) => !PLACED.test(i.field) || /^(program|data\.(productCode|intendedUseCode|commonName|countryOfProduction|arrivalTime|parties\.))/.test(i.field));
   const others = [...new Set(errors.filter((i) => !PLACED.test(i.field)).map((i) => i.message))];
   const notice = data.priorNotice;
+  // The server says HHMM; here it is a clock.
+  const noTime = problem('data.arrivalTime', data.arrivalTime) && 'Give the expected arrival time.';
 
   return (
     <div className="space-y-5">
@@ -47,7 +49,7 @@ export function FdaDataForm({ declaration, choices, draft, item, issues, startsF
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <SelectField
           label="Kind of product" required value={kindOf(declaration)} options={kinds(choices)} placeholder="Choose what it is"
-          hint="Drugs, biologics, tobacco and veterinary products cannot be entered here yet." error={problem('program', program)}
+          hint="Drugs, biologics, tobacco and veterinary products cannot be entered here yet." error={program || showBlank ? messages('program', 'error') : undefined}
           onChange={(kind) => onChange((now) => withKind(now, kind, choices))}
         />
         {program && (
@@ -82,10 +84,10 @@ export function FdaDataForm({ declaration, choices, draft, item, issues, startsF
               <HintLabel label="Expected arrival time" required htmlFor={`${id}-time`} />
               <Input
                 id={`${id}-time`} type="time" value={clockOf(data.arrivalTime)} onChange={(e) => onArrival(hhmmOf(e.target.value))} aria-describedby={`${id}-time-note`}
-                aria-invalid={problem('data.arrivalTime', data.arrivalTime) ? true : undefined} className={problem('data.arrivalTime', data.arrivalTime) && 'border-urgent'}
+                aria-invalid={noTime ? true : undefined} className={noTime && 'border-urgent'}
               />
               <p id={`${id}-time-note`} className="text-xs text-muted-foreground">
-                {problem('data.arrivalTime', data.arrivalTime) ? <span className="text-urgent">{problem('data.arrivalTime', data.arrivalTime)}</span> : 'Local time at the port. Used for every FDA line of this entry.'}
+                {noTime ? <span className="text-urgent">{noTime}</span> : 'Local time at the port. Used for every FDA line of this entry.'}
               </p>
             </div>
             {takesPriorNotice(declaration) && notice?.kind !== 'inEntry' && (

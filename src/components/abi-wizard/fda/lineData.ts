@@ -141,6 +141,17 @@ export const clockOf = (hhmm: string | undefined) => (hhmm && /^\d{4}$/.test(hhm
 /** FDA reads midnight as 2400. */
 export const hhmmOf = (clock: string) => (clock ? clock.replace(':', '').slice(0, 4).replace(/^0000$/, '2400') : undefined);
 
+/** Whether what a check said of a declaration still holds: not when the thing it was about changed since, which the next check looks at. */
+export function stillStands(field: string, then: PgaDeclaration | undefined, now: PgaDeclaration | undefined): boolean {
+  if (!then || !now || kindOf(then) !== kindOf(now)) return false;
+  const [, key, at, code] = /^data\.(\w+)(?:\[(\d+)\]|\.(\w+))?/.exec(field) ?? [];
+  if (!key) return true;
+  const [a, b] = [then.data?.[key], now.data?.[key]];
+  // Missing from the list: until it is in it.
+  if (Array.isArray(b) && code) return !b.some((x) => x.role === code || x.code === code);
+  return at !== undefined && Array.isArray(a) && Array.isArray(b) ? JSON.stringify(a[Number(at)]) === JSON.stringify(b[Number(at)]) : JSON.stringify(a) === JSON.stringify(b);
+}
+
 export const errorsIn = (issues: PgaDraftIssue[]) => issues.filter((i) => i.severity === 'error');
 /** Two things wrong with one box are one thing to finish. */
 export const leftToDo = (issues: PgaDraftIssue[]) => new Set(errorsIn(issues).map((i) => i.field.replace(/(parties\[\d+\]).*/, '$1'))).size;

@@ -15,7 +15,7 @@ export function FdaAffirmations({ choices, value, issues, onChange }: {
     <div className="space-y-3">
       <div>
         <h6 className="text-[13px] font-semibold">Affirmations of compliance</h6>
-        <p className="text-xs text-muted-foreground">Registration and listing numbers, and other statements FDA takes for these goods. The more you give, the fewer questions FDA has.</p>
+        <p className="text-xs text-muted-foreground">Registration and listing numbers, and other statements FDA takes for these goods.</p>
       </div>
       {missing.length > 0 && <ul className="space-y-0.5 text-xs text-urgent">{missing.map((m) => <li key={m}>{m}</li>)}</ul>}
       {value.length > 0 && (
