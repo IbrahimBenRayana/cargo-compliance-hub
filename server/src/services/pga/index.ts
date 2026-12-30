@@ -109,7 +109,7 @@ export interface DraftPgaIssue {
 }
 
 /** "(SG Table 9-7)", "(role MF, SG Table 6-11)", "(PG10)": for whoever checks the rule, not for whoever fills in the form. */
-const CITATION = /\s*\((?=[^()]*\b(?:SG|CFR|PG\d\d|AoC)\b)(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g;
+const CITATION = / ?\((?=[^()]*\b(?:SG|CFR|PG\d\d|AoC)\b)(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g;
 /** Where a text the records refuse was typed. */
 const TYPED_IN: [RegExp, string][] = [
   [/tradeName/, 'data.tradeName'], [/commodityCharacteristicDescription/, 'data.commonName'], [/affirmation/, 'data.affirmations'],
@@ -133,7 +133,7 @@ export function checkDraftPga(body: AbiDocumentBody, opts: { now?: Date } = {}):
       if (declaration !== undefined) found.push({ line, declaration: Number(declaration), field, ...said });
       else if (!found.some((f) => f.line === null && f.code === code)) found.push({ line: null, declaration: null, field: path, ...said });
     }
-    if (issues.some((i) => i.severity === 'error')) return;
+    if (issues.some((i) => i.severity === 'error' && !i.path.startsWith('entry.'))) return;
     // What only the records can tell: a text that does not fit, or is not in the letters CBP reads.
     declarations.forEach((d, declaration) => {
       try {

@@ -36,6 +36,14 @@ describe('checkDraftPga', () => {
 
   it('says what is missing on the entry once, not once a line', () => {
     expect(fields(entry([[lipstick()], [lipstick()]], { dates: undefined }))).toEqual(['null/null entry.dates.arrivalDate']);
+    // What the entry lacks does not hide what is wrong with a line.
+    expect(fields(entry([[lipstick({ commonName: '口红' })]], { dates: undefined }))).toEqual(['null/null entry.dates.arrivalDate', '0/0 data.commonName']);
+  });
+
+  it('is quick with a long run of spaces', () => {
+    const from = performance.now();
+    checkDraftPga(entry([[lipstick({ affirmations: [{ code: `Z${' '.repeat(100_000)}Z` }] })]]));
+    expect(performance.now() - from).toBeLessThan(1000);
   });
 
   it('finds what only the records refuse: a text too long, and letters CBP does not read', () => {

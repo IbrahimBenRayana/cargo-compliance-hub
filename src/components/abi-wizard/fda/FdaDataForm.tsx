@@ -1,10 +1,10 @@
 /** The FDA data of one product on a line. What it may hold comes from the server's rules, and so does every message. */
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ABIDocumentDraft } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useCurrentUser } from '@/hooks/useAuth';
-import type { FdaChoice, FdaLineData, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
+import type { FdaChoice, FdaLineData, Firm, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
 import { ComboboxField, COUNTRIES, HintLabel, SelectField, TextField } from '../shared';
 import { FdaAffirmations } from './FdaAffirmations';
 import { FdaFirms } from './FdaFirms';
@@ -16,40 +16,45 @@ import { choiceFor, clockOf, errorsIn, hhmmOf, intendedUseFor, kindOf, kinds, ta
 /** Fields with a place of their own; anything else that is wrong is said at the end. */
 const PLACED = /^(program|processing|data\.(productCode|intendedUseCode|tradeName|commonName|countryOfProduction|arrivalTime|parties|affirmations|priorNotice))/;
 
-export function FdaDataForm({ declaration, choices, draft, item, issues, startsFilled, onChange, onArrival }: {
+export function FdaDataForm({ declaration, choices, draft, item, issues, startsFilled, onChange, onArrival, onFirmEdited }: {
   declaration: PgaDeclaration; choices: FdaChoice[]; draft: ABIDocumentDraft; item: DraftItem; issues: PgaDraftIssue[];
   /** It was here before the form opened, so what is blank is said at once. */
   startsFilled: boolean;
   onChange: (change: (now: PgaDeclaration) => PgaDeclaration) => void;
   onArrival: (hhmm: string | undefined) => void;
+  onFirmEdited: (firm: Firm) => void;
 }) {
   const id = useId();
   const suggest = useCurrentUser().data?.features?.fdaSuggest === true;
   const [showBlank, setShowBlank] = useState(startsFilled);
-  const blankButton = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  // The button is gone by then, so the first field to fill in takes over.
+  const goToBlank = useRef(false);
+  useEffect(() => { if (goToBlank.current) (form.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? form.current)?.focus(); goToBlank.current = false; }, [showBlank]);
   const data = declaration.data!;
   const { program, processing } = declaration;
   const choice = choiceFor(choices, declaration);
   const use = intendedUseFor(choice, declaration);
   const errors = errorsIn(issues);
+  const notice = data.priorNotice;
+  const placed = (field: string) => PLACED.test(field) && !(notice?.kind === 'inEntry' && field.startsWith('data.priorNotice'));
 
   const set = (patch: Partial<FdaLineData>) => onChange((now) => ({ ...now, data: { ...now.data!, ...patch } }));
   const messages = (field: string, severity: 'error' | 'warning') => issues.find((i) => i.severity === severity && i.field.startsWith(field))?.message;
   /** Wrong is said at once, blank only once asked. */
   const problem = (field: string, value: string | undefined) => (value || showBlank ? messages(field, 'error') : undefined);
-  const blank = !!program && !showBlank && errors.some((i) => !PLACED.test(i.field) || /^(program|data\.(productCode|intendedUseCode|commonName|countryOfProduction|arrivalTime|parties\.))/.test(i.field));
-  const others = [...new Set(errors.filter((i) => !PLACED.test(i.field)).map((i) => i.message))];
-  const notice = data.priorNotice;
+  const blank = !!program && !showBlank && errors.some((i) => !placed(i.field) || /^(program|data\.(productCode|intendedUseCode|commonName|countryOfProduction|arrivalTime|parties\.))/.test(i.field));
+  const others = [...new Set(errors.filter((i) => !placed(i.field)).map((i) => i.message))];
   // The server says HHMM; here it is a clock.
   const noTime = problem('data.arrivalTime', data.arrivalTime) && 'Give the expected arrival time.';
 
   return (
-    <div className="space-y-5">
+    <div ref={form} tabIndex={-1} className="space-y-5 outline-none">
       {!program && !data.productCode && data.parties.length === 0 && <FdaFromSaved item={item} onFill={onChange} />}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <SelectField
           label="Kind of product" required value={kindOf(declaration)} options={kinds(choices)} placeholder="Choose what it is"
-          hint="Drugs, biologics, tobacco and veterinary products cannot be entered here yet." error={program || showBlank ? messages('program', 'error') : undefined}
+          hint="Drugs, biologics, tobacco and veterinary products cannot be entered here yet." error={program || showBlank ? messages('program', 'error') ?? messages('processing', 'error') : undefined}
           onChange={(kind) => onChange((now) => withKind(now, kind, choices))}
         />
         {program && (
@@ -103,14 +108,12 @@ export function FdaDataForm({ declaration, choices, draft, item, issues, startsF
       {messages('data.intendedUseCode', 'warning') && <p className="text-xs text-soon">{messages('data.intendedUseCode', 'warning')}</p>}
       {choice && (
         <>
-          <FdaFirms choice={choice} declaration={declaration} draft={draft} item={item} issues={issues} showBlank={showBlank} onChange={(change) => onChange((now) => ({ ...now, data: { ...now.data!, parties: change(now.data!.parties) } }))} />
+          <FdaFirms choice={choice} declaration={declaration} draft={draft} item={item} issues={issues} showBlank={showBlank} onChange={(change) => onChange((now) => ({ ...now, data: { ...now.data!, parties: change(now.data!.parties) } }))} onEdited={onFirmEdited} />
           <FdaAffirmations choices={choice.affirmations} value={data.affirmations ?? []} issues={issues} onChange={(affirmations) => set({ affirmations })} />
         </>
       )}
       {others.length > 0 && showBlank && <ul className="space-y-0.5 text-xs text-urgent">{others.map((m) => <li key={m}>{m}</li>)}</ul>}
-      <div ref={blankButton} tabIndex={-1} className="outline-none empty:hidden">
-        {blank && <Button type="button" variant="outline" size="sm" onClick={() => { setShowBlank(true); blankButton.current?.focus(); }}>Show what is missing</Button>}
-      </div>
+      {blank && <Button type="button" variant="outline" size="sm" onClick={() => { goToBlank.current = true; setShowBlank(true); }}>Show what is missing</Button>}
     </div>
   );
 }

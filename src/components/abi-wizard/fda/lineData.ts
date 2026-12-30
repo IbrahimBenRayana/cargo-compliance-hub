@@ -111,10 +111,37 @@ export function toProduct(d: PgaDeclaration, item: DraftItem): FdaProductInput {
   };
 }
 
-/** One line's FDA answer on another line. Goods from elsewhere keep their own country. */
+/** The API saves FDA data half made, and the form reads these two. */
+export function whole(d: PgaDeclaration): PgaDeclaration {
+  if (!d.data) return d;
+  const parties = Array.isArray(d.data.parties) ? d.data.parties : [];
+  return { ...d, data: { ...d.data, productCode: d.data.productCode ?? '', countryOfProduction: d.data.countryOfProduction ?? '', parties: parties.every((p) => p?.party) ? parties : parties.map((p) => ({ ...p, party: p?.party ?? { name: '', country: '' } })) } };
+}
+
+/** Changes whenever a line, or something FDA hears about it, comes or goes: after that a place in the entry is another place. */
+export const placesOf = (draft: ABIDocumentDraft) => (draft.manifest?.[0]?.invoices ?? []).map((inv) => (inv?.items ?? []).map((it) => it?.pga?.length ?? 0).join()).join('|');
+
+/** A corrected firm, wherever the line names it. */
+export function withFirm(item: DraftItem, firm: Firm): DraftItem {
+  const named = (d: PgaDeclaration) => d.agency === 'FDA' && whole(d).data?.parties.some((p) => p.partyId === firm.id);
+  if (!item.pga?.some(named)) return item;
+  return { ...item, pga: item.pga.map((d) => (named(d) ? { ...d, data: { ...d.data!, parties: d.data!.parties.map((p) => (p.partyId === firm.id ? refOf(p.role, firm, d) : p)) } } : d)) };
+}
+
+/** Whether a saved product already says all of this. */
+export function isSaved(product: FdaProductInput, saved: (FdaProductInput | FdaProduct)[]): boolean {
+  const said = (p: FdaProductInput | FdaProduct) => JSON.stringify([
+    p.sku, p.htsNumber, p.program, p.processing, p.productCode, p.intendedUseCode, p.tradeName, p.commonName, p.countryOfProduction,
+    p.affirmations.map((a) => [a.code, a.value ?? null, a.role ?? null]), p.parties.map((x) => `${x.role} ${x.partyId}`).sort(),
+  ]);
+  return saved.some((p) => said(p) === said(product));
+}
+
+/** One line's FDA answer on another line. Goods from elsewhere keep their own country, and a Prior Notice is for the goods it was filed for. */
 export function copyTo(from: DraftItem, to: DraftItem): PgaDeclaration[] {
   const fda = (from.pga ?? []).filter((d) => d.agency === 'FDA').map((d) => {
     const copy = structuredClone(d);
+    delete copy.data?.priorNotice;
     if (copy.data && to.origin?.country && copy.data.countryOfProduction === from.origin?.country) copy.data.countryOfProduction = to.origin.country;
     return copy;
   });

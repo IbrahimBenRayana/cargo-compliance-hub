@@ -177,8 +177,14 @@ describe('the FDA panel of the entry wizard', () => {
     expect((await b.call('GET', '/fda/choices')).body.choices.map((c: Json) => c.id)).toEqual(['COS', 'FOO_PN', 'FOO_NON_PN', 'DEV', 'RAD']);
     expect((await b.call('POST', '/check', { entry })).body.issues).toContainEqual(expect.objectContaining({ line: 1, declaration: 0, field: 'data.productCode', severity: 'error' }));
     expect((await b.call('POST', '/check', { entry: { manifest: 'x' } })).status).toBe(422);
+    // A text no field takes comes back as too long, not as a slow check.
+    const long = { manifest: [{ invoices: [{ items: [{ pga: [{ agency: 'FDA', program: 'COS', data: { productCode: '', countryOfProduction: 'GB', parties: [], affirmations: [{ code: `Z${' '.repeat(60_000)}Z` }] } }] }] }] }] };
+    const said: Json[] = (await b.call('POST', '/check', { entry: long })).body.issues;
+    expect(Math.max(...said.map((i) => i.message.length))).toBeLessThan(600);
+    expect((await b.call('POST', '/fda/hints', { hts: ['3304100000', '8471300100'] })).body).toEqual({ hinted: ['3304100000'] });
     env.FDA_PGA = 'off';
     expect((await b.call('GET', '/fda/choices')).status).toBe(404);
     expect((await b.call('POST', '/check', { entry })).status).toBe(404);
+    expect((await b.call('POST', '/fda/hints', { hts: [] })).status).toBe(404);
   });
 });

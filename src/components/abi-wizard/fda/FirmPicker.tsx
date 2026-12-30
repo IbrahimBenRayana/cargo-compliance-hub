@@ -1,5 +1,5 @@
 /** Who fills one role on the line: a saved firm, or one the entry already names, saved on the way. */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { pgaApi } from '@/api/client';
@@ -16,14 +16,15 @@ import type { EntryFirm } from './lineData';
 const where = (p: { [K in keyof PgaPartyData]?: PgaPartyData[K] | null }) => [p.address1, p.city, p.stateProvince, p.country].filter(Boolean).join(', ');
 const sameName = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
-export function FirmPicker({ label, code, required, value, others, onEntry, problems, onPick, onEdited, onRemove }: {
+export function FirmPicker({ label, code, required, value, others, onEntry, problems, place, onPick, onEdited, onRemove }: {
   label: string; code: string; required?: boolean; value?: FdaPartyRef;
   /** The firms in the other roles of this line. */
   others: FdaPartyRef[];
   onEntry: EntryFirm[];
   problems: string[];
+  /** Changes when this picker may have come to stand for another line. */
+  place: string;
   onPick: (firm: Firm) => void;
-  /** The saved firm changed: it can be on this line more than once. */
   onEdited: (firm: Firm) => void;
   onRemove?: () => void;
 }) {
@@ -32,25 +33,35 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<{ firm?: Firm; from?: FirmStart } | null>(null);
+  const [dialog, setDialog] = useState<{ firm?: Firm; from?: FirmStart; at: unknown } | null>(null);
+  // A new one for each place, none once the step is left: an answer that comes after that has nowhere to go.
+  const here = useRef<unknown>();
+  useEffect(() => { here.current = {}; return () => { here.current = undefined; }; }, [place]);
   useEffect(() => { const wait = setTimeout(() => setSearch(typed.trim()), 200); return () => clearTimeout(wait); }, [typed]);
   const saved = useQuery({ queryKey: ['pga', 'firms', search], queryFn: () => pgaApi.firms.search({ search: search || undefined }), enabled: open });
 
   const pick = (firm: Firm) => { setOpen(false); setTyped(''); onPick(firm); };
-  const load = async (work: () => Promise<void>) => {
+  const stillAt = (at: unknown) => {
+    if (at !== undefined && here.current === at) return true;
+    toast.error('The entry changed while this firm loaded, so it was not added. Choose it again.');
+    return false;
+  };
+  /** Loads, then does what it found out, if this is still the same place. */
+  const load = async (work: () => Promise<(at: unknown) => void>) => {
+    const at = here.current;
     setOpen(false); setBusy(true);
-    try { await work(); } catch { toast.error('Could not load this firm. Check your connection and try again.'); } finally { setBusy(false); }
+    try { const then = await work(); if (stillAt(at)) then(at); } catch { toast.error('Could not load this firm. Check your connection and try again.'); } finally { setBusy(false); }
   };
   const byId = async (ref: FdaPartyRef): Promise<Firm | null> => {
     if (!ref.partyId) return null;
     try { return await pgaApi.firms.get(ref.partyId); } catch (err) { if ((err as { status?: number }).status === 404) return null; throw err; }
   };
-  const copy = (ref: FdaPartyRef) => load(async () => { const firm = await byId(ref); if (firm) pick(firm); else setDialog({ from: { ...ref.party, contact: ref.contact } }); });
-  const edit = () => load(async () => { const firm = await byId(value!); setDialog(firm ? { firm } : { from: { ...value!.party, contact: value!.contact } }); });
+  const copy = (ref: FdaPartyRef) => load(async () => { const firm = await byId(ref); return (at) => (firm ? pick(firm) : setDialog({ from: { ...ref.party, contact: ref.contact }, at })); });
+  const edit = () => load(async () => { const firm = await byId(value!); return (at) => setDialog(firm ? { firm, at } : { from: { ...value!.party, contact: value!.contact }, at }); });
   /** One saved under this name is taken; otherwise what the entry says of it is the start of a new one. */
   const fromEntry = ({ firm }: EntryFirm) => load(async () => {
     const same = (await pgaApi.firms.search({ search: firm.name })).filter((f) => sameName(f.name, firm.name));
-    if (same.length === 1) pick(same[0]); else setDialog({ from: firm });
+    return (at) => (same.length === 1 ? pick(same[0]) : setDialog({ from: firm, at }));
   });
 
   const lines = [...new Map(others.filter((o) => o.partyId !== value?.partyId).map((o) => [o.partyId ?? o.party.name, o])).values()];
@@ -101,7 +112,7 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
                   )}
                 </CommandGroup>
                 <CommandGroup>
-                  <CommandItem value="add" onSelect={() => { setOpen(false); setDialog({ from: { name: typed.trim() } }); }}>
+                  <CommandItem value="add" onSelect={() => { setOpen(false); setDialog({ from: { name: typed.trim() }, at: here.current }); }}>
                     <Plus className="mr-2 h-3.5 w-3.5" aria-hidden /> Add a new firm
                   </CommandItem>
                 </CommandGroup>
@@ -113,7 +124,7 @@ export function FirmPicker({ label, code, required, value, others, onEntry, prob
         {onRemove && <Button type="button" variant="ghost" size="icon" className="h-auto min-h-9 w-9 shrink-0" aria-label={`Remove ${label}`} onClick={onRemove}><X className="h-3.5 w-3.5" aria-hidden /></Button>}
       </div>
       {wrong && <ul id={`${id}-error`} className="space-y-0.5 text-xs text-urgent">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
-      {dialog && <FirmDialog {...dialog} onClose={() => setDialog(null)} onSaved={(firm) => (dialog.firm ? onEdited(firm) : onPick(firm))} />}
+      {dialog && <FirmDialog firm={dialog.firm} from={dialog.from} onClose={() => setDialog(null)} onSaved={(firm) => { if (stillAt(dialog.at)) (dialog.firm ? onEdited : onPick)(firm); }} />}
     </div>
   );
 }

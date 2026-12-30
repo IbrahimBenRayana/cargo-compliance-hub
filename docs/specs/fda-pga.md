@@ -966,7 +966,7 @@ Order is by dependency. Each PR is at most about five files of logic plus tests.
 | 4 | FDA pre-filing checks (`check.ts`) wired into the entry validator and transmit path | 2, 3 | 3-4 days |
 | 5 | Tables `PgaParty`, `PgaProductProfile`; routes under `/api/v1/pga`; FEI and DUNS format checks. **Built Dec 30 2026** (the foreign IOR rule shipped Dec 28, which replaced PR #242) | after PR #242 lands | 2-3 days |
 | 6 | Flags: `PgaFlagCache`, HTS query fetch over ABI, fallback to hint, staff refresh | C2 answer | 3 days |
-| 7 | Wizard per-line FDA panel: flag line, disclaim, program, product code picker, IUC, parties | 3-6 | 5-7 days |
+| 7 | Wizard per-line FDA panel: flag line, disclaim, program, product code picker, IUC, parties. **Built Dec 30 2026.** The line's hint comes from the HTS number until task 6 loads CBP's flags; the server owns every choice and message; food takes a Prior Notice confirmation number, filing one is task 8 | 3-6 | 5-7 days |
 | 8 | Wizard: Prior Notice (in entry or already filed), FSVP, LACF/AF, packaging; pre-flight card | 7 | 4-5 days |
 | 9 | Status: `PgaStatusEvent` from SO/UC, inbox chip, entry FDA timeline, notifications | none (parallel) | 3-4 days |
 | 10 | Known product codes loader (refusal data, Import Alert lines) + search picker | 2 | 2-3 days |

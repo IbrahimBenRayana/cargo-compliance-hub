@@ -2755,6 +2755,10 @@ export const pgaApi = {
   fdaChoices() {
     return apiFetch<{ choices: FdaChoice[] }>('/api/v1/pga/fda/choices');
   },
+  /** Of these tariff numbers, the ones our table connects with FDA. A hint, not CBP's flag. */
+  fdaHints(hts: string[]) {
+    return apiFetch<{ hinted: string[] }>('/api/v1/pga/fda/hints', { method: 'POST', body: JSON.stringify({ hts }) });
+  },
   /** What the agency data on a draft still needs. Nothing is saved. */
   check(entry: object) {
     return apiFetch<{ issues: PgaDraftIssue[] }>('/api/v1/pga/check', { method: 'POST', body: JSON.stringify({ entry }) });

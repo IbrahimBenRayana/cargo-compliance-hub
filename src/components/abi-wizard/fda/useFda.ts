@@ -16,7 +16,7 @@ const partToCheck = (draft: ABIDocumentDraft) => ({
 });
 
 export type CheckState = 'checking' | 'checked' | 'failed';
-export interface Fda { on: boolean; state: CheckState; issues: PgaDraftIssue[]; retry: () => void }
+export interface Fda { on: boolean; state: CheckState; issues: PgaDraftIssue[]; retry: () => void; /** The tariff numbers we connect with FDA. */ hinted: string[] }
 
 export function useFda(draft: ABIDocumentDraft): Fda {
   const on = useCurrentUser().data?.features?.fdaPga === true;
@@ -42,7 +42,10 @@ export function useFda(draft: ABIDocumentDraft): Fda {
     const declared = (of: typeof lines, i: PgaDraftIssue) => of[i.line!]?.item.pga?.[i.declaration!];
     return data.issues.filter((i) => i.line === null || stillStands(i.field, declared(data.of, i), declared(lines, i)));
   }, [used, data, draft]);
-  return { on, state, issues, retry: () => void refetch() };
+  // One question for the whole entry, however many lines it has.
+  const numbers = useMemo(() => [...new Set(linesOf(draft).map((l) => l.item.htsNumber ?? ''))].filter((h) => /^\d{10}$/.test(h)).sort(), [draft]);
+  const hints = useQuery({ queryKey: ['pga', 'fda-hints', numbers.join()], queryFn: () => pgaApi.fdaHints(numbers), enabled: on && numbers.length > 0, placeholderData: keepPreviousData, staleTime: Infinity });
+  return { on, state, issues, retry: () => void refetch(), hinted: hints.data?.hinted ?? [] };
 }
 
 export function useFdaChoices(enabled: boolean) {

@@ -1,17 +1,16 @@
 /** The FDA part of an entry line, in the real Invoices step (docs/specs/fda-pga.md, task 7). */
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, FdaLineData, PgaDraftIssue } from '@/types/pga';
 
-const api = vi.hoisted(() => ({ on: true, pgaLookup: vi.fn(), check: vi.fn(), firms: { search: vi.fn(), get: vi.fn(), add: vi.fn(), update: vi.fn() }, products: { search: vi.fn(), add: vi.fn() } }));
+const api = vi.hoisted(() => ({ on: true, fdaHints: vi.fn(), check: vi.fn(), firms: { search: vi.fn(), get: vi.fn(), add: vi.fn(), update: vi.fn() }, products: { search: vi.fn(), add: vi.fn() } }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'admin', features: { fdaPga: api.on } } }) }));
 vi.mock('@/api/client', () => ({
-  complianceApi: { pgaLookup: api.pgaLookup },
   fdaApi: { productCodes: vi.fn().mockResolvedValue({ industries: [], usedBefore: [], known: [] }) },
-  pgaApi: { fdaChoices: vi.fn(async () => ({ choices: CHOICES })), check: api.check, firms: api.firms, products: api.products },
+  pgaApi: { fdaChoices: vi.fn(async () => ({ choices: CHOICES })), check: api.check, fdaHints: api.fdaHints, firms: api.firms, products: api.products },
 }));
 
 import Step5Invoices from '../../Step5Invoices';
@@ -29,10 +28,14 @@ const LINE = { sku: 'L1', htsNumber: '3304100000', description: 'Lipstick', orig
 const issue = (over: Partial<PgaDraftIssue>): PgaDraftIssue => ({ line: 0, declaration: 0, field: 'data.commonName', severity: 'error', code: 'X', message: 'Add the common or usual name of the product.', ...over });
 
 let latest: ABIDocumentDraft;
+let leave: () => void;
 function show(items: object[], review = false) {
   function Harness() {
+    const [gone, setGone] = useState(false);
+    leave = () => setGone(true);
     const [draft, setDraft] = useState({ entryType: '01', ior: { name: 'Importer LLC' }, manifest: [{ invoices: [{ items: items.slice(0, 1) }, { items: items.slice(1) }] }] } as unknown as ABIDocumentDraft);
     latest = draft;
+    if (gone) return null;
     return review ? <FdaReview draft={draft} /> : <Step5Invoices value={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />;
   }
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Harness /></QueryClientProvider>);
@@ -52,7 +55,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   api.on = true;
-  api.pgaLookup.mockResolvedValue({ flags: [{ agency: 'FDA', name: 'FDA', action: 'x' }] });
+  api.fdaHints.mockResolvedValue({ hinted: ['3304100000'] });
   api.check.mockResolvedValue({ issues: [] });
   api.firms.search.mockResolvedValue([FIRM]);
   api.firms.get.mockResolvedValue(FIRM);
@@ -63,17 +66,17 @@ it('is not there while FDA data is off', () => {
   api.on = false;
   show([LINE]);
   expect(screen.queryByText('Add FDA data')).toBeNull();
-  expect(api.pgaLookup).not.toHaveBeenCalled();
+  expect(api.fdaHints).not.toHaveBeenCalled();
 });
 
 describe('a line without an answer', () => {
   it('calls our hint a hint, and offers a disclaimer only with one', async () => {
-    api.pgaLookup.mockImplementation(async (hts: string) => ({ flags: hts === LINE.htsNumber ? [{ agency: 'FDA', name: 'FDA', action: 'x' }] : [] }));
-    show([LINE, { ...LINE, htsNumber: '9999999999' }]);
+    show([LINE, { ...LINE, htsNumber: '9999999999' }, LINE]);
     expect(await within(panel(0)).findByText('May be FDA-regulated')).toBeTruthy();
     expect(within(panel(0)).getByText(/our hint from the HTS number, not CBP's flag/)).toBeTruthy();
     expect(within(panel(1)).queryByText('Not FDA-regulated')).toBeNull();
     expect(within(panel(1)).getByText('Add FDA data')).toBeTruthy();
+    expect(api.fdaHints.mock.calls).toEqual([[['3304100000', '9999999999']]]);
   });
 
   it('is disclaimed only after the warning about CBP, and can be undone', async () => {
@@ -84,6 +87,7 @@ describe('a line without an answer', () => {
     press('Add the disclaimer');
     expect(pga(0)).toEqual([{ agency: 'FDA', disclaimer: 'A' }]);
     expect(await screen.findByText('Disclaimed')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'FDA' })));
     press('Undo the disclaimer');
     expect(pga(0)).toEqual([]);
   });
@@ -105,6 +109,7 @@ describe('the form', () => {
     press('Show what is missing');
     expect(screen.getByText('Add the Manufacturer of Goods.')).toBeTruthy();
     expect(screen.getByLabelText(/Common name/).getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByLabelText(/Common name/));
   });
 
   it('says at once what is wrong with something typed, and never drops a problem without a place', async () => {
@@ -133,6 +138,16 @@ describe('the form', () => {
     expect(screen.queryByRole('combobox', { name: /Add an affirmation/ })).toBeNull();
     press('Remove COS');
     expect(data().affirmations).toEqual([{ code: 'ERR' }]);
+  });
+
+  it('is removed only after asking', async () => {
+    show([{ ...LINE, pga: [cosmetic()] }]);
+    press('Open');
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(pga(0)).toHaveLength(1);
+    press('Remove it');
+    expect(pga(0)).toEqual([]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'FDA' })));
   });
 
   it('fills an empty form from a product described before', async () => {
@@ -183,6 +198,51 @@ describe('firms', () => {
     expect((within(dialog).getByLabelText('FEI number') as HTMLInputElement).value).toBe('abc');
   });
 
+  describe('that load slowly', () => {
+    const DP = { role: 'MF', partyId: 'f1', party: { name: 'Maker Ltd', country: 'GB' } };
+    let answer: (firm: typeof FIRM) => void;
+    const start = async () => {
+      api.firms.get.mockReturnValue(new Promise((done) => { answer = done; }));
+      show(['L1', 'L2', 'L3'].map((sku) => ({ ...LINE, sku, pga: [cosmetic({ parties: [DP] })] })));
+      press('Open', panel(1));
+      await screen.findByText('Firms');
+      await choose(/Delivered to/, /Maker Ltd/);
+    };
+    it('do not land on another line when one is removed meanwhile', async () => {
+      await start();
+      fireEvent.click(screen.getAllByRole('button', { name: /Remove item/ })[1]);
+      const confirm = screen.queryByRole('alertdialog');
+      if (confirm) fireEvent.click(within(confirm).getAllByRole('button').at(-1)!);
+      await waitFor(() => expect(latest.manifest![0]!.invoices!.flatMap((i) => i!.items!)).toHaveLength(2));
+      await act(async () => answer(FIRM));
+      expect([data(0), data(1)].map((d) => d.parties.map((p) => p.role))).toEqual([['MF'], ['MF']]);
+    });
+    it('change nothing once the step is left', async () => {
+      await start();
+      const before = latest;
+      act(() => leave());
+      await act(async () => answer(FIRM));
+      expect(latest).toBe(before);
+    });
+    it('land where they were chosen otherwise', async () => {
+      await start();
+      await act(async () => answer(FIRM));
+      expect(data(1).parties.map((p) => p.role)).toEqual(['MF', 'DP']);
+    });
+  });
+
+  it('are corrected on every line that names them', async () => {
+    const party = { name: 'Maker Ltd', country: 'GB' };
+    api.firms.update.mockResolvedValue({ party: { ...FIRM, version: 2, city: 'York' } });
+    const from = cosmetic({ parties: [{ role: 'MF', partyId: 'f1', party }] });
+    show([{ ...LINE, pga: [from] }, { ...LINE, pga: [from] }, { ...LINE, pga: [cosmetic({ parties: [{ role: 'MF', partyId: 'f9', party }] })] }]);
+    press('Open', panel(0));
+    await screen.findByText('Firms');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Maker Ltd' }));
+    press('Save changes', await screen.findByRole('dialog', { name: 'Edit firm' }));
+    await waitFor(() => expect([data(0), data(1), data(2)].map((d) => d.parties[0].party.city)).toEqual(['York', 'York', undefined]));
+  });
+
   it('are corrected in every role they fill on the line', async () => {
     const party = { name: 'Maker Ltd', country: 'GB' };
     api.firms.update.mockResolvedValue({ party: { ...FIRM, version: 2, city: 'York' } });
@@ -215,6 +275,32 @@ describe('how far it is', () => {
     show([{ ...LINE, pga: [cosmetic()] }]);
     expect(screen.getByText('Checking')).toBeTruthy();
     expect(await screen.findByText('Ready')).toBeTruthy();
+  });
+  it('is not Ready while the entry lacks something FDA needs, and says what', async () => {
+    api.check.mockResolvedValue({ issues: [issue({ line: null, declaration: null, field: 'entry.dates.arrivalDate', message: 'FDA needs the arrival date on the entry.' })] });
+    show([{ ...LINE, pga: [cosmetic()] }]);
+    expect(await screen.findByText('Entry not complete')).toBeTruthy();
+    expect(screen.getByText('FDA needs the arrival date on the entry.')).toBeTruthy();
+    expect(screen.queryByText('Ready')).toBeNull();
+  });
+  it('opens what the API saved half made, and names a problem that has no box', async () => {
+    api.check.mockResolvedValue({ issues: [issue({ field: 'processing', message: 'Choose the kind of food.' }), issue({ declaration: 1, field: 'disclaimer', message: 'Not with data.' })] });
+    show([{ ...LINE, pga: [{ agency: 'FDA', program: 'COS', data: { productCode: '53A--01' } }, { agency: 'FDA', disclaimer: 'A' }] }]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    expect(await screen.findByText('Firms')).toBeTruthy();
+    expect(await screen.findByText('Choose the kind of food.')).toBeTruthy();
+    expect(screen.getByText('Not with data.')).toBeTruthy();
+  });
+  it('offers to save a product once, and not one already saved', async () => {
+    api.products.add.mockRejectedValueOnce({ body: {} }).mockResolvedValue({});
+    show([{ ...LINE, pga: [cosmetic()] }]);
+    press('Open');
+    const save = { name: 'Save this product for next time' };
+    fireEvent.click(await screen.findByRole('button', save));
+    await waitFor(() => expect(api.products.add).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole('button', save));
+    await waitFor(() => expect(screen.queryByRole('button', save)).toBeNull());
+    expect(api.products.add.mock.calls[1][0]).toBe(api.products.add.mock.calls[0][0]);
   });
   it('never says Ready after a failed check', async () => {
     api.check.mockRejectedValue(new Error('offline'));

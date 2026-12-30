@@ -29,7 +29,7 @@ export function FdaReview({ draft }: { draft: ABIDocumentDraft }) {
                   <span className="text-muted-foreground">Line {line + 1}</span>
                   <span className="font-mono font-medium">{formatHtsCode(item.htsNumber ?? '')}</span>
                   <span className="min-w-0 break-words">{item.description}</span>
-                  <FdaChip declarations={declarations} issues={issues} state={fda.state} />
+                  <FdaChip declarations={declarations} issues={issues} state={fda.state} held={onEntry.length > 0} />
                 </div>
                 {left.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">{left.map((m) => <li key={m}>{m}</li>)}</ul>}
               </li>

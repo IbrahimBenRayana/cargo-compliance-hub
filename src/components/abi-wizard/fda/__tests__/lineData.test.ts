@@ -102,3 +102,9 @@ it('drops what a check said once the thing it was about changed', () => {
   expect(stillStands('program', then, { ...then, program: 'COS' })).toBe(false);
   expect(stillStands('data.commonName', then, undefined)).toBe(false);
 });
+
+it('leaves the Prior Notice out of a copy: it was filed for the other goods', () => {
+  const from = food({ priorNotice: { kind: 'filed', confirmationNumber: '123456789012' } });
+  expect(copyTo({ pga: [from] }, {})[0].data).not.toHaveProperty('priorNotice');
+  expect(from.data?.priorNotice).toBeTruthy();
+});

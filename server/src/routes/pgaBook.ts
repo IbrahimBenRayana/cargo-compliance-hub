@@ -12,6 +12,7 @@ import { abiPgaDeclarationSchema } from '../schemas/abiDocument.js';
 import type { AbiDocumentBody } from '../services/abi/types.js';
 import type { Answer } from '../services/clients/clients.js';
 import { searchSchema, type pgaBook } from '../services/pga/book.js';
+import { lookupPgaFlags } from '../services/compliance/pgaFlags.js';
 import { products, productSchema } from '../services/pga/fda/products.js';
 import { FDA_CHOICES } from '../services/pga/fda/choices.js';
 import { checkDraftPga, pgaEnabledFor } from '../services/pga/index.js';
@@ -36,6 +37,11 @@ function parse<T extends z.ZodTypeAny>(schema: T, req: AuthRequest, res: Respons
 }
 const send = (res: Response, { httpStatus, body }: Answer) => { res.status(httpStatus).json(body); };
 
+/** Longer than any field takes, so it is still called too long, and no check reads a megabyte of it. */
+const short = (v: unknown): unknown =>
+  typeof v === 'string' ? v.slice(0, 300)
+    : Array.isArray(v) ? v.map(short)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k.slice(0, 300), short(x)])) : v;
 /** Of an entry, only what the agency checks read. */
 const text = z.string().max(200).nullish().transform((v) => v ?? undefined);
 const part = <T extends z.ZodRawShape>(shape: T) => z.object(shape).nullish().transform((v) => v ?? undefined);
@@ -46,7 +52,7 @@ const entryDraft = z.object({
   manifest: z.array(z.object({
     carrier: part({ code: text, vesselName: text }),
     ports: part({ portOfUnlading: text }),
-    invoices: z.array(z.object({ items: z.array(z.object({ pga: z.array(abiPgaDeclarationSchema).max(9).nullish() })).max(999).nullish() })).max(999).nullish(),
+    invoices: z.array(z.object({ items: z.array(z.object({ pga: z.array(abiPgaDeclarationSchema.extend({ data: z.record(z.string(), z.unknown()).optional().transform((v) => short(v) as typeof v) })).max(9).nullish() })).max(999).nullish() })).max(999).nullish(),
   })).max(99).nullish(),
 });
 
@@ -83,6 +89,13 @@ function bookRoutes<S extends z.ZodTypeAny>(path: string, one: string, what: str
 /** What the FDA panel offers. It changes with a release, not during a day. */
 router.get('/fda/choices', (_req, res: Response): void => {
   res.set('Cache-Control', 'private, max-age=3600').json({ choices: FDA_CHOICES });
+});
+
+/** Which tariff numbers of an entry our table connects with FDA: one call for all of its lines. A hint, not CBP's flag. */
+const numbers = z.object({ hts: z.array(z.string().regex(/^\d{10}$/)).max(5000) });
+router.post('/fda/hints', (req: AuthRequest, res: Response): void => {
+  const input = parse(numbers, req, res);
+  if (input) res.json({ hinted: input.hts.filter((hts) => lookupPgaFlags(hts).some((f) => f.agency === 'FDA')) });
 });
 
 /** A draft as the wizard holds it, saved or not. Nothing is kept. */
