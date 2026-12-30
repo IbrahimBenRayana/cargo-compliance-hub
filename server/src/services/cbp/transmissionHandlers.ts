@@ -21,7 +21,8 @@ import { latestSend } from './latestSend.js';
 import { applyIsfVerdict } from './isfVerdicts.js';
 import { applyCargoRelease, applyEntryVerdict, applySummaryRevocation } from './entryVerdicts.js';
 import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusNotices.js';
-import { applyReleaseDate, applyReleaseVerdict, heldSend, liveReleaseFor, oldNumberCancelled, repeatsRejection, showsOnFile } from './releaseVerdicts.js';
+import { applyReleaseDate, applyReleaseVerdict, heldSend, liveReleaseFor, releaseNumberEnded, repeatsRejection, showsOnFile } from './releaseVerdicts.js';
+import { mayHave } from './releaseSends.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
@@ -37,6 +38,8 @@ async function storeAndApplyRelease(row: InboundRow, transmissionId: string, doc
   return (await applyCargoRelease({ docId, messageId: row.id })) ?? transmissionId;
 }
 
+const hasRelease = async (id: string) => (await prisma.cargoRelease.count({ where: { id, cbpState: 'ON_FILE' } })) > 0;
+
 /** The same for a release sent before its summary, which is a record of its own. */
 async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<void> {
   const releaseId = tx.entityId!;
@@ -50,11 +53,10 @@ async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: Res
     await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['SENT', 'UNKNOWN', 'CONDITIONAL'] } }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
   }
   await applyReleaseDate(releaseId, row.id);
-  // After a rejection the entry can get another number. What CBP then writes about the old one is not about the entry, unless that is the release it has.
-  const now = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { entryNumber: true, cbpState: true, abiDocument: { select: { entryNumber: true } } } });
-  const current = bare(now?.abiDocument.entryNumber)?.toUpperCase() === tx.entryNumber || (now?.cbpState !== 'NOT_ON_FILE' && now?.entryNumber === tx.entryNumber);
-  if (current) await applyEntryStatusNotice({ docId: release.abiDocumentId, summary });
-  else if (summary.notices?.some((n) => n.code === '23')) await oldNumberCancelled(releaseId, tx.entryNumber);
+  const cancels = summary.notices?.some((n) => n.code === '23');
+  // Told there when another number stands; else the entry's own notice, which knows an old number from its own.
+  if (cancels && await releaseNumberEnded(releaseId, tx.entryNumber, row.id) && await hasRelease(releaseId)) return;
+  await applyEntryStatusNotice({ docId: release.abiDocumentId, summary, number: tx.entryNumber });
 }
 
 /**
@@ -110,7 +112,7 @@ async function cbpHasIt(tx: CbpTransmission): Promise<void> {
 async function applyNotices(row: InboundRow, tx: CbpTransmission, summary: ResponseSummary): Promise<string> {
   if (tx.entityType !== 'abi_document' || !tx.entityId) return tx.id;
   // Cargo release status notices: holds, documents, CBP cancelling the entry.
-  if (summary.application === 'SO' && tx.status !== 'NOT_RECEIVED') await applyEntryStatusNotice({ docId: tx.entityId, summary });
+  if (summary.application === 'SO' && tx.status !== 'NOT_RECEIVED') await applyEntryStatusNotice({ docId: tx.entityId, summary, number: tx.entryNumber });
   if (summary.application !== 'UC') return tx.id;
   // What CBP did to the entry summary since: documents it wants, a rejection, a detention.
   const known = tx.status !== 'NOT_RECEIVED';
@@ -173,8 +175,9 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   const aboutRelease = ['SX', 'SO'].includes(summary.application);
   // A release sent before the summary has these to itself, whatever was sent after it.
   const release = aboutRelease && entryNumber ? await liveReleaseFor(entryNumber) : null;
-  // Notices are about what CBP has, not about a later send it may never have taken.
-  const held = summary.application === 'SO' ? heldSend(release) : undefined;
+  // Notices are about what CBP has, not about a later send that it rejected or never took.
+  const held = summary.application !== 'SO' || !release ? undefined : heldSend(release)
+    ?? (await prisma.cbpTransmission.findFirst({ where: { environment: row.environment, entryNumber, entityType: 'cargo_release', entityId: release.id, ...mayHave }, orderBy: { createdAt: 'desc' }, select: { id: true } }))?.id;
   const ofRelease = held ? await prisma.cbpTransmission.findUnique({ where: { id: held } }) : release && await latestSend({ environment: row.environment, entryNumber, entityType: 'cargo_release', entityId: release.id });
   const tx = ofRelease || await latestSend({
     environment: row.environment,

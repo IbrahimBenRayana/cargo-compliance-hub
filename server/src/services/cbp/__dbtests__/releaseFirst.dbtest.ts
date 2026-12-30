@@ -937,4 +937,98 @@ describe('never two releases, and never stuck', () => {
     expect(await txNow(d.tx)).toMatchObject({ status: 'NOT_RECEIVED', lastError: expect.any(String) });
     expect(await releaseNow(d.id)).toMatchObject({ cbpState: 'ON_FILE' });
   });
+
+  /** The entry got number B after a send under A was settled; B went out too. */
+  async function twoNumbers(sentB = true) {
+    const a = await lost();
+    const b = await renumber(a);
+    if (sentB) await transmitReleaseNative(b.args);
+    return { a, b: { ...b, tx: await last(b) } };
+  }
+  const END = notice('23', '030527');
+
+  it('the old number is announced as ending, and ends: the entry goes on under its own', async () => {
+    for (const sentB of [true, false]) {
+      const { a, b } = await twoNumbers(sentB);
+      await notices(a, notice('25', '030127'));
+      expect((await prisma.notification.findMany({ where: { abiDocumentId: b.id } })).map((n) => n.message).join()).not.toContain((await entryNow(b.id)).entryNumber!);
+      await notices(a, END);
+      expect(await entryNow(b.id)).toMatchObject({ status: 'DRAFT' });
+      expect(await releaseNow(b.id)).toMatchObject({ cbpState: 'NOT_ON_FILE', entryNumber: b.bare, pendingAction: sentB ? 'ADD' : null });
+      if (sentB) await answers(b, 'ACCEPTED');
+      else expect(await transmitReleaseNative(b.args)).toMatchObject({ httpStatus: 202 });
+      if (sentB) expect(await send(b)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+    }
+  });
+
+  it('of two numbers CBP has, cancelling one leaves the other, whichever came first', async () => {
+    for (const first of ['a', 'b'] as const) for (const ends of ['a', 'b'] as const) {
+      const two = await twoNumbers();
+      for (const which of first === 'a' ? ['a', 'b'] as const : ['b', 'a'] as const) await answers(two[which], 'ACCEPTED');
+      const id = two.b.id;
+      const stands = two[ends === 'a' ? 'b' : 'a'];
+      await notices(two[ends], END);
+      await notices(two[ends], END); // and again
+      expect(await entryNow(id)).toMatchObject({ status: 'DRAFT' });
+      expect(await releaseNow(id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', entryNumber: stands.bare, acceptedVersion: { transmissionId: stands.tx } });
+      expect((await told(id)).filter((t) => t === 'CBP cancelled one of two entry numbers')).toHaveLength(1);
+      const { payload } = (await txNow(stands.tx)).payloadSnapshot as Json;
+      await prisma.abiDocument.update({ where: { id }, data: { payload, entryNumber: payload.entryNumber } });
+      expect(await send(two.b)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+    }
+  });
+
+  it('an acceptance that comes after CBP cancelled that number counts for nothing', async () => {
+    const { a, b } = await twoNumbers(false);
+    await notices(a, END);
+    await answers(a, 'ACCEPTED');
+    expect(await releaseNow(b.id)).toMatchObject({ cbpState: 'NOT_ON_FILE' });
+    expect(await send(b)).toMatchObject({ httpStatus: 202, body: { releaseRequested: true } });
+  });
+
+  it('a cancellation ends every send under that number', async () => {
+    const a = await lost();
+    await transmitReleaseNative(a.args);
+    await answers({ ...a, tx: await last(a) }, 'REJECTED', { reason: 'ALREADY ON FILE' });
+    const b = await renumber(a);
+    await transmitReleaseNative(b.args);
+    await answers({ ...b, tx: await last(b) }, 'ACCEPTED');
+    await answers(a, 'ACCEPTED');
+    expect(await send(b)).toMatchObject({ httpStatus: 409 });
+    await notices(a, END);
+    expect(await send(b)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+  });
+
+  it('a notice after the second send was rejected is about the first', async () => {
+    const d = await lost();
+    await transmitReleaseNative(d.args);
+    await answers({ ...d, tx: await last(d) }, 'REJECTED', { reason: 'ALREADY ON FILE' });
+    await notices(d, RELEASED);
+    expect(await releaseNow(d.id)).toMatchObject({ releaseDate: '20270301', acceptedVersion: { transmissionId: d.tx } });
+    await flagUnansweredTransmissions({ abi: true, air: true });
+    expect(await txNow(d.tx)).toMatchObject({ alertedFor: 'LATE' });
+  });
+
+  it('a send CBP rejected late is never taken for the one it has', async () => {
+    const d = await lost();
+    await answers(d, 'REJECTED', REASON);
+    await transmitReleaseNative(d.args);
+    const tx = await last(d);
+    await notices(d, notice('97', '030127'));
+    await answers({ ...d, tx }, 'REJECTED', { reason: 'X' });
+    expect(await told(d.id)).toContain('CBP contradicts itself about a release');
+  });
+
+  it('a summary under an old number that CBP cancels does not end the entry either', async () => {
+    const a = await draft();
+    await send(a);
+    const tag = await tagOf(a);
+    await says({ app: 'SX', verdict: 'ACCEPTED', entryNumber: a.bare, tag });
+    await says({ app: 'AX', verdict: 'REJECTED', entryNumber: a.bare, tag, ...REASON });
+    const b = await renumber(a);
+    await send(b);
+    await notices(a, END);
+    expect(await entryNow(b.id)).toMatchObject({ status: 'SENT' });
+    expect(await told(b.id)).toContain('CBP cancelled an entry number you no longer use');
+  });
 });

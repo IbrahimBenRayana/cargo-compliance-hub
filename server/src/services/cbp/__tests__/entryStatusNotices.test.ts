@@ -34,7 +34,7 @@ beforeEach(() => {
 
 describe('applyEntryStatusNotice', () => {
   it('warns the entry\'s people, once, when CBP will cancel the entry in 7 days', async () => {
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('25', 'ENTRY WILL BE CANCELLED IN 7 DAYS')) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('25', 'ENTRY WILL BE CANCELLED IN 7 DAYS')) });
     expect(prisma.abiDocument.update).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledTimes(1);
     const e = notify.mock.calls[0][0];
@@ -51,7 +51,7 @@ describe('applyEntryStatusNotice', () => {
   });
 
   it('marks the entry cancelled and alerts when CBP cancels it', async () => {
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('26', 'NO BILL MATCH AFTER 30 DAYS'), n('23', 'ENTRY CANCELLED')) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('26', 'NO BILL MATCH AFTER 30 DAYS'), n('23', 'ENTRY CANCELLED')) });
     expect(prisma.abiDocument.update).toHaveBeenCalledWith({
       where: { id: 'd1' },
       data: { cargoReleaseStatus: 'CANCELLED', status: 'CANCELLED', pendingAction: null, lastError: 'Cancelled by CBP: ENTRY CANCELLED (no bill match after 30 days)' },
@@ -63,45 +63,45 @@ describe('applyEntryStatusNotice', () => {
 
   it('does not warn about a cancellation that already happened', async () => {
     prisma.abiDocument.findUnique.mockResolvedValue({ ...DOC, status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' });
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('25', 'ENTRY WILL BE CANCELLED IN 7 DAYS')) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('25', 'ENTRY WILL BE CANCELLED IN 7 DAYS')) });
     expect(notify).not.toHaveBeenCalled();
   });
 
   it('does not cancel the same entry twice', async () => {
     prisma.abiDocument.findUnique.mockResolvedValue({ ...DOC, status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' });
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('23', 'ENTRY CANCELLED')) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('23', 'ENTRY CANCELLED')) });
     expect(prisma.abiDocument.update).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 
   it('alerts on a hold or exam without changing the release status', async () => {
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('03', 'PENDING INTENSIVE EXAM')) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('03', 'PENDING INTENSIVE EXAM')) });
     expect(prisma.abiDocument.update).not.toHaveBeenCalled();
     expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP hold on entry S7P00006102' });
     expect(notify.mock.calls[0][0].message).toMatch(/PENDING INTENSIVE EXAM/);
   });
 
   it('says which document CBP wants', async () => {
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('96', 'DOCUMENT REQUIRED', { documentType: 'CI    ' })) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('96', 'DOCUMENT REQUIRED', { documentType: 'CI    ' })) });
     expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP needs a document for entry S7P00006102' });
     expect(notify.mock.calls[0][0].message).toMatch(/document type CI/);
   });
 
   it('gives CBP\'s reason when it rejects a cancellation request', async () => {
-    await applyEntryStatusNotice({ docId: 'd1', summary: { ...so(n('87', 'CANCELLATION REQUEST REJECTED')), reason: 'MERCHANDISE RELEASED' } });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: { ...so(n('87', 'CANCELLATION REQUEST REJECTED')), reason: 'MERCHANDISE RELEASED' } });
     expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP rejected a request on entry S7P00006102' });
     expect(notify.mock.calls[0][0].message).toMatch(/MERCHANDISE RELEASED/);
   });
 
   it('records release and informational notices without an alert', async () => {
-    await applyEntryStatusNotice({ docId: 'd1', summary: so(n('98', 'RELEASED'), n('26', 'NO BILL MATCH AFTER 30 DAYS'), n('97', 'ADMISSIBLE')) });
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('98', 'RELEASED'), n('26', 'NO BILL MATCH AFTER 30 DAYS'), n('97', 'ADMISSIBLE')) });
     expect(prisma.abiDocument.update).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 
   it('does nothing for an entry that no longer exists', async () => {
     prisma.abiDocument.findUnique.mockResolvedValue(null);
-    await applyEntryStatusNotice({ docId: 'gone', summary: so(n('23', 'ENTRY CANCELLED')) });
+    await applyEntryStatusNotice({ number: null, docId: 'gone', summary: so(n('23', 'ENTRY CANCELLED')) });
     expect(notify).not.toHaveBeenCalled();
   });
 });

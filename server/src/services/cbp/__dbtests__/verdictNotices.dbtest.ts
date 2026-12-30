@@ -98,7 +98,7 @@ describe('an answer that could not be stored', () => {
   const cancelled = { application: 'SO', verdict: 'INFO', conditions: [], keys: {}, notices: [{ code: '23', narrative: 'ENTRY CANCELLED', date: '122526', time: '1000' }] } as unknown as ResponseSummary;
   it.each([
     ...Object.entries(KINDS),
-    ['cancelled entry', async () => { const { id } = await KINDS.entry(); return { id, apply: () => applyEntryStatusNotice({ docId: id, summary: cancelled }) }; }] as const,
+    ['cancelled entry', async () => { const { id } = await KINDS.entry(); return { id, apply: () => applyEntryStatusNotice({ number: null, docId: id, summary: cancelled }) }; }] as const,
   ])('is not told to anyone: %s', async (_kind, make) => {
     const { id, apply } = await make();
     await expect(withoutCommit(apply)).rejects.toThrow();
@@ -127,9 +127,9 @@ describe('CBP cancels an entry', () => {
 
   it.each([['the cancellation', cancel, 'cancelled entry'], ['a hold', hold, 'hold on entry']])('%s is told when handled again', async (_what, summary, title) => {
     const { id } = await KINDS.entry();
-    await expect(withoutNotices(() => applyEntryStatusNotice({ docId: id, summary }))).rejects.toThrow();
-    await applyEntryStatusNotice({ docId: id, summary });
-    await applyEntryStatusNotice({ docId: id, summary });
+    await expect(withoutNotices(() => applyEntryStatusNotice({ number: null, docId: id, summary }))).rejects.toThrow();
+    await applyEntryStatusNotice({ number: null, docId: id, summary });
+    await applyEntryStatusNotice({ number: null, docId: id, summary });
     expect(await notices(id)).toMatchObject([{ title: expect.stringContaining(title) }]);
   });
 });
@@ -146,7 +146,7 @@ describe('CBP asks for two documents in the same minute', () => {
     const { id } = await KINDS.entry();
     const ask = (documentType: string) => ({ code: '84', narrative: 'DOCUMENTS REQUIRED', date: '122526', time: '1000', documentType });
     const summary = { application: 'SO', verdict: 'INFO', conditions: [], keys: {}, notices: [ask('AAA'), ask('BBB')] } as unknown as ResponseSummary;
-    for (let i = 0; i < 2; i++) await applyEntryStatusNotice({ docId: id, summary });
+    for (let i = 0; i < 2; i++) await applyEntryStatusNotice({ number: null, docId: id, summary });
     expect((await notices(id)).map((n) => n.message?.match(/AAA|BBB/)?.[0]).sort()).toEqual(['AAA', 'BBB']);
   });
 
@@ -154,8 +154,8 @@ describe('CBP asks for two documents in the same minute', () => {
     const { id } = await KINDS.entry();
     const hold = { code: '03', narrative: 'HOLD INTACT', date: '122526', time: '1000' };
     const so = (notices: object[], reason?: string) => ({ application: 'SO', verdict: 'INFO', conditions: [], keys: {}, reason, notices }) as unknown as ResponseSummary;
-    await applyEntryStatusNotice({ docId: id, summary: so([hold]) });
-    await applyEntryStatusNotice({ docId: id, summary: so([hold, { ...hold, code: '86', narrative: 'REQUEST REJECTED' }], 'TOO LATE') });
+    await applyEntryStatusNotice({ number: null, docId: id, summary: so([hold]) });
+    await applyEntryStatusNotice({ number: null, docId: id, summary: so([hold, { ...hold, code: '86', narrative: 'REQUEST REJECTED' }], 'TOO LATE') });
     expect(await notices(id)).toHaveLength(2);
   });
 
@@ -165,14 +165,14 @@ describe('CBP asks for two documents in the same minute', () => {
   ])('%s, which reads the same, is not told again', async (_what, first, change) => {
     const { id } = await KINDS.entry();
     const so = (n: object) => ({ application: 'SO', verdict: 'INFO', conditions: [], keys: {}, notices: [{ date: '122526', time: '1000', ...n }] }) as unknown as ResponseSummary;
-    for (const n of [first, { ...first, ...change }]) await applyEntryStatusNotice({ docId: id, summary: so(n) });
+    for (const n of [first, { ...first, ...change }]) await applyEntryStatusNotice({ number: null, docId: id, summary: so(n) });
     expect(await notices(id)).toHaveLength(1);
   });
 
   it('two rejected requests with different reasons are both told', async () => {
     const { id } = await KINDS.entry();
     const refuse = (reason: string) => ({ application: 'SO', verdict: 'INFO', conditions: [], keys: {}, reason, notices: [{ code: '86', narrative: 'REQUEST REJECTED', date: '122526', time: '1000' }] }) as unknown as ResponseSummary;
-    for (const reason of ['TOO LATE', 'RELEASED', 'TOO LATE']) await applyEntryStatusNotice({ docId: id, summary: refuse(reason) });
+    for (const reason of ['TOO LATE', 'RELEASED', 'TOO LATE']) await applyEntryStatusNotice({ number: null, docId: id, summary: refuse(reason) });
     expect(await notices(id)).toHaveLength(2);
   });
 });

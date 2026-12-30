@@ -8,8 +8,9 @@ type Body = Partial<AbiDocumentBody> | null | undefined;
 const flat = (v: unknown) => String(v ?? '').trim().toUpperCase();
 const bare = (v: unknown) => flat(v).replace(/[^A-Z0-9]/g, '');
 
+export const numberOf = (b: Body): string => bare(b?.entryNumber);
 /** CBP finds the summary's release by these; there is no other link. */
-const keyOf = (b: Body) => [bare(b?.entryNumber), flat(b?.entryType), flat(b?.location?.portOfEntry)];
+const keyOf = (b: Body) => [numberOf(b), flat(b?.entryType), flat(b?.location?.portOfEntry)];
 export const changesReleaseKey = (was: Body, now: Body): boolean => keyOf(was).some((v, i) => v !== keyOf(now)[i]);
 /** Whether a change of these leads anywhere but to what the release says. */
 export const leavesReleaseKey = (release: Body, was: Body, now: Body): boolean =>

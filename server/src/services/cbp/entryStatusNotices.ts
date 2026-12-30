@@ -61,13 +61,15 @@ export async function applySummaryStatusNotice(opts: {
   }
 }
 
-export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
+/** `number`: the entry number it is about. After a rejection the entry can have another one, and then CBP cancelling the old one is not about the entry. */
+export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary; number: string | null }): Promise<void> {
   const notices = opts.summary.notices ?? [];
   if (notices.length === 0) return;
   const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return;
 
-  const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
+  const former = opts.number && doc.entryNumber && doc.entryNumber.replace(/-/g, '').toUpperCase() !== opts.number ? opts.number : null;
+  const ref = former || doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
   const bill = doc.mbolNumber ? ` (bill ${doc.mbolNumber})` : '';
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
@@ -89,6 +91,10 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   for (const n of notices) {
     if (n.code === '23') {
       if (cancelled) continue;
+      if (former) {
+        await alert(n, 'CBP cancelled an entry number you no longer use', `CBP cancelled entry number ${former}, which this entry had before. The entry has another number now and is not affected.`);
+        return;
+      }
       cancelled = true;
       const why = notices.filter((x) => x.code === '26' || x.code === '28').map((x) => x.narrative.toLowerCase());
       // Together: a cancelled entry is not announced again, so its notice must not get lost.

@@ -68,9 +68,9 @@ describe('businessKeyHandler', () => {
   it('hands a CBP status notice (SO) to its entry', async () => {
     const s = { application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P00006102' }, notices: [] };
     summary.mockReturnValue(s);
-    prisma.cbpTransmission.findFirst.mockResolvedValue({ ...TX, entityType: 'abi_document', entityId: 'd1' });
+    prisma.cbpTransmission.findFirst.mockResolvedValue({ ...TX, entityType: 'abi_document', entityId: 'd1', entryNumber: 'S7P00006102' });
     const m = await businessKeyHandler(row(null, 'SO'));
-    expect(applyNotice).toHaveBeenCalledWith({ docId: 'd1', summary: s });
+    expect(applyNotice).toHaveBeenCalledWith({ docId: 'd1', summary: s, number: 'S7P00006102' });
     expect(m).toMatchObject({ entityType: 'abi_document', entityId: 'd1', transmissionId: 't1' });
   });
 

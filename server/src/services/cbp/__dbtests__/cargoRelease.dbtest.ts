@@ -362,7 +362,7 @@ describe('announcing from two places at once', () => {
 describe('what CBP said last stays', () => {
   it('a late release never revives an entry CBP cancelled', async () => {
     const e = await heldEntry();
-    await applyEntryStatusNotice({ docId: e.id, summary: { notices: [{ code: '23', narrative: 'CANCELLED', date: '122526', time: '0101' }] } as never });
+    await applyEntryStatusNotice({ number: null, docId: e.id, summary: { notices: [{ code: '23', narrative: 'CANCELLED', date: '122526', time: '0101' }] } as never });
     await answers(e.id, { app: 'SX', verdict: 'ACCEPTED' });
     expect(await entryNow(e.id)).toMatchObject({ status: 'CANCELLED', cargoReleaseStatus: 'CANCELLED' });
   });
