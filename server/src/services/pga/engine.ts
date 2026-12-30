@@ -94,6 +94,12 @@ export function createPgaEngine(adapters: readonly PgaAdapter[]): PgaEngine {
       issues.push(...adapter.check(decl, ctx, path));
     });
 
+    // Each declaration is one thing or the other; so is the whole line, per agency.
+    line.declarations.forEach((decl, i) => {
+      if (decl.disclaimer === undefined || !line.declarations.some((d) => d.agency === decl.agency && d.data !== undefined && d.disclaimer === undefined)) return;
+      issues.push({ severity: 'error', code: 'PGA_DATA_AND_DISCLAIMER', agency: decl.agency, path: `pga[${i}].disclaimer`, cbpCode: '597', message: `This line has ${decl.agency} data and a ${decl.agency} disclaimer. CBP takes one or the other on a line.` });
+    });
+
     // Flagged agencies with nothing declared (CBP P00).
     if (flagsKnown) {
       for (const adapter of registry.values()) {
