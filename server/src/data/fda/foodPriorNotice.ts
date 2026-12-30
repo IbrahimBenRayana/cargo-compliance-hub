@@ -64,7 +64,7 @@ export const FOO_PN_RULES: FdaScenarioRules = {
     mandatory: [
       {
         code: 'PNS',
-        description: 'PN Submitter',
+        description: 'Prior Notice submitter',
         condition:
           'If the facility is registered, then Submitter Food Facility Registration Number (SRN) may be provided in PG23 with Name, City and Country or provide full address in PG19 and PG20, ' +
           NOTE_3 +
@@ -72,7 +72,7 @@ export const FOO_PN_RULES: FdaScenarioRules = {
       },
       {
         code: 'PNT',
-        description: 'PN Transmitter',
+        description: 'Prior Notice transmitter',
         condition:
           'If the facility is registered, the Transmitter Food Facility Registration Number (TFR) may be provided in PG23 with Name, City and Country or provide full address in PG19 and PG20, ' +
           NOTE_3 +

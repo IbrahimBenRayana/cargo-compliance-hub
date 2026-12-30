@@ -124,7 +124,7 @@ describe('CERT errors are caught before transmission', () => {
   });
   it('FPN9: no PFR or FME with the manufacturer', () => {
     expect(errors(run(BASES.FOO_PN(), (d) => (d.affirmations = []))).map((i) => i.cbpCode)).toEqual(['FPN9']);
-    expect(codes(run(BASES.FOO_PN(), (d) => (d.affirmations = [{ code: 'FME', value: '1', role: 'MF' }])))).toEqual([]);
+    expect(codes(run(BASES.FOO_PN(), (d) => (d.affirmations = [{ code: 'FME', value: 'K', role: 'MF' }])))).toEqual([]);
   });
   it('FPW5: containerized water PN without containers', () => {
     const issues = run(BASES.FOO_PN(), (d) => (d.priorNotice = { kind: 'inEntry', vesselName: 'V' }));
@@ -227,7 +227,7 @@ describe('affirmations (spec R-6)', () => {
   it('rejects codes off FDA list, missing values and duplicates', () => {
     expect(codes(run(BASES.COS(), (d) => (d.affirmations = [{ code: 'PND' }])))).toEqual(['FDA_AOC_UNKNOWN']);
     expect(codes(run(BASES.COS(), (d) => (d.affirmations = [{ code: 'COS' }])))).toEqual(['FDA_AOC_QUALIFIER']);
-    expect(codes(run(BASES.FOO_PN(), (d) => d.affirmations!.push({ code: 'PFR', value: '1', role: 'MF' })))).toEqual(['FDA_AOC_DUPLICATE']);
+    expect(codes(run(BASES.FOO_PN(), (d) => d.affirmations!.push({ code: 'PFR', value: '12345678901', role: 'MF' })))).toEqual(['FDA_AOC_DUPLICATE']);
   });
   it('warns on a listed code outside the chapter table', () => {
     const issues = run(BASES.COS(), (d) => (d.affirmations = [{ code: 'VES', value: 'V' }]));
@@ -237,14 +237,29 @@ describe('affirmations (spec R-6)', () => {
   it('PN conveyance codes come from the entry, not typed on the line', () => {
     expect(codes(run(BASES.FOO_PN(), (d) => d.affirmations!.push({ code: 'VES', value: 'V' })))).toEqual(['FDA_AOC_FROM_ENTRY']);
   });
-  it('low-acid canned food needs FCE, SID and VOL', () => {
+  it('low-acid canned food needs FCE, SID, and VOL or the size of the container (SG 9.13 Note 3)', () => {
     const lacf = run(BASES.FOO_FILED_PN(), (d) => (d.productCode = '33LGF07'));
     expect(codes(lacf)).toEqual(['FDA_AOC_LACF', 'FDA_AOC_LACF', 'FDA_AOC_LACF']);
-    const done = run(BASES.FOO_FILED_PN(), (d) => {
-      d.productCode = '33LGF07';
-      d.affirmations = [{ code: 'FCE', value: '12345' }, { code: 'SID', value: '20260101001' }, { code: 'VOL', value: '12 OZ' }];
-    });
-    expect(codes(done)).toEqual([]);
+    const numbers = [{ code: 'FCE', value: '12345' }, { code: 'SID', value: '20260101001' }];
+    const canned = (over: Partial<FdaLineData>) => codes(run(BASES.FOO_FILED_PN(), (d) => Object.assign(d, { productCode: '33LGF07' }, over)));
+    expect(canned({ affirmations: [...numbers, { code: 'VOL', value: '12 OZ' }] })).toEqual([]);
+    expect(canned({ affirmations: numbers, containerDimensions: ['0307', '0409'] })).toEqual([]);
+    expect(canned({ affirmations: numbers, containerDimensions: ['0307'] })).toEqual(['FDA_CONTAINER_SIZE']);
+    expect(canned({ affirmations: numbers, containerDimensions: ['0307', '0416'] })).toEqual(['FDA_CONTAINER_SIZE']);
+    expect(canned({ affirmations: numbers, containerDimensions: ['0307', '0000'] })).toEqual(['FDA_CONTAINER_SIZE']);
+  });
+  it('takes the size of the container for canned food only (SG Table 9-29)', () => {
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.containerDimensions = ['0307', '0409'])))).toEqual(['FDA_CONTAINER_SIZE']);
+  });
+  it.each([
+    ['PFR', '1234567890'], ['PFR', '1234567890A'], ['FME', 'Z'], ['FCE', '1234'], ['SID', '20261301001'], ['SID', '2026010101'],
+  ])('refuses %s written as %s (SG Tables 9-21, 9-22)', (code, value) => {
+    const role = ['PFR', 'FME'].includes(code) ? 'MF' : undefined;
+    const issues = run(BASES.FOO_PN(), (d) => (d.affirmations = [...(role ? [] : d.affirmations!), { code, value, role }]));
+    expect(errors(issues).map((i) => [i.code, i.path])).toEqual([['FDA_AOC_FORM', `pga[0].data.affirmations[${role ? 0 : 1}].value`]]);
+  });
+  it('takes each reason a maker has no registration (SG Appendix B)', () => {
+    for (const value of ['A', 'B', 'C', 'D', 'E', 'F', 'K']) expect(codes(run(BASES.FOO_PN(), (d) => (d.affirmations = [{ code: 'FME', value, role: 'MF' }])))).toEqual([]);
   });
   it('devices for human use need DEV, DFE and LST', () => {
     expect(codes(run(BASES.DEV(), (d) => (d.intendedUseCode = '081.001')))).toEqual(['FDA_AOC_DEVICE', 'FDA_AOC_DEVICE', 'FDA_AOC_DEVICE']);
@@ -266,7 +281,53 @@ describe('Prior Notice (spec R-8)', () => {
     expect(codes(run(BASES.FOO_PN(), (d) => (d.packaging = [])))).toEqual(['FDA_PACKAGING']);
     expect(codes(run(BASES.FOO_PN(), (d) => (d.priorNotice = { kind: 'inEntry', containers: ['C'] })))).toEqual(['FDA_PN_VESSEL']);
     expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, carrierCode: undefined }))).toEqual(['FDA_PN_CARRIER']);
-    expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, arrival: { dateMMDDCCYY: '08202026' } }))).toEqual(['FDA_PN_ARRIVAL_TIME']);
+    const noTime = run(BASES.FOO_PN(), undefined, { ...ctx, arrival: { dateMMDDCCYY: '08202026' } });
+    expect(errors(noTime).map((i) => [i.code, i.path])).toEqual([['FDA_PN_ARRIVAL_TIME', 'pga[0].data.arrivalTime']]);
+  });
+  it.each(['11', '21', '31', '41'])('needs the container numbers by containerized mode %s (SG Table 9-28)', (modeOfTransport) => {
+    const issues = run(BASES.FOO_PN(), (d) => (d.priorNotice = { kind: 'inEntry', vesselName: 'V', voyageNumber: '1', railCars: ['TTGX1'] }), { ...ctx, modeOfTransport });
+    expect(errors(issues).map((i) => [i.code, i.path])).toEqual([['FDA_PN_CONTAINERS', 'pga[0].data.priorNotice.containers']]);
+  });
+  it('says when FDA does not ask for one (SG 9.4), without blocking', () => {
+    const issues = run(BASES.FOO_PN(), (d, decl) => { decl.processing = 'DSU'; d.productCode = '54YGT07'; });
+    expect(codes(issues)).toEqual([]);
+    expect(warnings(issues)).toEqual(['FDA_PN_NOT_NEEDED']);
+  });
+  it.each([['33LGF07', true], ['40CGT07', true], ['40PGT07', true], ['40AGT07', false], ['33LGT07', false]])('lot numbers for %s: needed %s (SG Table 9-24 Note 1)', (productCode, needed) => {
+    const canned = [{ code: 'FCE', value: '12345' }, { code: 'SID', value: '20260101001' }, { code: 'VOL', value: '12 OZ' }];
+    const line = (lotNumbers?: string[]) => codes(run(BASES.FOO_PN(), (d) => { d.productCode = productCode; d.lotNumbers = lotNumbers; if (productCode === '33LGF07') d.affirmations!.push(...canned); }));
+    expect(line()).toEqual(needed ? ['FDA_LOTS'] : []);
+    expect(line(['L-1'])).toEqual([]);
+    expect(line([' '])).toEqual(needed ? ['FDA_LOTS'] : []);
+  });
+  it('asks who made processed food by name, and offers the three for food in its natural state', () => {
+    const without = (processing: string, productCode: string) => errors(run(BASES.FOO_PN(), (d, decl) => { decl.processing = processing; d.productCode = productCode; d.parties = d.parties.filter((p) => p.role !== 'MF'); d.affirmations = []; })).map((i) => [i.code, i.path]);
+    expect(without('PRO', '33LGT07')).toEqual([['FDA_ROLE_MISSING', 'pga[0].data.parties.MF']]);
+    expect(without('NSF', '20AGT07')).toEqual([['FDA_ROLE_ONE_OF', 'pga[0].data.parties']]);
+  });
+  it('takes a manufacturer for food in its natural state only when its Prior Notice was filed before (SG Table 9-14 Note 2)', () => {
+    const natural = (base: () => Base) => errors(run(base(), (d, decl) => { decl.processing = 'NSF'; d.productCode = '20AGT07'; })).map((i) => [i.code, i.path]);
+    expect(natural(BASES.FOO_PN)).toEqual([['FDA_ROLE_NATURAL_STATE', 'pga[0].data.parties']]);
+    expect(natural(BASES.FOO_FILED_PN)).toEqual([]);
+  });
+  it('needs the country of production to be the country of whoever made or grew the food (SG Table 9-8)', () => {
+    const issues = run(BASES.FOO_PN(), (d) => (d.countryOfProduction = 'VN'));
+    expect(errors(issues).map((i) => [i.code, i.path])).toEqual([['FDA_MAKER_COUNTRY', 'pga[0].data.countryOfProduction']]);
+    // The guide says so of a Prior Notice in the entry only.
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.countryOfProduction = 'VN')))).toEqual([]);
+  });
+  it('sends of the trip only what the mode of transport asks for', () => {
+    const sent = (modeOfTransport: string, over: object = {}) => {
+      const { decl, data } = BASES.FOO_PN();
+      data.priorNotice = { kind: 'inEntry', vesselName: 'LEFT OVER', voyageNumber: '82E', railCars: ['TTGX1'], containers: ['MAEU1234567'] };
+      const set = fdaAdapter.toSets(decl, { ...ctx, vesselName: 'MANIFEST SHIP', modeOfTransport, ...over })[0] as { containers?: string[]; affirmations?: { code: string; qualifier?: string }[] };
+      return [set.containers, set.affirmations?.filter((a) => ['VES', 'RNO'].includes(a.code)).map((a) => a.qualifier)];
+    };
+    expect(sent('11')).toEqual([['MAEU1234567'], ['MANIFEST SHIP']]);
+    expect(sent('10')).toEqual([undefined, ['MANIFEST SHIP']]);
+    expect(sent('12')).toEqual([undefined, ['LEFT OVER']]);
+    expect(sent('30')).toEqual([undefined, []]);
+    expect(sent('21')).toEqual([['MAEU1234567'], ['TTGX1']]);
   });
   it('by rail needs rail car numbers', () => {
     expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '20' }))).toEqual(['FDA_PN_RAIL_CAR']);
@@ -278,6 +339,16 @@ describe('Prior Notice (spec R-8)', () => {
     expect(warnings(late)).toEqual(['FDA_PN_TIMING']);
     expect(warnings(run(BASES.FOO_PN(), undefined, { ...ctx, now: new Date('2026-07-01T00:00:00Z') }))).toEqual(['FDA_PN_TIMING']);
     expect(warnings(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '31', now: new Date('2026-08-20T03:00:00Z') }))).toEqual([]);
+  });
+});
+
+describe('contacts', () => {
+  it('needs an email on every contact it sends (SG Tables 9-19 and 10-17)', () => {
+    for (const base of [BASES.FOO_PN, BASES.FOO_FILED_PN]) {
+      const issues = run(base(), (d) => { d.parties.find((p) => p.role === 'FD1')!.contact = { name: 'A PERSON', phone: '2135550100' }; });
+      expect(errors(issues).map((i) => i.code)).toEqual(['FDA_CONTACT']);
+      expect(errors(issues)[0].path).toMatch(/contact\.email$/);
+    }
   });
 });
 
@@ -339,6 +410,16 @@ describe('packaging and affirmation limits', () => {
     expect(codes(run(BASES.COS(), (d) => (d.packaging = [{ quantityHundredths: 0, uom: 'CS' }])))).toEqual(['FDA_PACKAGING']);
     expect(codes(run(BASES.COS(), (d) => (d.packaging = [{ quantityHundredths: 100, uom: 'PCS' }, { quantityHundredths: 200, uom: 'PCS' }])))).toEqual(['FDA_PACKAGING']);
   });
+  it('food is packed in FDA units, down to an amount (SG Tables 9-26, 9-27)', () => {
+    const packed = (...packaging: FdaLineData['packaging'] & object) => errors(run(BASES.FOO_PN(), (d) => (d.packaging = packaging))).map((i) => i.path.replace('pga[0].data.', ''));
+    const q = (uom: string, quantityHundredths = 100) => ({ uom, quantityHundredths });
+    expect(packed(q('CS', 100000), q('BO', 2400), q('FOZ', 1200))).toEqual([]);
+    expect(packed(q('CS'), q('BO'))).toEqual(['packaging[1].uom']);
+    expect(packed(q('KG'), q('CS'), q('KG'))).toContain('packaging[0].uom');
+    expect(packed(q('XX'), q('KG'))).toEqual(['packaging[0].uom']);
+    // Half filled in: each box says what it needs, and the rest of the line is still checked.
+    expect(packed(q('', 0), q('KG'))).toEqual(['packaging[0].quantityHundredths', 'packaging[0].uom']);
+  });
   it('an affirmation value holds 30 characters (SG Table 6-16)', () => {
     expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.affirmations = [{ code: 'IBP', value: 'X'.repeat(31) }])))).toEqual(['FDA_AOC_QUALIFIER']);
   });
@@ -353,6 +434,22 @@ describe('data of the wrong shape', () => {
     ['Prior Notice', (d: any) => (d.priorNotice = { kind: 'inEntry', containers: 'X' })],
   ])('is refused, not a crash: %s', (_what, mutate) => {
     expect(codes(run(BASES.COS(), mutate))).toEqual(['FDA_DATA_INVALID']);
+  });
+});
+
+describe('lots and container size in the records', () => {
+  const sent = (processing: string) => {
+    const { decl, data } = BASES.FOO_PN();
+    Object.assign(data, { lotNumbers: ['L-1', 'L-2'], containerDimensions: ['0307', '0409'] });
+    return fdaAdapter.toSets({ ...decl, processing }, ctx)[0];
+  };
+  it('names who gave the lot its number on the first one only (SG Table 9-24)', () => {
+    expect(sent('PRO').lots).toEqual([{ lotQualifier: '1', lotNumber: 'L-1' }, { lotNumber: 'L-2' }]);
+    expect(sent('NSF').lots).toEqual([{ lotQualifier: '3', lotNumber: 'L-1' }, { lotNumber: 'L-2' }]);
+  });
+  it('sends the size in inches and sixteenths (SG Table 9-29)', () => {
+    expect(sent('PRO').dimensionsAndTracking).toEqual({ containerDimensions: ['0307', '0409'] });
+    expect(fdaAdapter.toSets(BASES.FOO_PN().decl, ctx)[0]).toMatchObject({ lots: undefined, dimensionsAndTracking: undefined });
   });
 });
 

@@ -967,7 +967,7 @@ Order is by dependency. Each PR is at most about five files of logic plus tests.
 | 5 | Tables `PgaParty`, `PgaProductProfile`; routes under `/api/v1/pga`; FEI and DUNS format checks. **Built Dec 30 2026** (the foreign IOR rule shipped Dec 28, which replaced PR #242) | after PR #242 lands | 2-3 days |
 | 6 | Flags: `PgaFlagCache`, HTS query fetch over ABI, fallback to hint, staff refresh | C2 answer | 3 days |
 | 7 | Wizard per-line FDA panel: flag line, disclaim, program, product code picker, IUC, parties. **Built Dec 30 2026.** The line's hint comes from the HTS number until task 6 loads CBP's flags; the server owns every choice and message; food takes a Prior Notice confirmation number, filing one is task 8 | 3-6 | 5-7 days |
-| 8 | Wizard: Prior Notice (in entry or already filed), FSVP, LACF/AF, packaging; pre-flight card | 7 | 4-5 days |
+| 8 | Wizard: Prior Notice (in entry or already filed), FSVP, LACF/AF, packaging; pre-flight card. **Built Dec 30 2026.** What the trip says is typed once and holds for every Prior Notice of the entry; the line's own quantity is offered by a button, never filled in silently; lot numbers may be given for any food and are required for canned, acidified and infant food; a can's size is asked only when its volume is. Not in the form yet: a parcel by express courier (PG28 tracking number) and a privately owned vehicle (PG13 licence plate) | 7 | 4-5 days |
 | 9 | Status: `PgaStatusEvent` from SO/UC, inbox chip, entry FDA timeline, notifications | none (parallel) | 3-4 days |
 | 10 | Known product codes loader (refusal data, Import Alert lines) + search picker | 2 | 2-3 days |
 | 11 | AI suggestions + golden set + eval harness; staff-only until the gate passes | 10 | 6-8 days |

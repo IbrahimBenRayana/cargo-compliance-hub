@@ -23,6 +23,8 @@ export function FdaReview({ draft }: { draft: ABIDocumentDraft }) {
         <ul className="divide-y divide-border/70 border-t border-border/70">
           {lines.map(({ line, item, declarations, issues }) => {
             const left = [...new Set(errorsIn(issues).map((i) => i.message))];
+            const warnings = [...new Set(issues.filter((i) => i.severity === 'warning').map((i) => i.message))];
+            const notices = [...new Set(declarations.flatMap((d) => { const n = d.data?.priorNotice; return !n ? [] : [n.kind === 'inEntry' ? 'Prior Notice goes with this entry.' : `Prior Notice already filed: ${n.confirmationNumber || 'no number yet'}.`]; }))];
             return (
               <li key={line} className="py-2.5 last:pb-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
@@ -31,7 +33,9 @@ export function FdaReview({ draft }: { draft: ABIDocumentDraft }) {
                   <span className="min-w-0 break-words">{item.description}</span>
                   <FdaChip declarations={declarations} issues={issues} state={fda.state} held={onEntry.length > 0} />
                 </div>
+                {notices.map((n) => <p key={n} className="mt-1 text-xs text-muted-foreground">{n}</p>)}
                 {left.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">{left.map((m) => <li key={m}>{m}</li>)}</ul>}
+                {warnings.map((m) => <p key={m} className="mt-1 text-xs text-soon">{m}</p>)}
               </li>
             );
           })}

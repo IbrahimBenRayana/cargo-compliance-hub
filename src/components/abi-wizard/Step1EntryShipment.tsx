@@ -13,6 +13,7 @@ import { validateEntryNumberLocal } from '@/lib/entryNumber';
 import { keyLocked } from '@/components/entries/release';
 import { Button } from '@/components/ui/button';
 import { ENTRY_TYPES, MODES_OF_TRANSPORT } from '@/data/abiEnums';
+import { withMode } from './fda/priorNotice';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
 import {
   ComboboxField,
@@ -114,7 +115,7 @@ export default function Step1EntryShipment({ value, onChange, doc, errors = {} }
           label="Mode of Transport"
           required
           value={value.modeOfTransport || ''}
-          onChange={(v) => onChange({ modeOfTransport: v })}
+          onChange={(v) => onChange(withMode(value, v))}
           options={MODES_OF_TRANSPORT}
           hint="CBP code describing how the shipment moves (vessel, air, truck, rail)."
           error={errors.modeOfTransport}
