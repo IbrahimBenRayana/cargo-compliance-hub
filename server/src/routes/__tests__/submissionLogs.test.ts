@@ -20,7 +20,7 @@ const { prisma, store } = vi.hoisted(() => {
     store,
     prisma: {
       submissionLog: table(() => store.logs), cbpTransmission: table(() => store.tx),
-      filing: table(() => store.filings), abiDocument: table(() => store.entries), inbondEvent: table(() => []),
+      filing: table(() => store.filings), abiDocument: table(() => store.entries), inbondEvent: table(() => []), cargoRelease: table(() => []),
     },
   };
 });

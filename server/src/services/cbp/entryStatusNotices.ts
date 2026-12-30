@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
 import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
+import { cancelRelease } from './releaseVerdicts.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
 import { emitWebhook } from '../webhooks.js';
 import { cbpDate, formatCbpDate, type ResponseSummary, type StatusNotice } from './responses.js';
@@ -60,13 +61,19 @@ export async function applySummaryStatusNotice(opts: {
   }
 }
 
-export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary }): Promise<void> {
+/** `number`: the entry number it is about. After a rejection the entry can have another one, and then CBP cancelling the old one is not about the entry. */
+export async function applyEntryStatusNotice(opts: { docId: string; summary: ResponseSummary; number: string | null }): Promise<void> {
   const notices = opts.summary.notices ?? [];
   if (notices.length === 0) return;
   const doc = await prisma.abiDocument.findUnique({ where: { id: opts.docId } });
   if (!doc) return;
 
-  const ref = doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
+  const bare = (number?: string | null) => number?.replace(/-/g, '').toUpperCase();
+  const other = opts.number && doc.entryNumber && bare(doc.entryNumber) !== opts.number ? opts.number : null;
+  // An entry on file keeps the number CBP accepted, whatever was typed into it since for a replacement.
+  const held = bare((doc.acceptedVersion as { payload?: { entryNumber?: string } } | null)?.payload?.entryNumber);
+  const former = doc.cbpState === 'ON_FILE' && (!held || held === other) ? null : other;
+  const ref = other || doc.entryNumber || doc.mbolNumber || doc.id.slice(0, 8);
   const bill = doc.mbolNumber ? ` (bill ${doc.mbolNumber})` : '';
   let cancelled = doc.cargoReleaseStatus === 'CANCELLED';
 
@@ -88,9 +95,14 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
   for (const n of notices) {
     if (n.code === '23') {
       if (cancelled) continue;
+      if (former) {
+        await alert(n, 'CBP cancelled an entry number you no longer use', `CBP cancelled entry number ${former}, which this entry had before. The entry has another number now and is not affected.`);
+        return;
+      }
       cancelled = true;
       const why = notices.filter((x) => x.code === '26' || x.code === '28').map((x) => x.narrative.toLowerCase());
       // Together: a cancelled entry is not announced again, so its notice must not get lost.
+      const lastError = `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`;
       const publish = await prisma.$transaction(async (tx) => {
         await tx.abiDocument.update({
           where: { id: doc.id },
@@ -98,9 +110,10 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
             cargoReleaseStatus: 'CANCELLED',
             status: 'CANCELLED',
             pendingAction: null,
-            lastError: `Cancelled by CBP: ${n.narrative}${why.length ? ` (${why.join('; ')})` : ''}`,
+            lastError,
           },
         });
+        await cancelRelease(tx, doc.id, lastError);
         return notifyIn(tx, notice(n, `CBP cancelled entry ${ref}`,
           `CBP cancelled entry ${ref}${bill}${why.length ? ` because of ${why.join('; ')}` : ''}. It cannot be changed; file a new entry if the goods still need one.`));
       });

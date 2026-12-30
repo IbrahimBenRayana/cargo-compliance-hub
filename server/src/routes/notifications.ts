@@ -93,6 +93,7 @@ const KNOWN_KINDS = [
   'entry_accepted',
   'entry_rejected',
   'entry_cbp_notice',
+  'summary_due',
   'pga_status',
   'inbond_accepted',
   'inbond_rejected',

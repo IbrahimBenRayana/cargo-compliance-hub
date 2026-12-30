@@ -15,8 +15,8 @@ const CHOICES: { value: ResolveOutcome; label: string; effect: string }[] = [
 ];
 
 /** Our staff settle a send nobody knows whether CBP received. The server refuses while anything says CBP answered. */
-export function ResolveSendForm({ transmissionId }: { transmissionId: string }) {
-  const [outcome, setOutcome] = useState<ResolveOutcome | null>(null);
+export function ResolveSendForm({ transmissionId, mayBeRejected = false }: { transmissionId: string; /** A release still waiting, while CBP repeated an earlier rejection without our tag. */ mayBeRejected?: boolean }) {
+  const [outcome, setOutcome] = useState<ResolveOutcome | null>(mayBeRejected ? 'NOT_RECEIVED' : null);
   const [reason, setReason] = useState('');
   const [checkedWhere, setCheckedWhere] = useState('');
   const [reviewed, setReviewed] = useState(false);
@@ -46,11 +46,13 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
       }}
     >
       <div>
-        <h3 className="font-medium">Does CBP have this send?</h3>
-        <p className="mt-1 text-sm text-muted-foreground">The connection failed while it was being sent. Check with CBP, then settle it here.</p>
+        <h3 className="font-medium">{mayBeRejected ? 'Did CBP reject this release?' : 'Does CBP have this send?'}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">{mayBeRejected
+          ? 'CBP repeated an earlier rejection without our tag, so it may be the answer to this release. Check with CBP. If CBP does not have the release, settle it here and the customer can send it again. If CBP has it, leave this open.'
+          : 'The connection failed while it was being sent. Check with CBP, then settle it here.'}</p>
       </div>
 
-      <RadioGroup value={outcome ?? ''} onValueChange={(v) => setOutcome(v as ResolveOutcome)} aria-label="Does CBP have this send?">
+      {!mayBeRejected && <RadioGroup value={outcome ?? ''} onValueChange={(v) => setOutcome(v as ResolveOutcome)} aria-label="Does CBP have this send?">
         {CHOICES.map((c) => (
           <div key={c.value} className="flex items-start gap-2">
             <RadioGroupItem value={c.value} id={`resolve-${c.value}`} className="mt-0.5" aria-describedby={`resolve-${c.value}-effect`} />
@@ -60,7 +62,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
             </div>
           </div>
         ))}
-      </RadioGroup>
+      </RadioGroup>}
 
       <div className="space-y-1.5">
         <Label htmlFor="resolve-where">Where did you check?</Label>
@@ -89,7 +91,7 @@ export function ResolveSendForm({ transmissionId }: { transmissionId: string }) 
       {toReview && (
         <div className="flex items-start gap-2">
           <Checkbox id="resolve-reviewed" className="mt-0.5" checked={reviewed} disabled={!texts.every((q, i) => q.data || messages[i].text !== undefined)} onCheckedChange={(v) => setReviewed(v === true)} />
-          <Label htmlFor="resolve-reviewed" className="leading-snug">I read these messages, and none of them is about this send</Label>
+          <Label htmlFor="resolve-reviewed" className="leading-snug">{mayBeRejected ? 'I read these messages, and none of them shows that CBP has this release' : 'I read these messages, and none of them is about this send'}</Label>
         </div>
       )}
 

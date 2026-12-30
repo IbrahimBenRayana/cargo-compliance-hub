@@ -3,7 +3,7 @@ import { prisma } from '../../config/database.js';
 
 /** Whether a send was about something CBP already held: it says nothing about whether the record itself is there. */
 export function isChange(tx: { application: string; action: string | null }): boolean {
-  return ['FRC', 'FRX', 'WP'].includes(tx.application) || (['SF', 'AE', 'QP'].includes(tx.application) && ['R', 'D'].includes(tx.action ?? ''));
+  return ['FRC', 'FRX', 'WP'].includes(tx.application) || (['SF', 'AE', 'SE', 'QP'].includes(tx.application) && ['R', 'D'].includes(tx.action ?? ''));
 }
 
 /**

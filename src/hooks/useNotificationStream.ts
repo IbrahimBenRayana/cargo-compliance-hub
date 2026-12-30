@@ -50,7 +50,11 @@ export function useNotificationStream(): void {
       try {
         const payload = JSON.parse(ev.data) as { kind: string; severity?: string };
         // Comes long after CBP's answer, when an open entry page no longer checks.
-        if (payload.kind === 'entry_cbp_notice') queryClient.invalidateQueries({ queryKey: ['abi-document'] });
+        if (payload.kind === 'entry_cbp_notice') {
+          queryClient.invalidateQueries({ queryKey: ['abi-document'] });
+          // A release date, or its end, is on the entry itself.
+          queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
+        }
         if (payload.severity === 'critical') {
           toast.error(humanizeKind(payload.kind), {
             description: 'A critical event needs your attention.',
@@ -98,6 +102,7 @@ function humanizeKind(kind: string): string {
     deadline_overdue:       'Deadline Overdue',
     entry_rejected:         'Entry Rejected',
     entry_cbp_notice:       'CBP Notice',
+    summary_due:            'Entry Summary Due',
     pga_status:             'FDA Status',
     inbond_rejected:        'In-Bond Rejected',
     billing_payment_failed: 'Payment Failed',

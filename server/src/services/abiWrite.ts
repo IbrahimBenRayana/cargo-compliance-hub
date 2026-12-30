@@ -34,7 +34,8 @@ import { notify } from './notifications.js';
 import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from './editRecord.js';
 import { answered, keepReason, leftUnknown, onItsWay, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
 import { earlierSendRefusal, earlierSendUnknown, entryBills, othersOnBill, sameBillRefusal, typedReason } from './cbp/sameBill.js';
-import { getOrgEntitlements } from './entitlements.js';
+import { heldByRelease, releaseFirst } from './cbp/releaseHold.js';
+import { entryAccountRefusal } from './entryAccount.js';
 import { captureNativeShadow } from './abiShadow.js';
 import { pollABIDocumentStatus } from './abiPolling.js';
 import { emitWebhook } from './webhooks.js';
@@ -247,25 +248,8 @@ export async function sendAbiDocumentToCBP(params: {
 
   // Billing gate — a card must be on file before we transmit, since the entry
   // is charged the moment CBP accepts it.
-  const ent = await getOrgEntitlements(orgId);
-  if (!ent.canFile) {
-    return {
-      httpStatus: 402,
-      body: ent.billingHold
-        ? { error: 'Your account is on hold for an overdue invoice. Contact us to keep filing.', code: 'billing_hold' }
-        : ent.delinquent
-        ? { error: 'A previous charge failed — update your card to keep filing.', code: 'payment_required', upgradeUrl: '/settings?tab=billing' }
-        : { error: 'Add a payment method to submit entries.', code: 'card_required', upgradeUrl: '/settings?tab=billing' },
-    };
-  }
-  // Entries have no public price (pricing v2): each org's entry prices are set
-  // by MyCargoLens. Until they are, an accepted entry would go unbilled.
-  if (!ent.entryPricingSet) {
-    return {
-      httpStatus: 402,
-      body: { error: 'Entry pricing has not been set up for your account yet. Contact us to start filing entries.', code: 'entry_pricing_required' },
-    };
-  }
+  const unpaid = await entryAccountRefusal(orgId);
+  if (unpaid) return unpaid;
 
   const denorm = extractDenormFromPayload(doc.payload);
   if (!denorm.mbolNumber) {
@@ -304,10 +288,15 @@ export async function sendAbiDocumentToCBP(params: {
   const reason = typedReason(params.duplicateReason);
   const bills = entryBills(doc.payload);
   let log = { id: '' };
+  let held: string | null = null;
   const { others, again, count } = await prisma.$transaction(async (tx) => {
     const others = await othersOnBill(tx, 'abi_document', doc, bills);
     const again = await earlierSendUnknown(tx, 'abi_document', doc.id);
     if ((others.length > 0 || again) && !reason) return { others, again, count: 0 };
+    // A release claims while it holds this row, so none can be on its way unseen.
+    await tx.$queryRaw`SELECT id FROM abi_documents WHERE id = ${doc.id}::uuid FOR UPDATE`;
+    held = await heldByRelease(doc.id, tx);
+    if (held) return { others, again, count: 0 };
     const { count } = await tx.abiDocument.updateMany({
       where: { id: doc.id, status: 'DRAFT', version: doc.version },
       data: { status: 'SENDING', sentAt: new Date(), lastError: null, ...denorm },
@@ -318,6 +307,7 @@ export async function sendAbiDocumentToCBP(params: {
   });
   if (again && !reason) return earlierSendRefusal('entry', others);
   if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
+  if (held) return releaseFirst(held);
   if (count === 0) {
     const current = await prisma.abiDocument.findUnique({ where: { id: doc.id } });
     if (current && current.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };

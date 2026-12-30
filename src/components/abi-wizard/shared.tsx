@@ -247,6 +247,7 @@ export const ComboboxField = memo(function ComboboxField({
   className: cls,
   searchPlaceholder,
   labelExtra,
+  disabled,
 }: {
   label: string;
   hint?: string;
@@ -259,6 +260,7 @@ export const ComboboxField = memo(function ComboboxField({
   className?: string;
   searchPlaceholder?: string;
   labelExtra?: React.ReactNode;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => o.value === value);
@@ -276,6 +278,7 @@ export const ComboboxField = memo(function ComboboxField({
             variant="outline"
             role="combobox"
             aria-expanded={open}
+            disabled={disabled}
             className={cn(
               'h-9 w-full justify-between px-3 font-normal hover:bg-muted/60 hover:text-foreground data-[state=open]:border-ring data-[state=open]:bg-card',
               !selected && 'text-muted-foreground hover:text-muted-foreground',

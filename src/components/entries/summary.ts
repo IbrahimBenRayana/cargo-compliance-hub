@@ -6,13 +6,38 @@
 import type { AbiDocument } from '@/api/client';
 import { summaryEndedByCbp } from '@/lib/entryLifecycle';
 import { cbpSystemFailed, replacementRejected } from './cbpErrors';
+import { day, liveRelease, releaseOnFile, summaryDue, summaryStatus } from './release';
 import { stamp, type Summary } from '@/components/shipment-detail/summary';
 
 const PART: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rejected' };
 const on = (iso: string | null | undefined, verb: string) => (iso ? `${verb} ${stamp(iso)}.` : null);
 const join = (...parts: (string | null)[]) => parts.filter(Boolean).join(' ') || null;
 
+/** While only the release has gone out. */
+function summarizeRelease(doc: AbiDocument): Summary | null {
+  const r = liveRelease(doc);
+  if (!r || summaryStatus(doc) !== 'DRAFT') return null;
+  const due = summaryDue(r);
+  switch (r.status) {
+    case 'SENT':
+      return { tone: 'info', title: 'Release sent to CBP. Waiting for the answer.', detail: 'The entry summary has not been sent.' };
+    case 'REJECTED':
+      return { tone: 'urgent', title: 'CBP rejected the release.', detail: 'The entry summary has not been sent. Correct the entry and send the release again.' };
+    case 'ACCEPTED':
+      return { tone: 'info', title: 'CBP accepted the release. The goods are not released yet.', detail: 'The entry summary has not been sent.' };
+    case 'RELEASED':
+      return {
+        tone: due?.tone ?? 'info', title: `CBP released the goods on ${day(r.releaseDate!)}.`,
+        detail: due ? `${due.text}, ${due.left}.` : 'The entry summary has not been sent.',
+      };
+    default: return null;
+  }
+}
+
 export function summarizeEntry(doc: AbiDocument): Summary {
+  const first = summarizeRelease(doc);
+  if (first) return first;
+  const release = liveRelease(doc);
   const pending = doc.pendingAction === 'REPLACE' ? "A replacement sent since is waiting for CBP's answer."
     : doc.pendingAction === 'DELETE' ? "A deletion sent since is waiting for CBP's answer."
     : null;
@@ -26,13 +51,19 @@ export function summarizeEntry(doc: AbiDocument): Summary {
     case 'SENDING':
       return { tone: 'info', title: 'Sending to CBP.', detail: null };
     case 'SENT':
-      return { tone: 'info', title: 'Sent to CBP. Waiting for the answer.', detail: on(doc.sentAt, 'Sent') };
+      return { tone: 'info', title: release ? 'Entry summary sent to CBP. Waiting for the answer.' : 'Sent to CBP. Waiting for the answer.', detail: on(doc.sentAt, 'Sent') };
     case 'ACCEPTED': {
       const parts = [
         doc.entrySummaryStatus && `entry summary ${PART[doc.entrySummaryStatus] ?? doc.entrySummaryStatus.toLowerCase()}`,
         doc.releaseRequested && doc.cargoReleaseStatus && `cargo release ${PART[doc.cargoReleaseStatus] ?? doc.cargoReleaseStatus.toLowerCase()}`,
       ].filter(Boolean).join(', ');
       const answered = parts ? `${parts.charAt(0).toUpperCase()}${parts.slice(1)}.` : null;
+      if (release) {
+        return {
+          tone: 'done', title: 'CBP accepted the entry summary.',
+          detail: join(on(doc.respondedAt, 'Accepted'), release.releaseDate ? `CBP released the goods on ${day(release.releaseDate)}.` : 'CBP has not released the goods yet.', pending),
+        };
+      }
       return { tone: 'done', title: 'CBP accepted this entry.', detail: join(on(doc.respondedAt, 'Accepted'), answered, pending) };
     }
     case 'REJECTED':
@@ -45,6 +76,10 @@ export function summarizeEntry(doc: AbiDocument): Summary {
       }
       if (cbpSystemFailed(doc)) {
         return { tone: 'urgent', title: "CBP's system failed. This entry was not processed.", detail: 'CBP named no error in the entry. Wait a few minutes, then send it again.' };
+      }
+      if (releaseOnFile(release)) {
+        const due = summaryDue(release);
+        return { tone: 'urgent', title: 'CBP rejected the entry summary.', detail: join('The release stands. The reasons are below.', due && `${due.text}, ${due.left}.`) };
       }
       return { tone: 'urgent', title: 'CBP rejected this entry.', detail: "CBP's reasons are below. Correct the entry and send it again." };
     case 'CANCELLED':

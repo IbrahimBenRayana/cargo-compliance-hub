@@ -9,7 +9,7 @@ import { NO_ANSWER_MINUTES, answeredAfterAll, isOverdue } from './unanswered.js'
 import type { ResponseSummary } from './responses.js';
 
 /** Traffic a customer sent. Certification console messages are ours, not theirs. */
-const CUSTOMER_ENTITIES = ['filing', 'abi_document', 'inbond_filing', 'inbond_event', 'manifest_query', 'air_house_waybill'];
+const CUSTOMER_ENTITIES = ['filing', 'abi_document', 'cargo_release', 'inbond_filing', 'inbond_event', 'manifest_query', 'air_house_waybill'];
 
 export const transmissionLogWhere = (orgId: string, filingId?: string) => ({
   orgId,
@@ -48,7 +48,7 @@ function whatOf(t: { application: string; action: string | null; entityType: str
   if (t.entityType === 'air_house_waybill') return 'Air manifest message';
   const subject = SUBJECT[t.application] ?? `CBP message ${t.application}`;
   // Only these carry add, replace and delete; other applications use the letters differently.
-  const action = t.application === 'SF' || t.application === 'AE' ? ACTION[t.action ?? ''] : undefined;
+  const action = ['SF', 'AE', 'SE'].includes(t.application) ? ACTION[t.action ?? ''] : undefined;
   return action ? `${subject} ${action}` : subject;
 }
 
@@ -89,13 +89,15 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
   });
   const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type && r.entityId).map((r) => r.entityId!))];
   // A deleted draft leaves its transmissions behind, so a link needs the record to exist.
-  const [filings, entries, events] = await Promise.all([
+  const [filings, entries, releases, events] = await Promise.all([
     prisma.filing.findMany({ where: { orgId, id: { in: idsOf('filing') } }, select: { id: true, houseBol: true, masterBol: true } }),
     prisma.abiDocument.findMany({ where: { orgId, id: { in: idsOf('abi_document') } }, select: { id: true, entryNumber: true, mbolNumber: true, status: true } }),
+    prisma.cargoRelease.findMany({ where: { orgId, id: { in: idsOf('cargo_release') } }, select: { id: true, abiDocumentId: true, status: true } }),
     prisma.inbondEvent.findMany({ where: { id: { in: idsOf('inbond_event') } }, select: { id: true, filingId: true } }),
   ]);
   const filingOf = new Map(filings.map((f) => [f.id, f]));
   const entryOf = new Map(entries.map((e) => [e.id, e]));
+  const releaseOf = new Map(releases.map((r) => [r.id, r]));
   const eventOf = new Map(events.map((e) => [e.id, e.filingId]));
 
   const target = (t: (typeof rows)[number]): { reference: string | null; href: string | null } => {
@@ -109,6 +111,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
         const e = entryOf.get(id);
         return { reference: e?.entryNumber || t.entryNumber || e?.mbolNumber || null, href: e ? `/abi-documents/${e.id}` : null };
       }
+      case 'cargo_release': return { reference: t.entryNumber, href: releaseOf.has(id) ? `/abi-documents/${releaseOf.get(id)!.abiDocumentId}` : null };
       case 'inbond_filing': return { reference: t.inbondNumber, href: `/inbond/${id}` };
       case 'inbond_event': return { reference: t.inbondNumber, href: eventOf.has(id) ? `/inbond/${eventOf.get(id)}` : null };
       case 'manifest_query': return { reference: t.reference, href: '/manifest-query' };
@@ -118,7 +121,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
 
   return new Map(rows.map((t) => {
     // A cancelled entry is no longer waiting for an answer.
-    const overdue = isOverdue(t) && !(t.entityType === 'abi_document' && entryOf.get(t.entityId ?? '')?.status === 'CANCELLED');
+    const overdue = isOverdue(t) && (t.entityType === 'cargo_release' ? releaseOf : entryOf).get(t.entityId ?? '')?.status !== 'CANCELLED';
     // An answer can land before our send returns, so sentAt may be the later of the two.
     const start = t.sentAt && t.respondedAt && t.sentAt > t.respondedAt ? t.createdAt : t.sentAt ?? t.createdAt;
     return [t.id, {

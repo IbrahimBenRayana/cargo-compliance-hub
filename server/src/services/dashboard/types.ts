@@ -11,7 +11,7 @@ export interface ActionItem {
   ref: string;
   party: string | null;
   meta: string | null;
-  due: { at: string; basis: 'LADING' | 'ETD_ESTIMATE' } | null;
+  due: { at: string; basis: 'LADING' | 'ETD_ESTIMATE' | 'SUMMARY' } | null;
   occurredAt: string;
   group: { id: string; count: number; label: string } | null;
   primary: { label: string; href: string; enabled: boolean; disabledReason: string | null };

@@ -8,7 +8,7 @@ import type { AbiDocument } from '@/api/client';
 import { shownStatus } from '@/components/entries/cbpErrors';
 import type { Filing } from '@/types/shipment';
 
-export interface LinkedEntry { id: string; filingId: string | null; status: string; updatedAt: string; cbpState?: AbiDocument['cbpState']; pendingAction?: AbiDocument['pendingAction']; onFileUncertain?: boolean }
+export interface LinkedEntry { id: string; filingId: string | null; status: string; updatedAt: string; cbpState?: AbiDocument['cbpState']; pendingAction?: AbiDocument['pendingAction']; onFileUncertain?: boolean; respondedAt?: string | null; cargoRelease?: AbiDocument['cargoRelease'] }
 export interface LinkedQuery { id: string; bolNumber: string; status: string; createdAt: string; completedAt: string | null }
 
 export interface RelatedItem {
@@ -28,6 +28,10 @@ const ENTRY: Record<string, { text: string; tone: Tone }> = {
   ACCEPTED: { text: 'Accepted by CBP', tone: 'done' },
   REJECTED: { text: 'Rejected by CBP', tone: 'urgent' },
   REPLACEMENT_REJECTED: { text: 'Replacement rejected by CBP', tone: 'urgent' },
+  RELEASE_SENT: { text: 'Release sent, waiting for CBP', tone: 'info' },
+  RELEASE_ACCEPTED: { text: 'Release accepted by CBP, summary to send', tone: 'info' },
+  RELEASE_REJECTED: { text: 'Release rejected by CBP', tone: 'urgent' },
+  RELEASED: { text: 'Released by CBP, summary to send', tone: 'info' },
 };
 
 function manifest(filing: Filing, q: LinkedQuery | null): RelatedItem {

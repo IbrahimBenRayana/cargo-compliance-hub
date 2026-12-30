@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { entryBody } from './fixtures/entryBody.js';
 
-const { prisma } = vi.hoisted(() => ({ prisma: { abiDocument: { findFirst: vi.fn() }, orgCbpConfig: { findUnique: vi.fn() } } }));
+const { prisma } = vi.hoisted(() => ({ prisma: { abiDocument: { findFirst: vi.fn() }, orgCbpConfig: { findUnique: vi.fn() }, cargoRelease: { findUnique: vi.fn(async () => null) } } }));
 vi.mock('../../config/database.js', () => ({ prisma }));
 
 import { sendAbiDocumentToCBP } from '../abiWrite.js';

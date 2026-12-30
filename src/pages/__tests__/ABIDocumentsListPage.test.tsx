@@ -32,4 +32,16 @@ describe('ABIDocumentsListPage', () => {
     await waitFor(() => expect(api.list).toHaveBeenCalledWith(expect.objectContaining({ entryNumber: 'QA190000703' })));
     expect(api.facets).toHaveBeenCalledWith(expect.objectContaining({ entryNumber: 'QA190000703' }));
   });
+
+  it('says that only the release has gone, or when the summary is due', async () => {
+    const entry = (id: string, cargoRelease: object) => ({ id, status: 'DRAFT', entryNumber: `QA19000070${id}`, entryType: '01', createdAt: '2026-11-01T10:00:00Z', cargoRelease: { live: true, summaryDue: null, summaryDaysLeft: null, ...cargoRelease } });
+    api.list.mockResolvedValue({ data: [entry('1', { status: 'REJECTED' }), entry('2', { status: 'RELEASED', summaryDue: '20270329', summaryDaysLeft: 4 }),
+      { ...entry('3', { status: 'RELEASED', acceptedAt: '2026-12-01T10:00:00Z', summaryDue: '20270329', summaryDaysLeft: -1 }), status: 'REJECTED', respondedAt: '2026-12-05T10:00:00Z' }], pagination: { total: 3, totalPages: 1 } });
+    show('/abi-documents');
+    const [, first, second, third] = await screen.findAllByRole('row');
+    expect(first).toHaveTextContent(/Rejected\s*Release only/);
+    expect(second).toHaveTextContent(/Released\s*Summary due .*Mar 29/);
+    expect(second).not.toHaveTextContent('late');
+    expect(third).toHaveTextContent(/Rejected\s*Summary due .*Mar 29, late/);
+  });
 });

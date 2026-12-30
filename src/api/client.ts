@@ -421,6 +421,8 @@ export interface EntryCbpActivity {
     id: string; status: AbiDocumentStatus; cbpState: AbiDocument['cbpState']; pendingAction: AbiDocument['pendingAction']; entryNumber: string | null;
     entrySummaryStatus: string | null; cargoReleaseStatus: string | null; releaseRequested: boolean;
     onFileUncertain?: boolean;
+    /** A release sent before the summary. */
+    cargoRelease?: CargoReleaseView | null;
     pgaSummary?: PgaSummary | null;
   };
   transmissions: CbpTransmissionView[];
@@ -1590,7 +1592,7 @@ export const cbpTrafficApi = {
     return apiFetch<{ transmissions: CbpTransmissionRow[] }>(`/api/v1/admin/cbp/transmissions${status ? `?status=${encodeURIComponent(status)}` : ''}`);
   },
   transmission(id: string) {
-    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; resolution: CbpResolution | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
+    return apiFetch<{ transmission: CbpTransmissionRow & { wireText: string; mqMessageId: string | null; /** A waiting release that CBP may have rejected (resolveSend.ts). */ mayBeRejected?: boolean; resolution: CbpResolution | null; inbound: (CbpInboundRow & { rawText: string; parsed: unknown })[] } }>(
       `/api/v1/admin/cbp/transmissions/${encodeURIComponent(id)}`,
     );
   },
@@ -2410,6 +2412,33 @@ export type ABIDocumentDraft = _DeepPartial<ABIDocumentBody> & { clientId?: stri
  * Mirrors the Prisma `AbiDocument` model scalars; `payload` contains the
  * full (possibly partial) ABIDocumentBody the wizard is editing.
  */
+/** A cargo release sent before the entry summary (server: cbp/releaseView.ts). */
+export interface CargoReleaseView {
+  id: string;
+  /** RELEASED: CBP named a release date. ACCEPTED only says it took the message. */
+  status: 'NOT_SENT' | 'SENT' | 'ACCEPTED' | 'RELEASED' | 'REJECTED' | 'CANCELLED';
+  cbpState: 'NOT_ON_FILE' | 'ON_FILE' | 'CANCELLED';
+  pendingAction: 'ADD' | null;
+  /** The number CBP knows it by. */
+  entryNumber: string;
+  lastError: string | null;
+  acceptedAt: string | null;
+  givenUpAt: string | null;
+  /** YYYYMMDD, as CBP names it. */
+  releaseDate: string | null;
+  summaryDue: string | null;
+  /** Working days; negative once late. */
+  summaryDaysLeft: number | null;
+  live: boolean;
+  locksEntry: boolean;
+  /** Only the number cannot change: CBP may have a send under it that we count as not received. */
+  numberLocked?: boolean;
+  /** What CBP accepted it with; null before that. */
+  entryType: string | null;
+  portOfEntry: string | null;
+  canGiveUp: boolean;
+}
+
 export interface AbiDocument {
   id: string;
   /** Goes up with every change of what a person entered (src/lib/openRecord). */
@@ -2428,6 +2457,8 @@ export interface AbiDocument {
   /** Set once the entry went through the native engine. */
   lastTransmissionId?: string | null;
   releaseRequested?: boolean;
+  /** Null when the entry is filed together with its release. */
+  cargoRelease?: CargoReleaseView | null;
   /** The payload of the last replace CBP rejected, kept to fix and resend. */
   rejectedPayload?: Record<string, unknown> | null;
   /** FDA (or another agency) status CBP passed on, rolled up; null until one arrives. */
@@ -2823,6 +2854,24 @@ export const abiDocumentsApi = {
 
   preflight(id: string) {
     return apiFetch<EntryPreflight>(`/api/v1/abi-documents/${id}/preflight`, { method: 'POST' });
+  },
+
+  /** The same for a cargo release that goes before the summary. */
+  releasePreflight(id: string) {
+    return apiFetch<EntryPreflight>(`/api/v1/abi-documents/${id}/release/preflight`, { method: 'POST' });
+  },
+
+  /** The cargo release alone; the summary stays with us. UNKNOWN: we could not confirm that CBP got it. */
+  sendRelease(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
+    return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/release`, {
+      method: 'POST',
+      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }));
+  },
+
+  /** File the entry together with its release after all, once CBP rejected the release. */
+  giveUpRelease(id: string) {
+    return apiFetch<unknown>(`/api/v1/abi-documents/${id}/release/give-up`, { method: 'POST' });
   },
 
   /** Every transmission to CBP for this entry and CBP's answers. */

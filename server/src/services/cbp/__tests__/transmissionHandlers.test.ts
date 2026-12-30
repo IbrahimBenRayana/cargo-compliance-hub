@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
-  prisma: { cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, inbondEvent: { findUnique: vi.fn() }, cbpInboundMessage: { update: vi.fn() } },
+  prisma: { cbpTransmission: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, inbondEvent: { findUnique: vi.fn() }, cargoRelease: { findMany: vi.fn(async () => []) }, cbpInboundMessage: { update: vi.fn() } },
 }));
 vi.mock('../../../config/database.js', () => ({ prisma }));
 const { summary, applyIsf } = vi.hoisted(() => ({ summary: vi.fn(), applyIsf: vi.fn() }));
@@ -70,9 +70,9 @@ describe('businessKeyHandler', () => {
   it('hands a CBP status notice (SO) to its entry', async () => {
     const s = { application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber: 'S7P00006102' }, notices: [] };
     summary.mockReturnValue(s);
-    prisma.cbpTransmission.findFirst.mockResolvedValue({ ...TX, entityType: 'abi_document', entityId: 'd1' });
+    prisma.cbpTransmission.findFirst.mockResolvedValue({ ...TX, entityType: 'abi_document', entityId: 'd1', entryNumber: 'S7P00006102' });
     const m = await businessKeyHandler(row(null, 'SO'));
-    expect(applyNotice).toHaveBeenCalledWith({ docId: 'd1', summary: s });
+    expect(applyNotice).toHaveBeenCalledWith({ docId: 'd1', summary: s, number: 'S7P00006102' });
     expect(m).toMatchObject({ entityType: 'abi_document', entityId: 'd1', transmissionId: 't1' });
   });
 
