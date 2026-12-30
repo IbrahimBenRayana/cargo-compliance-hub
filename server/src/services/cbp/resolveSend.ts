@@ -155,6 +155,9 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
   const tags = rows.flatMap((r) => r.userDataTag ?? []);
   const others = new Set((await db.cbpTransmission.findMany({ where: { userDataTag: { in: tags }, id: { not: tx.id } }, select: { userDataTag: true } })).map((t) => t.userDataTag));
   const change = isChange(tx);
+  // A summary that did not ask for release: what CBP says of the release sent before it says nothing about the summary.
+  const releasedBefore = tx.entityType === 'abi_document' && (tx.payloadSnapshot as { releaseRequested?: boolean } | null)?.releaseRequested === false
+    && !!(await db.cargoRelease.findUnique({ where: { abiDocumentId: tx.entityId! }, select: { id: true } }));
 
   /** Whether a message shows that CBP has this send; null when it is about something else. */
   function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
@@ -168,6 +171,7 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
     if (row.userDataTag && others.has(row.userDataTag)) return null;
     if (row.userDataTag === tx.userDataTag || !row.dispatchedAt) return 'has it';
     const linked = row.transmissionId === tx.id;
+    if (releasedBefore && ['SX', 'SO'].includes((row.application ?? '').trim())) return row.matchedEntityType === 'cargo_release' ? null : 'unclear';
     if (linked || named(row.rawText)) {
       if (notOnFile) return 'unclear';
       // CBP writes about a record it already had whether or not the change to it arrived; an ABI answer to the change has our tag.

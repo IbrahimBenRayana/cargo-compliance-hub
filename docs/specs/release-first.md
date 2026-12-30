@@ -67,7 +67,7 @@ One shared test, "something of this entry was sent", covers the entry and its re
 
 ### What is locked
 
-While a release is waiting for CBP or on file, the entry number, filer code, entry type and port of entry cannot be edited. After a rejection they can: those are what CBP rejects most (conditions 007, 023, 055, 206). An entry that ever sent a release cannot be deleted. All else stays open: completing the summary is the point. When importer, bills, value, countries, tariff numbers or manufacturers differ from the accepted release, the app says so before the summary goes.
+While a release is waiting for CBP or on file, the entry number, filer code, entry type and port of entry cannot be edited. After a rejection they can: those are what CBP rejects most (conditions 007, 023, 055, 206). An entry that ever sent a release cannot be deleted. All else stays open: completing the summary is the point. When importer, bills, value, countries, tariff numbers or manufacturers differ from the accepted release, the app says so before the summary goes, and the sender acknowledges it.
 
 ### The summary
 
@@ -75,7 +75,7 @@ While a release is waiting for CBP or on file, the entry number, filer code, ent
 
 ### Due date
 
-Ten working days after `release_date`: weekends and federal holidays do not count, and the release day is day 0. Today is the day in Eastern time. Before release there is no due date and the page says why. Reminders at 5, 2 and 0 working days left, then daily while late. They stop while a summary is on file and start again if CBP rejects it or it is deleted. The wording is "Summary due by"; the filer stays responsible for special cases.
+Ten working days after `release_date`: weekends and federal holidays do not count, and the release day is day 0. Today is the day in Eastern time. Before release there is no due date and the page says why. Reminders at 5, 2 and 0 working days left, then daily while late. They stop while a summary is on file and start again if CBP rejects it. The wording is "Summary due by"; the filer stays responsible for special cases.
 
 ### Who can use it
 
@@ -83,7 +83,7 @@ Ten working days after `release_date`: weekends and federal holidays do not coun
 
 ## Not in this spec
 
-Correcting or cancelling an accepted release (next spec), immediate delivery, split shipments, warehouse and zone entries, several releases on one summary, remote filing, combined entry and ISF, agency data. A line that carries agency data is refused, because the release would drop it. Where a tariff chapter only hints that an agency may want data, the sender has to acknowledge a warning that names the line and the agency.
+Correcting or cancelling an accepted release (next spec; until then its summary cannot be deleted in the app either, only replaced, because the released goods would be left without one), immediate delivery, split shipments, warehouse and zone entries, several releases on one summary, remote filing, combined entry and ISF, agency data. A line that carries agency data is refused, because the release would drop it. Where a tariff chapter only hints that an agency may want data, the sender has to acknowledge a warning that names the line and the agency.
 
 ## Tasks
 

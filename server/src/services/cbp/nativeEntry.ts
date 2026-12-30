@@ -37,7 +37,8 @@ import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody } from '../abi/types.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
 import { heldTransmissionId } from './entryVerdicts.js';
-import { heldByRelease, releaseFirst } from './releaseHold.js';
+import { changesReleaseKey, releaseDifferences } from './releaseDifferences.js';
+import { releaseBefore, releaseFirst } from './releaseHold.js';
 import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
@@ -72,6 +73,8 @@ export function aboutTheClient(sender: { orgId: string; userId: string }, doc: {
   });
 }
 
+interface ReleaseDifference { code: 'DIFFERS_FROM_RELEASE'; message: string }
+
 type BuildOutcome =
   | {
       ok: true;
@@ -81,9 +84,11 @@ type BuildOutcome =
       districtPort: string;
       filerCode: string;
       releaseRequested: boolean;
+      /** CBP accepted a release of its own for it, so this one does not ask for release. */
+      releasedBefore: boolean;
       conversions: CurrencyConversion[];
       /** Predictions of CBP's answer (services/cbp/ctpatRules.ts): sending needs an explicit "send anyway". */
-      warnings: Array<CbpSendWarning | ClientWarning>;
+      warnings: Array<CbpSendWarning | ClientWarning | ReleaseDifference>;
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -154,9 +159,12 @@ export async function buildNativeEntry(opts: {
 
   const allowed = canStartEntryAction(doc, opts.action);
   if (!allowed.ok) return { ok: false, httpStatus: 409, body: { error: allowed.reason, code: 'ENTRY_ACTION_NOT_ALLOWED' } };
-  // A replace or delete is about a summary CBP already has.
-  const held = opts.action === 'ADD' ? await heldByRelease(doc.id) : null;
-  if (held) return { ok: false, ...releaseFirst(held) };
+  const before = await releaseBefore(doc.id, opts.action === 'ADD');
+  if (!before.ok) return { ok: false, ...releaseFirst(before.reason) };
+  const { released } = before;
+  if (released && opts.action === 'DELETE') {
+    return { ok: false, httpStatus: 409, body: { error: 'CBP has the release of this entry, so its summary has to stay. Replace it to correct it. To withdraw the whole entry, use ACE.', code: 'RELEASE_STANDS' } };
+  }
 
   // A delete names what CBP holds, not what was typed into the entry since.
   const accepted = opts.action === 'DELETE' ? (doc.acceptedVersion as { payload?: unknown } | null)?.payload : undefined;
@@ -167,11 +175,16 @@ export async function buildNativeEntry(opts: {
   if (opts.action === 'DELETE') {
     try {
       const input = entryDeleteInput(body);
-      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, conversions: [], warnings: [] };
+      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, releasedBefore: false, conversions: [], warnings: [] };
     } catch (err) {
       if (err instanceof RecordCodecError) return { ok: false, ...entryIncomplete(err.issues) };
       throw err;
     }
+  }
+
+  // An edit cannot change these (RELEASE_LOCKED); this is the last look before CBP.
+  if (released && changesReleaseKey(released, body)) {
+    return { ok: false, httpStatus: 409, body: { error: 'The entry number, entry type and port of entry must be those of the release CBP accepted. Change them back first.', code: 'RELEASE_LOCKED' } };
   }
 
   // Drafts save half-typed: every field, and the rules between them (lading
@@ -181,7 +194,7 @@ export async function buildNativeEntry(opts: {
     return { ok: false, ...dataIncomplete(ruleIssues) };
   }
 
-  const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType);
+  const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType) && !released;
   // Foreign invoice values become USD at CBP's certified rate (audit ENG-02).
   let conversions: CurrencyConversion[] = [];
   let usdBody: AbiDocumentBody;
@@ -282,7 +295,11 @@ export async function buildNativeEntry(opts: {
   const aboutClient = opts.withoutClientFile ? [] : await aboutTheClient(opts, doc, body);
   const stop = stopped(aboutClient);
   if (stop) return { ok: false, ...stop };
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings: [...warnings, ...aboutClient] };
+  const differences = released ? releaseDifferences(released, body) : [];
+  const differs: ReleaseDifference[] = differences.length > 0
+    ? [{ code: 'DIFFERS_FROM_RELEASE', message: `This summary differs from the release CBP accepted: ${differences.join(', ')}. Check that the summary is right.` }]
+    : [];
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...aboutClient] };
 }
 
 export async function transmitEntryNative(opts: {
@@ -374,7 +391,9 @@ export async function transmitEntryNative(opts: {
         });
         if (claimed.count !== 1) return false;
         // The entry's row is ours now, so no release can be on its way unseen.
-        if (opts.action === 'ADD') release = await heldByRelease(doc.id, tx);
+        const before = await releaseBefore(doc.id, opts.action === 'ADD', tx);
+        if (!before.ok) release = before.reason;
+        else if (!!before.released !== built.releasedBefore) release = 'The release of this entry just changed, so nothing was sent. Reload the page.';
         return !release;
       },
       ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),

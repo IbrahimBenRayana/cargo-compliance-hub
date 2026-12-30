@@ -4,6 +4,7 @@ import { Router, type NextFunction, type Response } from 'express';
 import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
 import { buildNativeRelease, giveUpRelease } from '../services/cbp/nativeRelease.js';
+import { editBreaksRelease, RELEASE_LOCKED } from '../services/cbp/releaseHold.js';
 import { sendReleaseToCBP } from '../services/releaseWrite.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
@@ -288,6 +289,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       const wrong = await notOurs(db, orgId, parsed.data.clientId);
       if (wrong) return { status: wrong.status, body: wrong.body };
       const unstamped = mergePayload(existing.payload, parsed.data.payload);
+      if (await editBreaksRelease(db, id, existing.payload, unstamped)) return { status: 409, body: RELEASE_LOCKED };
       const merged = stampIorAttestation(existing.payload as { ior?: unknown } | null, unstamped, req.user!);
       entryNumber = merged.entryNumber;
       return { doc: await db.abiDocument.update({ where: { id }, data: { payload: merged, clientId: parsed.data.clientId, ...extractDenormFromPayload(merged) } }) };

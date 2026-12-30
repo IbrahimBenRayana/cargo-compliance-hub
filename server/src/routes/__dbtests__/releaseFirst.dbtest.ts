@@ -57,4 +57,20 @@ describe('a release before the summary', () => {
     expect(await call('POST', '/release/preflight')).toMatchObject({ body: { ready: false, code: 'RELEASE_NOT_ALLOWED' } });
     expect(await call('POST', '/release/give-up')).toMatchObject({ status: 409 });
   });
+
+  it('locks the number, type and port while CBP has, or may have, the release', async () => {
+    const { id, call } = await setup();
+    const payload = (await prisma.abiDocument.findUniqueOrThrow({ where: { id } })).payload as Record<string, any>;
+    const port = (portOfEntry: string) => ({ payload: { location: { ...payload.location, portOfEntry } } });
+    expect(await call('PATCH', '', port('5301'))).toMatchObject({ status: 200 });
+    expect(await call('PATCH', '', port(payload.location.portOfEntry))).toMatchObject({ status: 200 });
+    await call('POST', '/release', SEND);
+    const locked = { status: 409, body: { code: 'RELEASE_LOCKED' } };
+    expect(await call('PATCH', '', port('5301'))).toMatchObject(locked);
+    expect(await call('PATCH', '', { payload: { entryType: '11' } })).toMatchObject(locked);
+    expect(await call('PATCH', '', { payload: { firms: 'Z999' } })).toMatchObject({ status: 200 });
+    // What CBP rejects most often is exactly this.
+    await prisma.cargoRelease.update({ where: { abiDocumentId: id }, data: { status: 'REJECTED', pendingAction: null } });
+    expect(await call('PATCH', '', port('5301'))).toMatchObject({ status: 200 });
+  });
 });

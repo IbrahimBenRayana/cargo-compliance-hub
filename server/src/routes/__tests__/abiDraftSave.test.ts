@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { prisma } = vi.hoisted(() => {
-  const tables = { abiDocument: { findFirst: vi.fn(), update: vi.fn() }, $queryRaw: vi.fn() };
+  const tables = { cargoRelease: { findUnique: vi.fn(async () => null) }, abiDocument: { findFirst: vi.fn(), update: vi.fn() }, $queryRaw: vi.fn() };
   return { prisma: { ...tables, $transaction: async (run: (tx: unknown) => unknown) => run(tables) } };
 });
 vi.mock('../../config/database.js', () => ({ prisma }));

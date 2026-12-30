@@ -471,7 +471,7 @@ describe('what a second look found', () => {
       await answers(d, 'ACCEPTED');
       expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', givenUpAt: null, lastError: null });
       expect(await giveUp(d)).toMatchObject({ httpStatus: 409 });
-      expect(await summary(d)).toMatchObject({ httpStatus: 409 });
+      expect(await summary(d)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
     }
   });
 
@@ -556,5 +556,127 @@ describe('what a second look found', () => {
     await prisma.cbpTransmission.update({ where: { id: failed.id }, data: { alertedFor: 'UNKNOWN' } });
     await flagUnansweredTransmissions({ abi: true, air: true });
     expect((await told(d.id)).filter((t) => /cargo release/.test(t ?? ''))).toEqual([]);
+  });
+});
+
+describe('the summary after the release', () => {
+  const send = (d: Draft, over: Json = {}) => transmitEntryNative({ ...d.args, action: 'ADD', ...over });
+  const ax = async (d: Draft, verdict: string, over: Partial<Message> = {}) =>
+    says({ app: 'AX', verdict, entryNumber: d.bare, tag: (await txNow((await entryNow(d.id)).lastTransmissionId!)).userDataTag, ...over });
+  /** Column 40 of the 10-record: certify this entry for release. */
+  const flag = (wire: string) => wire.split('\n').find((l) => l.startsWith('10'))![39];
+  async function filed() {
+    const d = await accepted();
+    expect(await send(d)).toMatchObject({ httpStatus: 202 });
+    return d;
+  }
+  async function both() {
+    const d = await filed();
+    await ax(d, 'ACCEPTED');
+    return d;
+  }
+
+  it('goes without asking for release again', async () => {
+    const together = await draft();
+    await send(together);
+    const certified = (await txNow((await entryNow(together.id)).lastTransmissionId!)).wireText;
+    expect(flag(certified)).toBe('A');
+    expect(certified).toMatch(/^SE13/m);
+
+    const d = await accepted();
+    expect(await send(d)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+    const entry = await entryNow(d.id);
+    expect(entry).toMatchObject({ status: 'SENT', releaseRequested: false, cargoReleaseStatus: null });
+    const { wireText, payloadSnapshot } = await txNow(entry.lastTransmissionId!);
+    expect(flag(wireText)).toBe(' ');
+    expect(wireText).not.toMatch(/^SE\d/m);
+    expect(payloadSnapshot).toMatchObject({ releaseRequested: false });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE' });
+  });
+
+  it('waits for CBP to accept the release', async () => {
+    const d = await sent();
+    expect(await send(d)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+    await answers(d, 'REJECTED', { reason: 'X' });
+    expect(await send(d)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_FIRST' } });
+    expect(await prisma.cbpTransmission.count({ where: { orgId: d.orgId } })).toBe(1);
+  });
+
+  it('is complete once CBP accepts it, and charged then', async () => {
+    const d = await both();
+    expect(await entryNow(d.id)).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED', cargoReleaseStatus: null });
+    expect(await told(d.id)).toEqual(['CBP accepted the cargo release', 'Entry Accepted by CBP']);
+    expect(await prisma.cbpTransmission.count({ where: { orgId: d.orgId, acceptanceOwed: true } })).toBe(0);
+    // The release's own messages still are the release's.
+    await notices(d, RELEASED);
+    expect(await releaseNow(d.id)).toMatchObject({ releaseDate: '20270301' });
+    expect(await answers(d, 'ACCEPTED', { tag: null })).toMatchObject({ entityType: 'cargo_release' });
+    expect(await entryNow(d.id)).toMatchObject({ status: 'ACCEPTED', cargoReleaseStatus: null });
+  });
+
+  it('rejected, it goes again, still without asking for release', async () => {
+    const d = await filed();
+    await ax(d, 'REJECTED', { reason: 'VALUE MISSING' });
+    expect(await entryNow(d.id)).toMatchObject({ status: 'REJECTED', cbpState: 'NOT_ON_FILE' });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED' });
+    expect(await transmitReleaseNative(d.args)).toMatchObject({ httpStatus: 409 });
+    expect(await send(d)).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+  });
+
+  it('that never left leaves the release as it was', async () => {
+    const d = await accepted();
+    const before = await releaseNow(d.id);
+    unsent();
+    expect(await send(d)).toMatchObject({ httpStatus: 502 });
+    expect(await entryNow(d.id)).toMatchObject({ status: 'DRAFT', pendingAction: null, lastTransmissionId: null });
+    expect(await releaseNow(d.id)).toEqual(before);
+  });
+
+  it('is replaced without asking for release, and cannot be deleted while the release stands', async () => {
+    const d = await both();
+    expect(await send(d, { action: 'DELETE' })).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_STANDS' } });
+    expect(await send(d, { action: 'REPLACE' })).toMatchObject({ httpStatus: 202, body: { releaseRequested: false } });
+    const { wireText } = await txNow((await entryNow(d.id)).lastTransmissionId!);
+    expect(flag(wireText)).toBe(' ');
+    await ax(d, 'REJECTED', { reason: 'X' });
+    expect(await entryNow(d.id)).toMatchObject({ status: 'ACCEPTED', releaseRequested: false });
+  });
+
+  it('says what differs from the release before it goes', async () => {
+    const d = await accepted();
+    await edit(d.id, (p) => { p.manifest[0].invoices[0].items[0].values.totalValueOfGoods += 500; });
+    const asked = await send(d, { acknowledgeWarnings: undefined });
+    expect(asked).toMatchObject({ httpStatus: 409, body: { code: 'CBP_WARNINGS_UNACKNOWLEDGED' } });
+    expect((asked.body.warnings as Json[]).find((w) => w.code === 'DIFFERS_FROM_RELEASE')?.message).toMatch(/value/);
+    expect(await send(d)).toMatchObject({ httpStatus: 202 });
+  });
+
+  it('never goes under another number, type or port than the release', async () => {
+    const d = await accepted();
+    await edit(d.id, (p) => { p.location.portOfEntry = '5301'; });
+    expect(await send(d)).toMatchObject({ httpStatus: 409, body: { code: 'RELEASE_LOCKED' } });
+  });
+
+  it('CBP cancelling the entry ends both, also after both were accepted', async () => {
+    const d = await both();
+    await notices(d, notice('23', '030527'));
+    expect(await entryNow(d.id)).toMatchObject({ status: 'CANCELLED' });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'CANCELLED', cbpState: 'CANCELLED' });
+    expect(await send(d, { action: 'REPLACE' })).toMatchObject({ httpStatus: 409 });
+  });
+
+  it("a release's message is no proof that CBP has the summary", async () => {
+    const d = await accepted();
+    vi.spyOn(cbpTransport, 'send').mockRejectedValue(new Error('timeout'));
+    expect(await send(d)).toMatchObject({ body: { outcome: 'UNKNOWN' } });
+    const tx = (await entryNow(d.id)).lastTransmissionId!;
+    await notices(d, RELEASED);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000);
+    const EMPTIED = { pull: { batches: [], received: 0, unreadable: 0, emptied: true, stored: 0, duplicates: 0, acked: 0, missing: 0 }, dispatch: { dispatched: 0, matched: 0, unmatched: 0, failed: 0 } };
+    vi.spyOn(inboundJob, 'processInbound').mockResolvedValue({ ...EMPTIED, air: EMPTIED } as never);
+    const settle = () => resolveSend({ id: tx, outcome: 'NOT_RECEIVED', reason: 'not there', checkedWhere: 'ACE', reviewed: [], userId: d.userId });
+    expect(await settle()).toEqual({ ok: true, status: 'NOT_RECEIVED' });
+    expect(await entryNow(d.id)).toMatchObject({ status: 'DRAFT', pendingAction: null });
+    expect(await releaseNow(d.id)).toMatchObject({ status: 'ACCEPTED', releaseDate: '20270301' });
   });
 });
