@@ -39,6 +39,8 @@ const one = { where: { id: 1 } };
 const nameOf = (t: Partial<Transmission>) => t.entryNumber ?? t.isfTransactionNumber ?? t.inbondNumber ?? t.awbKey ?? t.reference ?? `record ${t.entityId}`;
 /** An ISF has no number until CBP accepts it: its bill of lading then. */
 const billOf = (record?: RecordRow[]) => record?.[0]?.row.house_bol ?? record?.[0]?.row.master_bol;
+/** The rows of one shipment share this one: an entry and its release, an in-bond and its events. */
+const mainId = (copy: Sent) => copy.record[0]?.row.id;
 const describe = (t: Transmission & { record?: RecordRow[] }) => `${whatOf(t as never).what} ${billOf(t.record) ?? nameOf(t)}`;
 
 /** Not readline: that also ends a line at two characters that can be in a customer's text. */
@@ -171,8 +173,8 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
   let gaveUp: string[] = [];
   try {
     await prisma.$transaction(async (db) => {
-      // An entry gets this only once the send is over; billing goes by it.
-      gaveUp = await writeRecord(db, record.map((r) => (r.table === 'abi_documents' ? { ...r, row: { ...r.row, sent_at: savedAt } } : r)));
+      // An entry gets this only once the send is over; billing goes by it. Not from a release: its summary was not sent then.
+      gaveUp = await writeRecord(db, record.map((r) => (r.table === 'abi_documents' && copy.entityType === 'abi_document' ? { ...r, row: { ...r.row, sent_at: savedAt } } : r)));
       await store(db);
       // What CBP had said already, but was not in the record yet when it was copied: once more.
       await db.cbpInboundMessage.updateMany({
@@ -204,9 +206,9 @@ async function closeUndone(db: Prisma.TransactionClient, copy: Sent, prior: Prio
     ? { entityType: { in: ['inbond_filing', 'inbond_event'] }, priorState: { path: ['filingId'], equals: prior.filingId } }
     : { entityType: copy.entityType, entityId: copy.entityId, priorState: { not: Prisma.AnyNull } };
   const since = previous ? (await db.cbpTransmission.findUnique({ where: { id: previous }, select: { createdAt: true } }))?.createdAt : new Date(0);
-  if (!since) return;
+  const ofRecord = since ? [{ ...sameRecord, createdAt: { gt: since, lt: new Date(copy.savedAt) } }] : [];
   const undone = await db.cbpTransmission.findMany({
-    where: { ...sameRecord, status: 'UNKNOWN', id: { not: copy.id }, createdAt: { gt: since, lt: new Date(copy.savedAt) } },
+    where: { status: 'UNKNOWN', id: { not: copy.id }, OR: [...ofRecord, ...undoneBeside(copy)] },
     select: { id: true, priorState: true },
   });
   for (const { id, priorState } of undone) {
@@ -219,6 +221,15 @@ async function closeUndone(db: Prisma.TransactionClient, copy: Sent, prior: Prio
     // Settled long ago: nobody has to be told now.
     data: { status: 'NOT_RECEIVED', lastError: 'CBP did not receive this, as was found before the restore.', alertedFor: 'NOT_RECEIVED', staffAlertedFor: 'NOT_RECEIVED' },
   });
+}
+
+/** An entry and its release never wait for CBP at once: when one was sent with nothing of the other waiting or on file, CBP did not get the other. */
+function undoneBeside(copy: Sent): Prisma.CbpTransmissionWhereInput[] {
+  const [entityType, table] = copy.entityType === 'cargo_release' ? ['abi_document', 'abi_documents'] : ['cargo_release', 'cargo_releases'];
+  if (!['cargo_release', 'abi_document'].includes(copy.entityType)) return [];
+  const other = copy.record.find((r) => r.table === table)?.row;
+  if (!other || other.pending_action || other.cbp_state !== 'NOT_ON_FILE') return [];
+  return [{ entityType, entityId: other.id, createdAt: { lt: new Date(copy.savedAt) } }];
 }
 
 async function putBackMessage({ environment, mqMessageId, rawText, application, userDataTag, raw, receivedAt }: Received): Promise<void> {
@@ -236,16 +247,17 @@ async function settleAirBills(): Promise<void> {
 
 /** An entry can have been sent before its ISF, and so come back before it. */
 async function relink(sent: Sent[], say?: (line: string) => void): Promise<void> {
-  const latest = new Map(sent.filter((c) => c.entityType === 'abi_document' && c.record.length > 0).map((c) => [c.entityId, c]));
-  for (const copy of say ? new Map(sent.filter((c) => c.record.length > 0).map((c) => [c.entityId, c])).values() : []) {
+  const lastOf = (some: Sent[]) => new Map(some.filter((c) => c.record.length > 0).map((c) => [mainId(c)!, c]));
+  const latest = lastOf(sent.filter((c) => c.entityType === 'abi_document' || c.entityType === 'cargo_release'));
+  for (const copy of say ? lastOf(sent).values() : []) {
     const clientId = copy.record[0].row.client_id as string | null | undefined;
     if (clientId && !(await prisma.client.findUnique({ where: { id: clientId }, select: { id: true } }))) say!(`LINK LOST: the client chosen for ${describe(copy)} is lost. Add the client again and choose it.`);
   }
-  for (const copy of latest.values()) {
+  for (const [entryId, copy] of latest) {
     const { filing_id: filingId, manifest_query_id: lookup } = copy.record[0].row as unknown as { filing_id: string | null; manifest_query_id: string | null };
     if (say && lookup && !(await prisma.manifestQuery.findUnique({ where: { id: lookup }, select: { id: true } }))) say(`LINK LOST: the bill lookup of ${describe(copy)} is lost.`);
     if (!filingId) continue;
-    if (await prisma.filing.findUnique({ where: { id: filingId }, select: { id: true } })) await prisma.abiDocument.updateMany({ where: { id: copy.entityId, filingId: null }, data: { filingId } });
+    if (await prisma.filing.findUnique({ where: { id: filingId }, select: { id: true } })) await prisma.abiDocument.updateMany({ where: { id: entryId, filingId: null }, data: { filingId } });
     else say?.(`LINK LOST: ${describe(copy)} was linked to an ISF that was never sent, and is lost.`);
   }
 }
@@ -267,7 +279,8 @@ async function billMissed(sent: Sent[], say: (line: string) => void): Promise<vo
 async function isBack(copy: Sent, sent: Sent[]): Promise<boolean> {
   // This database knows that it never reached CBP: the record was put back then.
   if (await prisma.cbpTransmission.count({ where: { id: copy.id, status: { in: ['FAILED', 'NOT_RECEIVED'] } } })) return true;
-  const [row] = await readRecord(copy.entityType, copy.entityId);
+  const rows = await readRecord(copy.entityType, copy.entityId);
+  const row = copy.entityType === 'cargo_release' ? rows.at(-1) : rows[0];
   if (!row) return false;
   const pointer = row.row.last_transmission_id;
   return !copy.priorState || sent.some((c) => c.id === pointer && c.number >= copy.number);
@@ -277,13 +290,13 @@ async function isBack(copy: Sent, sent: Sent[]): Promise<boolean> {
 async function sameShipment(copy: Sent): Promise<string[]> {
   const row = copy.record[0]?.row as Record<string, string | null> | undefined;
   if (!row || !copy.orgId || copy.action !== 'A') return [];
-  const unsent = { orgId: copy.orgId, id: { not: copy.entityId }, lastTransmissionId: null };
+  const unsent = { orgId: copy.orgId, id: { not: mainId(copy) }, lastTransmissionId: null };
   if (copy.entityType === 'filing' && (row.house_bol || row.master_bol)) {
     const bill = row.house_bol ? { houseBol: row.house_bol } : { masterBol: row.master_bol };
     return (await prisma.filing.findMany({ where: { ...unsent, ...bill, status: 'draft' }, select: { id: true } })).map((r) => r.id);
   }
-  if (copy.entityType === 'abi_document' && row.mbol_number) {
-    return (await prisma.abiDocument.findMany({ where: { ...unsent, mbolNumber: row.mbol_number, hbolNumber: row.hbol_number, status: 'DRAFT' }, select: { id: true } })).map((r) => r.id);
+  if ((copy.entityType === 'abi_document' || copy.entityType === 'cargo_release') && row.mbol_number) {
+    return (await prisma.abiDocument.findMany({ where: { ...unsent, cargoRelease: null, mbolNumber: row.mbol_number, hbolNumber: row.hbol_number, status: 'DRAFT' }, select: { id: true } })).map((r) => r.id);
   }
   if (copy.entityType === 'inbond_filing' && row.inbond_number) {
     return (await prisma.inbondFiling.findMany({ where: { ...unsent, inbondNumber: row.inbond_number }, select: { id: true } })).map((r) => r.id);
@@ -309,9 +322,10 @@ async function leftToDo({ sentSince: sent, assigned }: Awaited<ReturnType<typeof
   const held = await prisma.shipmentCharge.findMany({ where: { lastError: HELD_AFTER_RESTORE, updatedAt: { gte: since } }, select: { orgId: true, filingId: true, abiDocumentId: true, amountCents: true } });
   const records = new Map(sent.map((c) => [c.id, c.record]));
   const lines = unsettled.map((t) => `CHECK IN ACE: ${describe({ ...(t as Transmission), record: records.get(t.id) })}, sent ${t.createdAt.toISOString()}. CBP may or may not have it. Settle it on the CBP traffic page.`);
+  const said = new Set<string>();
   for (const copy of sent) {
     if (copy.record.length > 0 && !(await isBack(copy, sent))) lines.push(`NOT PUT BACK: ${describe(copy)}, sent ${copy.savedAt}. Enter it by hand from copy ${copy.number}, and do not send it again before checking ACE.`);
-    for (const id of await sameShipment(copy)) lines.push(`SAME SHIPMENT: draft ${id} is for the shipment of ${describe(copy)}, which was sent. Delete the draft unless it is needed too.`);
+    for (const id of await sameShipment(copy)) if (!said.has(`${mainId(copy)} ${id}`) && said.add(`${mainId(copy)} ${id}`)) lines.push(`SAME SHIPMENT: draft ${id} is for the shipment of ${describe(copy)}, which was sent. Delete the draft unless it is needed too.`);
   }
   for (const { entryNumber } of assigned) {
     const flat = entryNumber.replace(/-/g, '');

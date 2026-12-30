@@ -19,6 +19,8 @@ import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { scopeWhere } from './dispatcher.js';
 import { answersRead, processInbound } from './inboundJob.js';
 import { isChange } from './latestSend.js';
+import { heldSend, repeatsRejection } from './releaseVerdicts.js';
+import { summarizeResponse } from './responses.js';
 import { UNSOLICITED, couldBeAbout, isAir } from './unanswered.js';
 import { restore, type PriorState } from './unsentRollback.js';
 
@@ -70,7 +72,8 @@ async function decide(db: Prisma.TransactionClient, request: ResolveRequest, rea
   await db.$queryRaw`SELECT id FROM cbp_transmissions WHERE id = ${request.id}::uuid FOR UPDATE`;
   const tx = await db.cbpTransmission.findUnique({ where: { id: request.id } });
   if (!tx) return refuse('NOT_FOUND', 'Transmission not found.');
-  if (tx.status !== 'UNKNOWN') return refuse('NOT_UNKNOWN', `This send is ${tx.status}. Only one with an unknown outcome can be settled here.`);
+  const maybeRejected = request.outcome === 'NOT_RECEIVED' && await mayBeRejected(tx, db);
+  if (tx.status !== 'UNKNOWN' && !maybeRejected) return refuse('NOT_UNKNOWN', `This send is ${tx.status}. Only one with an unknown outcome can be settled here.`);
 
   const started = tx.sendStartedAt ?? tx.createdAt;
   let reviewedMessages: string[] = [];
@@ -123,6 +126,24 @@ function numbersOf(tx: CbpTransmission): { texts: string[]; named: (rawText: str
   };
 }
 
+/** Rejections without our tag that repeat an earlier one word for word, and so were not taken for the answer to this send. */
+async function repeats(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<Set<string>> {
+  const { entryNumber } = tx;
+  if (!entryNumber) return new Set();
+  const rows = await db.cbpInboundMessage.findMany({
+    where: { environment: tx.environment, application: 'SX', userDataTag: null, matchedEntityType: null, dispatchedAt: { not: null }, receivedAt: { gte: tx.createdAt } },
+    select: { id: true, application: true, rawText: true },
+  });
+  const { named } = numbersOf(tx);
+  const found = await Promise.all(rows.filter((r) => named(r.rawText)).map(async (r) =>
+    (await repeatsRejection(tx, entryNumber, summarizeResponse(r.application, r.rawText.split('\n')))) ? [r.id] : []));
+  return new Set(found.flat());
+}
+
+/** A release still waiting, while CBP repeated an earlier rejection: perhaps that is its answer. Our staff may settle it then. */
+export const mayBeRejected = async (tx: CbpTransmission, db: Prisma.TransactionClient = prisma): Promise<boolean> =>
+  tx.status === 'SENT' && tx.entityType === 'cargo_release' && (await repeats(db, tx)).size > 0;
+
 /** What CBP sent since: `answers` show, or may show once handled, that it has this send; `unclear` is for a person to read. */
 async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): Promise<{ answers: HeldMessage[]; unclear: HeldMessage[] }> {
   const air = isAir(tx);
@@ -155,19 +176,29 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
   const tags = rows.flatMap((r) => r.userDataTag ?? []);
   const others = new Set((await db.cbpTransmission.findMany({ where: { userDataTag: { in: tags }, id: { not: tx.id } }, select: { userDataTag: true } })).map((t) => t.userDataTag));
   const change = isChange(tx);
+  // A summary that did not ask for release: what CBP says of the release sent before it says nothing about the summary.
+  const releasedBefore = tx.entityType === 'abi_document' && (tx.payloadSnapshot as { releaseRequested?: boolean } | null)?.releaseRequested === false
+    && !!(await db.cargoRelease.findUnique({ where: { abiDocumentId: tx.entityId! }, select: { id: true } }));
+
+  const again = await repeats(db, tx);
+  const release = tx.entityType === 'cargo_release' && tx.entityId ? await db.cargoRelease.findUnique({ where: { id: tx.entityId }, select: { cbpState: true, acceptedVersion: true } }) : null;
+  const held = heldSend(release);
 
   /** Whether a message shows that CBP has this send; null when it is about something else. */
   function shows(row: (typeof rows)[number]): 'has it' | 'unclear' | null {
     // "Not on file", "deleted" or "not authorized", in answer to a status query.
     const notOnFile = air && tx.application !== 'FSQ' && /^FSC\/0[013]/m.test(row.rawText);
+    // About the send of this release that CBP does have.
+    if (held && held !== tx.id && row.transmissionId === held) return null;
     if (row.transmissionId && earlierIds.includes(row.transmissionId)) {
       // Refused then, or about the version before this change: that says nothing about this send.
       return change || notOnFile || refused(row.parsed) ? 'unclear' : 'has it';
     }
-    if (row.userDataTag && earlierTags.includes(row.userDataTag)) return 'unclear';
+    if ((row.userDataTag && earlierTags.includes(row.userDataTag)) || again.has(row.id)) return 'unclear';
     if (row.userDataTag && others.has(row.userDataTag)) return null;
     if (row.userDataTag === tx.userDataTag || !row.dispatchedAt) return 'has it';
     const linked = row.transmissionId === tx.id;
+    if (releasedBefore && ['SX', 'SO'].includes((row.application ?? '').trim())) return row.matchedEntityType === 'cargo_release' ? null : 'unclear';
     if (linked || named(row.rawText)) {
       if (notOnFile) return 'unclear';
       // CBP writes about a record it already had whether or not the change to it arrived; an ABI answer to the change has our tag.
@@ -201,17 +232,23 @@ async function putBack(db: Prisma.TransactionClient, tx: CbpTransmission): Promi
   if (!tx.priorState || !tx.entityId) return null; // a question to CBP: nothing changed
   const prior = tx.priorState as unknown as PriorState;
   const { restored, after } = await restore(db, { id: tx.id, entityId: tx.entityId }, prior);
-  if (!restored && (await recordExists(db, prior, tx.entityId))) {
+  if (!restored && (await recordExists(db, prior, tx.entityId, tx.id))) {
     refuse('RECORD_CHANGED', 'The filing has changed since this send, which can mean that CBP has it. A developer has to look at it.');
   }
   return after;
 }
 
-async function recordExists(db: Prisma.TransactionClient, prior: PriorState, entityId: string): Promise<boolean> {
+async function recordExists(db: Prisma.TransactionClient, prior: PriorState, entityId: string, sendId: string): Promise<boolean> {
   switch (prior.kind) {
     case 'filing': return !!(await db.filing.findUnique({ where: { id: entityId }, select: { id: true } }));
     case 'inbond': return !!(await db.inbondFiling.findUnique({ where: { id: prior.filingId }, select: { id: true } }));
     case 'air_house_waybill': return !!(await db.airHouseWaybill.findUnique({ where: { id: entityId }, select: { id: true } }));
+    case 'cargo_release': {
+      const release = await db.cargoRelease.findUnique({ where: { id: entityId }, select: { cbpState: true, acceptedVersion: true } });
+      // CBP accepted an earlier send while this one waited: there is nothing to put back.
+      const held = heldSend(release);
+      return !!release && (!held || held === sendId);
+    }
     case 'abi_document': return !!(await db.abiDocument.findUnique({ where: { id: entityId }, select: { id: true } }));
   }
 }

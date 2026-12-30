@@ -7,6 +7,7 @@ export type ActionKind =
   | 'isf_no_date' | 'isf_on_hold' | 'isf_draft'
   | 'entry_rejected' | 'entry_change_rejected' | 'entry_release_rejected'
   | 'entry_draft' | 'entry_needed'
+  | 'release_rejected' | 'summary_late' | 'summary_due' | 'summary_to_send'
   | 'cbp_no_response' | 'cbp_outcome_unknown' | 'cbp_conditional' | 'tracking_hold';
 
 export interface ActionItem {
@@ -17,7 +18,7 @@ export interface ActionItem {
   ref: string;
   party: string | null;
   meta: string | null;
-  due: { at: string; basis: 'LADING' | 'ETD_ESTIMATE' } | null;
+  due: { at: string; basis: 'LADING' | 'ETD_ESTIMATE' | 'SUMMARY' } | null;
   occurredAt: string;
   group: { id: string; count: number; label: string } | null;
   primary: { label: string; href: string; enabled: boolean; disabledReason: string | null };

@@ -112,7 +112,7 @@ async function liveEntries(tx: Prisma.TransactionClient, self: { id: string; org
   // Only what names a bill leaves the database: an entry can have hundreds of lines.
   const slim = (column: string) => `jsonb_build_object('modeOfTransport', ${column}->'modeOfTransport', 'manifest', (
     SELECT jsonb_agg(jsonb_build_object('bill', m->'bill', 'carrier', m->'carrier')) FROM jsonb_path_query(${column}, '$.manifest[*]') AS m))`;
-  const rows = await tx.$queryRawUnsafe<Array<{ id: string; status: string; createdAt: Date; entryNumber: string | null; live: boolean; now: unknown; accepted: unknown; sent: Bill[][] | null }>>(`
+  const rows = await tx.$queryRawUnsafe<Array<{ id: string; status: string; createdAt: Date; entryNumber: string | null; live: boolean; now: unknown; accepted: unknown; released: unknown; sent: Bill[][] | null }>>(`
     WITH broke_off AS (
       SELECT correlation_id AS id, jsonb_agg(request_payload->'bills') AS bills FROM submission_logs
       WHERE org_id = $1::uuid AND method = 'POST' AND url IN ('/api/abi/documents', '/api/abi/send') AND (error_message IS NOT NULL OR response_status IS NULL)
@@ -123,13 +123,17 @@ async function liveEntries(tx: Prisma.TransactionClient, self: { id: string; org
         OR (status = 'DRAFT' AND last_transmission_id IS NULL AND (cc_document_id IS NOT NULL OR sent_at IS NOT NULL))) AS live
       FROM abi_documents WHERE org_id = $1::uuid AND id <> $2::uuid
     )
-    SELECT e.id, status, created_at AS "createdAt", entry_number AS "entryNumber", live, ${slim('payload')} AS now, ${slim(`(accepted_version->'payload')`)} AS accepted, b.bills AS sent
+    SELECT e.id, e.status, e.created_at AS "createdAt", e.entry_number AS "entryNumber", live, ${slim('e.payload')} AS now, ${slim(`(e.accepted_version->'payload')`)} AS accepted, b.bills AS sent,
+      CASE WHEN r.id IS NOT NULL THEN ${slim("(t.payload_snapshot->'payload')")} END AS released
     FROM entries e LEFT JOIN broke_off b ON b.id = e.id::text
-    WHERE live OR b.id IS NOT NULL
-    ORDER BY created_at DESC`, self.orgId, self.id);
+    -- A release sent before the summary, as CBP got it: the entry can have been changed since.
+    LEFT JOIN cargo_releases r ON r.abi_document_id = e.id AND e.status <> 'CANCELLED' AND (r.pending_action IS NOT NULL OR r.cbp_state = 'ON_FILE')
+    LEFT JOIN cbp_transmissions t ON t.id = r.last_transmission_id
+    WHERE live OR b.id IS NOT NULL OR r.id IS NOT NULL
+    ORDER BY e.created_at DESC`, self.orgId, self.id);
   // What CBP holds counts as well as what is being changed.
   // What may have arrived counts whatever became of the entry here.
-  return rows.map(({ now, accepted, sent, live, ...r }) => ({ ...r, bills: [...(live ? [...entryBills(now), ...entryBills(accepted)] : []), ...(sent ?? []).flat()] }));
+  return rows.map(({ now, accepted, released, sent, live, ...r }) => ({ ...r, bills: [...(live ? [...entryBills(now), ...entryBills(accepted)] : []), ...entryBills(released), ...(sent ?? []).flat()] }));
 }
 
 /** Where CustomsCity passes a record on to CBP. It keeps an entry until it is told to send it; an ISF-5 leaves at once. */
@@ -142,6 +146,8 @@ export async function earlierSendUnknown(tx: Prisma.TransactionClient, kind: Kin
   if (!broke) return false;
   // A later one that went out settles it: that was somebody's decision. A later refusal does not.
   if (await tx.cbpTransmission.count({ where: { entityType: kind, entityId: id, action: 'A', status: 'SENT', createdAt: { gt: broke.createdAt } } })) return false;
+  const release = kind === 'abi_document' && await tx.cargoRelease.findUnique({ where: { abiDocumentId: id }, select: { id: true } });
+  if (release && await tx.cbpTransmission.count({ where: { entityType: 'cargo_release', entityId: release.id, status: { in: ['SENT', 'ACCEPTED'] }, createdAt: { gt: broke.createdAt } } })) return false;
   return !(await tx.submissionLog.findFirst({
     where: { ...about, url: { in: ['/api/send', '/api/send (amendment)', CANCELLATION_TAKEN.url, '/api/abi/send'] }, responseStatus: { lt: 400 }, errorMessage: null, createdAt: { gt: broke.createdAt } }, select: { id: true },
   }));

@@ -243,3 +243,32 @@ describe('words on the page', () => {
     expect(primaryFor({ kind: 'entry_rejected', lane: 'now', due: null }, { filingId: 'f', entryId: 'e' }, true).href).toBe('/abi-documents/e');
   });
 });
+
+describe('entries whose release went before their summary', () => {
+  const release = (over: object = {}) => ({
+    status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, acceptedAt: days(-3), givenUpAt: null, releaseDate: '20261015',
+    lastTransmissionId: 'r1', summaryDue: '20261029', lastError: null, updatedAt: hours(0), ...over,
+  }) as EntryRow['release'];
+  const waiting = { status: 'SENT', cbpState: 'NOT_ON_FILE', pendingAction: 'ADD', acceptedAt: null, releaseDate: null, summaryDue: null };
+
+  it('counts late and due-today summaries, and leaves the ISF cutoff alone', () => {
+    const s = buildSummary(data({ entries: [entry({ release: release() }), entry({ release: release({ summaryDue: '20261030' }) }), entry({ release: release({ summaryDue: '20261103' }) })] }), opts);
+    expect(s.actions.items.map((i) => [i.title, i.primary.label])).toEqual([['Entry summary late', 'Finish summary'], ['Entry summary due', 'Finish summary'], ['Entry summary due', 'Finish summary']]);
+    expect(s.attention).toMatchObject({ now: 2, soon: 1, overdue: 1, nextCutoffAt: null });
+    expect(s.filters.find((f) => f.key === 'due_today')?.count).toBe(1);
+  });
+
+  it('lists a release that waits for CBP, by the answer to its own send', () => {
+    const e = entry({ release: release(waiting) });
+    const s = buildSummary(data({ entries: [e], transmissions: new Map([['r1', { status: 'SENT', sentAt: hours(-1) }]]) }), opts);
+    expect(s.awaiting).toMatchObject({ count: 1, noResponse: 1, items: [{ id: `entry:${e.id}`, state: 'NO_RESPONSE', sentAt: hours(-1).toISOString() }] });
+    expect(s.actions.items).toMatchObject([{ kind: 'cbp_no_response' }]);
+  });
+
+  it('gives the reason of the release that was rejected, not of an older summary', () => {
+    const lastError = JSON.stringify({ summary: 'Rejected by CBP', errors: [{ code: '001', narrative: 'BILL NOT ON FILE', blocking: true }] });
+    const s = buildSummary(data({ entries: [entry({ lastError: 'OLD', release: release({ ...waiting, status: 'REJECTED', pendingAction: null, lastError }) })] }), opts);
+    expect(s.actions.items).toMatchObject([{ kind: 'release_rejected', title: expect.stringMatching(/^Release rejected: .*bill not on file/i), primary: { label: 'Fix release' } }]);
+    expect(s.filters.find((f) => f.key === 'rejected')?.count).toBe(1);
+  });
+});

@@ -65,10 +65,14 @@ async function filingsOf(orgId: string, clientId: string) {
     SELECT 'isf' AS kind, id, filing_type AS type, coalesce(nullif(house_bol, ''), nullif(master_bol, '')) AS ref, NULL AS bill, status, submitted_at AS sent, created_at AS created, client_id
     FROM filings WHERE org_id = ${orgId}::uuid AND (client_id = ${clientId}::uuid OR id = ANY(${ids}::uuid[]))
     UNION ALL
-    SELECT 'entry', id, entry_type, entry_number, coalesce(nullif(hbol_number, ''), nullif(mbol_number, '')),
-      -- As the entries list says it (src/components/entries/cbpErrors.ts).
-      CASE WHEN on_file_uncertain AND pending_action IS NULL AND cbp_state = 'ON_FILE' AND status <> 'CANCELLED' THEN 'REPLACEMENT_REJECTED' ELSE status END, sent_at, created_at, client_id
-    FROM abi_documents WHERE org_id = ${orgId}::uuid AND (client_id = ${clientId}::uuid OR id = ANY(${ids}::uuid[]))
+    SELECT 'entry', e.id, e.entry_type, e.entry_number, coalesce(nullif(hbol_number, ''), nullif(mbol_number, '')),
+      -- As the entries list says it (src/components/entries/cbpErrors.ts and release.ts).
+      CASE WHEN e.on_file_uncertain AND e.pending_action IS NULL AND e.cbp_state = 'ON_FILE' AND e.status <> 'CANCELLED' THEN 'REPLACEMENT_REJECTED'
+        WHEN r.id IS NOT NULL AND (e.status = 'DRAFT' OR (e.status = 'REJECTED' AND e.pending_action IS NULL AND e.cbp_state <> 'ON_FILE' AND NOT coalesce(e.responded_at >= r.accepted_at, false)))
+          THEN CASE WHEN r.status = 'ACCEPTED' AND r.release_date IS NOT NULL THEN 'RELEASED' ELSE 'RELEASE_' || r.status END
+        ELSE e.status END, e.sent_at, e.created_at, e.client_id
+    FROM abi_documents AS e LEFT JOIN cargo_releases AS r ON r.abi_document_id = e.id AND r.given_up_at IS NULL AND r.status <> 'NOT_SENT'
+    WHERE e.org_id = ${orgId}::uuid AND (e.client_id = ${clientId}::uuid OR e.id = ANY(${ids}::uuid[]))
     UNION ALL
     SELECT 'inbond', id, entry_type, inbond_number, primary_bill, status, submitted_at, created_at, client_id
     FROM inbond_filings WHERE org_id = ${orgId}::uuid AND client_id = ${clientId}::uuid

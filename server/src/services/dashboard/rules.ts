@@ -7,6 +7,8 @@
  * Everything here describes stored state; nothing promises what CBP will do.
  */
 import { isfFilingDeadline } from '../isfDeadline.js';
+import { shownStatus, type ReleaseState } from '../cbp/releaseLifecycle.js';
+import { endOfEasternDay, workingDaysLeft } from '../cbp/summaryDue.js';
 import { isOverdue } from '../cbp/unanswered.js';
 
 const HOUR = 3_600_000;
@@ -20,6 +22,9 @@ const ACCEPTED_LOOKBACK_DAYS = 30;
 const ENTRY_NEEDED_MAX_DAYS_PAST_ARRIVAL = 15;
 const ENTRY_NEEDED_SOON_DAYS = 5;
 const ENTRY_NEEDED_UNKNOWN_ARRIVAL_DAYS = 60;
+/** Working days left to send the summary of a released entry. */
+const SUMMARY_NOW_DAYS = 1;
+const SUMMARY_SOON_DAYS = 5;
 
 export type Lane = 'now' | 'soon' | 'later';
 export type Stage = 'isf_to_send' | 'isf_sent' | 'entry_needed' | 'entry_to_send' | 'entry_sent' | 'accepted';
@@ -28,9 +33,11 @@ export type ActionKind =
   | 'isf_no_date' | 'isf_on_hold' | 'isf_draft'
   | 'entry_rejected' | 'entry_change_rejected' | 'entry_release_rejected'
   | 'entry_draft' | 'entry_needed'
+  /** Of an entry whose cargo release went to CBP before its summary. */
+  | 'release_rejected' | 'summary_late' | 'summary_due' | 'summary_to_send'
   | 'cbp_no_response' | 'cbp_outcome_unknown' | 'cbp_conditional' | 'tracking_hold';
 
-export interface Due { at: Date; basis: 'LADING' | 'ETD_ESTIMATE' }
+export interface Due { at: Date; basis: 'LADING' | 'ETD_ESTIMATE' | 'SUMMARY' }
 export interface Classification { kind: ActionKind; lane: Lane; due: Due | null }
 export interface TransmissionFacts { status: string; sentAt: Date | null }
 
@@ -50,6 +57,14 @@ export interface FilingFacts {
   updatedAt: Date;
 }
 
+/** A cargo release sent before its summary (cbp/releaseLifecycle.ts), while the entry is on that path. */
+export interface ReleaseFacts extends ReleaseState {
+  lastTransmissionId: string | null;
+  summaryDue: string | null;
+  lastError: string | null;
+  updatedAt: Date;
+}
+
 export interface EntryFacts {
   id: string;
   filingId: string | null;
@@ -65,6 +80,7 @@ export interface EntryFacts {
   lastError: string | null;
   respondedAt: Date | null;
   updatedAt: Date;
+  release?: ReleaseFacts | null;
 }
 
 /** Computed from the dates rather than `filingDeadline`, so it always follows the current rule. */
@@ -137,9 +153,30 @@ export function classifyFiling(
   }
 }
 
+/** The summary has not gone, or CBP rejected it, so a release sent before it decides what is next. */
+export const summaryIsOpen = (e: EntryFacts): boolean => !e.pendingAction && e.cbpState === 'NOT_ON_FILE' && (e.status === 'DRAFT' || e.status === 'REJECTED');
+
+/** What waits for CBP: the summary, or the release before it. */
+export const waitingSend = (e: EntryFacts): { lastTransmissionId: string | null } | null =>
+  (e.pendingAction ? e : summaryIsOpen(e) && e.release?.pendingAction ? e.release : null);
+
+function classifyRelease(e: EntryFacts, r: ReleaseFacts, tx: TransmissionFacts | undefined, now: Date): Classification | null {
+  if (r.pendingAction) return inFlight(tx, now);
+  if (r.status === 'REJECTED') return { kind: 'release_rejected', lane: 'now', due: null };
+  if (r.status !== 'ACCEPTED') return null;
+  const due: Due | null = shownStatus(r) === 'RELEASED' && r.summaryDue ? { at: endOfEasternDay(r.summaryDue), basis: 'SUMMARY' } : null;
+  // An older rejection was about the summary and its release together.
+  if (e.status === 'REJECTED' && e.respondedAt && r.acceptedAt && e.respondedAt >= r.acceptedAt) return { kind: 'entry_rejected', lane: 'now', due };
+  if (!due) return { kind: 'summary_to_send', lane: 'later', due: null };
+  const left = workingDaysLeft(r.summaryDue!, now);
+  if (left < 0) return { kind: 'summary_late', lane: 'now', due };
+  return { kind: 'summary_due', lane: left <= SUMMARY_NOW_DAYS ? 'now' : left <= SUMMARY_SOON_DAYS ? 'soon' : 'later', due };
+}
+
 export function classifyEntry(e: EntryFacts, ctx: { transmission?: TransmissionFacts }, now: Date): Classification | null {
   if (e.status === 'CANCELLED') return null;
   if (e.pendingAction) return inFlight(ctx.transmission, now);
+  if (summaryIsOpen(e) && e.release) return classifyRelease(e, e.release, ctx.transmission, now);
   // CBP may have deleted the summary; that outranks a release it rejected earlier.
   if (e.onFileUncertain && e.cbpState === 'ON_FILE') return { kind: 'entry_change_rejected', lane: 'now', due: null };
   switch (e.status) {
@@ -172,7 +209,7 @@ export function stageOf(f: FilingFacts | null, entries: EntryFacts[], opts: { ab
   const filing = f && f.status !== 'cancelled' ? f : null;
 
   if (filing && (filing.pendingAction || ['submitted', 'pending_cbp', 'on_hold'].includes(filing.status))) return 'isf_sent';
-  if (live.some((e) => e.pendingAction || e.status === 'SENDING' || e.status === 'SENT')) return 'entry_sent';
+  if (live.some((e) => waitingSend(e) || e.status === 'SENDING' || e.status === 'SENT')) return 'entry_sent';
   if (live.some((e) => e.status === 'DRAFT' || e.status === 'REJECTED')) return 'entry_to_send';
   if (live.some((e) => e.status === 'ACCEPTED' && within(e.respondedAt ?? e.updatedAt, ACCEPTED_LOOKBACK_DAYS))) return 'accepted';
   if (!filing) return null;
@@ -183,8 +220,8 @@ export function stageOf(f: FilingFacts | null, entries: EntryFacts[], opts: { ab
 
 const LANE_RANK: Record<Lane, number> = { now: 0, soon: 1, later: 2 };
 
-export const REJECTED_KINDS: ReadonlySet<ActionKind> = new Set(['isf_rejected', 'isf_change_rejected', 'entry_rejected', 'entry_change_rejected', 'entry_release_rejected']);
-const pressing = (kind: ActionKind) => (kind === 'isf_overdue' || REJECTED_KINDS.has(kind) ? 0 : 1);
+export const REJECTED_KINDS: ReadonlySet<ActionKind> = new Set(['isf_rejected', 'isf_change_rejected', 'entry_rejected', 'entry_change_rejected', 'entry_release_rejected', 'release_rejected']);
+const pressing = (kind: ActionKind) => (kind === 'isf_overdue' || kind === 'summary_late' || REJECTED_KINDS.has(kind) ? 0 : 1);
 
 interface Ranked { kind: ActionKind; lane: Lane; due: Due | null; occurredAt: Date; id: string }
 

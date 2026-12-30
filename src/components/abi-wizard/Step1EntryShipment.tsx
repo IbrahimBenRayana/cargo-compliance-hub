@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { abiDocumentsApi } from '@/api/client';
 import type { ABIDocumentDraft, AbiDocument } from '@/api/client';
 import { validateEntryNumberLocal } from '@/lib/entryNumber';
+import { keyLocked } from '@/components/entries/release';
 import { Button } from '@/components/ui/button';
 import { ENTRY_TYPES, MODES_OF_TRANSPORT } from '@/data/abiEnums';
 import { ENTRY_PORTS } from '@/data/schedule-d-ports';
@@ -29,7 +30,10 @@ export interface StepProps {
   errors?: Record<string, string>;
 }
 
-export default function Step1EntryShipment({ value, onChange, errors = {} }: StepProps) {
+export default function Step1EntryShipment({ value, onChange, doc, errors = {} }: StepProps) {
+  // CBP knows the release by these three. An entry that has moved away from it can still go back.
+  const locked = keyLocked(doc);
+  const numberLocked = !locked && !!doc?.cargoRelease?.numberLocked;
   const dates = value.dates || {};
   const location = value.location || {};
 
@@ -82,10 +86,23 @@ export default function Step1EntryShipment({ value, onChange, errors = {} }: Ste
         description="Identify the filing type and how the cargo is arriving."
       />
 
+      {locked && (
+        <p className="rounded-lg bg-info-tint px-4 py-3 text-[13px]">
+          The release went to CBP under this entry number, so the number, entry type and port of entry cannot change now.
+        </p>
+      )}
+
+      {numberLocked && (
+        <p className="rounded-lg bg-info-tint px-4 py-3 text-[13px]">
+          CBP may have a release under this entry number, so the number cannot change. If it is wrong, contact MyCargoLens support.
+        </p>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <SelectField
           label="Entry Type"
           required
+          disabled={locked}
           value={value.entryType || '01'}
           onChange={(v) => onChange({ entryType: v as '01' | '03' | '11' | '86' })}
           options={ENTRY_TYPES}
@@ -108,6 +125,7 @@ export default function Step1EntryShipment({ value, onChange, errors = {} }: Ste
         <TextField
           label="Entry Number"
           required
+          disabled={locked || numberLocked}
           value={value.entryNumber || ''}
           onChange={(v) => onChange({ entryNumber: v.toUpperCase() })}
           placeholder="S4G12580927 or S4G-1258092-7"
@@ -121,7 +139,7 @@ export default function Step1EntryShipment({ value, onChange, errors = {} }: Ste
             variant="outline"
             size="sm"
             onClick={handleDraw}
-            disabled={drawing}
+            disabled={drawing || locked || numberLocked}
           >
             {drawing ? (
               <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
@@ -169,6 +187,7 @@ export default function Step1EntryShipment({ value, onChange, errors = {} }: Ste
         <ComboboxField
           label="Port of Entry"
           required
+          disabled={locked}
           value={location.portOfEntry || ''}
           onChange={(v) => setLocation({ portOfEntry: v })}
           options={ENTRY_PORTS}

@@ -26,6 +26,8 @@ const WORDS: Record<string, string> = {
   'abi_document.sent': 'Entry sent',
   'abi_document.import_lines': 'Entry lines imported',
   'entry.native_add': 'Entry send to CBP started',
+  'release.native_add': 'Cargo release send to CBP started',
+  'release.given_up': 'Separate cargo release given up',
   'entry.native_replace': 'Change to an entry: send to CBP started',
   'entry.native_delete': 'Cancellation of an entry: send to CBP started',
   'entry.send_anyway': 'Entry sent despite warnings',

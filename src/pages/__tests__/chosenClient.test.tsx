@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const auth = vi.hoisted(() => ({ role: 'operator' }));
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: true } } }) }));
+vi.mock('@/hooks/useAuth', () => ({ useAuthStore: () => false, useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: true } } }) }));
 vi.mock('@/components/wizard/SameBillNotice', () => ({ SameBillNotice: () => null }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 Element.prototype.scrollIntoView = () => {};

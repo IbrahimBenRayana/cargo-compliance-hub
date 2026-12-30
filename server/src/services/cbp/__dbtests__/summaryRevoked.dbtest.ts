@@ -131,7 +131,7 @@ it('an end stays one when we do not know when CBP accepted the entry', async () 
 });
 
 describe('CBP cancels the entry (SO 23) before we handled that it accepted it', () => {
-  const cancel = (docId: string) => applyEntryStatusNotice({ docId, summary: { application: 'SO', verdict: 'INFO', conditions: [], keys: {}, notices: [{ code: '23', narrative: 'ENTRY CANCELLED', date: '122526', time: '0101' }] } });
+  const cancel = (docId: string) => applyEntryStatusNotice({ number: null, docId, summary: { application: 'SO', verdict: 'INFO', conditions: [], keys: {}, notices: [{ code: '23', narrative: 'ENTRY CANCELLED', date: '122526', time: '0101' }] } });
 
   it.each([['ax', 'sx'], ['sx', 'ax']])('stays cancelled, and what CBP accepted is billed once (%s first)', async (...order) => {
     const bill = vi.spyOn(billing, 'billShipment');

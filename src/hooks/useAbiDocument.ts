@@ -37,8 +37,8 @@ export function useAbiDocumentFacets(params: Parameters<typeof abiDocumentsApi.f
 }
 
 /** How often to look for CBP's answer: until the summary's verdict, then slower while the release has none. */
-export function entryAnswerPoll(entry?: { status: string; pendingAction?: string | null; releaseRequested?: boolean; cargoReleaseStatus?: string | null }): number | false {
-  if (entry?.pendingAction) return 10_000;
+export function entryAnswerPoll(entry?: { status: string; pendingAction?: string | null; releaseRequested?: boolean; cargoReleaseStatus?: string | null; cargoRelease?: { pendingAction: string | null } | null }): number | false {
+  if (entry?.pendingAction || entry?.cargoRelease?.pendingAction) return 10_000;
   return entry?.status === 'ACCEPTED' && entry.releaseRequested && !entry.cargoReleaseStatus ? 30_000 : false;
 }
 
@@ -97,6 +97,15 @@ export function useSendAbiDocument() {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
     },
+  });
+}
+
+/** Sends the cargo release alone, before the summary. */
+export function useSendRelease() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[] }) => abiDocumentsApi.sendRelease(args.id, args.acknowledgeWarnings, shownAs(args)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['abi-documents'] }),
   });
 }
 

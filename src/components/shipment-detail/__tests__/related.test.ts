@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { relatedItems } from '../related';
+import { relatedItems, type LinkedEntry } from '../related';
 import type { Filing } from '@/types/shipment';
 
 const filing = (over: Partial<Filing> = {}) =>
@@ -32,6 +32,15 @@ describe('relatedItems', () => {
     const uncertain = { ...entry('ACCEPTED'), cbpState: 'ON_FILE' as const, onFileUncertain: true };
     expect(items({ linkedAbi: uncertain }).find((i) => i.key === 'entry')).toMatchObject({ text: 'Replacement rejected by CBP', tone: 'urgent' });
     expect(JSON.stringify(text('ACCEPTED'))).not.toMatch(/clear|releas/i);
+  });
+
+  it('says so when only the release of the entry has gone', () => {
+    const cargoRelease = (status: string) => ({ status, live: true, acceptedAt: null }) as unknown as LinkedEntry['cargoRelease'];
+    const shown = (status: string) => items({ linkedAbi: { ...entry('DRAFT'), cargoRelease: cargoRelease(status) } }).find((i) => i.key === 'entry');
+    expect(shown('SENT')).toMatchObject({ text: 'Release sent, waiting for CBP' });
+    expect(shown('ACCEPTED')).toMatchObject({ text: 'Release accepted by CBP, summary to send' });
+    expect(shown('REJECTED')).toMatchObject({ text: 'Release rejected by CBP', tone: 'urgent' });
+    expect(shown('RELEASED')).toMatchObject({ text: 'Released by CBP, summary to send' });
   });
 
   it('still shows a linked entry to a client whose plan no longer files them', () => {

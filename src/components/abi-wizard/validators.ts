@@ -240,7 +240,7 @@ export function currencyDiffers(inv: { currency?: string } | undefined, item: { 
 }
 
 // ─── Step 5 — Invoices & Items ───────────────────────────────
-export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {}): FieldErrors {
+export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {}, releaseOnly = false): FieldErrors {
   const e: FieldErrors = {};
   const m = d.manifest?.[0];
   const invoices = m?.invoices ?? [];
@@ -287,9 +287,9 @@ export function validateStep5(d: ABIDocumentDraft, units: HtsUnitsByNumber = {})
         if (it?.chargesUsd !== undefined && !(Number.isInteger(it.chargesUsd) && it.chargesUsd >= 0)) e[`${ip}.chargesUsd`] = 'Whole dollars, 0 or more';
         if (!(it?.parties?.length)) {
           e[`${ip}.parties`] = 'Add at least one party';
-        } else if ((d.entryType === '01' || d.entryType === '03')
+        } else if (!releaseOnly && (d.entryType === '01' || d.entryType === '03')
           && !it.parties.some((p) => p?.type === 'buyer' && p.taxId?.trim())) {
-          // CBP's "sold to" party (ESF-134): mandatory on 01/03 lines.
+          // CBP's "sold to" party (ESF-134): mandatory on 01/03 lines of a summary. A release names the importer as buyer.
           e[`${ip}.parties`] = 'Add a Buyer party with its tax ID (CBP needs the "sold to" party on this entry type)';
         } else {
           const maker = manufacturerProblem(it.parties);
@@ -324,7 +324,7 @@ export function validateStep6(_d: ABIDocumentDraft): FieldErrors {
   return {};
 }
 
-export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft, units?: HtsUnitsByNumber) => FieldErrors> = [
+export const STEP_VALIDATORS: Array<(d: ABIDocumentDraft, units?: HtsUnitsByNumber, releaseOnly?: boolean) => FieldErrors> = [
   validateStep1,
   validateStep2,
   validateStep3,

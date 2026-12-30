@@ -12,10 +12,10 @@ const isSentence = (message: string) => /^[A-Z].*\.$/s.test(message);
  * build and CATAIR validation the transmit runs, on the last saved version,
  * and lists every issue before the user sends anything.
  */
-export function CbpPreflightCard({ docId }: { docId: string }) {
-  const { data, isFetching, refetch } = useQuery({
-    queryKey: ['abi', docId, 'preflight'],
-    queryFn: () => abiDocumentsApi.preflight(docId),
+export function CbpPreflightCard({ docId, release = false }: { docId: string; /** Only the cargo release goes now. */ release?: boolean }) {
+  const { data, isFetching, isError, refetch } = useQuery({
+    queryKey: ['abi', docId, 'preflight', release],
+    queryFn: () => (release ? abiDocumentsApi.releasePreflight(docId) : abiDocumentsApi.preflight(docId)),
     staleTime: 0,
   });
 
@@ -31,7 +31,7 @@ export function CbpPreflightCard({ docId }: { docId: string }) {
             <XCircle className="h-4 w-4 text-soon" />
           )}
           <span className="text-sm font-medium">
-            {isFetching ? 'Checking against CBP rules…' : data?.ready ? 'Ready for CBP' : 'Fix these before sending to CBP'}
+            {isFetching ? 'Checking against CBP rules…' : data?.ready ? (release ? 'The release is ready for CBP' : 'Ready for CBP') : !data && isError ? 'The check could not run' : data?.issues?.length ? 'Fix these before sending to CBP' : 'Not ready to send to CBP'}
           </span>
           <Button variant="ghost" size="sm" className="ml-auto h-7 px-2" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className="h-3.5 w-3.5 mr-1" /> Re-check
@@ -65,7 +65,7 @@ export function CbpPreflightCard({ docId }: { docId: string }) {
         )}
         {data?.ready && (
           <p className="text-xs text-muted-foreground">
-            Files under {data.filerCode}{data.releaseRequested ? ', certified for cargo release' : ''}.
+            {release ? 'Only the cargo release goes, under filer code ' : 'Files under '}{data.filerCode}{data.releaseRequested ? ', certified for cargo release' : ''}.
             {data.conversions && data.conversions.length > 0 && (
               <> Converted at CBP&apos;s certified rates: {data.conversions.map((c) => `${c.amount.toLocaleString()} ${c.currency} = $${c.usd.toLocaleString()} (rate ${c.rate}, ${c.rateDate})`).join('; ')}.</>
             )}

@@ -24,6 +24,7 @@ import {
   useDeleteAbiDocument,
   usePollAbiDocument,
   useSendAbiDocument,
+  useSendRelease,
 } from '@/hooks/useAbiDocument';
 import { abiDocumentsApi } from '@/api/client';
 import type {
@@ -49,6 +50,11 @@ import { EntryRejection } from '@/components/entries/EntryRejection';
 import { EntrySendFacts } from '@/components/entries/EntrySendFacts';
 import { EntryStatusPill } from '@/components/entries/EntryStatus';
 import { entryStatusOf } from '@/components/entries/status';
+import { RELEASE_GOES, canGoFirst, liveRelease, releaseOnFile, releaseProblem, withoutOldRejection, type Filing } from '@/components/entries/release';
+import { ReleaseAndSummary } from '@/components/entries/ReleaseAndSummary';
+import { tellReleaseSent } from '@/components/entries/releaseSent';
+import { SendChoice } from '@/components/entries/SendChoice';
+import { useAuthStore } from '@/hooks/useAuth';
 import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { summarizeEntry } from '@/components/entries/summary';
 import { CopyButton } from '@/components/shipment-detail/CopyButton';
@@ -228,7 +234,7 @@ function firstIssue(err: unknown): string | undefined {
 }
 
 /** The warnings shown, and the version they are about: a yes is not for a newer one. */
-interface Asked { warnings: SendWarning[]; version?: number }
+interface Asked { warnings: SendWarning[]; version?: number; filing?: Filing }
 
 /** Opened anew for each entry: a question left open about one is never answered for the next. */
 export default function ABIDocumentDetailPage() {
@@ -241,6 +247,11 @@ function EntryDetail({ id }: { id: string | undefined }) {
 
   const { data, isLoading, isError, error, refetch } = useAbiDocument(id);
   const sendDoc = useSendAbiDocument();
+  const sendRelease = useSendRelease();
+  const canReleaseFirst = useAuthStore((s) => !!s.user?.features?.releaseFirst);
+  const [filing, setFiling] = useState<Filing>('together');
+  const [showGiveUp, setShowGiveUp] = useState(false);
+  const [givingUp, setGivingUp] = useState(false);
   const pollDoc = usePollAbiDocument();
   const deleteDoc = useDeleteAbiDocument();
 
@@ -284,7 +295,14 @@ function EntryDetail({ id }: { id: string | undefined }) {
 
   const handleTransmit = async (asked?: Asked) => {
     const version = asked ? asked.version : doc.version;
+    const now = asked?.filing ?? sending;
     try {
+      if (now === 'release') {
+        const { outcome } = await sendRelease.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings) });
+        tellReleaseSent(outcome);
+        setShowTransmitConfirm(false);
+        return;
+      }
       const result = await sendDoc.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings) });
       if (result.note) {
         toast.info(result.note);
@@ -296,12 +314,26 @@ function EntryDetail({ id }: { id: string | undefined }) {
       const warnings = warningsFrom(err);
       if (warnings) {
         setShowTransmitConfirm(false);
-        setSendWarnings({ warnings, version });
+        setSendWarnings({ warnings, version, filing: now });
       } else if (err?.status === 429) {
         toast.error('Please wait a moment before trying again');
       } else {
         toast.error(err?.body?.error || err?.message || 'Transmission failed', { description: firstIssue(err) });
       }
+    }
+  };
+
+  const handleGiveUp = async () => {
+    setGivingUp(true);
+    try {
+      await abiDocumentsApi.giveUpRelease(doc.id);
+      toast.success('The entry goes together with its release again.');
+      setShowGiveUp(false);
+    } catch (err: any) {
+      toast.error(err?.body?.error || err?.message || 'Nothing was changed. Try again in a moment.');
+    } finally {
+      setGivingUp(false);
+      queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
     }
   };
 
@@ -363,6 +395,16 @@ function EntryDetail({ id }: { id: string | undefined }) {
       doc.status === 'REJECTED');
   const isCancelled = doc.status === 'CANCELLED';
   const canResend = isNativeResendable(doc);
+  // A release that goes, or went, before the summary.
+  const release = liveRelease(doc);
+  const problem = releaseProblem(doc);
+  const explained = problem ?? withoutOldRejection(doc);
+  const mayChoose = canReleaseFirst && !release && (isDraft || canResend) && canGoFirst(doc);
+  const sending: Filing = release ? (release.status === 'REJECTED' ? 'release' : 'together') : mayChoose ? filing : 'together';
+  const canSend = (isDraft || canResend) && (!release || release.status === 'REJECTED' || releaseOnFile(release));
+  // Once the feature is off, a rejected release can still be filed together, but not sent on its own.
+  const sendLabel = !release ? (isDraft ? 'Transmit to CBP' : 'Send again') : release.status === 'REJECTED' ? 'Send release again' : 'Send summary';
+  const isPending = sendDoc.isPending || sendRelease.isPending;
   // An entry CBP cancelled cannot be changed, though CBP once held it.
   const onFile = isNative && !isCancelled && isOnFileAtCbp(doc);
 
@@ -439,21 +481,20 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 onClick={() => navigate(`/abi-documents/${doc.id}/edit`)}
               >
                 <Pencil className="h-4 w-4" />
-                Edit
+                {release?.status === 'REJECTED' ? 'Correct' : 'Edit'}
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5 text-urgent hover:text-urgent"
-                onClick={() => setShowDeleteConfirm(true)}
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete
-              </Button>
-              <Button size="sm" className="gap-1.5" onClick={() => setShowTransmitConfirm(true)}>
-                <Send className="icon-send h-4 w-4" />
-                Transmit to CBP
-              </Button>
+              {/* An entry whose release was ever sent stays: the server refuses to delete it. */}
+              {!doc.cargoRelease && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-urgent hover:text-urgent"
+                  onClick={() => setShowDeleteConfirm(true)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </Button>
+              )}
             </>
           )}
 
@@ -508,11 +549,17 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 <Pencil className="h-4 w-4" />
                 Correct
               </Button>
-              <Button size="sm" className="gap-1.5" onClick={() => setShowTransmitConfirm(true)}>
-                <Send className="icon-send h-4 w-4" />
-                Send again
-              </Button>
             </>
+          )}
+
+          {release?.canGiveUp && (
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setShowGiveUp(true)}>File together instead</Button>
+          )}
+          {canSend && (sending === 'together' || canReleaseFirst) && (
+            <Button size="sm" className="gap-1.5" onClick={() => setShowTransmitConfirm(true)}>
+              <Send className="icon-send h-4 w-4" />
+              {sendLabel}
+            </Button>
           )}
 
           {onFile && (
@@ -526,19 +573,22 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 <Pencil className="h-4 w-4" />
                 Edit and replace
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5 text-urgent hover:text-urgent"
-                onClick={() => setCbpAction('DELETE')}
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete at CBP
-              </Button>
+              {/* The released goods need their summary: the server refuses. */}
+              {!release && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-urgent hover:text-urgent"
+                  onClick={() => setCbpAction('DELETE')}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete at CBP
+                </Button>
+              )}
             </>
           )}
 
-          {isNative && doc.pendingAction && (
+          {((isNative && doc.pendingAction) || release?.pendingAction) && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
               Waiting for CBP
@@ -595,6 +645,8 @@ function EntryDetail({ id }: { id: string | undefined }) {
         </dl>
       </section>
 
+      <ReleaseAndSummary doc={doc} />
+
       {/* A second send of the same entry answers with a note instead of sending twice. */}
       {note && (
         <p className="flex items-start gap-2 rounded-xl bg-info-tint px-4 py-3 text-[13px]">
@@ -602,17 +654,17 @@ function EntryDetail({ id }: { id: string | undefined }) {
         </p>
       )}
 
-      <EntryRejection doc={doc} onFix={openStep} onReopen={() => handleReopenRejected()} reopening={reopening} />
+      <EntryRejection doc={explained} release={!!problem} onFix={openStep} onReopen={() => handleReopenRejected()} reopening={reopening} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
-          {isNative && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(doc)?.kind === 'cbp'} />}
+          {(isNative || doc.cargoRelease) && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(explained)?.kind === 'cbp'} />}
           {/* What FDA (or another agency) decided, as CBP passed it on. */}
-          {isNative && <EntryAgencyStatus entryId={doc.id} />}
+          {(isNative || doc.cargoRelease) && <EntryAgencyStatus entryId={doc.id} />}
 
           {/* Entries sent before the native connection keep their stored answers. */}
-          {!isDraft && !isNative && (
+          {!isDraft && !isNative && !doc.cargoRelease && (
             <section aria-labelledby="transmission-title" className={cn(PANEL, 'p-5')}>
               <h2 id="transmission-title" className="text-[15px] font-semibold">Transmission</h2>
               <dl className={GRID}>
@@ -745,22 +797,27 @@ function EntryDetail({ id }: { id: string | undefined }) {
       <AlertDialog open={showTransmitConfirm} onOpenChange={setShowTransmitConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Transmit entry to CBP?</AlertDialogTitle>
+            <AlertDialogTitle>{sending === 'release' ? 'Send the release to CBP?' : release ? 'Send the entry summary to CBP?' : 'Transmit entry to CBP?'}</AlertDialogTitle>
             <AlertDialogDescription>
-              The entry goes to CBP. You cannot change it until CBP answers. Once CBP accepts it, you can send a replacement, or ask CBP to delete it while CBP still allows that.
+              {sending === 'release'
+                ? RELEASE_GOES
+                : release
+                  ? 'CBP already has the release of this entry. You cannot change the summary until CBP answers. Once CBP accepts it, you can send a replacement.'
+                  : 'The entry goes to CBP. You cannot change it until CBP answers. Once CBP accepts it, you can send a replacement, or ask CBP to delete it while CBP still allows that.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {mayChoose && <SendChoice value={filing} onChange={setFiling} disabled={isPending} />}
           <EntrySendFacts entryNumber={doc.entryNumber} importer={doc.iorName ?? ior?.name} />
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={sendDoc.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
                 handleTransmit();
               }}
-              disabled={sendDoc.isPending}
+              disabled={isPending}
             >
-              {sendDoc.isPending ? (
+              {isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                   Transmitting…
@@ -768,7 +825,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
               ) : (
                 <>
                   <Send className="icon-send h-4 w-4 mr-2" />
-                  Transmit
+                  {sending === 'release' ? 'Send release' : release ? 'Send summary' : 'Transmit'}
                 </>
               )}
             </AlertDialogAction>
@@ -826,6 +883,24 @@ function EntryDetail({ id }: { id: string | undefined }) {
           handleCbpAction(actionWarnings ?? undefined);
         }}
       />
+
+      {/* Back to one filing */}
+      <AlertDialog open={showGiveUp} onOpenChange={setShowGiveUp}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>File release and summary together?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The release CBP rejected is set aside. Nothing is sent now. When the entry is complete, you send the release and the summary at once.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={givingUp}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={(e) => { e.preventDefault(); handleGiveUp(); }} disabled={givingUp}>
+              {givingUp && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}File together
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Delete confirmation */}
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>

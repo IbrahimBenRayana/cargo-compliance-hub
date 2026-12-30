@@ -17,7 +17,6 @@
  *      awaiting CBP); CBP's AX/SX settle it (entryVerdicts)
  */
 import { earlierSendRefusal, earlierSendUnknown, entryBills, newBills, othersOnBill, sameBillRefusal, typedReason, type SameBill } from './sameBill.js';
-import { wireText } from '../../abi-engine/payload/wireText.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
@@ -32,18 +31,20 @@ import { dataIncomplete, entryIncomplete } from './entryIncomplete.js';
 import { entryDeleteInput } from '../../abi-engine/payload/deleteInput.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
 import { validateEntrySummary } from '../../abi-engine/validate/entrySummary.js';
-import { buildEntrySummary, type AeCargoEntity } from '../../abi-engine/ae/builder.js';
+import { buildEntrySummary } from '../../abi-engine/ae/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
 import { RecordCodecError } from '../../abi-engine/records/codec.js';
-import type { AbiDocumentBody, AbiParty } from '../abi/types.js';
+import type { AbiDocumentBody } from '../abi/types.js';
 import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entryLifecycle.js';
 import { heldTransmissionId } from './entryVerdicts.js';
+import { changesReleaseKey, releaseDifferences } from './releaseDifferences.js';
+import { releaseBefore, releaseFirst } from './releaseHold.js';
 import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
+import { releaseEntities } from './releaseEntities.js';
 import { requireCbpSender } from './sender.js';
-import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
 import { usIorUnattested } from '../abi/iorAttestation.js';
 import { allSeen, clientWarnings, stopped, warningsRefusal, type Acknowledged, type ClientWarning } from '../clients/readiness.js';
@@ -62,61 +63,18 @@ export interface EntryTransmitOutcome {
 
 const upper = (v: string | undefined | null) => (v ?? '').trim().toUpperCase();
 
-/** A party by name and address (SE30/35/36, SE50/55/56), or undefined when part of it is missing. */
-function namedEntity(code: 'SE' | 'MF', party: AbiParty | undefined): AeCargoEntity | undefined {
-  const name = wireText(party?.name).slice(0, 35);
-  const street = wireText(party?.address).slice(0, 35);
-  const city = wireText(party?.city).slice(0, 35);
-  if (!party?.country || !name || !street || !city) return undefined;
-  // An ISO subdivision code or nothing: a province's name cut to three letters is neither.
-  const subdivision = wireText(party.state);
-  return {
-    code,
-    name,
-    addressComponents: [{ qualifier: '15', information: street }],
-    geography: {
-      city,
-      countrySubEntityCode: /^[A-Z0-9]{1,3}$/.test(subdivision) ? subdivision : undefined,
-      postalCode: wireText(party.postalCode).replace(/\s/g, '').slice(0, 15) || undefined,
-      countryCode: upper(party.country).slice(0, 2),
-    },
-  };
+/** What the client's file says about sending this entry, or its release. */
+export function aboutTheClient(sender: { orgId: string; userId: string }, doc: { clientId: string | null }, { ior, bond }: AbiDocumentBody): Promise<ClientWarning[]> {
+  return clientWarnings(sender, {
+    clientId: doc.clientId,
+    importerNumber: ior.number,
+    ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
+    ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
+    declaredUs: ior.usImporterOfRecord === true && iorDeclarationRequired(cbpTrafficConfig.environment),
+  });
 }
 
-/**
- * Cargo-release entities from the entry's own parties. On the header, the
- * seller by name and address (SE30 Note 2: the identifier route is BY/ST only)
- * and the buyer as the importer's identifier. On each line, its manufacturer:
- * the 47-record MID alone gets SE90 11038 MISSING MANUFACTURER when CBP does
- * not have that MID on file. Never invented: a missing party is missing data.
- */
-function releaseEntities(body: AbiDocumentBody): { header: AeCargoEntity[]; lines: AeCargoEntity[] } | { missing: string } {
-  // One entry line per item, in this order (migrateV1ToV2).
-  const items = body.manifest?.flatMap((m) => m.invoices?.flatMap((inv) => inv.items ?? []) ?? []) ?? [];
-  const seller = namedEntity('SE', items.flatMap((it) => it.parties ?? []).find((p) => p.type === 'seller' && p.name));
-  if (!seller) {
-    return { missing: 'A seller with name, street, city and country is required to certify the entry for cargo release (SE30-SE36).' };
-  }
-  const lines: AeCargoEntity[] = [];
-  const noMaker: number[] = [];
-  const noPostalCode: number[] = [];
-  for (const [index, item] of items.entries()) {
-    const maker = namedEntity('MF', item.parties?.find((p) => p.type === 'manufacturer' && p.name));
-    if (!maker) noMaker.push(index + 1);
-    // SE56 Note 1 (UFLPA region alert).
-    else if (maker.geography?.countryCode === 'CN' && !/^\d{6}$/.test(maker.geography.postalCode ?? '')) noPostalCode.push(index + 1);
-    else lines.push(maker);
-  }
-  const which = (n: number[]) => (n.length === 1 ? `Line ${n[0]} needs` : `Lines ${n.join(', ')} need`);
-  const missing = [
-    noMaker.length > 0 && `${which(noMaker)} a manufacturer with name, street, city and country. CBP does not release the goods without it.`,
-    noPostalCode.length > 0 && `${which(noPostalCode)} the manufacturer's 6-digit Chinese postal code. CBP requires it for goods made in China.`,
-  ].filter(Boolean).join(' ');
-  if (missing) return { missing };
-  const ior = upper(body.ior?.number);
-  if (!ior) return { missing: 'The importer of record number is required.' };
-  return { header: [seller, { code: 'BY', identifier: { qualifier: canonicalImporterNumber(ior)?.type ?? 'EI', value: ior } }], lines };
-}
+interface ReleaseDifference { code: 'DIFFERS_FROM_RELEASE'; message: string }
 
 type BuildOutcome =
   | {
@@ -127,9 +85,11 @@ type BuildOutcome =
       districtPort: string;
       filerCode: string;
       releaseRequested: boolean;
+      /** CBP accepted a release of its own for it, so this one does not ask for release. */
+      releasedBefore: boolean;
       conversions: CurrencyConversion[];
-      /** Predictions of CBP's answer (services/cbp/ctpatRules.ts), what the client's file says, and agency (PGA) warnings: sending needs an explicit "send anyway". */
-      warnings: Array<CbpSendWarning | ClientWarning | PgaSendWarning>;
+      /** Predictions of CBP's answer (services/cbp/ctpatRules.ts), what the client's file says, agency (PGA) warnings, and differences from the release: sending needs an explicit "send anyway". */
+      warnings: Array<CbpSendWarning | ClientWarning | PgaSendWarning | ReleaseDifference>;
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -200,6 +160,12 @@ export async function buildNativeEntry(opts: {
 
   const allowed = canStartEntryAction(doc, opts.action);
   if (!allowed.ok) return { ok: false, httpStatus: 409, body: { error: allowed.reason, code: 'ENTRY_ACTION_NOT_ALLOWED' } };
+  const before = await releaseBefore(doc.id);
+  if (!before.ok) return { ok: false, ...releaseFirst(before.reason) };
+  const { released } = before;
+  if (released && opts.action === 'DELETE') {
+    return { ok: false, httpStatus: 409, body: { error: 'CBP has the release of this entry, so its summary has to stay. Replace it to correct it. To withdraw the whole entry, use ACE.', code: 'RELEASE_STANDS' } };
+  }
 
   // A delete names what CBP holds, not what was typed into the entry since.
   const accepted = opts.action === 'DELETE' ? (doc.acceptedVersion as { payload?: unknown } | null)?.payload : undefined;
@@ -210,11 +176,16 @@ export async function buildNativeEntry(opts: {
   if (opts.action === 'DELETE') {
     try {
       const input = entryDeleteInput(body);
-      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, conversions: [], warnings: [] };
+      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, releasedBefore: false, conversions: [], warnings: [] };
     } catch (err) {
       if (err instanceof RecordCodecError) return { ok: false, ...entryIncomplete(err.issues) };
       throw err;
     }
+  }
+
+  // An edit cannot change these (RELEASE_LOCKED); this is the last look before CBP.
+  if (released && changesReleaseKey(released, body)) {
+    return { ok: false, httpStatus: 409, body: { error: `The summary must have the entry number, type and port of the release CBP accepted: ${released.entryNumber}, type ${released.entryType}, port ${released.location?.portOfEntry}. Change them back first.`, code: 'RELEASE_LOCKED' } };
   }
 
   // Drafts save half-typed: every field, and the rules between them (lading
@@ -224,7 +195,7 @@ export async function buildNativeEntry(opts: {
     return { ok: false, ...dataIncomplete(ruleIssues) };
   }
 
-  const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType);
+  const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType) && !released;
   // Foreign invoice values become USD at CBP's certified rate (audit ENG-02).
   let conversions: CurrencyConversion[] = [];
   let usdBody: AbiDocumentBody;
@@ -306,7 +277,7 @@ export async function buildNativeEntry(opts: {
         return { ok: false, httpStatus: 422, body: { error: "Agency (PGA) data cannot be sent to CBP's production environment yet.", code: 'PGA_PROD_NOT_ENABLED' } };
       }
       if (!releaseRequested) {
-        return { ok: false, httpStatus: 422, body: { error: 'Agency (PGA) data goes only on an entry certified for cargo release.', code: 'PGA_NEEDS_RELEASE' } };
+        return { ok: false, httpStatus: 422, body: { error: released ? 'CBP already accepted the release of this entry, so agency (PGA) data can no longer go with it. Take that data off the entry to send its summary.' : 'Agency (PGA) data goes only on an entry certified for cargo release.', code: 'PGA_NEEDS_RELEASE' } };
       }
       const pga = entryPga(body);
       const pgaErrors = pga.issues.filter((i) => i.severity === 'error');
@@ -356,17 +327,14 @@ export async function buildNativeEntry(opts: {
     throw err;
   }
 
-  const { ior, bond } = body;
-  const aboutClient = opts.withoutClientFile ? [] : await clientWarnings(opts, {
-    clientId: doc.clientId,
-    importerNumber: ior.number,
-    ...(ior.brokerActingAsIor && { forPrincipal: { number: ior.principalOnPoa } }),
-    ...(bond.type === '8' && { continuousBond: { suretyCode: bond.suretyCode } }),
-    declaredUs: ior.usImporterOfRecord === true && iorDeclarationRequired(cbpTrafficConfig.environment),
-  });
+  const aboutClient = opts.withoutClientFile ? [] : await aboutTheClient(opts, doc, body);
   const stop = stopped(aboutClient);
   if (stop) return { ok: false, ...stop };
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, conversions, warnings: [...warnings, ...pgaWarnings, ...aboutClient] };
+  const differences = released ? releaseDifferences(released, body) : [];
+  const differs: ReleaseDifference[] = differences.length > 0
+    ? [{ code: 'DIFFERS_FROM_RELEASE', message: `This summary differs from the release CBP accepted: ${differences.join(', ')}. Check that the summary is right.` }]
+    : [];
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...pgaWarnings, ...aboutClient] };
 }
 
 export async function transmitEntryNative(opts: {
@@ -411,6 +379,7 @@ export async function transmitEntryNative(opts: {
   let others: SameBill[] = [];
   /** From before the organization left CustomsCity. */
   let again = false;
+  let release: string | null = null;
   const details: Record<string, unknown> = {
     releaseRequested, currencyConversions: conversions,
     ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
@@ -455,7 +424,12 @@ export async function transmitEntryNative(opts: {
             lastError: null,
           },
         });
-        return claimed.count === 1;
+        if (claimed.count !== 1) return false;
+        // The entry's row is ours now, so no release can be on its way unseen.
+        const before = await releaseBefore(doc.id, tx);
+        if (!before.ok) release = before.reason;
+        else if (!!before.released !== built.releasedBefore) release = 'The release of this entry just changed, so nothing was sent. Reload the page.';
+        return !release;
       },
       ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),
       prior: {
@@ -480,6 +454,7 @@ export async function transmitEntryNative(opts: {
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
+    if (release) return releaseFirst(release);
     const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
     if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };

@@ -28,6 +28,7 @@ import { transmitAirHouse } from '../cbp/nativeAirAms.js';
 import { transmitEntryNative } from '../cbp/nativeEntry.js';
 import { transmitInbondAdd, transmitInbondEvent } from '../cbp/nativeInbond.js';
 import { transmitIsfNative } from '../cbp/nativeIsf.js';
+import { giveUpRelease, transmitReleaseNative } from '../cbp/nativeRelease.js';
 import * as recordCopy from '../cbp/recordCopy.js';
 import * as responses from '../cbp/responses.js';
 import { STUCK_AFTER_MS, sweepStuckSends } from '../cbp/stuckSends.js';
@@ -549,6 +550,158 @@ describe('harder cases', () => {
     expect(await settle()).toContainEqual(expect.stringContaining(`BLOCKED: organization ${org.id}`));
     // Those of an earlier restore are not listed again.
     expect((await settle()).filter((l) => /STRIPE|BLOCKED/.test(l))).toEqual([]);
+  });
+});
+
+describe('a release sent before its summary', () => {
+  const sendRelease = (entry: { id: string; orgId: string; userId: string }) =>
+    transmitReleaseNative({ docId: entry.id, orgId: entry.orgId, userId: entry.userId, acknowledgeWarnings: true });
+  const releaseNow = (abiDocumentId: string) => prisma.cargoRelease.findUniqueOrThrow({ where: { abiDocumentId } });
+  const releaseSends = async (abiDocumentId: string) => sendsOf((await releaseNow(abiDocumentId)).id);
+  const rejects = ({ userDataTag, entryNumber }: { userDataTag: string; entryNumber: string | null }) =>
+    comes({ application: 'SX', userDataTag, rawText: JSON.stringify({ application: 'SX', verdict: 'REJECTED', conditions: [{ code: '001', narrative: 'BILL NOT ON FILE', blocking: true }], keys: { entryNumber }, narrative: 'BILL NOT ON FILE' }) });
+  const releasedOn = (entryNumber: string | null, releaseDate: string) =>
+    comes({ application: 'SO', rawText: JSON.stringify({ application: 'SO', verdict: 'INFO', conditions: [], keys: { entryNumber }, notices: [{ code: '98', narrative: 'RELEASED', date: releaseDate, time: '1000', releaseDate }] }) });
+  const same = { updatedAt: expect.any(Date), acceptedAt: expect.any(Date) };
+  const refusedOnce = () => vi.spyOn(cbpTransport, 'send').mockRejectedValueOnce(new CbpTransportUnavailableError('refused'));
+
+  it('comes back with its entry, its release date and its links, and is not billed', async () => {
+    const { org, user, filerCode } = await payingOrg();
+    await backUp();
+    readableAnswers();
+    const isf = await makeIsf(org.id, user.id);
+    const entry = await makeEntry(org.id, user.id, filerCode, { filingId: isf.id });
+    expect(await sendRelease(entry)).toMatchObject({ httpStatus: 202 });
+    await sendIsf(isf); // after it, so the entry comes back first
+    const [tx] = await releaseSends(entry.id);
+    await entryAnswer('SX', tx);
+    await handle();
+    await releasedOn(tx.entryNumber, '030127');
+    await handle();
+    const [before, draft] = [await releaseNow(entry.id), await entryNow(entry.id)];
+    expect(before).toMatchObject({ status: 'ACCEPTED', cbpState: 'ON_FILE', releaseDate: '20270301', summaryDue: '20270315' });
+
+    await loseServerAndRestore();
+    const said = await settle();
+    expect(await releaseNow(entry.id)).toEqual({ ...before, ...same });
+    // The summary was never sent, and billing goes by `sentAt`.
+    expect(await entryNow(entry.id)).toEqual({ ...draft, updatedAt: expect.any(Date) });
+    expect(draft).toMatchObject({ status: 'DRAFT', sentAt: null, filingId: isf.id });
+    expect(await prisma.shipmentCharge.count({ where: { abiDocumentId: entry.id } })).toBe(0);
+    expect(said.filter((l) => /PUT BACK|LINK LOST|SAME/.test(l))).toEqual([]);
+  });
+
+  it('cannot be sent again while nobody knows whether CBP has it', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    await sendRelease(entry);
+    await loseServerAndRestore();
+    const said = await settle();
+    const [tx] = await releaseSends(entry.id);
+    expect(tx).toMatchObject({ status: 'UNKNOWN' });
+    expect(await releaseNow(entry.id)).toMatchObject({ status: 'SENT', pendingAction: 'ADD', lastTransmissionId: tx.id });
+    expect(said).toContainEqual(expect.stringMatching(new RegExp(`CHECK IN ACE: .*release.*${tx.entryNumber}`)));
+    expect(said.filter((l) => l.includes('PUT BACK'))).toEqual([]);
+    expect(await sendRelease(entry)).toMatchObject({ httpStatus: 409 });
+    expect(await sendEntry(entry)).toMatchObject({ httpStatus: 409 });
+  });
+
+  it('is on file with the summary that followed it', async () => {
+    const { org, user, filerCode } = await payingOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    readableAnswers();
+    await sendRelease(entry);
+    await entryAnswer('SX', (await releaseSends(entry.id))[0]);
+    await handle();
+    expect(await sendEntry(entry)).toMatchObject({ httpStatus: 202 });
+    await entryAnswer('AX', (await sendsOf(entry.id))[0]);
+    await handle();
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+    const [release, summary] = [await releaseNow(entry.id), await entryNow(entry.id)];
+    expect(summary).toMatchObject({ status: 'ACCEPTED' });
+    await loseServerAndRestore();
+    const said = await settle();
+    expect(await releaseNow(entry.id)).toEqual({ ...release, ...same });
+    const { status, cbpState, releaseRequested, pendingAction } = summary;
+    expect(await entryNow(entry.id)).toMatchObject({ status, cbpState, releaseRequested, pendingAction });
+    expect(said).toContainEqual(expect.stringContaining(`CHECK IN STRIPE: entry ${entry.id}`));
+    expect(said.filter((l) => l.includes('PUT BACK'))).toEqual([]);
+    expect(chargeSavedCard).toHaveBeenCalledTimes(1);
+  });
+
+  it('that was given up stays given up when the entry was filed together after it', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    readableAnswers();
+    await sendRelease(entry);
+    await rejects((await releaseSends(entry.id))[0]);
+    await handle();
+    expect(await giveUpRelease({ docId: entry.id, orgId: org.id, userId: user.id })).toMatchObject({ httpStatus: 200 });
+    expect(await sendEntry(entry)).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    await settle();
+    expect(await releaseNow(entry.id)).toMatchObject({ status: 'REJECTED', givenUpAt: expect.any(Date) });
+    expect(await entryNow(entry.id)).toMatchObject({ status: 'SENT', releaseRequested: true });
+  });
+
+  it('that never left is not waited for when the entry was filed together after it', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    refusedOnce();
+    expect(await sendRelease(entry)).toMatchObject({ httpStatus: 502 });
+    expect(await sendEntry(entry)).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    const said = await settle();
+    expect(await releaseSends(entry.id)).toMatchObject([{ status: 'NOT_RECEIVED' }]);
+    expect(await releaseNow(entry.id)).toMatchObject({ status: 'NOT_SENT', pendingAction: null });
+    expect(said.filter((l) => l.includes('CHECK IN ACE') && l.includes((entry.entryNumber as string).replace(/-/g, '')))).toHaveLength(1);
+  });
+
+  it('goes on when a summary before it never left', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await backUp();
+    readableAnswers();
+    refusedOnce();
+    expect(await sendEntry(entry)).toMatchObject({ httpStatus: 502 });
+    expect(await sendRelease(entry)).toMatchObject({ httpStatus: 202 });
+    await loseServerAndRestore();
+    await settle();
+    expect(await sendsOf(entry.id)).toMatchObject([{ status: 'NOT_RECEIVED' }]);
+    await rejects((await releaseSends(entry.id))[0]);
+    await handle();
+    expect(await sendRelease(entry)).toMatchObject({ httpStatus: 202 });
+  });
+
+  it('points out an unsent draft for its shipment, once, and no draft whose own release went', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const bill = { mbolNumber: 'MAEUSAMEBILL', hbolNumber: null };
+    const [unsent, released] = [await makeEntry(org.id, user.id, filerCode, bill), await makeEntry(org.id, user.id, filerCode, bill)];
+    readableAnswers();
+    await sendRelease(released);
+    await backUp();
+    const entry = await makeEntry(org.id, user.id, filerCode, bill);
+    await sendRelease(entry);
+    await entryAnswer('SX', (await releaseSends(entry.id))[0]);
+    await handle();
+    await sendEntry(entry);
+    await loseServerAndRestore();
+    expect((await settle()).filter((l) => l.startsWith('SAME SHIPMENT'))).toEqual([expect.stringContaining(`draft ${unsent.id}`)]);
+  });
+
+  it('keeps its entry number when another record comes back with the same one', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    const entry = await makeEntry(org.id, user.id, filerCode);
+    await sendRelease(entry);
+    const other = await makeEntry(org.id, user.id, filerCode);
+    const copy = JSON.parse(JSON.stringify(await recordCopy.readRecord('abi_document', other.id)));
+    copy[0].row.entry_number = entry.entryNumber;
+    await expect(prisma.$transaction((db) => recordCopy.writeRecord(db, copy))).rejects.toThrow();
+    expect(await entryNow(entry.id)).toMatchObject({ entryNumber: entry.entryNumber });
   });
 });
 

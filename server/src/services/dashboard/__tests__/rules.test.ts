@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   classifyFiling, classifyEntry, stageOf, isfCutoff, compareActions,
   FILING_STATUSES, ENTRY_STATUSES,
-  type ActionKind, type FilingFacts, type EntryFacts,
+  type ActionKind, type FilingFacts, type EntryFacts, type ReleaseFacts, type TransmissionFacts,
 } from '../rules.js';
 
 const NOW = new Date('2026-10-30T12:00:00Z');
@@ -280,5 +280,60 @@ describe('compareActions', () => {
       a('now', null, 0, 'entry', 'entry_rejected'), a('now', -3, 0, 'overdue', 'isf_overdue'),
     ];
     expect(items.sort(compareActions).map((i) => i.id)).toEqual(['overdue', 'rejected', 'entry', 'due', 'waiting']);
+  });
+});
+
+describe('an entry whose release went before its summary', () => {
+  // NOW is Friday, Oct 30 2026.
+  const release = (over: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
+    status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, acceptedAt: days(-3), givenUpAt: null, releaseDate: '20261020',
+    lastTransmissionId: 'r1', summaryDue: '20261103', lastError: null, updatedAt: hours(-2), ...over,
+  });
+  const due = (summaryDue: string) => release({ summaryDue });
+  const classify = (r: ReleaseFacts, over: Partial<EntryFacts> = {}, tx?: TransmissionFacts) => classifyEntry(entry({ ...over, release: r }), { transmission: tx }, NOW);
+
+  it.each([
+    ['20261113', 'summary_due', 'later'], // 9 working days: Nov 11 is a holiday
+    ['20261109', 'summary_due', 'later'], // 6
+    ['20261106', 'summary_due', 'soon'], // 5
+    ['20261103', 'summary_due', 'soon'], // 2
+    ['20261102', 'summary_due', 'now'], // 1
+    ['20261030', 'summary_due', 'now'],
+    ['20261029', 'summary_late', 'now'],
+    ['20260901', 'summary_late', 'now'],
+  ])('due %s is %s in %s', (day, kind, lane) => {
+    expect(classify(due(day))).toMatchObject({ kind, lane, due: { basis: 'SUMMARY' } });
+  });
+
+  it('is due at the end of the day in Eastern time', () => {
+    expect(classify(due('20261030'))?.due?.at.toISOString()).toBe('2026-10-31T03:59:59.999Z');
+    expect(classify(due('20261103'))?.due?.at.toISOString()).toBe('2026-11-04T04:59:59.999Z');
+  });
+
+  it('has no due date before CBP names a release date', () => {
+    expect(classify(release({ releaseDate: null, summaryDue: null }))).toEqual({ kind: 'summary_to_send', lane: 'later', due: null });
+  });
+
+  it('asks for nothing while CBP looks at the release, unless the answer stays out', () => {
+    const waiting = release({ status: 'SENT', cbpState: 'NOT_ON_FILE', pendingAction: 'ADD', acceptedAt: null, releaseDate: null, summaryDue: null });
+    expect(classify(waiting, {}, { status: 'SENT', sentAt: hours(-0.1) })).toBeNull();
+    expect(classify(waiting, {}, { status: 'SENT', sentAt: hours(-1) })).toMatchObject({ kind: 'cbp_no_response', lane: 'now' });
+    expect(classify(waiting, {}, { status: 'UNKNOWN', sentAt: null })).toMatchObject({ kind: 'cbp_outcome_unknown', lane: 'now' });
+    expect(stageOf(null, [entry({ release: waiting })], { abi: true, now: NOW })).toBe('entry_sent');
+  });
+
+  it('puts a rejected release in Now', () => {
+    expect(classify(release({ status: 'REJECTED', cbpState: 'NOT_ON_FILE', acceptedAt: null, releaseDate: null, summaryDue: null }))).toMatchObject({ kind: 'release_rejected', lane: 'now' });
+  });
+
+  it('a rejected summary keeps its due date; a rejection from before the release says nothing', () => {
+    expect(classify(due('20261103'), { status: 'REJECTED', respondedAt: days(-1) })).toMatchObject({ kind: 'entry_rejected', lane: 'now', due: { basis: 'SUMMARY' } });
+    expect(classify(due('20261103'), { status: 'REJECTED', respondedAt: days(-9) })).toMatchObject({ kind: 'summary_due' });
+  });
+
+  it('is an entry like any other once the summary went', () => {
+    expect(classify(due('20261020'), { status: 'SENT', pendingAction: 'ADD' }, { status: 'SENT', sentAt: hours(-0.1) })).toBeNull();
+    expect(classify(due('20261020'), { status: 'ACCEPTED', cbpState: 'ON_FILE' })).toBeNull();
+    expect(stageOf(null, [entry({ release: due('20261103') })], { abi: true, now: NOW })).toBe('entry_to_send');
   });
 });

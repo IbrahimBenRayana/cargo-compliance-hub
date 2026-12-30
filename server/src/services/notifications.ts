@@ -58,6 +58,7 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   entry_accepted:   'info',
   entry_rejected:   'critical',
   entry_cbp_notice: 'critical', // CBP status notices: cancellation, holds, documents
+  summary_due:      'warning', // critical on the last day and once late
   // FDA or another agency needs the filer (docs/specs/fda-pga.md)
   pga_status:       'critical',
   // Manifest queries

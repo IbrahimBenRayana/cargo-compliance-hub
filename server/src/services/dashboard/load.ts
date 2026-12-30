@@ -4,11 +4,13 @@
  */
 import { prisma } from '../../config/database.js';
 import { CAPABILITIES } from '../../config/plans.js';
+import { isLive, type ReleaseState } from '../cbp/releaseLifecycle.js';
 import { loadOrgCbpConfig } from '../cbp/filerIdentity.js';
 import { getOrgEntitlements } from '../entitlements.js';
 import { computeBlockers, computeSetup } from './blockers.js';
 import type { FilingRow, EntryRow, Loaded } from './build.js';
 import { buildSummary } from './build.js';
+import { waitingSend, type ReleaseFacts } from './rules.js';
 import { computeMetrics, type MetricRows } from './metrics.js';
 import type { DashboardResponse } from './types.js';
 
@@ -26,6 +28,7 @@ const ENTRY_COLUMNS = {
   id: true, filingId: true, status: true, cbpState: true, onFileUncertain: true, pendingAction: true, lastTransmissionId: true,
   entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, lastError: true,
   respondedAt: true, updatedAt: true, sentAt: true, entryNumber: true, mbolNumber: true, iorName: true, userId: true,
+  cargoRelease: { select: { status: true, cbpState: true, pendingAction: true, lastTransmissionId: true, lastError: true, acceptedAt: true, givenUpAt: true, releaseDate: true, summaryDue: true, updatedAt: true } },
 } as const;
 
 export async function loadLive(orgId: string, opts: { abi: boolean; tracking: boolean; now: Date }): Promise<Loaded> {
@@ -48,7 +51,7 @@ export async function loadLive(orgId: string, opts: { abi: boolean; tracking: bo
 
   let entries: EntryRow[] = [];
   if (abi) {
-    entries = await prisma.abiDocument.findMany({
+    const rows = await prisma.abiDocument.findMany({
       where: {
         orgId,
         OR: [
@@ -61,12 +64,13 @@ export async function loadLive(orgId: string, opts: { abi: boolean; tracking: bo
       },
       select: ENTRY_COLUMNS,
     });
+    entries = rows.map(({ cargoRelease, ...e }) => ({ ...e, release: isLive(cargoRelease as ReleaseState | null) ? (cargoRelease as ReleaseFacts) : null }));
   }
 
-  const ids = [...filings, ...entries].filter((x) => x.pendingAction && x.lastTransmissionId).map((x) => x.lastTransmissionId!);
+  const ids = [...filings.filter((f) => f.pendingAction), ...entries.map(waitingSend)].flatMap((x) => x?.lastTransmissionId ?? []);
   const txRows = ids.length
     ? await prisma.cbpTransmission.findMany({
-        where: { orgId, id: { in: ids }, entityType: { in: ['filing', 'abi_document'] } },
+        where: { orgId, id: { in: ids }, entityType: { in: ['filing', 'abi_document', 'cargo_release'] } },
         select: { id: true, status: true, sentAt: true },
       })
     : [];

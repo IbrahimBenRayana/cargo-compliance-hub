@@ -299,7 +299,7 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
   return (
     <CbpActivityCard
       transmissions={data.transmissions}
-      pending={!!entry.pendingAction}
+      pending={!!(entry.pendingAction || entry.cargoRelease?.pendingAction)}
       closed={entry.status === 'CANCELLED'}
       cancelledByCbp={entry.status === 'CANCELLED' && (entry.cargoReleaseStatus === 'CANCELLED' || summaryEndedByCbp(entry))}
       payload={payload}
@@ -317,7 +317,7 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
           {entry.pgaSummary && <AgencyStatusPill summary={entry.pgaSummary} />}
         </>
       }
-      subject={(t) => `Entry summary ${ACTION_LABEL[t.action ?? ''] ?? t.action}`}
+      subject={(t) => `${t.application === 'SE' ? 'Cargo release' : 'Entry summary'} ${ACTION_LABEL[t.action ?? ''] ?? t.action}`}
     />
   );
 }

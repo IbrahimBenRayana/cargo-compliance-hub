@@ -16,7 +16,7 @@ import { getRequestMeta } from '../services/auditLog.js';
 import { inboundEnvironment } from '../services/cbp/inboundJob.js';
 import { UNMATCHED } from '../services/cbp/failingMessages.js';
 import { reviewMessage, reviewUnreadable } from '../services/cbp/reviewMessage.js';
-import { resolveSend } from '../services/cbp/resolveSend.js';
+import { mayBeRejected, resolveSend } from '../services/cbp/resolveSend.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -143,7 +143,7 @@ router.get('/transmissions/:id', async (req: AuthRequest, res: Response): Promis
   }
   const settled = await lastAudit('cbp.send_resolved', row.id);
   const { status, reason, checkedWhere } = (settled?.newValue ?? {}) as { status?: string; reason?: string; checkedWhere?: string };
-  res.json({ transmission: { ...row, resolution: settled ? { status, reason, checkedWhere, at: settled.createdAt, by: settled.user?.email ?? null } : null } });
+  res.json({ transmission: { ...row, mayBeRejected: await mayBeRejected(row), resolution: settled ? { status, reason, checkedWhere, at: settled.createdAt, by: settled.user?.email ?? null } : null } });
 });
 
 const resolveSchema = z.object({

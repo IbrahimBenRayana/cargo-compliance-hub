@@ -14,6 +14,7 @@ import { Pagination } from '@/components/dashboard/Pagination';
 import { TINT } from '@/components/dashboard/tones';
 import { EntryStatusPill, EntryStatusTile } from '@/components/entries/EntryStatus';
 import { shownStatus } from '@/components/entries/cbpErrors';
+import { day, liveRelease, releaseStatus, summaryStatus } from '@/components/entries/release';
 import { formatEntryNumber } from '@/components/entries/formatEntryNumber';
 import { AgencyStatusPill } from '@/components/entries/AgencyStatus';
 import { ENTRY_TABS, entryTabsWithCounts, isEntryTab } from '@/components/entries/status';
@@ -90,6 +91,19 @@ function Port({ code }: { code: string | null }) {
       <span className="font-mono text-[12.5px]">{code}</span>
       {name && <span className="block truncate text-[12px] text-muted-foreground" title={name}>{name}</span>}
     </>
+  );
+}
+
+/** An entry whose summary has not gone: what the status is about, or by when the summary is due. */
+function ReleaseNote({ doc }: { doc: AbiDocument }) {
+  const due = liveRelease(doc)?.summaryDue;
+  // Also once CBP rejected the summary: the date still runs.
+  if (!releaseStatus(doc) && !(due && summaryStatus(doc) === 'REJECTED')) return null;
+  const late = (doc.cargoRelease!.summaryDaysLeft ?? 0) < 0;
+  return (
+    <span className={cn('mt-0.5 block text-[12px]', late ? 'text-urgent' : 'text-muted-foreground')}>
+      {due ? <><span className="sr-only">Summary due </span><span aria-hidden>Due </span>{day(due).replace(/, \d{4}$/, '')}{late && ', late'}</> : 'Release only'}
+    </span>
   );
 }
 
@@ -242,9 +256,10 @@ export default function ABIDocumentsListPage() {
                   <td className="hidden px-3 py-2.5 xl:table-cell"><Port code={doc.portOfEntry} /></td>
                   <td className="whitespace-nowrap px-3 py-2.5">
                     <span className="inline-flex items-center gap-1.5">
-                      <EntryStatusPill status={shownStatus(doc)} />
+                      <EntryStatusPill status={shownStatus(doc).replace('RELEASE_', '')} />
                       {doc.pgaSummary && <AgencyStatusPill summary={doc.pgaSummary} />}
                     </span>
+                    <ReleaseNote doc={doc} />
                   </td>
                   <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground sm:table-cell">
                     {doc.createdAt && <time dateTime={doc.createdAt} title={new Date(doc.createdAt).toLocaleString()}>{ago(doc.createdAt, now)}</time>}
@@ -261,9 +276,12 @@ export default function ABIDocumentsListPage() {
                           <DropdownMenuItem onClick={() => navigate(`/abi-documents/${doc.id}/edit`)}>
                             <Pencil className="mr-2 h-4 w-4" />Edit
                           </DropdownMenuItem>
-                          <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setPendingDelete(doc)}>
-                            <Trash2 className="mr-2 h-4 w-4" />Delete
-                          </DropdownMenuItem>
+                          {/* Its number was used at CBP: the server refuses. */}
+                          {!doc.cargoRelease && (
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setPendingDelete(doc)}>
+                              <Trash2 className="mr-2 h-4 w-4" />Delete
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}

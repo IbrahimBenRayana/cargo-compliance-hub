@@ -40,6 +40,8 @@ export const CRON = {
   CBP_NO_ANSWER: '* * * * *',
   /** Daily at 12:00 UTC, morning in the U.S.: powers of attorney that end soon. */
   POWER_REMINDERS: '0 12 * * *',
+  /** Daily at 12:05 UTC, morning in the U.S.: entry summaries due after a release. */
+  SUMMARY_REMINDERS: '5 12 * * *',
   /** Hourly at :15 — retry per-shipment charges that failed (delinquent orgs). */
   CHARGE_RETRY: '15 * * * *',
   /** Every 10 minutes — retry failed marketing-lead notifications. */
