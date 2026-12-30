@@ -5,6 +5,9 @@ import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vites
 const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn(async (_mail: { text: string }) => true) }));
 vi.mock('../../email.js', async (original) => ({ ...(await original<object>()), sendMail }));
 
+import { buildBatch } from '../../../abi-engine/envelope/batch.js';
+import { SO10, SO70 } from '../../../abi-engine/cargoRelease/recordDefs.js';
+import { writeRecord as wire } from '../../../abi-engine/records/codec.js';
 import { prisma } from '../../../config/database.js';
 import { env } from '../../../config/env.js';
 import { makeEntry, makeOrg } from '../../../__dbtests__/fixtures.js';
@@ -644,6 +647,18 @@ describe('the summary after the release', () => {
     expect(await entryNow(d.id)).toMatchObject({ status: 'ACCEPTED', releaseRequested: false });
   });
 
+  it('cannot take agency data any more, and says why', async () => {
+    const d = await accepted();
+    const before = env.FDA_PGA;
+    env.FDA_PGA = 'all';
+    try {
+      await edit(d.id, (p) => { p.manifest[0].invoices[0].items[0].pga = [{ agency: 'FDA' }]; });
+      const out = await send(d);
+      expect(out).toMatchObject({ httpStatus: 422, body: { code: 'PGA_NEEDS_RELEASE' } });
+      expect(out.body.error).toMatch(/already accepted the release/);
+    } finally { env.FDA_PGA = before; }
+  });
+
   it('says what differs from the release before it goes', async () => {
     const d = await accepted();
     await edit(d.id, (p) => { p.manifest[0].invoices[0].items[0].values.totalValueOfGoods += 500; });
@@ -1030,5 +1045,25 @@ describe('never two releases, and never stuck', () => {
     await notices(a, END);
     expect(await entryNow(b.id)).toMatchObject({ status: 'SENT' });
     expect(await told(b.id)).toContain('CBP cancelled an entry number you no longer use');
+  });
+});
+
+describe("another agency's status on a release sent before its summary", () => {
+  it.each(['with our tag', 'without it'])('lands on the entry, %s', async (how) => {
+    const d = await accepted();
+    vi.mocked(responses.summarizeResponse).mockRestore();
+    const lines = buildBatch({
+      sender: { siteCode: '2704', idCode: d.filerCode, password: 'X' }, appId: 'SO',
+      blocks: [{ port: '2704', filerCode: d.filerCode, transactionLines: [
+        wire(SO10, { entryFilerCode: d.filerCode, entryNumber: d.bare.slice(3), districtPortOfEntry: '2704', entryTypeCode: '01', importerOfRecordNumber: '26-164751100' }),
+        wire(SO70, { governmentAgencyCode: 'FDA', governmentAgencyProgramCode: 'COS', statusActionDate: '121826', statusActionTime: '1000', lineLevelStatusCode: '02', beginningCbpLine: '001', beginningPgaLine: '001', endingCbpLine: '001', endingPgaLine: '001', pgaProcessingGroupVersion: '04' }),
+      ] }],
+    });
+    const tag = how === 'with our tag' ? (await txNow(d.tx)).userDataTag : null;
+    const { id } = await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', application: 'SO', rawText: lines.join('\n'), mqMessageId: randomUUID(), userDataTag: tag } });
+    await handle(id);
+    expect(await prisma.pgaStatusEvent.findMany({ where: { abiDocumentId: d.id } })).toMatchObject([{ agencyCode: 'FDA', lineStatusCode: '02' }]);
+    expect((await entryNow(d.id)).pgaSummary).toMatchObject({ state: 'ACTION' });
+    expect((await told(d.id)).at(-1)).toMatch(/FDA hold/);
   });
 });

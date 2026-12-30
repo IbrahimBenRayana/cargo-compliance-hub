@@ -82,6 +82,7 @@ const GROUPS: Group[] = [
       { kind: 'entry_rejected',  label: 'Rejected by CBP',   desc: 'CBP rejected the entry. It needs your attention.', critical: true },
       { kind: 'entry_cbp_notice', label: 'CBP status notices', desc: 'CBP will cancel or has cancelled an entry, holds the cargo, or needs a document.', critical: true },
       { kind: 'summary_due', label: 'Entry summary due', desc: '5, 2 and 0 working days before the summary of a released entry is due, then daily while it is late.', critical: true, releaseFirst: true },
+      { kind: 'pga_status',      label: 'FDA status changes', desc: 'FDA or another agency needs something: documents, an exam, a hold or a refusal.', critical: true },
     ],
   },
   {

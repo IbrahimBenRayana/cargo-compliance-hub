@@ -9,6 +9,7 @@ import { RELEASE_FIELDS, releaseView } from '../services/cbp/releaseView.js';
 import { sendReleaseToCBP } from '../services/releaseWrite.js';
 import { answeredAfterAll, isOverdue } from '../services/cbp/unanswered.js';
 import { loadOrgCbpConfig } from '../services/cbp/filerIdentity.js';
+import { pgaTimeline } from '../services/cbp/pgaStatus.js';
 import { buildNativeEntry } from '../services/cbp/nativeEntry.js';
 import { ch99Semantics } from '../abi-engine/duty/rateExpression.js';
 import { ch99SearchWhere, rankCh99Results } from '../abi-engine/payload/ch99.js';
@@ -39,6 +40,7 @@ import {
 import { sanitizeErrorMessage } from '../services/errorTranslator.js';
 import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../services/abiWrite.js';
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
+import { pgaSaveRefusal } from '../services/pga/index.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
@@ -108,6 +110,11 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   const wrong = await notOurs(prisma, req.user!.orgId, parsed.data.clientId);
   if (wrong) {
     res.status(wrong.status).json(wrong.body);
+    return;
+  }
+  const pgaRefusal = pgaSaveRefusal(parsed.data.payload, !!req.user?.isPlatformAdmin);
+  if (pgaRefusal) {
+    res.status(pgaRefusal.httpStatus).json(pgaRefusal.body);
     return;
   }
   const outcome = await createAbiDocumentForOrg({
@@ -289,6 +296,8 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       if (isStale(req.body, existing)) {
         return { status: 409, body: STALE };
       }
+      const pgaRefusal = pgaSaveRefusal(parsed.data.payload, !!req.user?.isPlatformAdmin);
+      if (pgaRefusal) return { status: pgaRefusal.httpStatus, body: pgaRefusal.body };
       const wrong = await notOurs(db, orgId, parsed.data.clientId);
       if (wrong) return { status: wrong.status, body: wrong.body };
       const unstamped = mergePayload(existing.payload, parsed.data.payload);
@@ -678,7 +687,7 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
     where: { id: String(req.params.id), orgId: req.user!.orgId },
     select: {
       id: true, status: true, cbpState: true, pendingAction: true, entryNumber: true,
-      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, onFileUncertain: true,
+      entrySummaryStatus: true, cargoReleaseStatus: true, releaseRequested: true, onFileUncertain: true, pgaSummary: true,
       // Sent before the summary; null for an entry filed together with its release.
       cargoRelease: { select: RELEASE_FIELDS },
     },
@@ -702,6 +711,17 @@ router.get('/:id/cbp', async (req: AuthRequest, res: Response): Promise<void> =>
   // A cancelled entry is no longer waiting for an answer.
   const live = entry.status !== 'CANCELLED';
   res.json({ entry: { ...entry, cargoRelease: releaseView(entry.cargoRelease) }, transmissions: transmissions.map((t) => ({ ...t, overdue: live && isOverdue(t), answeredAfterAll: answeredAfterAll(t) })) });
+});
+
+// ── GET /:id/pga-status — FDA (and other agency) statuses CBP passed on ──
+router.get('/:id/pga-status', async (req: AuthRequest, res: Response): Promise<void> => {
+  const entry = await prisma.abiDocument.findFirst({ where: { id: String(req.params.id), orgId: req.user!.orgId }, select: { id: true } });
+  if (!entry) {
+    res.status(404).json({ error: 'Entry not found' });
+    return;
+  }
+  const events = await prisma.pgaStatusEvent.findMany({ where: { abiDocumentId: entry.id, orgId: req.user!.orgId }, orderBy: { actionAt: 'asc' } });
+  res.json(pgaTimeline(events));
 });
 
 // ── POST /:id/poll — Manual re-poll ────────────────────

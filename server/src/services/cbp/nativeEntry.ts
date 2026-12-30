@@ -49,6 +49,7 @@ import { iorDeclarationRequired } from './iorDeclaration.js';
 import { usIorUnattested } from '../abi/iorAttestation.js';
 import { allSeen, clientWarnings, stopped, warningsRefusal, type Acknowledged, type ClientWarning } from '../clients/readiness.js';
 import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRules.js';
+import { entryPga, payloadHasPga, pgaEnabledFor, pgaSendWarnings, type PgaSendWarning } from '../pga/index.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
@@ -87,8 +88,8 @@ type BuildOutcome =
       /** CBP accepted a release of its own for it, so this one does not ask for release. */
       releasedBefore: boolean;
       conversions: CurrencyConversion[];
-      /** Predictions of CBP's answer (services/cbp/ctpatRules.ts): sending needs an explicit "send anyway". */
-      warnings: Array<CbpSendWarning | ClientWarning | ReleaseDifference>;
+      /** Predictions of CBP's answer (services/cbp/ctpatRules.ts), what the client's file says, agency (PGA) warnings, and differences from the release: sending needs an explicit "send anyway". */
+      warnings: Array<CbpSendWarning | ClientWarning | PgaSendWarning | ReleaseDifference>;
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -209,6 +210,7 @@ export async function buildNativeEntry(opts: {
   let lines: string[];
   let districtPort: string;
   let warnings: CbpSendWarning[] = [];
+  let pgaWarnings: PgaSendWarning[] = [];
   try {
     const now = new Date();
     const applicabilityDate = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
@@ -264,6 +266,39 @@ export async function buildNativeEntry(opts: {
       input.lines?.forEach((line, i) => { line.cargoEntities = [entities.lines[i]]; });
     }
 
+    // Agency (PGA) data rides each line after its 50-record (spec R-1), only
+    // on an AE certified for cargo release, only while FDA_PGA is on.
+    if (payloadHasPga(body)) {
+      const user = await prisma.user.findUnique({ where: { id: opts.userId }, select: { isPlatformAdmin: true } });
+      if (!pgaEnabledFor(!!user?.isPlatformAdmin)) {
+        return { ok: false, httpStatus: 403, body: { error: 'Agency (PGA) data on entries is not switched on for your account yet.', code: 'PGA_NOT_ENABLED' } };
+      }
+      if (cbpTrafficConfig.environment === 'PROD' && !env.FDA_PGA_PROD_ENABLED) {
+        return { ok: false, httpStatus: 422, body: { error: "Agency (PGA) data cannot be sent to CBP's production environment yet.", code: 'PGA_PROD_NOT_ENABLED' } };
+      }
+      if (!releaseRequested) {
+        return { ok: false, httpStatus: 422, body: { error: released ? 'CBP already accepted the release of this entry, so agency (PGA) data can no longer go with it. Take that data off the entry to send its summary.' : 'Agency (PGA) data goes only on an entry certified for cargo release.', code: 'PGA_NEEDS_RELEASE' } };
+      }
+      const pga = entryPga(body);
+      const pgaErrors = pga.issues.filter((i) => i.severity === 'error');
+      if (pgaErrors.length > 0) {
+        return {
+          ok: false,
+          httpStatus: 422,
+          body: {
+            error: 'The agency (PGA) data on this entry is not complete yet.',
+            code: 'ENTRY_DATA_INCOMPLETE',
+            issues: pgaErrors.map((i) => ({ record: 'PGA', field: i.path, message: i.message, severity: i.severity, code: i.code, cbpCode: i.cbpCode })),
+          },
+        };
+      }
+      for (const [i, pgaLine] of pga.lines) {
+        if (!input.lines?.[i]) throw new Error(`PGA line ${i} has no AE line`);
+        input.lines[i].pga = pgaLine;
+      }
+      pgaWarnings = pgaSendWarnings(pga.issues);
+    }
+
     // 15-Record: sent and required only from CBP's cutover for this environment.
     const requireIorDeclaration = iorDeclarationRequired(cbpTrafficConfig.environment);
     if (!requireIorDeclaration) input.iorDeclaration = undefined;
@@ -299,7 +334,7 @@ export async function buildNativeEntry(opts: {
   const differs: ReleaseDifference[] = differences.length > 0
     ? [{ code: 'DIFFERS_FROM_RELEASE', message: `This summary differs from the release CBP accepted: ${differences.join(', ')}. Check that the summary is right.` }]
     : [];
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...aboutClient] };
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...pgaWarnings, ...aboutClient] };
 }
 
 export async function transmitEntryNative(opts: {

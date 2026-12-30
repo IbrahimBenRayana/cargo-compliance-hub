@@ -4,6 +4,7 @@
 
 import { besideThePayload } from '@/lib/entryDraft';
 import { shownAs, type Opened } from '@/lib/openRecord';
+import type { FdaChoice, FdaProduct, FdaProductInput, Firm, FirmInput, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
@@ -422,6 +423,7 @@ export interface EntryCbpActivity {
     onFileUncertain?: boolean;
     /** A release sent before the summary. */
     cargoRelease?: CargoReleaseView | null;
+    pgaSummary?: PgaSummary | null;
   };
   transmissions: CbpTransmissionView[];
 }
@@ -2347,6 +2349,8 @@ export interface ABIItem {
   agriculturalExemption?: 'Y' | 'N';
   semiConductorExemption?: number;
   parties: ABIParty[];
+  /** Agency (PGA) data or disclaimers, one per product the agency sees on the line. */
+  pga?: PgaDeclaration[];
 }
 
 export interface ABIInvoice {
@@ -2455,6 +2459,8 @@ export interface AbiDocument {
   cargoRelease?: CargoReleaseView | null;
   /** The payload of the last replace CBP rejected, kept to fix and resend. */
   rejectedPayload?: Record<string, unknown> | null;
+  /** FDA (or another agency) status CBP passed on, rolled up; null until one arrives. */
+  pgaSummary?: PgaSummary | null;
 
   entryType: string;
   modeOfTransport: string;
@@ -2699,7 +2705,145 @@ export const importerProfilesApi = {
   },
 };
 
+/** One FDA product code we know (FDA's refusal and Import Alert data) or this org used. */
+export interface FdaProductCodeHit {
+  code: string;
+  description: string | null;
+  industry: string;
+  /** fda-refusals, fda-import-alert, filings; empty when only this org used it. */
+  sources: string[];
+}
+
+export interface FdaProductCodeSearch {
+  /** Industries FDA allows for the program and processing (SG Table 4-1); null when not limited. */
+  industries: string[] | null;
+  usedBefore: Array<FdaProductCodeHit & { lastUsedAt: string }>;
+  known: FdaProductCodeHit[];
+  /** The query itself, when it is a whole 7-character code. */
+  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean };
+}
+
+/** One AI product code suggestion: the code, FDA's wording, and the user's words it was read from. */
+export interface FdaSuggestionChip {
+  code: string;
+  description: string;
+  evidence: string[];
+  /** high: a blind second pass agreed on industry and class. */
+  confidence: 'high' | 'check';
+}
+
+export interface FdaSuggestion {
+  status: 'suggested' | 'needs_detail' | 'no_match';
+  chips: FdaSuggestionChip[];
+  questions: Array<{ code: string; text: string }>;
+  intendedUse: { code: string; description: string; evidence: string[] } | null;
+  model: string;
+  verifyModel: string;
+  version: string;
+}
+
+export const fdaApi = {
+  /** AI product code suggestions for one line (staff only until the evaluation gate passes). */
+  suggestProductCode(body: { description: string; program: string; processing?: string; hts?: string }) {
+    return apiFetch<FdaSuggestion>('/api/v1/fda/product-code-suggestions', { method: 'POST', body: JSON.stringify(body) });
+  },
+  /** Logs what the user did with the chips: the code picked (or null), the codes shown, and which model made them. */
+  recordSuggestionChoice(body: { chosen: string | null; shown: string[]; model: string; version: string }) {
+    return apiFetch<{ ok: true }>('/api/v1/fda/product-code-suggestions/choice', { method: 'POST', body: JSON.stringify(body) });
+  },
+  /** Known FDA product codes for the picker, this org's own past codes first. */
+  productCodes(params: { q?: string; program?: string; processing?: string }) {
+    const qs = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]));
+    return apiFetch<FdaProductCodeSearch>(`/api/v1/fda/product-codes?${qs}`);
+  },
+};
+
+interface PgaSearch { search?: string; htsNumber?: string }
+/** What an organization reuses on agency data: the firms it names and the products it described before. */
+function pgaBookApi<R, I>(path: string, one: string) {
+  const all = `/api/v1/pga/${path}`;
+  return {
+    async search(input: PgaSearch) {
+      return ((await apiFetch<unknown>(`${all}/search`, { method: 'POST', body: JSON.stringify(input) })) as Record<string, R[]>)[path];
+    },
+    async get(id: string) {
+      return ((await apiFetch<unknown>(`${all}/${id}`)) as Record<string, R>)[one];
+    },
+    /** The screen names it: saving again after a lost answer does not add a second one. */
+    add(id: string, opened: Opened, input: I) {
+      return apiFetch<Record<string, R> & { sameNumber?: { id: string; name: string }[] }>(all, { method: 'POST', body: JSON.stringify({ id, editor: opened.editor, [one]: input }) });
+    },
+    update(id: string, opened: Opened, input: I) {
+      return apiFetch<Record<string, R> & { sameNumber?: { id: string; name: string }[] }>(`${all}/${id}`, { method: 'PUT', body: JSON.stringify({ ...opened, [one]: input }) });
+    },
+  };
+}
+export const pgaApi = {
+  firms: pgaBookApi<Firm, FirmInput>('parties', 'party'),
+  products: pgaBookApi<FdaProduct, FdaProductInput>('products', 'product'),
+  fdaChoices() {
+    return apiFetch<{ choices: FdaChoice[] }>('/api/v1/pga/fda/choices');
+  },
+  /** Of these tariff numbers, the ones our table connects with FDA. A hint, not CBP's flag. */
+  fdaHints(hts: string[]) {
+    return apiFetch<{ hinted: string[] }>('/api/v1/pga/fda/hints', { method: 'POST', body: JSON.stringify({ hts }) });
+  },
+  /** What the agency data on a draft still needs. Nothing is saved. */
+  check(entry: object) {
+    return apiFetch<{ issues: PgaDraftIssue[] }>('/api/v1/pga/check', { method: 'POST', body: JSON.stringify({ entry }) });
+  },
+};
+
+/** Agency (PGA) status roll-up: any line needing the filer, else any in review, else all may proceed. */
+export interface PgaSummary {
+  state: 'ACTION' | 'REVIEW' | 'PROCEED';
+  agencies: string[];
+}
+
+/** One status an agency set on an entry line, labelled from CBP's code table. */
+export interface PgaEventView {
+  id: string;
+  source: string;
+  actionAt: string;
+  receivedAt: string;
+  label: string;
+  category: 'action' | 'review' | 'proceed';
+  note?: string;
+  /** False for a code outside CBP's table: the label is CBP's code and words, verbatim. */
+  known: boolean;
+  lineStatusCode: string | null;
+  reasonCode: string | null;
+  entryStatusCode: string | null;
+  entryStatusText: string | null;
+  comments: string[];
+  answerAt?: { label: string; url: string };
+}
+
+export interface PgaLineTimeline {
+  key: string;
+  agencyCode: string;
+  agencyName: string;
+  programCode: string | null;
+  cbpLineStart: number | null;
+  cbpLineEnd: number | null;
+  pgaLineStart: number | null;
+  pgaLineEnd: number | null;
+  pnConfirmation: string | null;
+  current: PgaEventView;
+  history: PgaEventView[];
+}
+
+export interface EntryPgaStatus {
+  summary: PgaSummary | null;
+  lines: PgaLineTimeline[];
+}
+
 export const abiDocumentsApi = {
+  /** FDA (and other agency) statuses CBP passed on for this entry, per line. */
+  pgaStatus(id: string) {
+    return apiFetch<EntryPgaStatus>(`/api/v1/abi-documents/${id}/pga-status`);
+  },
+
   /** Full native build + CBP-rule validation, without sending anything. */
   /** CBP's reporting units for 10-digit HTS numbers. */
   htsUnits(htsNumbers: string[]) {

@@ -8,6 +8,7 @@ import type { ABIDocumentDraft, CbpConditionView, CbpResponseSummary, CbpTransmi
 import { explainCondition, replacementRejected } from '@/components/entries/cbpErrors';
 import { summaryEndedByCbp } from '@/lib/entryLifecycle';
 import { cn } from '@/lib/utils';
+import { AgencyStatusPill } from '@/components/entries/AgencyStatus';
 
 /**
  * Live CBP activity for a native ISF or entry (audit UFF-06, FNA-09): what was
@@ -313,6 +314,7 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
           {entry.releaseRequested && entry.cargoReleaseStatus && (
             <span className={cn(PILL, 'bg-muted text-foreground')}>Release {PART_TEXT[entry.cargoReleaseStatus] ?? entry.cargoReleaseStatus.toLowerCase()}</span>
           )}
+          {entry.pgaSummary && <AgencyStatusPill summary={entry.pgaSummary} />}
         </>
       }
       subject={(t) => `${t.application === 'SE' ? 'Cargo release' : 'Entry summary'} ${ACTION_LABEL[t.action ?? ''] ?? t.action}`}

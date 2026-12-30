@@ -24,9 +24,10 @@ page, post or sales message says the product "supports FDA".
   rule check, flag lookup or status display exists for users.
 - **Flags:** CBP's per-tariff flags reach us only over ABI (HTS query), not as a public file. They
   are authoritative; our curated table becomes a labelled hint.
-- **FDA publishes no product code file and Import Alerts only as web pages.** Product code search
-  and AI suggestions use codes FDA itself publishes in refusal and Import Alert data; Import Alert
-  screening only ever says "possible match".
+- **FDA product codes come from FDA's Product Code Builder API** (keyed; answered by FDA ACE
+  Support Dec 21 2026, F1), with every level's name. Until the key is granted, product code search
+  and AI suggestions use codes FDA publishes in refusal and Import Alert data. Import Alerts exist
+  only as web pages; Import Alert screening only ever says "possible match".
 - **Architecture:** a shared PGA engine (flags, party book, checks, status, screening, wizard
   panel) built once and agency-neutral, with FDA as its first adapter. A test rebuilds CBP-accepted
   scenario 085 (NHTSA) on the same engine to prove it is not FDA-shaped. No second agency is built.
@@ -34,7 +35,8 @@ page, post or sales message says the product "supports FDA".
   disclaimers; 14 small PRs behind `FDA_PGA` (off); about 9 to 13 weeks; start the week of Jan 11
   2027; first production FDA line realistically late March to April 2027.
 - **Decided:** all 12 questions for Ibrahim at their recommended defaults (see Decisions). Still
-  open: 4 for our CBP client rep (production authorization first), 2 for FDA ACE Support.
+  open: 4 for our CBP client rep (production authorization first). FDA ACE Support answered F1 and
+  F3 on Dec 21 2026; F2 goes to the FEI Portal team.
 
 ## Objective
 
@@ -147,15 +149,19 @@ additives and colours processing code.
 
 | Program | Processing codes | PG02 industry | Mandatory records | Conditional | Optional |
 |---|---|---|---|---|---|
-| BIO (SG 5) | ALG, BLO, CGT, HCT, VAC, XEN, BDP, BBA, BLD, PVE | 57 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23 | 04, 24-27, 55, 60, 00 |
-| COS (SG 6) | none | 50, 53 | 01, 02, 06, 10, 19, 20, 21, 30 | none | 07, 23-27, 55, 60, 00 |
-| DRU (SG 7) | PRE, OTC, RND, INV, PHN, 804 | 54, 56, 58, 60-66 (PHN: 55, others) | 01, 02, 06, 10, 19, 20, 21, 30 | 23, 25, 26 | 04, 07, 24, 55, 60, 00 |
-| FOO combined with PN (SG 9) | NSF, PRO, FEE, ADD, DSU | 02-05, 07, 09, 12-18, 20-42, 45-46, 50, 52, 54, 69-72 | 01, 02, 06, 10, 19, 20, 21, 26, 30 | 13, 14, 23, 25, 27, 28 | 07, 24, 55, 60, 00 |
-| FOO non-PN or PN already met (SG 10) | NSF, PRO, FEE, ADD, DSU, CCW | as above; CCW = 52 | 01, 02, 06, 10, 19, 20, 21, 30 | 14, 23, 28 | 07, 24-27, 55, 60, 00 |
-| DEV (SG 11) | NED, RED | 73-92 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 55, 60, 00 |
-| TOB (SG 12) | CSU, FFM, INV | 98 | 01, 02, 06, 10, 19, 20, 21, 30 | 07 | 23-26, 55, 60, 00 |
-| RAD (SG 13) | REP | 94-97 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 55, 60, 00 |
-| VME (SG 14) | ADR (54, 56, 58, 60-67), ADE (68) | as listed | 01, 02, 06, 10, 19, 20, 21, 30 | 23 | 04, 07, 24-26, 55, 60, 00 |
+| BIO (SG 5) | ALG, BLO, CGT, HCT, VAC, XEN, BDP, BBA, BLD, PVE | 57 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23 | 04, 24-27, 60, 00 |
+| COS (SG 6) | none | 50, 53 | 01, 02, 06, 10, 19, 20, 21, 30 | none | 07, 23-27, 60, 00 |
+| DRU (SG 7) | PRE, OTC, RND, INV, PHN, 804 | 54, 56, 58, 60-66 (PHN: 55, others) | 01, 02, 06, 10, 19, 20, 21, 30 | 23, 25, 26 | 04, 07, 24, 60, 00 |
+| FOO combined with PN (SG 9) | NSF, PRO, FEE, ADD, DSU | 02-05, 07, 09, 12-18, 20-42, 45-46, 50, 52, 54, 69-72 | 01, 02, 06, 10, 19, 20, 21, 26, 30 | 13, 14, 23, 25, 27, 28 | 07, 24, 60, 00 |
+| FOO non-PN or PN already met (SG 10) | NSF, PRO, FEE, ADD, DSU, CCW | as above; CCW = 52 | 01, 02, 06, 10, 19, 20, 21, 30 | 14, 23, 28 | 07, 24-27, 60, 00 |
+| DEV (SG 11) | NED, RED | 73-92 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 60, 00 |
+| TOB (SG 12) | CSU, FFM, INV | 98 | 01, 02, 06, 10, 19, 20, 21, 30 | 07 | 23-26, 60, 00 |
+| RAD (SG 13) | REP | 94-97 | 01, 02, 06, 10, 19, 20, 21, 30 | 07, 23, 26 | 24, 25, 27, 60, 00 |
+| VME (SG 14) | ADR (54, 56, 58, 60-67), ADE (68) | as listed | 01, 02, 06, 10, 19, 20, 21, 30 | 23 | 04, 07, 24-26, 60, 00 |
+
+PG55 (additional entity roles) is described as optional in every chapter but "Not supported by FDA
+at this time" (e.g. SG 9.20), so it is never sent; a party with two roles is sent as two PG19s. The
+transcribed tables for the version 1 programs are in `server/src/data/fda/` (task 2).
 
 Stand-alone Prior Notice (SG 8, on the PE/PX transaction) is out of scope.
 
@@ -235,8 +241,12 @@ The complete product code is required by regulation (21 CFR 1.72(a)(2)).
   that the product is not FDA-regulated", and its Entry Submission page (Oct 9 2024) says brokers
   "are expected to transmit FDA data for HTS codes that do not have an FD flag" when the goods are
   FDA-regulated. So the panel can be opened on any line.
-- A non-food FDA-regulated product on an FD3 line can be disclaimed from Prior Notice with AoC
-  `PND` (FDA IOM 2026, 6.1.6.1).
+- A non-food FDA-regulated product on an FD3 line is filed with its own program's data (for example
+  COS), which carries no Prior Notice. FDA's inspection manual (IOM 2026, 6.1.6.1) still describes an
+  AoC `PND` for this case, but the SG change log (v2.3.2) deleted PND from the food chapters and FDA's
+  AoC list of Oct 14 2026 does not include it, and that list says any unlisted code is rejected. FDA
+  ACE Support confirmed on Dec 21 2026 that PND has not been a valid AoC code since 2015 (F3). The
+  app never sends PND.
 - FDA accepts only disclaimer **A** (not FDA-regulated) and **F** (US-made goods to an FTZ, entry
   type 21 only); "No other codes are accepted" (SG Table 5-3). When disclaiming, program and
   processing are both `FDA`.
@@ -258,7 +268,7 @@ Resulting decision table, applied by code:
 |---|---|---|---|
 | FD1 | allowed | allowed | rejected (P00, where enforced) |
 | FD2 | required | rejected (PL1) | rejected (P00) |
-| FD3 | allowed (PN data if food) | allowed; `PND` AoC for non-food FDA goods | rejected (P00) |
+| FD3 | allowed (PN data if food; the product's own program data if not food) | allowed | rejected (P00) |
 | FD4 | required, with PN | rejected (PL1) | rejected (P00) |
 | none | allowed | rejected (PU9) | allowed |
 
@@ -385,7 +395,7 @@ client rep.
 | PG27 | Container numbers (required for PN on containerized water cargo) | yes | yes | none |
 | PG28 | Express tracking number; container dimensions for LACF/AF (SG 9.18) | **no** | no | Gap; needed for express couriers and LACF/AF without VOL |
 | PG30 | Anticipated arrival, location | yes | yes | none |
-| PG55 | Additional roles | yes | no | Optional for FDA |
+| PG55 | Additional roles | yes | no | Not sent: every SG chapter says "Not supported by FDA at this time" (e.g. 9.20) |
 | PG60 | Overflow for long names, addresses, emails (qualifiers ENA, AD1-AD5, ECI, EMA, INA) | yes | **no** | **Gap**: without it a long name or email is cut, not continued |
 | PG00 | Data substitution (send a repeated entity once) | yes | no | Optional; a size optimisation |
 
@@ -507,9 +517,13 @@ wizard line ──▶ payload items[].pga[] ──▶ FDA adapter ──▶ PgaS
   `PgaDeclaration = { agency: 'FDA'; program; processing?; disclaimer?: 'A'; data?: FdaLineData }`.
   The envelope is agency-neutral; `data` is typed per agency. Another agency later adds its own
   `data` type and adapter; nothing in the envelope changes.
-- **Adapter interface (server, `services/pga/`):**
-  `interface PgaAdapter { agency; requiredBy(flags): Requirement; check(decl, entry): Issue[];
-  toSets(decl, entry): PgaSet[] }`, registered in a map keyed by agency code. Version 1 registers
+- **Adapter interface (server, `services/pga/types.ts`):**
+  `interface PgaAdapter { agency; flags: { FD1: 'may', FD2: 'required', ... }; disclaimer: { codes,
+  onMayFlag, programCode?, processingCode? }; check(decl, entry, path): PgaIssue[];
+  toSets(decl, entry): PgaDataSet[] }`. `createPgaEngine(adapters)` (`services/pga/engine.ts`) keys
+  them by agency code and owns what is shared: the envelope checks (PCF, empty, disclaimer code), the
+  R-7 decision table derived from each adapter's flag levels (P00, PL1, PR9, PU9), and the mapping to
+  `PgaLineInput` with each agency's sets kept together. Version 1 registers
   `FDA` only (plus the test-only NHTSA stub). Flag handling, the per-line panel, status storage and
   the inbox are agency-neutral; the FDA rules live in the adapter.
 - **`FdaLineData`** (one PGA line; a CBP line may carry several when goods split across product
@@ -530,8 +544,8 @@ FDA panel shows them as "from the entry" and only asks for what the entry lacks.
 
 | Table | Holds | Why |
 |---|---|---|
-| `PgaParty` | An org's reusable FDA parties: name, address (PG19/PG20 limits), FEI, DUNS, food facility registration number, device or drug registration numbers, contact (name, phone, one email) | Brokers file the same manufacturers and shippers repeatedly; FEI and registrations are typed once and checked once. Same pattern as saved importers (PR #242). |
-| `PgaProductProfile` | An org's product memory: description or SKU, HTS, program, processing, product code, intended use, default AoC values, linked parties | Second shipment of the same product is filled from the first, after the user confirms. |
+| `PgaParty` | An org's reusable FDA parties: name, address (PG19/PG20 limits, with one PG60 continuation), DUNS, FEI, food facility, device or drug registration number (one of each, no EIN), contact (name, phone, one email) | Brokers file the same manufacturers and shippers repeatedly; FEI and registrations are typed once and checked once. Same pattern as saved importers (PR #242). |
+| `PgaProductProfile`, `PgaProductParty` | An org's product memory: description or SKU, HTS, program, processing, product code, intended use, default AoC values, and which party has which role. Never what changes per shipment (VES, VFT, CAN, RNO) or an unknown intended use | Second shipment of the same product is filled from the first, after the user confirms. |
 | `PgaFlagCache` | HTS-10 to CBP flag codes, source (`cbp-hts-query`, `cbp-hts-file`), as-of date, fetched at | Authoritative flag lookup (see Flags). |
 | `PgaStatusEvent` | Per entry: agency, program, CBP line and PGA line range, entry-level and line-level status, reason code, document code, hold type, message, SO72 comments, action date-time, raw record, source (SO or UC) | FDA status in the inbox; audit trail. |
 | `FdaReference*`, `FdaImportAlert*` | Known product codes, intended use codes, AoC codes, Import Alerts (see Reference data) | Pick lists, checks, AI candidates, screening. Not org-scoped; read-only to users. |
@@ -629,9 +643,12 @@ Warnings:
 
 ### FDA status in the inbox
 
-1. Inbound SO and UC messages already parsed: a new step in `services/cbp/inbound.ts` writes each
-   SO70 grouping (with its SO71 and SO72) to `PgaStatusEvent`, keyed by entry, CBP line and PGA
-   line. Duplicate deliveries are idempotent (same entry, line range, codes and action time).
+1. Inbound SO and UC messages already parsed: the dispatcher handlers
+   (`services/cbp/transmissionHandlers.ts`, via `services/cbp/pgaStatus.ts`) write each SO70
+   grouping (with its SO71 and SO72) to `PgaStatusEvent`, keyed by entry, CBP line and PGA line.
+   Duplicate deliveries are idempotent (same entry, line range, codes and action time).
+   `summarizeResponse` now reads the entry number from SO and UC, which until then went to the
+   unmatched list.
 2. The entry's FDA status is the **most recent** status per line by action time (SO Note 8), shown
    with a label fixed in code from CBP's PGA Status Notification Codes (R-10):
 
@@ -685,7 +702,7 @@ gates G1-G7 of `docs/specs/document-extraction.md`:
 | Program, processing, industry ranges, entity roles, PG01-PG60 rules per program | SG v2.6 tables | transcribed into typed constants with table references, like `recordDefs.ts` | on each SG release (FDA lists the change log; a CI-free monthly check by a staff job that compares the published version string) |
 | Intended use codes | CBP Appendix R + SG Appendix E and per-program IUC tables | transcribed | with SG and Appendix R releases |
 | AoC codes, syntax, scope | FDA AoC page + SG per-program AoC tables | transcribed; per-program required logic in code | with SG releases |
-| FDA product codes (7 chars) | **FDA publishes no code file or API.** The Product Code Builder (accessdata.fda.gov/scripts/ora/pcb, updated July 22 2025) is interactive only; the one downloadable code file, `foiclass.zip`, holds 3-character device classification codes, not import codes. Known codes with descriptions come from FDA's import refusal data (Data Dashboard CSV and API, weekly; Import Refusal Report, monthly; fields include product code and description) and Import Alert product lines | loader script into `FdaReferenceProductCode` with source and first-seen date; plus codes from our users' accepted filings (code only, no customer text) | weekly; ask FDA ACE Support for a code list (F1) |
+| FDA product codes (7 chars) | **FDA's Product Code Builder API** (CSMS 17-000156, March 2017; docs at accessdata.fda.gov/scripts/ora/pcb/apidocs; base `https://www.accessdata.fda.gov/rest/pcbapi/v1`). It returns each industry's classes, subclasses and process indicators with their names (`/industryclass/{id}`, `/industrysubclass/{id}`, `/industrypic/{id}`), its products (`/industryproduct/{id}`, `/productcodeindustry/{id}`), product name search (`/product/name`) and a single-code check (`/productcode/{code}`). Requests carry `Authorization-User` and `Authorization-Key` headers; keys are requested through FDA's OII Unified Logon or by email to OIIWebApplicationTechTeam@fda.hhs.gov, which also gives help. Until the key is granted: FDA's import refusal data (Data Dashboard CSV and API, weekly) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages into `FdaReferenceProductCode` with sources and first and last seen dates, plus codes from our users' accepted filings (`--filings`, code only, no customer text). Once the key is granted, a `--pcb` source loads every industry's full code list and the level names (to build) | weekly, server-side only (the API refuses browser calls) |
 | PGA flags per HTS-10 | CBP, via ABI HTS query (WL) and the HTS file update (VL) | see Flags | see Flags |
 | Import Alerts | FDA (see Import Alert screening) | scheduled fetch | daily |
 | FEI existence and firm name | FDA FEI Portal API (key requested from FDA by email; no published terms) | lookup on save of a party, cached; format check only until we hold a key (Q9) | per lookup, cache 30 days |
@@ -784,7 +801,7 @@ confirmation lists how many FDA fields came from a suggestion.
   Stored as a fixture with each row's source and date. Split 25% development, 75% held out and
   unopened until the release run. The known-code list may contain the truth codes (it is a list
   of codes, not answers), but never a held-out row's description.
-- **Script:** `server/scripts/fdaSuggestEval.ts`, same report shape as `htsEval.ts`.
+- **Script:** `server/src/services/pga/fda/suggest/evalCli.ts` (development split by default; the held-out split only with `--release`), same report shape as the HTS classifier's `evalCli.ts`. The set is built by `goldenCli.ts` from saved Import Alert pages and kept in `suggest/__fixtures__/goldenSet.json`.
 - **Scoring:** a suggestion is **wrong** if its first chip differs from truth at industry plus
   class (positions 1-3), and **misleading** if any shown chip is in the wrong industry. Coverage is
   the share of lines that get any suggestion.
@@ -799,6 +816,25 @@ confirmation lists how many FDA fields came from a suggestion.
   - coverage is reported, with no target: precision is bought with coverage, never the reverse.
 - **Results go in this spec** under "Evaluation results", with the run date, model, set version and
   cost, the way extraction records them. Never quote a number from a development set as accuracy.
+
+### Evaluation status (Dec 18 2026, before any release run)
+
+- **Set golden-1:** the Import Alert half only. 400 rows from all 154 Import Alert pages (one
+  row per code, so 400 different codes): food 225, cosmetics 50, devices 50, RAD 50, drugs 25,
+  plus the 60 vague descriptions written by a separate agent that never saw the prompts. The
+  held-out split has not been run. The blind, invoice-style half coded in FDA's Product Code
+  Builder (Q10) is still to come.
+- **Import Alert labels are noisy.** An Import Alert's code is the one declared on the refused
+  entry, and FDA's own wording sometimes favours another code: "chili powder" is labelled
+  28C--08 (natural extract or flavor) where 28B--08 reads "Ground, Cracked". Scored against these
+  labels alone, the 95% gate measures the declarants as much as the suggester. **Proposed:** a
+  broker reviews every miss in the release run before the result is final, and marks other
+  codes they judge also right in the row's `alsoAccept` (with `reviewedBy`). The evaluation
+  counts those, and reports how many rows were adjudicated.
+- **Class names are the gap.** FDA's industry names (88, from the Product Code Builder's list)
+  are now in `server/src/data/fda/industries.ts`. The builder holds class and subclass names
+  too: FDA answered F1 on Dec 21 2026 that the builder has an API with every level's name. The
+  release run waits for the key, a `--pcb` load, and the suggestions using class names.
 
 ## Import Alert screening
 
@@ -873,8 +909,8 @@ Same stack as the rest of the app. New code:
 server/src/services/pga/            agency-neutral: adapter registry, flags, status events
 server/src/services/pga/fda/        rules (check.ts), mapper (toSets.ts), suggestions, screening
 server/src/data/fda/                transcribed SG tables (typed, with table references)
-server/scripts/loadFdaReference.ts  known product codes, Import Alerts
-server/scripts/fdaSuggestEval.ts    evaluation harness
+server/src/services/pga/fda/reference/  known product codes: loader (npm run fda:load-reference), search
+server/src/services/pga/fda/suggest/  suggestions, golden set builder, evaluation harness
 src/components/abi-wizard/fda/      per-line FDA panel, pickers, party book
 ```
 
@@ -928,9 +964,9 @@ Order is by dependency. Each PR is at most about five files of logic plus tests.
 | 2 | FDA rules data: transcribe SG Tables 4-1, entity roles, IUC, AoC, PN test, per program, with table refs | none | 3-4 days |
 | 3 | `services/pga` shared engine (envelope, adapter registry, check runner) + FDA mapper; golden tests rebuilding 009, 083, 086, and 085 through a test-only NHTSA stub | 1, 2 | 4 days |
 | 4 | FDA pre-filing checks (`check.ts`) wired into the entry validator and transmit path | 2, 3 | 3-4 days |
-| 5 | Tables `PgaParty`, `PgaProductProfile`; routes; FEI and DUNS format checks | after PR #242 lands | 2-3 days |
+| 5 | Tables `PgaParty`, `PgaProductProfile`; routes under `/api/v1/pga`; FEI and DUNS format checks. **Built Dec 30 2026** (the foreign IOR rule shipped Dec 28, which replaced PR #242) | after PR #242 lands | 2-3 days |
 | 6 | Flags: `PgaFlagCache`, HTS query fetch over ABI, fallback to hint, staff refresh | C2 answer | 3 days |
-| 7 | Wizard per-line FDA panel: flag line, disclaim, program, product code picker, IUC, parties | 3-6 | 5-7 days |
+| 7 | Wizard per-line FDA panel: flag line, disclaim, program, product code picker, IUC, parties. **Built Dec 30 2026.** The line's hint comes from the HTS number until task 6 loads CBP's flags; the server owns every choice and message; food takes a Prior Notice confirmation number, filing one is task 8 | 3-6 | 5-7 days |
 | 8 | Wizard: Prior Notice (in entry or already filed), FSVP, LACF/AF, packaging; pre-flight card | 7 | 4-5 days |
 | 9 | Status: `PgaStatusEvent` from SO/UC, inbox chip, entry FDA timeline, notifications | none (parallel) | 3-4 days |
 | 10 | Known product codes loader (refusal data, Import Alert lines) + search picker | 2 | 2-3 days |
@@ -977,11 +1013,12 @@ Every question for Ibrahim below is settled at its recommended default:
 6. No cargo-release-only (SE first) path in version 1.
 7. Prior Notice timing warns, never blocks.
 8. This spec is published as a docs-only PR to `staging` (done: PR #295).
-9. Ibrahim requests the FEI Portal API and Data Dashboard API keys in January; until then FEI format
-   checks only and refusal data from the CSV download.
+9. Ibrahim requests the Product Code Builder API and FEI API keys by email to the OII Web
+   Application Tech Team, and the Data Dashboard API key through OII Unified Logon; until then FEI format checks only, refusal data from the CSV download and
+   codes from Import Alerts.
 10. We code the blind golden-set descriptions in FDA's Product Code Builder and record each path;
     Ibrahim (or a broker he trusts) spot-checks 50 before the release run.
-11. The client-rep questions C1-C4 go now, as one short email that Ibrahim sends. Questions F1-F2
+11. The client-rep questions C1-C4 go now, as one short email that Ibrahim sends. Questions F1-F3
     go to FDA ACE Support the same way. Nothing is sent by the build sessions.
 12. The second adapter is chosen from customer demand after FDA is live.
 
@@ -1017,5 +1054,6 @@ Every question for Ibrahim below is settled at its recommended default:
 
 | # | Question | Default until answered |
 |---|---|---|
-| F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use? | Known-code list built from refusal and Import Alert data, plus structure checks. |
-| F2 | For the FEI Portal API: may a software vendor use it to check FEIs its users enter, and with what limits? | Format check only until a key is granted (Q9). |
+| F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use, with the name of each level: industry, class, subclass, process indicator and product? | **Answered Dec 21 2026: yes, the PCB API** (see Reference data). Until its key is granted: refusal and Import Alert data plus structure checks. |
+| F2 | For the FEI Portal API: may a software vendor use it to check FEIs its users enter, and with what limits? | ACE Support does not handle it (Dec 21 2026). The FEI Portal team's mailbox answered only with its FEI-number auto-reply. FDA's FEI API docs route key requests to OIIWebApplicationTechTeam@fda.hhs.gov (email address for the user name, name, organization); asked there with the PCB key request. Format check only until answered and a key is granted (Q9). |
+| F3 | The IOM (2026, 6.1.6.1) says a non-food FDA product on an FD3 line can be disclaimed from Prior Notice with AoC `PND`, but PND is not on FDA's AoC list of Oct 14 2026 and the SG deleted it from the food chapters. Is PND still accepted? | **Answered Dec 21 2026: no, not valid since 2015.** Never send PND; file the product's own program data. |

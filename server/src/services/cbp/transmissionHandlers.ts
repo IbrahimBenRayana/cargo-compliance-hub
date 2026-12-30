@@ -24,6 +24,14 @@ import { applyEntryStatusNotice, applySummaryStatusNotice } from './entryStatusN
 import { applyReleaseDate, applyReleaseVerdict, heldSend, liveReleaseFor, releaseNumberEnded, repeatsRejection, showsOnFile } from './releaseVerdicts.js';
 import { mayHave } from './releaseSends.js';
 import { applyInbondVerdict, applyInbondStatusNotification } from './inbondVerdicts.js';
+import { recordPgaStatuses } from './pgaStatus.js';
+
+/** SO and UC carry agency (PGA) statuses for an entry: store them on it (docs/specs/fda-pga.md). */
+async function recordEntryAgencyStatus(row: InboundRow, tx: { entityType: string | null; entityId: string | null; entryNumber: string | null }): Promise<void> {
+  const app = (row.application ?? '').trim();
+  if ((app !== 'SO' && app !== 'UC') || tx.entityType !== 'abi_document' || !tx.entityId) return;
+  await recordPgaStatuses({ docId: tx.entityId, inboundMessageId: row.id, application: app, lines: row.lines, entryNumber: tx.entryNumber ?? undefined });
+}
 
 /** What an entry says is worked out from its stored messages, so the one being handled is recorded first. */
 const store = (row: InboundRow, transmissionId: string, entityId: string, summary: ResponseSummary, entityType = 'abi_document') =>
@@ -48,6 +56,7 @@ async function applyToRelease(row: InboundRow, tx: CbpTransmission, summary: Res
   if (summary.application !== 'SO') return;
   const release = await prisma.cargoRelease.findUnique({ where: { id: releaseId }, select: { abiDocumentId: true } });
   if (!release || !tx.entryNumber) return;
+  await recordEntryAgencyStatus(row, { entityType: 'abi_document', entityId: release.abiDocumentId, entryNumber: tx.entryNumber });
   if (showsOnFile(summary)) {
     // CBP has it, whether or not its answer reached us. Before the entry is locked, as everywhere.
     await prisma.cbpTransmission.updateMany({ where: { id: tx.id, status: { in: ['SENT', 'UNKNOWN', 'CONDITIONAL'] } }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
@@ -160,6 +169,7 @@ export const taggedTransmissionHandler: InboundHandler = async (row) => {
     }
   }
   if (tx.entityType === 'cargo_release' && tx.entityId) await applyToRelease(row, tx, summary);
+  await recordEntryAgencyStatus(row, { ...tx, entryNumber: tx.entryNumber ?? summary.keys.entryNumber ?? null });
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
@@ -200,6 +210,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   if (summary.application === 'SX' && tx.entityType === 'abi_document' && tx.entityId) {
     transmissionId = await storeAndApplyRelease(row, tx.id, tx.entityId, summary);
   }
+  await recordEntryAgencyStatus(row, { ...tx, entryNumber: entryNumber ?? null });
   return {
     entityType: tx.entityType ?? 'cbp_transmission',
     entityId: tx.entityId ?? tx.id,
