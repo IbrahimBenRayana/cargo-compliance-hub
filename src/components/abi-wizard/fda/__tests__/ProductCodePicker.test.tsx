@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FdaProductCodeSearch } from '@/api/client';
+import type { FdaProductCodeDetail, FdaProductCodeSearch } from '@/api/client';
 
-const { productCodes } = vi.hoisted(() => ({ productCodes: vi.fn() }));
-vi.mock('@/api/client', () => ({ fdaApi: { productCodes } }));
+const { productCodes, productCode } = vi.hoisted(() => ({ productCodes: vi.fn(), productCode: vi.fn() }));
+vi.mock('@/api/client', () => ({ fdaApi: { productCodes, productCode } }));
 
 import { ProductCodePicker } from '../ProductCodePicker';
 import { decodeProductCode, FDA_PRODUCT_CODE_BUILDER_URL } from '../productCode';
@@ -13,25 +13,46 @@ beforeAll(() => {
   // cmdk and Radix need these in jsdom.
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
   Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.hasPointerCapture ??= () => false;
 });
 
 const RESULT: FdaProductCodeSearch = {
-  industries: ['50', '53'],
-  usedBefore: [{ code: '53A--01', description: 'Lipstick', industry: '53', sources: ['fda-refusals'], lastUsedAt: '2026-12-01T00:00:00.000Z' }],
-  known: [{ code: '53A--02', description: 'Lip gloss', industry: '53', sources: ['fda-refusals'] }],
+  industries: null,
+  usedBefore: [{ code: '53GK-05', description: 'Lipstick · Sticks', industry: '53', sources: [], lastUsedAt: '2026-12-01T00:00:00.000Z' }],
+  known: [{ code: '53GC-01', description: 'Lip gloss', industry: '53', sources: ['fda-refusals'] }],
+  products: [
+    { code: '16A--45', complete: false, names: ['Tuna', 'Tongol'], className: 'Fish', industryName: 'Fishery/Seafood Products' },
+    { code: '80F--MF', complete: true, names: ['Syringe, Piston'], className: '', industryName: 'General Hospital' },
+  ],
+};
+const TUNA: FdaProductCodeDetail = {
+  listed: false, names: ['Tuna', 'Tongol'], className: 'Fish', industryName: 'Fishery/Seafood Products',
+  subclassName: null, processName: null, subclassLabel: 'Packaging', processLabel: 'How it is processed',
+  subclasses: [{ code: 'C', name: 'Glass' }, { code: 'E', name: 'Metal' }], processes: [{ code: 'E', name: 'Commercially Sterile' }, { code: 'I', name: 'Acidified' }],
 };
 
-function open(props: Partial<Parameters<typeof ProductCodePicker>[0]> = {}) {
+function show(props: Partial<Parameters<typeof ProductCodePicker>[0]> = {}) {
   const onChange = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ProductCodePicker program="COS" onChange={onChange} {...props} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ProductCodePicker program="FOO" onChange={onChange} {...props} /></QueryClientProvider>);
+  return onChange;
+}
+function open(props: Parameters<typeof show>[0] = {}) {
+  const onChange = show(props);
   fireEvent.click(screen.getByRole('combobox'));
   return onChange;
 }
+async function pick(label: string, option: string) {
+  fireEvent.keyDown(screen.getByLabelText(new RegExp(label)), { key: 'Enter' });
+  fireEvent.keyDown(await screen.findByRole('option', { name: new RegExp(option) }), { key: 'Enter' });
+}
 
 beforeEach(() => {
-  productCodes.mockReset();
-  productCodes.mockResolvedValue(RESULT);
+  productCodes.mockReset().mockResolvedValue(RESULT);
+  productCode.mockReset().mockImplementation(async (code: string) => ({
+    code, readAt: '2026-12-30',
+    detail: code === '16AEE45' ? { ...TUNA, listed: true, subclassName: 'Metal', processName: 'Commercially Sterile' } : code.startsWith('16A') ? TUNA : null,
+  }));
 });
 
 describe('decodeProductCode', () => {
@@ -42,24 +63,66 @@ describe('decodeProductCode', () => {
 });
 
 describe('ProductCodePicker', () => {
-  it("lists this org's codes first, then known FDA codes, for the line's program", async () => {
+  it("offers past codes, FDA's products and codes seen on imports for this program, and picks a whole code at once", async () => {
     const onChange = open();
     expect(await screen.findByText('Used before')).toBeTruthy();
-    expect(screen.getByText('Known FDA codes')).toBeTruthy();
-    expect(productCodes).toHaveBeenCalledWith({ q: undefined, program: 'COS', processing: undefined });
+    expect(screen.getByText("FDA's product list")).toBeTruthy();
+    expect(productCodes).toHaveBeenCalledWith({ q: undefined, program: 'FOO', processing: undefined });
     fireEvent.click(screen.getByText('Lip gloss'));
-    expect(onChange).toHaveBeenCalledWith('53A--02', 'known');
+    expect(onChange).toHaveBeenCalledWith('53GC-01', 'known');
   });
 
-  it('offers a well-formed code it has not seen, marked not yet seen', async () => {
-    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], typed: { code: '53A--99', valid: true, industryFits: true, known: false } });
+  it('asks for packaging and process after the product, by name, then makes the code', async () => {
     const onChange = open();
-    fireEvent.click(await screen.findByText('not yet seen'));
+    fireEvent.click(await screen.findByText('Tuna'));
+    const use = await screen.findByRole('button', { name: 'Use this code' });
+    expect(use.hasAttribute('disabled')).toBe(true);
+    await pick('Packaging', 'Metal');
+    await pick('How it is processed', 'Commercially Sterile');
+    expect(screen.getByText('16AEE45')).toBeTruthy();
+    fireEvent.click(use);
+    expect(onChange).toHaveBeenCalledWith('16AEE45', 'listed');
+  });
+
+  it('takes a product with no letters to choose at once', async () => {
+    const onChange = open();
+    fireEvent.click(await screen.findByText('Syringe, Piston'));
+    expect(onChange).toHaveBeenCalledWith('80F--MF', 'listed');
+  });
+
+  it("shows the chosen code in FDA's words, and opens on its packaging and process", async () => {
+    open({ value: '16AEE45' });
+    expect((await screen.findAllByText('Tuna · Metal · Commercially Sterile')).length).toBeGreaterThan(0);
+    expect(await screen.findByLabelText(/Packaging/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Search for another product' }));
+    expect(await screen.findByText('Used before')).toBeTruthy();
+  });
+
+  it('fills in the only choice there is', async () => {
+    productCode.mockResolvedValue({ code: '16A--45', readAt: '2026-12-30', detail: { ...TUNA, subclasses: [{ code: 'Y', name: 'NEC' }], processes: [{ code: 'Y', name: 'NEC' }] } });
+    const onChange = open();
+    fireEvent.click(await screen.findByText('Tuna'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this code' }));
+    expect(onChange).toHaveBeenCalledWith('16AYY45', 'listed');
+  });
+
+  it("says so when the product's choices cannot be read", async () => {
+    productCode.mockRejectedValue(new Error('down'));
+    open();
+    fireEvent.click(await screen.findByText('Tuna'));
+    expect(await screen.findByText(/could not be loaded/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it("offers a well-formed code FDA's list does not have, and says so", async () => {
+    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '53A--99', valid: true, industryFits: true, known: false, listed: false, description: null } });
+    const onChange = open();
+    fireEvent.click(await screen.findByText("not in FDA's list"));
     expect(onChange).toHaveBeenCalledWith('53A--99', 'typed');
   });
 
   it('says why a typed code cannot be used', async () => {
-    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], typed: { code: '16A--99', valid: true, industryFits: false, known: false } });
+    productCodes.mockResolvedValue({ ...RESULT, usedBefore: [], known: [], products: [], typed: { code: '16A--99', valid: true, industryFits: false, known: false, listed: false, description: null } });
     open();
     expect(await screen.findByText('Industry 16 is not one FDA allows for this program.')).toBeTruthy();
   });
@@ -69,9 +132,8 @@ describe('ProductCodePicker', () => {
     await waitFor(() => expect(screen.getByRole('link', { name: /Product Code Builder/ }).getAttribute('href')).toBe(FDA_PRODUCT_CODE_BUILDER_URL));
   });
 
-  it('shows the chosen code with its parts', () => {
-    const client = new QueryClient();
-    render(<QueryClientProvider client={client}><ProductCodePicker value="53A--01" onChange={vi.fn()} error="Required" id="pc" /></QueryClientProvider>);
+  it("shows a code FDA's list does not name by its parts, with its problem", () => {
+    show({ value: '53A--01', error: 'Required', id: 'pc' });
     expect(screen.getByText('53A--01')).toBeTruthy();
     expect(screen.getByText(/Industry 53 · class A/)).toBeTruthy();
     expect(screen.getByRole('combobox').getAttribute('aria-describedby')).toBe('pc-error');
