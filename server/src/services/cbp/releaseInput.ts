@@ -43,14 +43,15 @@ function billGrouping(m: AbiManifest, mode: string, field: string, issues: Relea
   return {
     bills: bills.map((bill, i) => {
       // The number alone, with the airline's prefix for air (SE15).
-      const billNumber = bill.identifier.replace(/[^A-Z0-9]/g, '');
+      let billNumber = bill.identifier.replace(/[^A-Z0-9]/g, '');
       let issuerCode = bill.issuerCode;
       if (AIR.has(mode)) {
         issuerCode = undefined;
-      } else if (!isVessel(mode) && !issuerCode) {
-        const carrier = (m.carrier?.code ?? '').trim().toUpperCase();
-        if (/^[A-Z]{2,4}$/.test(carrier)) issuerCode = carrier;
-        else issues.push({ field: `${field}.carrier.code`, message: "Fill in the carrier's SCAC code on the Manifest step." });
+      } else if (!isVessel(mode)) {
+        // wireBills leaves a typed issuer out here: a summary does not carry it for rail and truck.
+        issuerCode = (m.bill.issuerCode?.trim() || issuerCode || m.carrier?.code?.trim() || '').toUpperCase();
+        if (!/^[A-Z]{2,4}$/.test(issuerCode)) issues.push({ field: `${field}.carrier.code`, message: "Fill in the carrier's SCAC code on the Manifest step." });
+        else if (billNumber.startsWith(issuerCode) && billNumber.length > issuerCode.length) billNumber = billNumber.slice(issuerCode.length);
       }
       return {
         type: bills.length === 1 ? 'R' as const : bill.type,
@@ -83,6 +84,9 @@ export function toCargoReleaseInput(
   if (!consignee) issues.push({ field: 'entryConsignee.taxId', message: "CBP needs the consignee's importer number for a release." });
   const plannedPortOfEntry = body.location?.portOfEntry;
   if (!/^\d{4}$/.test(plannedPortOfEntry ?? '')) issues.push({ field: 'location.portOfEntry', message: 'The port of entry must be a 4-digit CBP port code.' });
+
+  const firms = (body.firms ?? '').trim().toUpperCase();
+  if (firms && !/^[A-Z0-9]{4}$/.test(firms)) issues.push({ field: 'firms', message: 'A FIRMS code has 4 letters or digits.' });
 
   const name = contactName(opts.contact.name);
   const phone = opts.contact.phone.replace(/\D/g, '').slice(-10);
@@ -132,7 +136,9 @@ export function toCargoReleaseInput(
   // Each line's value as the summary rounds it, so the two agree.
   const valueOf = (i: number) => Math.round(items[i].values.totalValueOfGoods);
   const estimatedValueDollars = items.reduce((sum, _item, i) => sum + valueOf(i), 0);
-  if (body.entryType === '11' && estimatedValueDollars > INFORMAL_LIMIT) {
+  // Chapter 98 has its own limits, as for a summary (nativeEntry.ts).
+  const chapter98 = items.some((item) => [item.htsNumber, ...(item.additionalHtsNumbers ?? [])].some((n) => n.startsWith('98')));
+  if (body.entryType === '11' && estimatedValueDollars > INFORMAL_LIMIT && !chapter98) {
     issues.push({ field: 'entryType', message: `Informal entries are limited to $2,500 and this one totals $${estimatedValueDollars.toLocaleString('en-US')}. File it as a formal entry (01).` });
   }
 
@@ -155,7 +161,7 @@ export function toCargoReleaseInput(
       contact: { ...opts.contact, name, phone },
       references,
       additionalHeader: {
-        ...(body.firms && { locationOfGoodsFirms: body.firms.trim().toUpperCase() }),
+        ...(firms && { locationOfGoodsFirms: firms }),
         ...(vesselName && { conveyanceNameOrFtzId: vesselName.slice(0, 20).trim() }),
       },
       billGroupings,

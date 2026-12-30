@@ -1,6 +1,6 @@
 # Spec: release first, summary later
 
-Status: draft, Dec 30 2026. Nothing here is proven at CBP yet.
+Status: draft, Dec 30 2026, revised after an adversarial review the same day. Nothing here is proven at CBP yet.
 
 ## Objective
 
@@ -22,6 +22,7 @@ Done means: in CERT, one entry number has its release accepted (SX), then its su
 | A release cannot be cancelled while a summary is on file | Condition 197 |
 | A replace is refused after arrival and release | Condition 093 |
 | A release names the consignee and says whether the importer is a U.S. importer of record; a certified summary carries these on its own records | Cargo release guide v41.2, SE30 and SE20 notes |
+| CBP names the release date itself, and can change it (22), remove it (origin 99) or suspend the release (99, 29) | SO guide v36, SO60 |
 | An entry number that was cancelled cannot be used again | Cargo release guide v41.2 |
 
 "Accepted" (SX) is not "released" (SO 98). The app never uses one word for the other.
@@ -36,32 +37,49 @@ Why not two sets of columns on the entry: its state functions, undo, restore and
 
 ### `cargo_releases`
 
-`id`, `org_id`, `abi_document_id` (unique), `entry_number`, `status`, `cbp_state` (NOT_ON_FILE, ON_FILE, CANCELLED), `pending_action` (ADD, REPLACE, CANCEL), `last_transmission_id`, `accepted_version` (what CBP accepted), `last_error`, `accepted_at`, `released_at`, `summary_due`, timestamps. Additive migration; the version before it keeps working.
+`id`, `org_id`, `abi_document_id` (unique), `entry_number`, `status`, `cbp_state` (NOT_ON_FILE, ON_FILE, CANCELLED), `given_up_at`, `pending_action` (ADD, REPLACE, CANCEL), `last_transmission_id`, `accepted_version` (what CBP accepted), `last_error`, `accepted_at`, `release_date` and `summary_due` (both plain days, no time), timestamps. Additive migration; the version before it keeps working.
 
-Shown status, in this order: Cancelled, Rejected, Sent, Released, Accepted. A hold or a document request is a notice on it, not a status.
+Shown status, in this order: Cancelled, Rejected, Sent, Released, Accepted. Released stands only while `release_date` does. A hold or a document request is a notice on it, not a status.
+
+A release is live unless it was given up. Everything below that says "the entry has a release" means a live one.
 
 ### Messages
 
 - Sends use the existing `transmitNative` with application `SE` and entity type `cargo_release`, so the same guards apply: one send at a time, off-site copy before sending, undo of a send that never left, unanswered alerts, staff resolve.
-- An SX with our tag settles the release that sent it. An SX or SO without a tag belongs to the release whenever the entry has one; otherwise the code of today handles it.
+- An SX with our tag settles the release that sent it. An SX or SO without a tag goes to the entry's live release before `latestSend` looks for a send, so it can never land on a summary that CBP has not answered. Without a live release, the code of today handles it.
+- An SX or SO is no evidence that CBP has a summary sent without certification: staff resolve and the unanswered check leave them out for it.
 - An AX never touches the release. An SX never touches the summary.
-- SO 98 sets `released_at` from CBP's own date and time, once; a later repeat does not move it. SO 23 cancels the release. The entry can then not be filed: its number is spent.
+- SO 98 and 22 set `release_date` from CBP's own Release Date field and recompute the due date every time. Codes 99 and 29, and a date that CBP removed, clear both, with a notice.
+- SO 23 cancels the release and ends the entry in one transaction, also when its summary was accepted: the number is spent, nothing more can be sent, and the notice says so.
+- `SE` and `cargo_release` are added, each with a test, wherever the code lists applications or records: `isChange`, `unanswered`, `resolveSend`, `transmissionLog`, `applyNotices`, `unsentRollback`, `recordCopy`, `settleRestore`.
+
+### One at a time
+
+Before it is stored, a release send and a summary send both lock the entry's row, then check the other record and the entry's version again. A certified summary is refused when a live release exists; a release is refused when a summary is pending or on file. An edit made in between refuses the send.
+
+### Same gates as an entry
+
+A release goes through the checks an entry goes through in `abiWrite`: filer code, complete data, card or billing hold, entry prices set, second entry for the same bill, client warnings, the importer declaration.
+
+### It has left us
+
+One shared test, "something of this entry was sent", covers the entry and its release. It is used by the duplicate-bill warning, deleting the entry, deleting the ISF it was made from, the dashboard and the restore. The off-site copy of a release holds its entry as well, so that a restore can put back both.
 
 ### What is locked
 
-Once a release is sent, the entry number, filer code, entry type and port of entry cannot be edited, and the draft cannot be deleted. All else stays open: completing the summary is the point. When importer, bills, value, countries, tariff numbers or manufacturers differ from the accepted release, the app says so before the summary goes.
+While a release is waiting for CBP or on file, the entry number, filer code, entry type and port of entry cannot be edited. After a rejection they can: those are what CBP rejects most (conditions 007, 023, 055, 206). An entry that ever sent a release cannot be deleted. All else stays open: completing the summary is the point. When importer, bills, value, countries, tariff numbers or manufacturers differ from the accepted release, the app says so before the summary goes.
 
 ### The summary
 
-`nativeEntry` asks for certification unless the entry has a release. With one, the summary is built without certification and only once CBP has accepted the release. A rejected release can be corrected and sent again, or given up: then the entry is filed together as today, provided CBP never accepted a release under that number.
+`nativeEntry` asks for certification unless the entry has a release. With one, the summary is built without certification and only once CBP has accepted the release. A rejected release can be corrected and sent again, or given up: `given_up_at` is set, the release is no longer live, and the entry is filed together as today. That is possible only if CBP never accepted a release under that number.
 
 ### Due date
 
-Ten working days after `released_at`: weekends and federal holidays do not count, and the release day is day 0. The day is CBP's day in Eastern time. Before release there is no due date and the page says why. Reminders at 5, 2 and 0 working days left, then daily while late. The wording is "Summary due by"; the filer stays responsible for special cases.
+Ten working days after `release_date`: weekends and federal holidays do not count, and the release day is day 0. Today is the day in Eastern time. Before release there is no due date and the page says why. Reminders at 5, 2 and 0 working days left, then daily while late. They stop while a summary is on file and start again if CBP rejects it or it is deleted. The wording is "Summary due by"; the filer stays responsible for special cases.
 
 ### Who can use it
 
-`RELEASE_FIRST` = off, staff or all, like the other staged features; off by default. Types 01, 03 and 11, by vessel, air, rail or truck. Refused, with the reason: a bond of type 9 without surety code and amount. The app cannot tell which goods are under quota: CBP refuses those (condition 214), and the entry page then says to file them together with the summary.
+`RELEASE_FIRST` = off, staff or all, like the other staged features; off by default. Types 01, 03 and 11, by vessel, air, rail or truck. Refused, with the reason: a bond of type 9 without surety code and amount, and an entry port that is not the port the filer's code is set up for (it could count as remote filing, which needs a certified summary), until CERT shows otherwise. Staff only until the next spec: an accepted release with a mistake can today only be corrected in CBP's own portal (ACE), and the page says so. The app cannot tell which goods are under quota: CBP refuses those (condition 214), and the entry page then says to file them together with the summary.
 
 ## Not in this spec
 
@@ -74,10 +92,10 @@ Correcting or cancelling an accepted release (next spec), immediate delivery, sp
 | 1 | `toCargoReleaseInput`: entry data to a release, pure | Golden wire test; each missing field has a plain message; engine validator passes |
 | 2 | Due date function, pure | Tests over weekends, holidays, year end and midnight Eastern |
 | 3 | Table, state functions, flag | Every transition tested; migration is additive |
-| 4 | Send, undo, answers, notices | Database tests: accepted, rejected, resent, crash before sending, late and untagged answers; tests of combined entries unchanged |
+| 4 | Send, undo, answers, notices | Database tests: accepted, rejected, resent, crash before sending, late and untagged answers, release and summary sent at the same moment, notice for a release while the summary is unanswered; tests of combined entries unchanged |
 | 5 | Summary after release, locks, differences | Summary wire has no flag; blocked before acceptance |
 | 6 | Entry page and wizard choice | Browser check at three widths, keyboard, both themes |
-| 7 | Reminders, dashboard, off-site restore | A restore brings the release back; one reminder per step |
+| 7 | Reminders, dashboard, off-site restore | A restore brings the release back; one reminder per step; a changed or removed release date moves or clears them |
 | 8 | CERT run | Needs an explicit go. Release accepted, summary accepted, wrong port refused in CBP's words |
 
 ## Testing and boundaries

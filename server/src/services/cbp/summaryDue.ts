@@ -3,9 +3,10 @@
  * the time of entry (19 CFR 142.12(b)), which is the release unless the filer
  * asked CBP for another moment (19 CFR 141.68(a)); we never ask.
  *
- * Counted in CBP's own days, Eastern time. The release day is day 0; weekends
- * and federal holidays do not count. One-off closures are not known here, so
- * the date can only be too early, never too late.
+ * Counted from the release date CBP names (SO60, codes 98 and 22), which is a
+ * day and not a moment. CBP can change or remove that date, and the due date
+ * has to follow it. The release day is day 0; weekends and federal holidays do
+ * not count. One-off closures are not known here: they make it too early.
  */
 import { isUsFederalHoliday } from '../../abi-engine/calendar/usFederalHolidays.js';
 
@@ -14,9 +15,18 @@ const DAY_MS = 86_400_000;
 const easternDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 /** The Eastern calendar day of a moment, as YYYYMMDD. */
-export const easternYmd = (at: Date): string => easternDay.format(at).replace(/-/g, '');
+const easternYmd = (at: Date): string => easternDay.format(at).replace(/-/g, '');
 
 const asUtc = (ymd: string) => new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8))));
+const isDay = (ymd: string) => /^\d{8}$/.test(ymd) && asUtc(ymd).toISOString().slice(0, 10).replace(/-/g, '') === ymd;
+
+/** CBP's MMDDYY as YYYYMMDD. */
+export function cbpDay(mmddyy: string): string | undefined {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(mmddyy.trim());
+  const ymd = m ? `20${m[3]}${m[1]}${m[2]}` : '';
+  return isDay(ymd) ? ymd : undefined;
+}
+
 const nextDay = (ymd: string) => new Date(asUtc(ymd).getTime() + DAY_MS).toISOString().slice(0, 10).replace(/-/g, '');
 
 function isWorkingDay(ymd: string): boolean {
@@ -24,9 +34,10 @@ function isWorkingDay(ymd: string): boolean {
   return weekday !== 0 && weekday !== 6 && !isUsFederalHoliday(ymd);
 }
 
-/** YYYYMMDD: the last day on which the summary is on time. */
-export function summaryDueDate(releasedAt: Date): string {
-  let day = easternYmd(releasedAt);
+/** From and to YYYYMMDD: the last day on which the summary is on time. */
+export function summaryDueDate(releaseDay: string): string {
+  if (!isDay(releaseDay)) throw new Error(`Not a day: ${releaseDay}`);
+  let day = releaseDay;
   for (let left = SUMMARY_WORKING_DAYS; left > 0;) {
     day = nextDay(day);
     if (isWorkingDay(day)) left -= 1;

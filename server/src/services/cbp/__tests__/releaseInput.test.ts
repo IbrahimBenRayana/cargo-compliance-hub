@@ -77,6 +77,19 @@ describe('toCargoReleaseInput', () => {
     expect(issues(body({}, (b) => { truck(b); b.manifest[0].bill.hBOL = 'H1'; }))).toContain('manifest[0].bill');
   });
 
+  it.each([
+    ['the prefix repeats the carrier', { mBOL: 'ABCDPAPS1234' }, 'ABCD', 'ABCDPAPS1234'],
+    ['the issuer was typed', { mBOL: 'PAPS1234', issuerCode: 'wxyz' }, 'ABCD', 'WXYZPAPS1234'],
+    ['the issuer was typed and is in the number', { mBOL: 'WXYZPAPS1234', issuerCode: 'WXYZ' }, 'ABCD', 'WXYZPAPS1234'],
+  ])('names the issuer of a truck bill once: %s', (_name, bill, carrier, sent) => {
+    const lines = wire(body({}, (b) => { b.modeOfTransport = '30'; b.manifest[0].bill = { type: 'M', groupBOL: 'N', ...bill }; b.manifest[0].carrier = { code: carrier }; }));
+    expect(lines.find((l) => l.startsWith('SE15'))).toMatch(new RegExp(`^SE15R${sent} `));
+  });
+
+  it('refuses a FIRMS code that is not 4 characters', () => {
+    expect(issues(body({}, (b) => { b.firms = 'Y12345'; }))).toEqual(['firms']);
+  });
+
   it('carries a single transaction bond with its surety and amount, or says they are missing', () => {
     const lines = wire(body({}, (b) => { b.bond = { type: '9', suretyCode: '123', taxId: '', stbAmount: 90000 }; }));
     expect(lines).toEqual(expect.arrayContaining(['SE20V1 123', 'SE20AMT90000']));
@@ -113,6 +126,7 @@ describe('toCargoReleaseInput', () => {
     expect(issues(body({ entryType: '86' }))).toContain('entryType');
     expect(issues(body({ entryType: '11', value: 2501 }))).toEqual(['entryType']);
     expect(wire(body({ entryType: '11', value: 2500 }))).toBeTruthy();
+    expect(issues(body({ entryType: '11', value: 2501, hts: '9801001012' }))).toEqual([]);
     expect(issues(body({}, (b) => { b.modeOfTransport = '60'; }))).toContain('modeOfTransport');
   });
 

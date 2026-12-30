@@ -1,26 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { summaryDueDate, workingDaysLeft } from '../summaryDue.js';
+import { cbpDay, summaryDueDate, workingDaysLeft } from '../summaryDue.js';
 
 describe('summaryDueDate', () => {
   it.each([
-    ['a plain Monday: two weeks later', '2027-03-01T15:00:00Z', '20270315'],
-    ['a Friday', '2027-03-05T15:00:00Z', '20270319'],
-    ['a Saturday counts from Monday', '2027-03-06T15:00:00Z', '20270319'],
-    ['over New Year, a Friday', '2026-12-31T15:00:00Z', '20270115'],
-    ['over Martin Luther King Day', '2027-01-08T15:00:00Z', '20270125'],
-    ['over Christmas on a Saturday, observed Friday, and New Year', '2027-12-20T15:00:00Z', '20280105'],
+    ['a plain Monday: two weeks later', '20270301', '20270315'],
+    ['a Friday', '20270305', '20270319'],
+    ['a Saturday counts from Monday', '20270306', '20270319'],
+    ['over New Year, a Friday', '20261231', '20270115'],
+    ['over Martin Luther King Day', '20270108', '20270125'],
+    ['over Christmas on a Saturday, observed Friday, and New Year', '20271220', '20280105'],
   ])('%s', (_name, released, due) => {
-    expect(summaryDueDate(new Date(released))).toBe(due);
+    expect(summaryDueDate(released)).toBe(due);
   });
 
-  it('uses the day in Eastern time, in winter and in summer', () => {
-    // 03:30 UTC on March 2 is still March 1 in New York.
-    expect(summaryDueDate(new Date('2027-03-02T03:30:00Z'))).toBe('20270315');
-    expect(summaryDueDate(new Date('2027-03-02T05:30:00Z'))).toBe('20270316');
-    // Summer: midnight Eastern is 04:00 UTC.
-    expect(summaryDueDate(new Date('2027-08-03T03:59:00Z'))).toBe(summaryDueDate(new Date('2027-08-02T15:00:00Z')));
-    expect(summaryDueDate(new Date('2027-08-03T04:01:00Z'))).not.toBe(summaryDueDate(new Date('2027-08-02T15:00:00Z')));
+  it('refuses anything but a day', () => {
+    expect(() => summaryDueDate('030127')).toThrow();
+    expect(() => summaryDueDate('20270230')).toThrow();
   });
+});
+
+describe('cbpDay', () => {
+  it("reads CBP's release date as the day it names, whatever the time zone here", () => {
+    expect(cbpDay('030127')).toBe('20270301');
+    expect(cbpDay('123126')).toBe('20261231');
+  });
+  it.each(['', '      ', '000000', '023027', '20270301'])('%j is no date', (raw) => expect(cbpDay(raw)).toBeUndefined());
 });
 
 describe('workingDaysLeft', () => {
@@ -33,6 +37,13 @@ describe('workingDaysLeft', () => {
     ['2027-03-18T15:00:00Z', -3],
   ])('at %s: %i', (now, left) => {
     expect(workingDaysLeft('20270315', new Date(now))).toBe(left);
+  });
+
+  it('counts in Eastern days', () => {
+    // 03:30 UTC on March 16 is still March 15 in New York; in summer midnight there is 04:00 UTC.
+    expect(workingDaysLeft('20270315', new Date('2027-03-16T03:30:00Z'))).toBe(0);
+    expect(workingDaysLeft('20270315', new Date('2027-03-16T04:30:00Z'))).toBe(-1);
+    expect(workingDaysLeft('20270301', new Date('2027-03-02T04:30:00Z'))).toBe(0);
   });
 
   it('is late on the Saturday after a Friday due date', () => {
