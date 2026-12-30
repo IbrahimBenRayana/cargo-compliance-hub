@@ -54,14 +54,22 @@ const lastHolder = (live: Right[], userId: string) => {
 };
 const LAST_HOLDER = 'This is the only licence holder, and your filings need approval. Name another one first, or turn approvals off.';
 
+const MISSING = {
+  VIEWER: 'This person can only view. Give them another role first.',
+  EMAIL_NOT_VERIFIED: 'This person has to confirm their email address first.',
+  TWO_STEP_NEEDED: 'This person has to turn on two-step sign-in first.',
+};
+/** Why somebody of the team cannot be named yet. */
+const missingFor = (p: { role: string; emailVerified: boolean; mfaEnabled: boolean }): keyof typeof MISSING | null =>
+  (p.role === 'viewer' ? 'VIEWER' : !p.emailVerified ? 'EMAIL_NOT_VERIFIED' : !p.mfaEnabled ? 'TWO_STEP_NEEDED' : null);
+
 export interface NewRight { userId: string; isLicenceHolder: boolean; licenceNumber: string | null }
 
 async function give(tx: Tx, orgId: string, scope: string, live: Right[], by: By, to: NewRight, reason?: string): Promise<void> {
   const person = await tx.user.findFirst({ where: { id: to.userId, orgId, isActive: true }, select: { mfaEnabled: true, emailVerified: true, role: true } });
   if (!person) return refuse(404, 'NOT_A_MEMBER', 'This person is not an active member of the team.');
-  if (person.role === 'viewer') refuse(409, 'VIEWER', 'This person can only view. Give them another role first.');
-  if (!person.emailVerified) refuse(409, 'EMAIL_NOT_VERIFIED', 'This person has to confirm their email address first.');
-  if (!person.mfaEnabled) refuse(409, 'TWO_STEP_NEEDED', 'This person has to turn on two-step sign-in first.');
+  const missing = missingFor(person);
+  if (missing) refuse(409, missing, MISSING[missing]);
   if (to.isLicenceHolder && !to.licenceNumber) refuse(400, 'LICENCE_NUMBER_NEEDED', 'Enter the licence number.');
   const has = live.find((r) => r.userId === to.userId);
   if (has?.isLicenceHolder && to.isLicenceHolder && has.licenceNumber !== to.licenceNumber) {
@@ -186,6 +194,8 @@ export async function mayBecome(tx: Tx, orgId: string, userId: string, role: str
   }
 }
 
+const nameOf = (u: { firstName: string | null; lastName: string | null; email: string }) => `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() || u.email;
+
 /** For the settings page: everybody may read who approves; the details are for a licence holder. */
 export async function readTeam(orgId: string, userId: string, available: boolean) {
   const [org, live, cbp, me] = await Promise.all([
@@ -197,20 +207,28 @@ export async function readTeam(orgId: string, userId: string, available: boolean
   const own = live.find((r) => r.userId === userId);
   const mayChange = !!own?.isLicenceHolder && me.mfaEnabled;
   const holder = live.some((r) => r.isLicenceHolder);
+  const mayTurnOn = !holder && org.approvalScope === 'OFF' && me.role === 'owner' && available;
+  const people = mayChange || mayTurnOn
+    ? await prisma.user.findMany({ where: { orgId, isActive: true }, select: { id: true, firstName: true, lastName: true, email: true, role: true, emailVerified: true, mfaEnabled: true }, orderBy: { createdAt: 'asc' } })
+    : null;
   return {
     available: available || org.approvalScope !== 'OFF',
     scope: org.approvalScope,
     emergencySend: org.emergencySend,
     legacyRoute: cbp?.gateway === 'CC',
     approvers: live.map((r) => ({
-      id: r.id, userId: r.userId, name: `${r.user.firstName ?? ''} ${r.user.lastName ?? ''}`.trim() || r.user.email,
+      id: r.id, userId: r.userId, name: nameOf(r.user),
       isLicenceHolder: r.isLicenceHolder, since: r.createdAt,
       ...(mayChange && { email: r.user.email, licenceNumber: r.licenceNumber, twoStep: r.user.mfaEnabled }),
     })),
     me: {
       mayApprove: !!own && me.mfaEnabled,
       mayChange,
-      mayTurnOn: !holder && org.approvalScope === 'OFF' && me.role === 'owner' && available,
+      mayTurnOn,
+      /** Named, but it does not count until they turn on two-step sign-in. */
+      twoStepNeeded: !!own && !me.mfaEnabled,
     },
+    /** For whoever may name somebody: the team, and what each one lacks for it. */
+    ...(people && { people: people.map((p) => ({ userId: p.id, name: nameOf(p), email: p.email, missing: missingFor(p) })) }),
   };
 }

@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { approvalsApi } from '@/api/client';
 import { useAuthStore } from '@/hooks/useAuth';
 import { needsApproval } from '@/lib/approvalCodes';
-import type { ApprovalAction, ApprovalKind, ApprovalPast, SendAs } from '@/types/approval';
+import type { ApprovalAction, ApprovalKind, ApprovalPast, ApproversChange, SendAs } from '@/types/approval';
 
 const useOn = () => useAuthStore((s) => !!s.user?.features?.approvals);
 
@@ -17,6 +17,18 @@ export function useApprovalQueue() {
 export function useApprovalHistory(recordId: string | undefined) {
   const on = useOn();
   return useQuery({ queryKey: ['approvals', 'history', recordId], queryFn: async () => (await approvalsApi.history(recordId!)).data, enabled: on && !!recordId, staleTime: 0 });
+}
+
+/** What needs approval, and who can give it. */
+export function useChangeApprovers() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: 'always',
+    mutationFn: (change: ApproversChange) => approvalsApi.change(change),
+    onSuccess: (team) => { queryClient.setQueryData(['approvals', 'team'], team); },
+    onError: (err: Error) => { toast.error(err.message || 'Nothing was changed. Try again in a moment.'); },
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['approvals'] }); },
+  });
 }
 
 /** Read again also after a failure: usually somebody else was first. */

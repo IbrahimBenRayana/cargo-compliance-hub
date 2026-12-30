@@ -86,6 +86,28 @@ describe('turning approvals on', () => {
   });
 });
 
+describe('the team to choose from', () => {
+  it('is for whoever may name somebody, and says what each one lacks', async () => {
+    const c = await company();
+    const viewer = await person(c.orgId, { role: 'viewer' });
+    const fresh = await person(c.orgId, { emailVerified: false });
+    const plain = await person(c.orgId, { mfaEnabled: false });
+    const read = async (id: string) => (await api.call(id, 'GET', '/approvals/team')).body;
+    const lacks = (people: Array<{ userId: string; missing: string | null }>) => Object.fromEntries(people.map((p) => [p.userId, p.missing]));
+    const expected = { [viewer.id]: 'VIEWER', [fresh.id]: 'EMAIL_NOT_VERIFIED', [plain.id]: 'TWO_STEP_NEEDED', [c.helper.id]: null, [c.holder.id]: null };
+    expect(lacks((await read(c.owner.id)).people)).toMatchObject(expected);
+    expect(await read(c.helper.id)).not.toHaveProperty('people');
+    await turnOn(c);
+    expect(lacks((await read(c.holder.id)).people)).toMatchObject(expected);
+    expect(await read(c.owner.id)).not.toHaveProperty('people');
+    // A licence holder who turns two-step sign-in off can do nothing until it is on again.
+    await prisma.user.update({ where: { id: c.holder.id }, data: { mfaEnabled: false } });
+    const out = await read(c.holder.id);
+    expect(out).toMatchObject({ me: { mayChange: false, mayApprove: false, twoStepNeeded: true } });
+    expect(out).not.toHaveProperty('people');
+  });
+});
+
 describe('after that only a licence holder', () => {
   it.each([
     ['turns them off', (c: Company, id: string) => settings(c, id, { scope: 'OFF' })],

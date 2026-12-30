@@ -10,7 +10,7 @@ import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarni
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
-import type { ApprovalPast, ApprovalTeam, QueuedApproval, SendAs } from '@/types/approval';
+import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
 import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
@@ -2874,6 +2874,10 @@ export interface EntryPgaStatus {
 export const approvalsApi = {
   team() {
     return apiFetch<ApprovalTeam>('/api/v1/approvals/team');
+  },
+  change(c: ApproversChange) {
+    if (c.what === 'remove') return apiFetch<ApprovalTeam>(`/api/v1/approvals/approvers/${c.id}`, { method: 'DELETE' });
+    return apiFetch<ApprovalTeam>(`/api/v1/approvals/${c.what === 'settings' ? 'settings' : 'approvers'}`, { method: c.what === 'settings' ? 'PATCH' : 'POST', ...bodyOf(c.body) });
   },
   queue() {
     return apiFetch<{ data: QueuedApproval[]; more: boolean }>('/api/v1/approvals/queue');

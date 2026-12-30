@@ -7,9 +7,20 @@ export type ApprovalAction = 'SEND' | 'CORRECT' | 'CANCEL' | 'RELEASE' | 'EVENT'
 export interface ApprovalTeam {
   scope: 'OFF' | 'ENTRIES' | 'ALL';
   emergencySend: boolean;
-  approvers: Array<{ id: string; userId: string; name: string; isLicenceHolder: boolean }>;
-  me: { mayApprove: boolean };
+  /** Files over the route that cannot carry approvals. */
+  legacyRoute: boolean;
+  /** The last three only for a licence holder. */
+  approvers: Array<{ id: string; userId: string; name: string; isLicenceHolder: boolean; since: string; email?: string; licenceNumber?: string | null; twoStep?: boolean }>;
+  me: { mayApprove: boolean; mayChange: boolean; mayTurnOn: boolean; twoStepNeeded: boolean };
+  /** The team, for whoever may name somebody. */
+  people?: ApprovalPerson[];
 }
+export interface ApprovalPerson { userId: string; name: string; email: string; missing: 'VIEWER' | 'EMAIL_NOT_VERIFIED' | 'TWO_STEP_NEEDED' | null }
+
+export type ApproversChange =
+  | { what: 'settings'; body: { scope?: ApprovalTeam['scope']; emergencySend?: boolean; licenceHolder?: { userId: string; licenceNumber: string } } }
+  | { what: 'name'; body: { userId: string; isLicenceHolder: boolean; licenceNumber: string | null } }
+  | { what: 'remove'; id: string };
 
 export interface ApprovalRow {
   id: string;

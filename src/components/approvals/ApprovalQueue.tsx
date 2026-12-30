@@ -48,7 +48,7 @@ export function ApprovalQueue() {
       : <div role="status" aria-label="Loading approvals" className="rounded-xl border border-border/70 bg-card shadow-card">{Array.from({ length: 5 }, (_, i) => <div key={i} className="border-t border-border/60 px-4 py-3.5 first:border-t-0"><div className="dash-sk h-4 w-56" style={{ '--i': i } as React.CSSProperties} /></div>)}</div>;
   } else if (rows.length === 0) {
     body = team?.scope === 'OFF'
-      ? <Notice tone="calm" title="Approvals are off."><p className="mt-1 text-[13px] text-muted-foreground">Filings go to CBP without one.</p></Notice>
+      ? <Notice tone="calm" title="Approvals are off."><p className="mt-1 text-[13px] text-muted-foreground">Filings go to CBP without one.</p>{(team.me.mayTurnOn || team.me.mayChange) && <Button asChild size="sm" className="mt-4"><Link to="/settings?tab=approvals">Turn them on</Link></Button>}</Notice>
       : <Notice tone="done" title="Nothing waits for approval." />;
   } else {
     body = GROUPS.map((g) => {
