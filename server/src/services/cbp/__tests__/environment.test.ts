@@ -20,6 +20,7 @@ describe('cbpEnvShape', () => {
       ABI_TRANSPORT: 'mock',
       CBP_ENVIRONMENT: 'NONE',
       MQIPT_BRIDGE_URL: 'http://mq-bridge:8080',
+      MQIPT_AIR_BRIDGE_URL: '',
       MQIPT_BRIDGE_TOKEN: '',
       CBP_SENDER_SITE: '',
       CERT_DEMO_ORG_ID: '',

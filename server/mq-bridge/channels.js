@@ -2,10 +2,12 @@
 /**
  * Business queue pairs the bridge serves (docs/specs/air-ams-native.md).
  *
- *   abi  ABI (CATAIR) traffic: MQ_SEND_QUEUE / MQ_RECEIVE_QUEUE. Required.
+ *   abi  ABI (CATAIR) traffic: MQ_SEND_QUEUE / MQ_RECEIVE_QUEUE.
  *   air  ACE Air Manifest (CAMIR-Air): MQ_AIR_SEND_QUEUE / MQ_AIR_RECEIVE_QUEUE.
- *        Optional: CBP has not assigned our Air AMS queues yet. Unset means
- *        every air call answers 503 and ABI behaves exactly as before.
+ *
+ * A bridge serves either pair or both: air can share the ABI connection, or
+ * have a bridge of its own when CBP gives it a separate one. Calls for a pair
+ * that is not set answer 503.
  *
  * Queue names come from the environment only, never from code. Air messages
  * are raw text (the whole Type-B message, CRLF and control characters kept),
@@ -18,14 +20,19 @@ function resolveChannels(env) {
     return v === undefined || v === '' ? '' : String(v).trim();
   };
   const problems = [];
-  const abi = { name: 'abi', send: get('MQ_SEND_QUEUE'), receive: get('MQ_RECEIVE_QUEUE'), raw: false };
+  const abiSend = get('MQ_SEND_QUEUE');
+  const abiReceive = get('MQ_RECEIVE_QUEUE');
   const airSend = get('MQ_AIR_SEND_QUEUE');
   const airReceive = get('MQ_AIR_RECEIVE_QUEUE');
+  let abi = null;
   let air = null;
+  if (abiSend && abiReceive) abi = { name: 'abi', send: abiSend, receive: abiReceive, raw: false };
+  else if (abiSend || abiReceive) problems.push('set both MQ_SEND_QUEUE and MQ_RECEIVE_QUEUE, or neither');
+  else if (!airSend && !airReceive) problems.push('no queues are configured (MQ_SEND_QUEUE / MQ_RECEIVE_QUEUE)');
   if (airSend || airReceive) {
     if (!airSend || !airReceive) {
       problems.push('set both MQ_AIR_SEND_QUEUE and MQ_AIR_RECEIVE_QUEUE, or neither');
-    } else if (airSend === abi.send || airReceive === abi.receive) {
+    } else if (airSend === abiSend || airReceive === abiReceive) {
       problems.push('the air queues must differ from the ABI queues');
     } else {
       air = { name: 'air', send: airSend, receive: airReceive, raw: true };
@@ -40,7 +47,10 @@ function resolveChannels(env) {
  */
 function pickChannel(channels, requested) {
   const name = requested === undefined || requested === null || requested === '' ? 'abi' : String(requested);
-  if (name === 'abi') return { channel: channels.abi };
+  if (name === 'abi') {
+    if (!channels.abi) return { status: 503, code: 'CHANNEL_NOT_CONFIGURED', error: 'ABI queues are not configured on this bridge (MQ_SEND_QUEUE / MQ_RECEIVE_QUEUE)' };
+    return { channel: channels.abi };
+  }
   if (name === 'air') {
     if (!channels.air) return { status: 503, code: 'CHANNEL_NOT_CONFIGURED', error: 'air queues are not configured on this bridge (MQ_AIR_SEND_QUEUE / MQ_AIR_RECEIVE_QUEUE)' };
     return { channel: channels.air };
