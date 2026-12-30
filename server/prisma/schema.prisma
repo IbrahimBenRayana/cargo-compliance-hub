@@ -2357,6 +2357,8 @@ model FilingApproval {
   reviewedById    String?   @map("reviewed_by") @db.Uuid
   reviewedByName  String?   @map("reviewed_by_name") @db.VarChar(200)
   reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz()
+  /// Why a CANCELLED one ended, as people read it.
+  endedWhy        String?   @map("ended_why") @db.VarChar(300)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)

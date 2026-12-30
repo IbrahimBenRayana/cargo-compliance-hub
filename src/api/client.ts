@@ -9,6 +9,7 @@ import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameB
 import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
+import type { ApprovalPast, ApprovalTeam, QueuedApproval, SendAs } from '@/types/approval';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
 import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
@@ -2840,6 +2841,22 @@ export interface EntryPgaStatus {
   lines: PgaLineTimeline[];
 }
 
+export const approvalsApi = {
+  team() {
+    return apiFetch<ApprovalTeam>('/api/v1/approvals/team');
+  },
+  queue() {
+    return apiFetch<{ data: QueuedApproval[]; more: boolean }>('/api/v1/approvals/queue');
+  },
+  /** By the id of the filing. */
+  history(recordId: string) {
+    return apiFetch<{ data: ApprovalPast[] }>(`/api/v1/approvals/history/${recordId}`);
+  },
+  decide(id: string, what: 'approve' | 'send-back' | 'withdraw' | 'review', note?: string) {
+    return apiFetch<unknown>(`/api/v1/approvals/requests/${id}/${what}`, { method: 'POST', ...bodyOf(note ? { note } : {}) });
+  },
+};
+
 export const abiDocumentsApi = {
   /** FDA (and other agency) statuses CBP passed on for this entry, per line. */
   pgaStatus(id: string) {
@@ -2862,11 +2879,11 @@ export const abiDocumentsApi = {
   },
 
   /** The cargo release alone; the summary stays with us. UNKNOWN: we could not confirm that CBP got it. */
-  sendRelease(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
+  sendRelease(id: string, acknowledgeWarnings?: string[], opened: Opened = {}, sendAs: SendAs = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/release`, {
       method: 'POST',
-      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
-    }));
+      ...bodyOf({ ...opened, ...sendAs, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval);
   },
 
   /** File the entry together with its release after all, once CBP rejected the release. */
@@ -2885,11 +2902,11 @@ export const abiDocumentsApi = {
   },
 
   /** Replace or delete the entry summary CBP holds (native entries). */
-  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings?: string[], opened: Opened = {}) {
+  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings?: string[], opened: Opened = {}, sendAs: SendAs = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
       method: 'POST',
-      body: JSON.stringify({ action, ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
-    }));
+      body: JSON.stringify({ action, ...opened, ...sendAs, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval);
   },
 
   list(params?: AbiDocumentListParams) {
@@ -2941,11 +2958,11 @@ export const abiDocumentsApi = {
     return apiFetch<void>(`/api/v1/abi-documents/${id}`, { method: 'DELETE' });
   },
 
-  send(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
+  send(id: string, acknowledgeWarnings?: string[], opened: Opened = {}, sendAs: SendAs = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
       method: 'POST',
-      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
-    }));
+      ...bodyOf({ ...opened, ...sendAs, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval);
   },
 
   poll(id: string) {

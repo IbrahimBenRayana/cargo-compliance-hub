@@ -96,7 +96,7 @@ describe('ABIDocumentDetailPage', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
     await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
-    expect(api.send.mock.calls[1]).toMatchObject(['e1', ['POWER_EXPIRED'], { version: 3 }]);
+    expect(api.send.mock.calls[1]).toMatchObject(['e1', ['POWER_EXPIRED'], { version: 3 }, {}]);
   });
 
   it('drops the question when another entry is opened', async () => {
@@ -136,7 +136,7 @@ describe('release first, summary later', () => {
     expect(within(dialog).getByRole('radio', { name: 'Release and summary together' })).toBeChecked();
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Release first, summary later' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send release' }));
-    await waitFor(() => expect(api.sendRelease).toHaveBeenCalledWith('e1', undefined, expect.objectContaining({ version: 3 })));
+    await waitFor(() => expect(api.sendRelease).toHaveBeenCalledWith('e1', undefined, expect.objectContaining({ version: 3 }), {}));
   });
 
   it('asks about warnings and then sends the release, not the entry', async () => {
@@ -150,7 +150,7 @@ describe('release first, summary later', () => {
     await screen.findByText(warnings[0].message);
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
-    await waitFor(() => expect(api.sendRelease).toHaveBeenLastCalledWith('e1', ['RELEASE_AGENCY_DATA_MAYBE'], expect.objectContaining({ version: 3 })));
+    await waitFor(() => expect(api.sendRelease).toHaveBeenLastCalledWith('e1', ['RELEASE_AGENCY_DATA_MAYBE'], expect.objectContaining({ version: 3 }), {}));
     expect(api.send).not.toHaveBeenCalled();
   });
 

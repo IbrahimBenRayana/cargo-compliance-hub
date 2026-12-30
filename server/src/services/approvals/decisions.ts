@@ -7,7 +7,7 @@ import type { FilingApproval, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { notifyIn } from '../notifications.js';
 import { counts, lockApprovals, lockThing, nameOf, rightOf } from './gate.js';
-import { recordsOf, WHAT, type About } from './records.js';
+import { changedSince, recordsOf, WHAT, type About } from './records.js';
 import { needsApproval, type ApprovalEntity } from './rule.js';
 import { record, refuse, type By } from './team.js';
 
@@ -44,6 +44,7 @@ async function tellRequester(tx: Tx, row: FilingApproval, about: About, by: By, 
 export async function approve(orgId: string, by: By, id: string): Promise<void> {
   const publish = await prisma.$transaction(async (tx) => {
     const { row, right, about, name } = await open(tx, orgId, id, by.userId);
+    if (row.status === 'REQUESTED' && await changedSince(tx, row)) refuse(409, 'CHANGED_SINCE', 'This was changed after approval was asked for. It has to be asked for again.');
     const { count } = await tx.filingApproval.updateMany({
       where: { id, status: 'REQUESTED' }, data: { status: 'APPROVED', decidedById: by.userId, decidedByName: name, decidedAt: new Date(), approverId: right.id },
     });
@@ -77,7 +78,7 @@ export async function withdraw(orgId: string, by: By, id: string): Promise<void>
     if (!asked) return refuse(404, 'NOT_FOUND', 'Request not found.');
     if (asked.requestedById !== by.userId && !await rightOf(tx, orgId, { userId: by.userId })) refuse(403, 'NOT_YOURS', 'Only the person who asked or an approver can withdraw this.');
     await lockThing(tx, { kind: asked.entityType, recordId: asked.entityId, action: asked.action });
-    const { count } = await tx.filingApproval.updateMany({ where: { id, status: { in: ['REQUESTED', 'APPROVED', 'RETURNED'] } }, data: { status: 'CANCELLED' } });
+    const { count } = await tx.filingApproval.updateMany({ where: { id, status: { in: ['REQUESTED', 'APPROVED', 'RETURNED'] } }, data: { status: 'CANCELLED', endedWhy: `Withdrawn by ${await nameOf(tx, by.userId)}.` } });
     if (count === 0) decided();
     await record(tx, orgId, by, 'approvals.withdrawn', { type: asked.entityType, id: asked.entityId }, null, { approvalId: id, action: asked.action, was: asked.status });
   });
@@ -97,8 +98,8 @@ export async function review(orgId: string, by: By, id: string): Promise<void> {
   });
 }
 
-const brief = ({ id, entityType, entityId, action, kind, status, requestedById, requestedByName, requestedAt, decidedByName, decidedAt, note, reviewedByName, reviewedAt }: Omit<FilingApproval, 'content'>) =>
-  ({ id, entityType, entityId, action, kind, status, requestedById, requestedByName, requestedAt, decidedByName, decidedAt, note, reviewedByName, reviewedAt });
+const brief = ({ id, entityType, entityId, action, kind, status, requestedById, requestedByName, requestedAt, decidedByName, decidedAt, note, reviewedByName, reviewedAt, endedWhy }: Omit<FilingApproval, 'content'>) =>
+  ({ id, entityType, entityId, action, kind, status, requestedById, requestedByName, requestedAt, decidedByName, decidedAt, note, reviewedByName, reviewedAt, endedWhy });
 
 const LISTED = 200;
 
@@ -127,7 +128,7 @@ export async function readQueue(orgId: string) {
   const sent = await outcomes(rows);
   const about = await recordsOf(prisma, rows);
   // A deleted draft has nothing left to approve; what was sent stays.
-  const data = rows.filter((r) => about.has(r.entityId) || r.kind === 'EMERGENCY').map((r) => ({ ...brief(r), label: about.get(r.entityId)?.label ?? 'Deleted filing', linkUrl: about.get(r.entityId)?.linkUrl ?? null, outcome: sent.get(r.id) ?? null }));
+  const data = rows.filter((r) => about.has(r.entityId) || r.kind === 'EMERGENCY').map((r) => ({ ...brief(r), label: about.get(r.entityId)?.label ?? 'Deleted filing', importer: about.get(r.entityId)?.importer ?? null, linkUrl: about.get(r.entityId)?.linkUrl ?? null, outcome: sent.get(r.id) ?? null }));
   return { data, more: last.length === LISTED || emergencies.length === LISTED };
 }
 
@@ -139,8 +140,20 @@ export async function readRequest(orgId: string, id: string) {
   return { ...brief(row), label: about?.label ?? 'Deleted filing', linkUrl: about?.linkUrl ?? null, outcome: (await outcomes([row])).get(row.id) ?? null, content: row.content, warnings: row.warnings, duplicateReason: row.duplicateReason };
 }
 
+/** Why a request or an approval on the page no longer counts, as far as people can see it. The send decides. */
+async function problemOf(row: Omit<FilingApproval, 'content'>): Promise<'CHANGED' | 'APPROVER_GONE' | null> {
+  if (row.status !== 'REQUESTED' && row.status !== 'APPROVED') return null;
+  if (row.status === 'APPROVED' && !(row.approverId && await rightOf(prisma, row.orgId, { id: row.approverId }))) return 'APPROVER_GONE';
+  return await changedSince(prisma, await prisma.filingApproval.findUniqueOrThrow({ where: { id: row.id } })) ? 'CHANGED' : null;
+}
+
 /** What was asked for and decided on one record, newest first; for an in-bond also on its events. */
 export async function readHistory(orgId: string, entityId: string) {
   const events = await prisma.inbondEvent.findMany({ where: { filingId: entityId, filing: { orgId } }, select: { id: true } });
-  return (await prisma.filingApproval.findMany({ where: { orgId, entityId: { in: [entityId, ...events.map((e) => e.id)] } }, omit: { content: true }, orderBy: { requestedAt: 'desc' }, take: 50 })).map(brief);
+  const rows = await prisma.filingApproval.findMany({ where: { orgId, entityId: { in: [entityId, ...events.map((e) => e.id)] } }, omit: { content: true }, orderBy: { requestedAt: 'desc' }, take: 50 });
+  const sent = await outcomes(rows);
+  return Promise.all(rows.map(async (r) => ({
+    ...brief(r), warnings: (r.warnings as unknown as Array<{ message: string }>).map((w) => w.message), duplicateReason: r.duplicateReason,
+    outcome: sent.get(r.id) ?? null, problem: await problemOf(r),
+  })));
 }

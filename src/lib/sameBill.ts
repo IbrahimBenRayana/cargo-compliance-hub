@@ -11,6 +11,8 @@ export interface SameBillQuestion {
   total: number;
   /** An earlier send of this same one got no clear answer. */
   earlier?: boolean;
+  /** Approval is being asked for: nothing is sent yet. */
+  asking?: boolean;
   /** The reason, or null when the person decides not to send. */
   answer: (reason: string | null) => void;
 }
@@ -31,23 +33,23 @@ export function inTurn<T>(question: () => Promise<T>): Promise<T> {
 }
 
 /** Null when the person decides not to send. */
-export function askSameBill(kind: SameBillQuestion['kind'], refused: Refused): Promise<string | null> {
+export function askSameBill(kind: SameBillQuestion['kind'], refused: Refused, asking = false): Promise<string | null> {
   return inTurn(async () => {
     const show = ask;
     if (!show) return null;
-    const reason = await new Promise<string | null>((answer) => show({ kind, matches: refused.matches ?? [], total: refused.total ?? 0, earlier: refused.earlier, answer }));
+    const reason = await new Promise<string | null>((answer) => show({ kind, matches: refused.matches ?? [], total: refused.total ?? 0, earlier: refused.earlier, asking, answer }));
     show(null);
     return reason;
   });
 }
 
-export async function withSameBillReason<T>(kind: SameBillQuestion['kind'], send: (duplicateReason?: string) => Promise<T>): Promise<T> {
+export async function withSameBillReason<T>(kind: SameBillQuestion['kind'], send: (duplicateReason?: string) => Promise<T>, asking = false): Promise<T> {
   try {
     return await send();
   } catch (err) {
     const body = (err as { body?: Refused & { code?: string } })?.body;
     const earlier = body?.code === 'EARLIER_SEND_UNKNOWN';
-    const reason = body && (earlier || body.code === 'SAME_BILL_LIVE') ? await askSameBill(kind, { ...body, earlier }) : null;
+    const reason = body && (earlier || body.code === 'SAME_BILL_LIVE') ? await askSameBill(kind, { ...body, earlier }, asking) : null;
     if (reason === null) throw err;
     return send(reason);
   }

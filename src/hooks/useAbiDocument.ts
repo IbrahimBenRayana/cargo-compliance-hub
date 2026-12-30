@@ -1,3 +1,4 @@
+import type { SendAs } from '@/types/approval';
 import { besideThePayload } from '@/lib/entryDraft';
 import { optimisticSave } from '@/lib/optimisticSave';
 import { saveRecord, shownAs } from '@/lib/openRecord';
@@ -91,11 +92,12 @@ export function useSendAbiDocument() {
   const queryClient = useQueryClient();
   return useMutation({
     /** `version`: as this screen shows it. The server refuses to send one nobody here has seen. */
-    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[] }) => abiDocumentsApi.send(args.id, args.acknowledgeWarnings, shownAs(args)),
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[]; sendAs?: SendAs }) => abiDocumentsApi.send(args.id, args.acknowledgeWarnings, shownAs(args), args.sendAs),
     // Also after a refusal: it can be because somebody else changed the entry.
     onSettled: (_data, _err, { id }) => {
       queryClient.invalidateQueries({ queryKey: ['abi-documents', id] });
       queryClient.invalidateQueries({ queryKey: ['abi-documents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
     },
   });
 }
@@ -104,8 +106,11 @@ export function useSendAbiDocument() {
 export function useSendRelease() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[] }) => abiDocumentsApi.sendRelease(args.id, args.acknowledgeWarnings, shownAs(args)),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['abi-documents'] }),
+    mutationFn: (args: { id: string; version?: number; acknowledgeWarnings?: string[]; sendAs?: SendAs }) => abiDocumentsApi.sendRelease(args.id, args.acknowledgeWarnings, shownAs(args), args.sendAs),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
+    },
   });
 }
 

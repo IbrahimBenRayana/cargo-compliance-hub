@@ -89,7 +89,7 @@ export const readApproval = async (id: string): Promise<RecordRow['row']> => (aw
 /** As used, whatever this database says: its message may have reached CBP. */
 export async function putBackApproval(db: Prisma.TransactionClient, row: RecordRow['row']): Promise<void> {
   // One that was still open at the backup was used or replaced since.
-  await db.$executeRaw`UPDATE filing_approvals SET status = 'CANCELLED', updated_at = now() WHERE entity_type = ${row.entity_type as string}
+  await db.$executeRaw`UPDATE filing_approvals SET status = 'CANCELLED', ended_why = 'Found still open when a backup was restored, after another approval was used.', updated_at = now() WHERE entity_type = ${row.entity_type as string}
     AND entity_id = ${row.entity_id as string}::uuid AND action = ${row.action as string} AND id <> ${row.id}::uuid AND status IN ('REQUESTED', 'APPROVED')`;
   await putRow(db, 'filing_approvals', { ...row, status: 'USED' });
 }

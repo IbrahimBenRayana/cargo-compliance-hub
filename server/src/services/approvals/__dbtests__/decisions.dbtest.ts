@@ -379,6 +379,32 @@ describe('the reason typed for what was approved', () => {
   });
 });
 
+describe('a request about something that was changed since', () => {
+  const kinds: Array<[string, (c: Company) => Promise<{ id: string; path: string; change: () => Promise<unknown> }>]> = [
+    ['an entry', async (c) => { const id = await entry(c); return { id, path: `/abi/${id}/send`, change: () => prisma.$executeRaw`UPDATE abi_documents SET payload = jsonb_set(payload, '{firms}', '"X999"') WHERE id = ${id}::uuid` }; }],
+    ['an ISF', async (c) => { const { id } = await makeIsf(c.orgId, c.clerk.id); return { id, path: `/filings/${id}/submit`, change: () => prisma.filing.update({ where: { id }, data: { importerName: 'Somebody Else' } }) }; }],
+    ['an in-bond', async (c) => { const { id } = await makeInbond(c.orgId, c.clerk.id); return { id, path: `/inbond/${id}/transmit`, change: () => prisma.$executeRaw`UPDATE inbond_filings SET payload = payload || '{"note":"x"}' WHERE id = ${id}::uuid` }; }],
+  ];
+  it.each(kinds)('%s: the page says so and nobody can approve it', async (_name, make) => {
+    const c = await company();
+    const { id, path, change } = await make(c);
+    await api.call(c.clerk.id, 'POST', path, { acknowledgeWarnings: true, askApproval: true });
+    const shown = async () => (await api.call(c.lee.id, 'GET', `/approvals/history/${id}`)).body.data[0];
+    expect(await shown()).toMatchObject({ status: 'REQUESTED', problem: null });
+    await change();
+    expect(await shown()).toMatchObject({ problem: 'CHANGED' });
+    expect(await decide(c.lee.id, (await shown()).id, 'approve')).toMatchObject({ status: 409, body: { code: 'CHANGED_SINCE' } });
+  });
+
+  it('or approved by somebody who no longer may', async () => {
+    const c = await company();
+    const id = await entry(c);
+    await decide(c.ana.id, await ask(c, id), 'approve');
+    await prisma.user.update({ where: { id: c.ana.id }, data: { mfaEnabled: false } });
+    expect((await api.call(c.lee.id, 'GET', `/approvals/history/${id}`)).body.data[0]).toMatchObject({ status: 'APPROVED', problem: 'APPROVER_GONE' });
+  });
+});
+
 describe('notices', () => {
   it('about one company never reach somebody who left it, and a deleted account does not block the answer', async () => {
     const [c, other] = [await company(), await company()];
@@ -416,9 +442,17 @@ describe('the queue', () => {
     expect((await api.call(c.clerk.id, 'POST', `/approvals/requests/${mine}/withdraw`)).status).toBe(200);
     await decide(c.lee.id, theirs, 'send-back', { note: 'Not needed any more' });
     expect((await api.call(c.ana.id, 'POST', `/approvals/requests/${theirs}/withdraw`)).status).toBe(200);
+    // The history says who, not only that it ended.
+    expect((await prisma.filingApproval.findUniqueOrThrow({ where: { id: mine } })).endedWhy).toMatch(/^Withdrawn by \S.*\.$/);
     expect(await queue(c.lee.id)).toEqual([]);
     expect(await decide(c.lee.id, mine, 'approve')).toMatchObject({ status: 409, body: { code: 'ALREADY_DECIDED' } });
     expect(await ask(c, id)).not.toBe(mine);
+  });
+
+  it('names the entry as people write it, and its importer', async () => {
+    const c = await company();
+    await ask(c, await entry(c));
+    expect(await queue(c.lee.id)).toMatchObject([{ label: expect.stringMatching(/^Entry \w{3}-\d{7}-\d$/), importer: 'SIGMA TECHNOLOGY PARTNERS LLC' }]);
   });
 
   it('says when an emergency send never left', async () => {

@@ -62,7 +62,7 @@ Asking goes through the send route of the filing itself, with `askApproval`. Eve
 
 - `organizations`: `approval_scope` (default `OFF`), `approval_scope_since` (what was asked for or approved before it does not count), `emergency_send` (default false; false again when the last licence holder leaves).
 - `filing_approvers`: organization, person, licence holder or not, licence number, who named them and when, when and why it ended. At most one live right per person.
-- `filing_approvals`: organization, record type and id, action, content hash, content copy, warnings, status (`REQUESTED`, `APPROVED`, `USED`, `RETURNED`, `CANCELLED`), kind (`REQUESTED`, `OWN_SEND`, `EMERGENCY`), who asked and when, who decided, when and under which right, names as they were then, note or reason, reviewed by and when.
+- `filing_approvals`: organization, record type and id, action, content hash, content copy, warnings, status (`REQUESTED`, `APPROVED`, `USED`, `RETURNED`, `CANCELLED`), kind (`REQUESTED`, `OWN_SEND`, `EMERGENCY`), who asked and when, who decided, when and under which right, names as they were then, note or reason, reviewed by and when, and why a cancelled one ended (withdrawn and by whom, asked again, sent by an approver or as an emergency, settings changed).
 - `cbp_transmissions.approval_id`.
 
 Rows are never deleted by the app and do not go with the record. A unique index allows one `REQUESTED` or `APPROVED` row per record and action.
@@ -72,8 +72,8 @@ The off-site copy of a message carries its approval, and a restore puts the appr
 ## Screens
 
 1. Settings, Approvals: scope, licence holder, approvers, emergency send. Read-only for everybody else.
-2. Entry, ISF, in-bond and air pages: **Send** becomes **Ask for approval** for people who prepare. The page says who approved what and when, or why the approval no longer counts. Approvers see **Approve and send**, **Approve**, **Send back**.
-3. A queue: waiting for approval, sent back, emergency sends to review. A line on the dashboard.
+2. Entry, ISF, in-bond and air pages: **Send** becomes **Ask for approval** for people who prepare. The page says who approved what and when, or why the approval no longer counts. Approvers see **Approve and send**, **Approve**, **Send back**. A record that changed since it was asked for says so and cannot be approved (`CHANGED_SINCE`): it has to be asked for again.
+3. A queue, newest first, with the importer: waiting for approval, approved and not sent, sent back, emergency sends to review. A line on the dashboard.
 
 `APPROVALS` = off, staff or all, like the other staged features, decides who can see and turn on the feature. It does not switch off a protection a broker turned on: the check follows the organization's setting.
 

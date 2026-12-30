@@ -23,12 +23,15 @@ import { Label } from '@/components/ui/label';
 export function SendAnywayDialog({
   warnings,
   about,
+  asking = false,
   onCancel,
   onSendAnyway,
 }: {
   warnings: SendWarning[] | null;
   /** Which one of several it is about. */
   about?: string;
+  /** Approval is being asked for: nothing is sent yet. */
+  asking?: boolean;
   onCancel: () => void;
   onSendAnyway: () => void;
 }) {
@@ -74,7 +77,7 @@ export function SendAnywayDialog({
         <div className="flex items-start gap-3">
           <Checkbox id="send-anyway" checked={sure} onCheckedChange={(c) => setSure(c === true)} className="mt-0.5 rounded-[4px]" />
           <Label htmlFor="send-anyway" className="cursor-pointer text-sm font-normal leading-snug">
-            I understand, send it anyway. This is recorded.
+            {asking ? 'I understand, ask for approval anyway. The approver sees this.' : 'I understand, send it anyway. This is recorded.'}
           </Label>
         </div>
         <AlertDialogFooter>
@@ -86,7 +89,7 @@ export function SendAnywayDialog({
               onSendAnyway();
             }}
           >
-            Send anyway
+            {asking ? 'Ask for approval' : 'Send anyway'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

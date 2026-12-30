@@ -35,6 +35,7 @@ const UpgradeSuccessPage = lazyPage(() => import("@/pages/UpgradeSuccessPage"), 
 const UpgradeCancelPage = lazyPage(() => import("@/pages/UpgradeCancelPage"), "default");
 const Dashboard = lazyPage(() => import("@/pages/Dashboard"), "default");
 const ShipmentsList = lazyPage(() => import("@/pages/ShipmentsList"), "default");
+const ApprovalsPage = lazyPage(() => import("@/pages/ApprovalsPage"), "default");
 const ClientsPage = lazyPage(() => import("@/pages/ClientsPage"), "default");
 const ClientsFromFilingsPage = lazyPage(() => import("@/pages/ClientsFromFilingsPage"), "default");
 const ClientPage = lazyPage(() => import("@/pages/ClientPage"), "default");
@@ -113,6 +114,7 @@ const App = () => (
                 <Route path="/shipments/new" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
                 <Route path="/shipments/:id" element={<ErrorBoundary><ShipmentDetails /></ErrorBoundary>} />
                 <Route path="/shipments/:id/edit" element={<ErrorBoundary><ShipmentWizard /></ErrorBoundary>} />
+                <Route path="/approvals" element={<ErrorBoundary><ApprovalsPage /></ErrorBoundary>} />
                 <Route path="/clients" element={<ErrorBoundary><ClientsPage /></ErrorBoundary>} />
                 <Route path="/clients/from-filings" element={<ErrorBoundary><ClientsFromFilingsPage /></ErrorBoundary>} />
                 <Route path="/clients/new" element={<ErrorBoundary><ClientPage /></ErrorBoundary>} />

@@ -118,7 +118,7 @@ export async function changeSettings(orgId: string, by: By, change: SettingsChan
     const now = { scope, emergencySend: scope !== 'OFF' && (change.emergencySend ?? was.emergencySend) };
     if (now.scope === was.scope && now.emergencySend === was.emergencySend) return;
     if (now.scope !== was.scope) {
-      await tx.filingApproval.updateMany({ where: { orgId, status: { in: ['REQUESTED', 'APPROVED'] } }, data: { status: 'CANCELLED' } });
+      await tx.filingApproval.updateMany({ where: { orgId, status: { in: ['REQUESTED', 'APPROVED'] } }, data: { status: 'CANCELLED', endedWhy: 'The approval settings changed.' } });
     }
     await tx.organization.update({ where: { id: orgId }, data: { approvalScope: now.scope, emergencySend: now.emergencySend, ...(now.scope !== was.scope && { approvalScopeSince: new Date() }) } });
     await record(tx, orgId, by, 'approvals.settings_changed', orgId, was, now);

@@ -12,7 +12,7 @@ export function SameBillDialog() {
   useEffect(() => onSameBillQuestion((q) => { setReason(''); setQuestion(q); }), []);
   if (!question) return null;
 
-  const { kind, matches, total, earlier, answer } = question;
+  const { kind, matches, total, earlier, asking, answer } = question;
   const isf = kind === 'isf';
   const one = Math.max(total, matches.length) === 1;
   const typed = reason.trim();
@@ -48,8 +48,8 @@ export function SameBillDialog() {
             <p id="same-bill-kept" className="text-xs text-muted-foreground">Kept in the history with your name.</p>
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button type="button" variant="outline" onClick={() => answer(null)}>Do not send</Button>
-            <Button type="submit" disabled={typed.length < 5}>Send anyway</Button>
+            <Button type="button" variant="outline" onClick={() => answer(null)}>{asking ? 'Go back' : 'Do not send'}</Button>
+            <Button type="submit" disabled={typed.length < 5}>{asking ? 'Ask for approval' : 'Send anyway'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

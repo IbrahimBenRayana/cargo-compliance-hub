@@ -167,6 +167,7 @@ describe('a change of what needs approval', () => {
     await settings(c, c.holder.id, { emergencySend: true });
     await settings(c, c.holder.id, { scope: 'OFF' });
     expect(await now()).toEqual(['CANCELLED', 'CANCELLED', 'USED']);
+    expect((await prisma.filingApproval.findUniqueOrThrow({ where: { id: asked.id } })).endedWhy).toBe('The approval settings changed.');
     expect(await orgNow(c)).toEqual({ approvalScope: 'OFF', emergencySend: false });
   });
 

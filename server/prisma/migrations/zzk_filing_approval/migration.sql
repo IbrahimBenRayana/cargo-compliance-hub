@@ -49,6 +49,7 @@ CREATE TABLE "filing_approvals" (
   "reviewed_by" UUID,
   "reviewed_by_name" VARCHAR(200),
   "reviewed_at" TIMESTAMPTZ,
+  "ended_why" VARCHAR(300),
   "updated_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "filing_approvals_pkey" PRIMARY KEY ("id"),
   -- Nothing is approved without the right it was approved under, and no emergency goes without a reason.

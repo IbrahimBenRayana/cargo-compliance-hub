@@ -226,7 +226,7 @@ describe('what was sent since the backup', () => {
     expect((await approvals()).map((a) => a.status)).toEqual(['APPROVED', 'APPROVED']);
     await settle();
     const when = expect.any(Date);
-    expect(await approvals()).toEqual(was.map((a) => (a.status === 'CANCELLED' ? { ...a, updatedAt: when } : a)));
+    expect(await approvals()).toEqual(was.map((a) => (a.status === 'CANCELLED' ? { ...a, updatedAt: when, endedWhy: expect.stringContaining('when a backup was restored') } : a)));
     for (const entry of [before, after]) expect((await sendsOf(entry.id))[0].approvalId).toBe(was.find((a) => a.entityId === entry.id)!.id);
   });
 

@@ -172,7 +172,7 @@ describe('approvals', () => {
     expect(await way.send(made.user.id, APP)).toMatchObject({ httpStatus: 409, body: { code: 'APPROVAL_OUTDATED' } });
     expect(await way.send(made.user.id, API)).toMatchObject({ httpStatus: 409, body: { code: 'APPROVAL_NEEDED' } });
     expect(messages()).toBe(0);
-    expect(await approvalsOf(way.id)).toMatchObject([{ id: approval.id, status: 'CANCELLED' }, { status: 'REQUESTED' }]);
+    expect(await approvalsOf(way.id)).toMatchObject([{ id: approval.id, status: 'CANCELLED', endedWhy: expect.stringMatching(/ asked again\.$/) }, { status: 'REQUESTED' }]);
   });
 
   it('do not depend on who presses send', async () => {
@@ -321,7 +321,7 @@ describe('approvals', () => {
     const { made, way } = await entry();
     await way.send(made.user.id, API);
     expect(await way.send(made.boss.id, APP)).toMatchObject({ httpStatus: 202 });
-    expect((await approvalsOf(way.id)).map((a) => [a.kind, a.status])).toEqual([['REQUESTED', 'CANCELLED'], ['OWN_SEND', 'USED']]);
+    expect((await approvalsOf(way.id)).map((a) => [a.kind, a.status, a.endedWhy])).toEqual([['REQUESTED', 'CANCELLED', 'Lee Holder approved and sent it.'], ['OWN_SEND', 'USED', null]]);
   });
 
   it('keep what was sent, for people to read, and who let it go in the audit log', async () => {

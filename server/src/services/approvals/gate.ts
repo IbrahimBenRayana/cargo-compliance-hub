@@ -175,8 +175,8 @@ export async function letGo(tx: Prisma.TransactionClient, org: OrgApprovals, ask
     return { id: decision.approvalId, how: 'APPROVAL' };
   }
 
-  await tx.filingApproval.updateMany({ where: { ...sameThing(orgId, ask), ...live }, data: { status: 'CANCELLED' } });
   const row = await rowOf(tx, orgId, ask, now);
+  await tx.filingApproval.updateMany({ where: { ...sameThing(orgId, ask), ...live }, data: { status: 'CANCELLED', endedWhy: `${row.requestedByName} ${decision.use === 'OWN_SEND' ? 'approved and sent it' : 'sent it without approval'}.` } });
   const { id } = await tx.filingApproval.create({
     data: {
       ...row, kind: decision.use, status: 'USED',
@@ -225,8 +225,8 @@ async function request(orgId: string, ask: ApprovalAsk, under: Under, refusedAt:
       if (last.status === 'RETURNED' && sameReason && !ask.sendAs?.ask) return { is: 'SENT_BACK', note: last.note };
       if (last.status === 'APPROVED' && last.approverId && await rightOf(tx, orgId, { id: last.approverId })) return { is: 'APPROVED' };
     }
-    await tx.filingApproval.updateMany({ where: { ...sameThing(orgId, ask), ...live }, data: { status: 'CANCELLED' } });
     const row = await rowOf(tx, orgId, ask, now);
+    await tx.filingApproval.updateMany({ where: { ...sameThing(orgId, ask), ...live }, data: { status: 'CANCELLED', endedWhy: `${row.requestedByName} asked again.` } });
     const { id } = await tx.filingApproval.create({ data: { ...row, kind: 'REQUESTED', status: 'REQUESTED' } });
     await tx.auditLog.create({ data: { orgId, userId: ask.userId, action: 'approvals.requested', entityType: ask.kind, entityId: ask.recordId, newValue: { approvalId: id, action: ask.action, contentHash: row.contentHash, by: ask.sendAs?.by } } });
     publish = await tellApprovers(tx, orgId, ask, 'approval_needed', (what) => ({ title: `${what} needs your approval`, message: `${row.requestedByName} asked for approval to ${WHAT[ask.action].todo}.` })) ?? publish;
