@@ -44,6 +44,8 @@ export interface PgaEntryContext {
   /** Schedule D port of unlading. */
   portOfUnlading?: string;
   arrival?: { dateMMDDCCYY: string; timeHHMM?: string };
+  /** Clock for time-based warnings (Prior Notice timing). Default: now. */
+  now?: Date;
   /** False when the line's PGA flags are not enforced (CBP Pub 5340, footnote 3). Default true. */
   flagsEnforced?: boolean;
 }

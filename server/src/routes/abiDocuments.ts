@@ -33,6 +33,7 @@ import {
 import { sanitizeErrorMessage } from '../services/errorTranslator.js';
 import { createAbiDocumentForOrg, sendAbiDocumentToCBP, isEntryEditable, notEditableReason, reopenRejectedReplace } from '../services/abiWrite.js';
 import { transmitEntryNative } from '../services/cbp/nativeEntry.js';
+import { pgaSaveRefusal } from '../services/pga/index.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
@@ -102,6 +103,11 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   const wrong = await notOurs(prisma, req.user!.orgId, parsed.data.clientId);
   if (wrong) {
     res.status(wrong.status).json(wrong.body);
+    return;
+  }
+  const pgaRefusal = pgaSaveRefusal(parsed.data.payload, !!req.user?.isPlatformAdmin);
+  if (pgaRefusal) {
+    res.status(pgaRefusal.httpStatus).json(pgaRefusal.body);
     return;
   }
   const outcome = await createAbiDocumentForOrg({
@@ -281,6 +287,8 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       if (isStale(req.body, existing)) {
         return { status: 409, body: STALE };
       }
+      const pgaRefusal = pgaSaveRefusal(parsed.data.payload, !!req.user?.isPlatformAdmin);
+      if (pgaRefusal) return { status: pgaRefusal.httpStatus, body: pgaRefusal.body };
       const wrong = await notOurs(db, orgId, parsed.data.clientId);
       if (wrong) return { status: wrong.status, body: wrong.body };
       const unstamped = mergePayload(existing.payload, parsed.data.payload);

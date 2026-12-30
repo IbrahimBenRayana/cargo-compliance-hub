@@ -90,11 +90,13 @@ describe('shared PGA engine rebuilds the certified scenarios', () => {
     const ctx: PgaEntryContext = {
       entryType: '12',
       modeOfTransport: '11',
+      carrierCode: 'MAEU',
       vesselName: 'EVER GIVEN',
       voyageNumber: '0823E',
       containers: ['MAEU1234567'],
       portOfUnlading: '3001',
       arrival: { dateMMDDCCYY: `0820${YEAR}`, timeHHMM: '0900' },
+      now: new Date(`${YEAR}-08-19T09:00:00Z`),
     };
     const lines = build('CHOCOLATE CONFECTIONERY, RETAIL PACKS', [{ agency: 'FDA', program: 'FOO', processing: 'PRO', data }], ctx);
     expect(lines).toEqual(goldenPgaLines('009'));
