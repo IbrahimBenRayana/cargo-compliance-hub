@@ -45,6 +45,17 @@ export function summaryDueDate(releaseDay: string): string {
   return day;
 }
 
+/** A day (YYYYMMDD) as people read it: "Mar 15, 2027". */
+export const shownDay = (ymd: string): string => asUtc(ymd).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+/** The last moment of a day (YYYYMMDD) in Eastern time. */
+export function endOfEasternDay(ymd: string): Date {
+  const next = nextDay(ymd);
+  // Midnight there is 04:00 UTC in summer and 05:00 in winter.
+  const summer = new Date(asUtc(next).getTime() + 4 * 3_600_000);
+  return new Date((easternYmd(summer) === next ? summer.getTime() : summer.getTime() + 3_600_000) - 1);
+}
+
 /** Working days left until the due date: 0 on the day itself, negative once late. */
 export function workingDaysLeft(due: string, now: Date): number {
   const today = easternYmd(now);

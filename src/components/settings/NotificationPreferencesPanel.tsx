@@ -26,6 +26,8 @@ interface KindMeta {
   /** When critical: render the row with the urgent tint to call out
    *  that turning it off is risky (filing rejected, payment failed). */
   critical?: boolean;
+  /** Shown only to those who can send a release before its summary. */
+  releaseFirst?: boolean;
 }
 
 interface Group {
@@ -79,6 +81,7 @@ const GROUPS: Group[] = [
       { kind: 'entry_accepted',  label: 'Accepted by CBP',   desc: 'CBP accepted the entry.' },
       { kind: 'entry_rejected',  label: 'Rejected by CBP',   desc: 'CBP rejected the entry. It needs your attention.', critical: true },
       { kind: 'entry_cbp_notice', label: 'CBP status notices', desc: 'CBP will cancel or has cancelled an entry, holds the cargo, or needs a document.', critical: true },
+      { kind: 'summary_due', label: 'Entry summary due', desc: '5, 2 and 0 working days before the summary of a released entry is due, then daily while it is late.', critical: true, releaseFirst: true },
     ],
   },
   {
@@ -210,7 +213,7 @@ export function NotificationPreferencesPanel() {
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{group.desc}</p>
 
             <div className="mt-2 divide-y divide-border/60">
-              {group.kinds.map(meta => {
+              {group.kinds.filter(k => !k.releaseFirst || user?.features?.releaseFirst).map(meta => {
                 const v = draft[meta.kind] ?? { inApp: true, email: true };
                 const muted = !!meta.critical && (!v.inApp || !v.email);
                 return (

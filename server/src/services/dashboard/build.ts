@@ -5,7 +5,7 @@
 import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
 import logger from '../../config/logger.js';
 import { isOverdue } from '../cbp/unanswered.js';
-import { REJECTED_KINDS, classifyEntry, classifyFiling, compareActions, isfCutoff, stageOf } from './rules.js';
+import { REJECTED_KINDS, classifyEntry, classifyFiling, compareActions, isfCutoff, stageOf, waitingSend } from './rules.js';
 import type { ActionKind, Classification, EntryFacts, FilingFacts, Lane, Stage, TransmissionFacts } from './rules.js';
 import { primaryFor, safeRejectionSummary, titleFor } from './present.js';
 import type { ActionFilter, ActionItem, ActionsPage, AwaitingItem, DashboardResponse } from './types.js';
@@ -90,9 +90,11 @@ function toRow(args: {
   id: string; c: Classification; filing: FilingRow | null; entry: EntryRow | null; canAct: boolean; now: Date;
 }): QueueRow {
   const { id, c, filing, entry, canAct, now } = args;
-  const reason = safeRejectionSummary(entry ? (c.kind === 'entry_rejected' ? entry.lastError : null) : filing?.rejectionReason);
+  const reason = safeRejectionSummary(entry
+    ? (c.kind === 'entry_rejected' ? entry.lastError : c.kind === 'release_rejected' ? entry.release?.lastError : null)
+    : filing?.rejectionReason);
   const arrived = !!filing?.estimatedArrival && filing.estimatedArrival.getTime() <= now.getTime();
-  const occurredAt = entry?.updatedAt ?? filing!.updatedAt;
+  const occurredAt = entry ? new Date(Math.max(entry.updatedAt.getTime(), entry.release?.updatedAt.getTime() ?? 0)) : filing!.updatedAt;
   return {
     id, kind: c.kind, lane: c.lane, due: c.due, occurredAt,
     consolidationId: entry ? null : filing?.consolidationId ?? null,
@@ -127,7 +129,7 @@ function assemble(data: Loaded, opts: { abi: boolean; canAct: boolean; now: Date
 
   const pick = (rows: QueueRow[]) => rows.sort(compareRows)[0] ?? null;
   const entryRow = (e: EntryRow, filing: FilingRow | null) => {
-    const c = classifyEntry(e, { transmission: txOf(e) }, now);
+    const c = classifyEntry(e, { transmission: txOf(waitingSend(e) ?? e) }, now);
     return c ? toRow({ id: `entry:${e.id}`, c, filing, entry: e, canAct, now }) : null;
   };
   const stageSafely = (f: FilingRow | null, entries: EntryRow[]) => {
@@ -299,9 +301,9 @@ export function buildSummary(data: Loaded, opts: { abi: boolean; canAct: boolean
       return [{ id: `isf:${s.filing.id}`, ref: refOfFiling(s.filing), kind: 'isf', state: awaitingState(tx, now), sentAt: (tx?.sentAt ?? s.filing.submittedAt)?.toISOString() ?? null, href: `/shipments/${s.filing.id}` }];
     }
     if (s.stage === 'entry_sent') {
-      const e = s.entries.find((x) => x.pendingAction || x.status === 'SENDING' || x.status === 'SENT');
+      const e = s.entries.find((x) => waitingSend(x) || x.status === 'SENDING' || x.status === 'SENT');
       if (!e) return [];
-      const tx = txOf(e);
+      const tx = txOf(waitingSend(e) ?? e);
       return [{ id: `entry:${e.id}`, ref: refOfEntry(e), kind: 'entry', state: awaitingState(tx, now), sentAt: (tx?.sentAt ?? e.sentAt)?.toISOString() ?? null, href: `/abi-documents/${e.id}` }];
     }
     return [];

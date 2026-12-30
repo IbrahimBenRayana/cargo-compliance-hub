@@ -37,6 +37,7 @@ import { AT_CUSTOMSCITY, tellResultUnknown, UNKNOWN_RESULT } from './customsCity
 import { earlierSendUnknown } from './cbp/sameBill.js';
 import { checkNewFiles } from './documents/fileCheck.js';
 import { remindOfPowers } from './clients/powerReminders.js';
+import { remindOfSummaries } from './cbp/summaryReminders.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
@@ -491,6 +492,7 @@ let addCvdSyncTask: ScheduledTask | null = null;
 let abiReaperTask: ScheduledTask | null = null;
 let documentFileCheckTask: ScheduledTask | null = null;
 let powerRemindersTask: ScheduledTask | null = null;
+let summaryRemindersTask: ScheduledTask | null = null;
 let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
@@ -583,6 +585,13 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] Power of attorney reminders scheduled — daily at 12:00 UTC');
 
+  // Without a switch: once a release went before its summary, the due date is real.
+  summaryRemindersTask = cron.schedule(CRON.SUMMARY_REMINDERS, () => {
+    withAdvisoryLock('jobs:summary-reminders', tracked('summary-reminders', async () => { await remindOfSummaries(); }))
+      .catch(err => logger.error({ err }, '[Jobs:SummaryReminders] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] Entry summary reminders scheduled — daily at 12:05 UTC');
+
   // Document extraction housekeeping. With the feature off there is nothing to
   // sweep, so the job is not scheduled at all.
   if (env.DOC_EXTRACTION !== 'off') {
@@ -674,6 +683,7 @@ export function stopBackgroundJobs(): void {
   abiReaperTask?.stop();
   documentFileCheckTask?.stop();
   powerRemindersTask?.stop();
+  summaryRemindersTask?.stop();
   docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
@@ -690,6 +700,7 @@ export function stopBackgroundJobs(): void {
   abiReaperTask = null;
   documentFileCheckTask = null;
   powerRemindersTask = null;
+  summaryRemindersTask = null;
   docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;

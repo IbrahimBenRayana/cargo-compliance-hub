@@ -46,6 +46,10 @@ export function titleFor(c: Classification, reason: string | null, arrived: bool
     case 'isf_no_date': return 'Sailing date missing, no cutoff can run';
     case 'isf_on_hold': return 'ISF on hold';
     case 'entry_draft': return 'Entry draft';
+    case 'release_rejected': return reason ? `Release rejected: ${reason}` : 'Cargo release rejected';
+    case 'summary_late': return 'Entry summary late';
+    case 'summary_due': return 'Entry summary due';
+    case 'summary_to_send': return 'Release accepted, summary to send';
     case 'entry_needed': return arrived ? 'Arrived, no entry yet' : 'Ready for entry';
     case 'cbp_no_response': return 'No response yet';
     case 'cbp_outcome_unknown': return 'Outcome unknown';
@@ -59,6 +63,7 @@ const LABEL: Record<ActionKind, string> = {
   isf_rejected: 'Fix ISF', isf_change_rejected: 'Review change', isf_on_hold: 'Review hold',
   entry_rejected: 'Fix entry', entry_change_rejected: 'Review change', entry_release_rejected: 'Replace entry',
   entry_draft: 'Finish entry', entry_needed: 'Start entry',
+  release_rejected: 'Fix release', summary_late: 'Finish summary', summary_due: 'Finish summary', summary_to_send: 'Finish summary',
   cbp_no_response: 'Open', cbp_outcome_unknown: 'Open', cbp_conditional: 'Open', tracking_hold: 'View hold',
 };
 const EDITS_DRAFT = new Set<ActionKind>(['isf_overdue', 'isf_due', 'isf_draft', 'isf_no_date']);

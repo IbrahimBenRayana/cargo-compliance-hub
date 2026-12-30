@@ -1383,6 +1383,9 @@ model CargoRelease {
   /// Days (YYYYMMDD): CBP's release date, and the last day the summary is on time. Both or neither.
   releaseDate String?   @map("release_date") @db.VarChar(8)
   summaryDue  String?   @map("summary_due") @db.VarChar(8)
+  /// The last reminder: for which due date, and at how many working days left (negative once late).
+  remindedDue  String? @map("reminded_due") @db.VarChar(8)
+  remindedLeft Int?    @map("reminded_left")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()

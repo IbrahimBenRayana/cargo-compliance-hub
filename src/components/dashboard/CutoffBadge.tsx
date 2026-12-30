@@ -19,3 +19,18 @@ export function CutoffBadge({ at, basis, now }: { at: string; basis: 'LADING' | 
     </time>
   );
 }
+
+const EASTERN = { timeZone: 'America/New_York' } as const;
+const easternDay = (at: Date) => at.toLocaleDateString('en-US', { ...EASTERN, month: 'short', day: 'numeric' });
+
+/** The last day for an entry summary. A day and no countdown: it is counted in working days (server: cbp/summaryDue.ts). */
+export function SummaryDueBadge({ at, tone, now }: { at: string; tone: Tone; now: number }) {
+  const due = new Date(at);
+  const day = easternDay(due);
+  const text = due.getTime() < now ? `${day}, late` : day === easternDay(new Date(now)) ? 'Today' : day;
+  return (
+    <time dateTime={at} className={cn(BADGE, TINT[tone])} title={`Summary due by ${due.toLocaleDateString('en-US', { ...EASTERN, month: 'short', day: 'numeric', year: 'numeric' })}`}>
+      {text}
+    </time>
+  );
+}

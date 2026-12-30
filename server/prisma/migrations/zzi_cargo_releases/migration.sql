@@ -18,6 +18,8 @@ CREATE TABLE "cargo_releases" (
   "given_up_at" TIMESTAMPTZ,
   "release_date" VARCHAR(8),
   "summary_due" VARCHAR(8),
+  "reminded_due" VARCHAR(8),
+  "reminded_left" INTEGER,
   "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "cargo_releases_pkey" PRIMARY KEY ("id"),

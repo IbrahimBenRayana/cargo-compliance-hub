@@ -7,7 +7,7 @@ import { dashboardApi } from '@/api/client';
 import { useActionsPage } from '@/hooks/useDashboard';
 import { cn } from '@/lib/utils';
 import type { ActionFilter, ActionItem, ActionKind, DashboardResponse, Lane } from '@/types/dashboard';
-import { BADGE, CutoffBadge } from './CutoffBadge';
+import { BADGE, CutoffBadge, SummaryDueBadge } from './CutoffBadge';
 import { FilterTabs } from './FilterTabs';
 import { Pagination } from './Pagination';
 import { FILL, TINT, type Tone } from './tones';
@@ -29,6 +29,10 @@ const KIND: Record<ActionKind, { icon: IconType; tone: Tone }> = {
   entry_rejected: { icon: XCircle, tone: 'urgent' },
   entry_change_rejected: { icon: XCircle, tone: 'urgent' },
   entry_release_rejected: { icon: XCircle, tone: 'urgent' },
+  release_rejected: { icon: XCircle, tone: 'urgent' },
+  summary_late: { icon: AlertTriangle, tone: 'urgent' },
+  summary_due: { icon: Clock, tone: 'soon' },
+  summary_to_send: { icon: FilePen, tone: 'entry' },
   isf_no_date: { icon: CalendarX, tone: 'soon' },
   isf_on_hold: { icon: PauseCircle, tone: 'soon' },
   isf_draft: { icon: FilePen, tone: 'calm' },
@@ -46,6 +50,7 @@ const STATE: Partial<Record<ActionKind, { text: string; tone: Tone }>> = {
   isf_change_rejected: { text: 'Rejected', tone: 'urgent' },
   entry_change_rejected: { text: 'Rejected', tone: 'urgent' },
   entry_release_rejected: { text: 'Rejected', tone: 'urgent' },
+  release_rejected: { text: 'Rejected', tone: 'urgent' },
   isf_no_date: { text: 'No date', tone: 'soon' },
   isf_on_hold: { text: 'On hold', tone: 'soon' },
   tracking_hold: { text: 'Hold', tone: 'soon' },
@@ -56,6 +61,7 @@ const STATE: Partial<Record<ActionKind, { text: string; tone: Tone }>> = {
 
 
 function Due({ item, now }: { item: ActionItem; now: number }) {
+  if (item.due?.basis === 'SUMMARY') return <SummaryDueBadge at={item.due.at} tone={LANE[item.lane].tone} now={now} />;
   if (item.due) return <CutoffBadge at={item.due.at} basis={item.due.basis} now={now} />;
   const state = STATE[item.kind];
   return state ? <span className={cn(BADGE, TINT[state.tone])}>{state.text}</span> : null;

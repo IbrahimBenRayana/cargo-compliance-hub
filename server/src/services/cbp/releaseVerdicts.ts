@@ -11,8 +11,8 @@ import { notifyIn } from '../notifications.js';
 import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { endedNumbers, hasIt, mayHave } from './releaseSends.js';
 import { afterAnswer, isLive, releaseDateFrom, type ReleaseState } from './releaseLifecycle.js';
-import { formatCbpDate, type ResponseSummary } from './responses.js';
-import { summaryDueDate } from './summaryDue.js';
+import type { ResponseSummary } from './responses.js';
+import { shownDay, summaryDueDate } from './summaryDue.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -212,13 +212,11 @@ async function followDate(tx: Tx, held: Held, messageId: string): Promise<Array<
   if (!releaseDate || !summaryDue) {
     return [await tell(tx, r, 'entry_cbp_notice', 'critical', 'CBP took back the release date', `The goods of entry ${r.entryNumber} are no longer shown as released by CBP. The summary has no due date until CBP releases them again.`, `date_${messageId}`)];
   }
-  const due = `The entry summary is due by ${day(summaryDue)}.`;
+  const due = `The entry summary is due by ${shownDay(summaryDue)}.`;
   return [r.releaseDate
-    ? await tell(tx, r, 'entry_cbp_notice', 'warning', 'CBP changed the release date', `CBP changed the release date of entry ${r.entryNumber} to ${day(releaseDate)}. ${due}`, `date_${messageId}`)
-    : await tell(tx, r, 'entry_cbp_notice', 'info', 'CBP released the goods', `CBP released the goods of entry ${r.entryNumber} on ${day(releaseDate)}. ${due}`, `date_${messageId}`)];
+    ? await tell(tx, r, 'entry_cbp_notice', 'warning', 'CBP changed the release date', `CBP changed the release date of entry ${r.entryNumber} to ${shownDay(releaseDate)}. ${due}`, `date_${messageId}`)
+    : await tell(tx, r, 'entry_cbp_notice', 'info', 'CBP released the goods', `CBP released the goods of entry ${r.entryNumber} on ${shownDay(releaseDate)}. ${due}`, `date_${messageId}`)];
 }
-
-const day = (ymd: string) => formatCbpDate(new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6)))));
 
 /** CBP cancelled the entry, so its release is over as well. In the caller's transaction, after the entry's own update. */
 export const cancelRelease = (tx: Tx, abiDocumentId: string, lastError: string) => tx.cargoRelease.updateMany({

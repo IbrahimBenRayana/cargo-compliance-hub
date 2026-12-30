@@ -98,6 +98,7 @@ function humanizeKind(kind: string): string {
     deadline_overdue:       'Deadline Overdue',
     entry_rejected:         'Entry Rejected',
     entry_cbp_notice:       'CBP Notice',
+    summary_due:            'Entry Summary Due',
     inbond_rejected:        'In-Bond Rejected',
     billing_payment_failed: 'Payment Failed',
     api_error:              'API Connection Error',

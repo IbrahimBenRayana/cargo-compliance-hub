@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cbpDay, summaryDueDate, workingDaysLeft } from '../summaryDue.js';
+import { cbpDay, endOfEasternDay, summaryDueDate, workingDaysLeft } from '../summaryDue.js';
 
 describe('summaryDueDate', () => {
   it.each([
@@ -49,4 +49,13 @@ describe('workingDaysLeft', () => {
   it('is late on the Saturday after a Friday due date', () => {
     expect(workingDaysLeft('20270319', new Date('2027-03-20T15:00:00Z'))).toBe(-1);
   });
+});
+
+describe('endOfEasternDay', () => {
+  it.each([
+    ['in winter', '20270115', '2027-01-16T04:59:59.999Z'],
+    ['in summer', '20270701', '2027-07-02T03:59:59.999Z'],
+    ['when the clocks went forward', '20270314', '2027-03-15T03:59:59.999Z'],
+    ['when they went back', '20271107', '2027-11-08T04:59:59.999Z'],
+  ])('%s', (_name, day, at) => expect(endOfEasternDay(day).toISOString()).toBe(at));
 });
