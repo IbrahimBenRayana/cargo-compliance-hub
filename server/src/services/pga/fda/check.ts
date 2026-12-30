@@ -12,6 +12,7 @@ import {
   isPriorNoticeProduct,
   parseFdaProductCode,
   scenarioFor,
+  type FdaProductCodeParts,
   type FdaScenarioRules,
 } from '../../../data/fda/index.js';
 import type { PgaDeclaration, PgaEntryContext, PgaIssue } from '../types.js';
@@ -42,6 +43,8 @@ const FSVP_STATES = new Set(
 );
 /** Process indicator codes for low-acid canned (F, E) and acidified (I) food (SG Table 10-20). */
 const LACF_PIC = new Set(['E', 'F', 'I']);
+/** The industries those indicators mean it for: 02-05, 07, 09, 12-18, 20-39, 41, 71, 72 (SG 9.13 and 10.11, Note 2). */
+const isLacfIndustry = (industry: string) => /^(0[234579]|1[2-8]|[23][0-9]|41|7[12])$/.test(industry);
 /** Roles FDA allows a PG21 on outside food (SG 5.10, 13.9). */
 const NON_FOOD_CONTACT_ROLES = new Set(['FD1', 'PK']);
 /** Device intended uses that need the DEV, DFE and LST affirmations (SG Table 11-18). */
@@ -139,7 +142,7 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
   checkRoles(data, decl, scenario, at, error);
   checkParties(data, scenario, decl.processing, at, error);
   checkFsvp(data, decl, at, product?.industry, error);
-  checkAffirmations(data, decl, scenario, product?.processIndicator, at, error, warn);
+  checkAffirmations(data, decl, scenario, product, at, error, warn);
 
   if (!str(data.commonName)) error('FDA_COMMON_NAME', `${at}.commonName`, 'Add the common or usual name of the product (PG10).');
   if (scenario.records.mandatory.includes('PG26') && (data.packaging ?? []).length === 0) {
@@ -351,7 +354,7 @@ function checkAffirmations(
   data: FdaLineData,
   decl: PgaDeclaration,
   scenario: FdaScenarioRules,
-  processIndicator: string | undefined,
+  product: FdaProductCodeParts | undefined,
   at: string,
   error: Report,
   warn: Report
@@ -387,7 +390,7 @@ function checkAffirmations(
     error('FDA_AOC_PFR', `${at}.affirmations`, "Add the manufacturer's food facility registration (PFR) or its exemption (FME), tied to role MF (SG Table 9-21).", 'FPN9');
   }
   // Low-acid canned or acidified food (SG Table 10-20; 21 CFR 1.73).
-  if (decl.program === 'FOO' && processIndicator && LACF_PIC.has(processIndicator)) {
+  if (decl.program === 'FOO' && product && LACF_PIC.has(product.processIndicator) && isLacfIndustry(product.industry)) {
     for (const code of ['FCE', 'SID', 'VOL']) {
       if (!has(code)) error('FDA_AOC_LACF', `${at}.affirmations`, `Low-acid canned or acidified food needs affirmation ${code} (SG Table 10-20).`);
     }

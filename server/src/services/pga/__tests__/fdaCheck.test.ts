@@ -313,3 +313,10 @@ describe('parties, against the PG19 and PG21 tables', () => {
     expect(codes(run(BASES.COS(), (d) => (role(d, 'FD1').contact = { ...full, phone: '+1 (213) 555-0100' })))).toEqual(['FDA_CONTACT']);
   });
 });
+
+describe('low-acid canned and acidified food', () => {
+  it('asks for FCE, SID and VOL only in the industries FDA lists (SG 10.11 Note 2)', () => {
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.productCode = '33LGE07')))).toEqual(['FDA_AOC_LACF', 'FDA_AOC_LACF', 'FDA_AOC_LACF']);
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.productCode = '40LGE07')))).not.toContain('FDA_AOC_LACF');
+  });
+});
