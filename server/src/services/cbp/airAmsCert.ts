@@ -134,6 +134,7 @@ export async function sendCertMessage(caller: { orgId: string; isPlatformAdmin: 
     awbKey: built.awbKey,
     reference: `${built.smi} ${built.awbKey}`.slice(0, 35),
     buildWire: () => wire.split(CRLF),
+    noClaim: 'certification',
   });
 
   if (result.status === 'FAILED' && result.lastError?.includes('air queues are not configured')) {

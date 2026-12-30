@@ -17,6 +17,7 @@
  */
 import { Prisma, type AirHouseWaybill } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import type { SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import {
   AirAmsValidationError,
@@ -46,6 +47,8 @@ export interface AirCaller {
   orgId: string;
   userId: string;
   isPlatformAdmin: boolean;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }
 
 /** The house data the app stores in AirHouseWaybill.payload. */
@@ -195,8 +198,8 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
     reference: `${bill.mawbPrefix}-${bill.mawbSerial}-${bill.hawbNumber}`.slice(0, 35),
     // CAMIR-Air has no field CBP echoes back; the tag stays our row key only.
     buildWire: () => wire.split(CRLF),
-    claim: next
-      ? {
+    ...(next
+      ? { claim: {
           take: async (tx, transmissionId) => {
             const claimed = await tx.airHouseWaybill.updateMany({
               where: {
@@ -232,9 +235,17 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
             ...(opts.amendment && { amendmentCode: opts.amendment.code }),
             ...(built.warnings.length > 0 && { sentDespite: built.warnings.map(({ field, cbpError }) => ({ field, cbpError })) }),
           } },
-        }
-      : undefined,
+          approval: () => ({
+            kind: 'air_house_waybill', recordId: bill.id, action: action === 'FRI' ? 'SEND' : action === 'FRC' ? 'CORRECT' : 'CANCEL',
+            lines: built.lines, port: cfg.airAmsOriginator, clientId: null,
+            content: { waybill: `${bill.mawbPrefix}-${bill.mawbSerial}-${bill.hawbNumber}`, payload: bill.payload, carrierDetail: bill.carrierDetail, ...(opts.amendment && { amendment: opts.amendment }) },
+            warnings: built.warnings.map(({ field, message }) => ({ code: field, message })), sameBill: [], earlierSendUnknown: false, duplicateReason: null,
+            userId: caller.userId, sendAs: caller.sendAs,
+          }),
+        } }
+      : { noClaim: 'query' as const }),
   });
+  if (result.refusal) return result.refusal;
 
   if (result.status === 'NOT_CLAIMED') {
     return { httpStatus: 409, body: { error: 'This bill changed while sending; reload and try again.', code: 'AIR_AMS_CONFLICT' } };

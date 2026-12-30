@@ -619,6 +619,7 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     duplicateReason: req.body?.duplicateReason,
     opened: req.body,
     requireUsAttestation: true,
+    sendAs: { by: 'APP' },
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -643,6 +644,7 @@ router.post('/:id/release', releaseFirst, ccApiLimiter, requireVerifiedEmail, re
     acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     duplicateReason: req.body?.duplicateReason,
     opened: req.body,
+    sendAs: { by: 'APP' },
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -673,6 +675,7 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
     acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,
+    sendAs: { by: 'APP' },
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });

@@ -72,12 +72,15 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 export interface FilingContent {
   lines: string[];
   filerCode: string;
+  /** CERT or PROD: approved for a test is not approved for real. */
+  environment: string;
+  /** The port, or for air the originator code. */
   port: string | null;
   clientId: string | null;
 }
 
-export function contentHash({ lines, filerCode, port, clientId }: FilingContent): string {
-  return sha256(JSON.stringify([lines, filerCode, port, clientId]));
+export function contentHash({ lines, filerCode, environment, port, clientId }: FilingContent): string {
+  return sha256(JSON.stringify([lines, filerCode, environment, port, clientId]));
 }
 
 /** A code alone hides that a warning now says something else. */

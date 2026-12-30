@@ -98,6 +98,7 @@ router.post('/shipments/:id/submit', requireScope('filings:write'), async (req: 
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
+    sendAs: { by: 'API' },
     // What the client's file says against it answers 409 CBP_WARNINGS_UNACKNOWLEDGED, as for an entry.
     acknowledgeWarnings: acknowledged(req),
     duplicateReason: req.body?.duplicateReason,
@@ -155,6 +156,7 @@ router.post('/entries/:id/send', requireScope('entries:write'), async (req: ApiR
     orgId: req.apiContext!.orgId,
     userId: req.apiContext!.actorUserId,
     apiKeyId: req.apiContext!.keyId,
+    sendAs: { by: 'API' },
     // CTPAT warnings (foreign IOR rule) and the client's file answer 409 CBP_WARNINGS_UNACKNOWLEDGED
     // until the caller resends with acknowledgeWarnings: true.
     acknowledgeWarnings: acknowledged(req),

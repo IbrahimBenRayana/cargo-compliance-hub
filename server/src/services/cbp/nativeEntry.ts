@@ -21,6 +21,7 @@ import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { Prisma } from '@prisma/client';
 import { entryDataIssues } from '../../schemas/abiDocument.js';
 import { prisma } from '../../config/database.js';
+import type { SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { htsNumbersOf, migrateV1ToV2 } from '../../abi-engine/payload/migrateV1.js';
 import { iorDeclarationFrom } from '../../abi-engine/payload/iorDeclaration.js';
@@ -52,6 +53,7 @@ import { ctpatChecks, declarationChange, type CbpSendWarning } from './ctpatRule
 import { entryPga, payloadHasPga, pgaEnabledFor, pgaSendWarnings, type PgaSendWarning } from '../pga/index.js';
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
+const APPROVAL_ACTION = { ADD: 'SEND', REPLACE: 'CORRECT', DELETE: 'CANCEL' } as const;
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
  *  CATAIR note ee bars only 3x and 51, so 03 certifies like 01. */
 const RELEASE_ENTRY_TYPES = new Set(['01', '03', '11']);
@@ -351,6 +353,8 @@ export async function transmitEntryNative(opts: {
   duplicateReason?: unknown;
   /** The version the caller checked: only that one goes. */
   checkedVersion?: number;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };
@@ -448,9 +452,16 @@ export async function transmitEntryNative(opts: {
         action: `entry.native_${opts.action.toLowerCase()}`,
         details,
       },
+      approval: () => ({
+        kind: 'abi_document', recordId: doc.id, action: APPROVAL_ACTION[opts.action], lines, port: processingPort, clientId: doc.clientId,
+        // A deletion is of what CBP holds, not of edits made since.
+        content: { payload: opts.action === 'DELETE' ? body : doc.payload, releaseRequested, currencyConversions: conversions }, warnings: built.warnings, sameBill: others, earlierSendUnknown: again, duplicateReason: reason || null,
+        userId: opts.userId, sendAs: opts.sendAs,
+      }),
     },
   });
 
+  if (result.refusal) return result.refusal;
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);

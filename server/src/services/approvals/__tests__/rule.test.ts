@@ -72,13 +72,13 @@ describe('an emergency send', () => {
 });
 
 describe('contentHash', () => {
-  const content = { lines: ['SE10A', 'SE20B'], filerCode: 'ABC', port: '1303', clientId: null };
+  const content = { lines: ['SE10A', 'SE20B'], filerCode: 'ABC', environment: 'CERT', port: '1303', clientId: null };
   it('is the same for the same content', () => {
     expect(contentHash(content)).toMatch(/^[0-9a-f]{64}$/);
-    expect(contentHash({ clientId: null, port: '1303', filerCode: 'ABC', lines: ['SE10A', 'SE20B'] })).toBe(contentHash(content));
+    expect(contentHash({ clientId: null, port: '1303', filerCode: 'ABC', environment: 'CERT', lines: ['SE10A', 'SE20B'] })).toBe(contentHash(content));
   });
   it('changes with every part', () => {
-    const others = [{ lines: ['SE10A'] }, { lines: ['SE10A\nSE20B'] }, { lines: ['SE20B', 'SE10A'] }, { filerCode: 'S7P' }, { port: '2704' }, { clientId: 'c1' }];
+    const others = [{ lines: ['SE10A'] }, { lines: ['SE10A\nSE20B'] }, { lines: ['SE20B', 'SE10A'] }, { filerCode: 'S7P' }, { environment: 'PROD' }, { port: '2704' }, { clientId: 'c1' }];
     const all = [content, ...others.map((o) => ({ ...content, ...o }))].map(contentHash);
     expect(new Set(all).size).toBe(all.length);
   });

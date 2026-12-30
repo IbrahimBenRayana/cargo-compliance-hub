@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type AbiDocument, type CargoRelease } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import type { SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { buildCargoRelease } from '../../abi-engine/cargoRelease/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
@@ -162,6 +163,8 @@ export async function transmitReleaseNative(opts: {
   duplicateReason?: unknown;
   /** The version the caller checked: only that one goes. */
   checkedVersion?: number;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };
@@ -220,9 +223,15 @@ export async function transmitReleaseNative(opts: {
         givenUpAt: seen?.givenUpAt?.toISOString() ?? null,
       },
       audit: { userId: opts.userId, action: 'release.native_add', details },
+      approval: () => ({
+        kind: 'abi_document', recordId: doc.id, action: 'RELEASE', lines, port: processingPort, clientId: doc.clientId,
+        content: { payload: doc.payload, currencyConversions: conversions }, warnings: built.warnings, sameBill: others, earlierSendUnknown: again, duplicateReason: reason || null,
+        userId: opts.userId, sendAs: opts.sendAs,
+      }),
     },
   });
 
+  if (result.refusal) return result.refusal;
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);

@@ -265,7 +265,7 @@ router.post('/:id/send', requireVerifiedEmail, requireMfaEnrolled, async (req: A
     return;
   }
   const out = await transmitAirHouse(
-    { waybillId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, isPlatformAdmin: !!req.user!.isPlatformAdmin },
+    { waybillId: String(req.params.id), orgId: req.user!.orgId, userId: req.user!.id, isPlatformAdmin: !!req.user!.isPlatformAdmin, sendAs: { by: 'APP' } },
     parsed.data.action,
     { amendment: parsed.data.amendment, fsqCode: parsed.data.fsqCode },
   );

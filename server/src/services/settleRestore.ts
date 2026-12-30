@@ -16,7 +16,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { keepOriginals, type InboundEnvironment } from './cbp/inbound.js';
 import { dispatchStored, inboundEnvironment } from './cbp/inboundJob.js';
-import { readRecord, writeRecord, type RecordRow } from './cbp/recordCopy.js';
+import { putBackApproval, readRecord, writeRecord, type RecordRow } from './cbp/recordCopy.js';
 import { settleAirBill } from './cbp/nativeAirAms.js';
 import { SPLIT } from './cbp/splitAnswers.js';
 import { whatOf } from './cbp/unanswered.js';
@@ -25,9 +25,9 @@ import { billShipment, HELD_AFTER_RESTORE } from './shipmentBilling.js';
 
 interface Stamp { number: number; savedAt: string }
 type Transmission = Pick<Prisma.CbpTransmissionUncheckedCreateInput,
-  'orgId' | 'environment' | 'application' | 'action' | 'entryNumber' | 'isfTransactionNumber' | 'inbondNumber' | 'reference' | 'awbKey' | 'filerCode' | 'userDataTag' | 'wireText'>
+  'orgId' | 'environment' | 'application' | 'action' | 'entryNumber' | 'isfTransactionNumber' | 'inbondNumber' | 'reference' | 'awbKey' | 'filerCode' | 'userDataTag' | 'wireText' | 'approvalId'>
   & { id: string; entityType: string; entityId: string };
-type Sent = Stamp & { kind: 'sent'; priorState: PriorState | null; record: RecordRow[]; unhandled: string[] } & Transmission;
+type Sent = Stamp & { kind: 'sent'; priorState: PriorState | null; record: RecordRow[]; /** What let it go, when the broker wants approvals. */ approval?: RecordRow['row']; unhandled: string[] } & Transmission;
 type Received = Stamp & { kind: 'received'; environment: InboundEnvironment; mqMessageId: string; rawText: string; application?: string; userDataTag?: string; receivedAt: string; raw?: string };
 type Assigned = Stamp & { kind: 'entry-number'; orgId: string; blockId: string; entryNumber: string };
 export type Copy = Sent | Received | Assigned;
@@ -156,12 +156,13 @@ export async function settleRestore(copies: Copy[], say: (line: string) => void)
 const MAYBE_SENT = 'Sent, or about to be, when the server was lost. CBP may have it.';
 
 async function putBackSend(copy: Sent, say: (line: string) => void): Promise<void> {
-  const { number: _number, savedAt, kind: _kind, priorState, record, unhandled, ...transmission } = copy;
+  const { number: _number, savedAt, kind: _kind, priorState, record, unhandled, approval, ...transmission } = copy;
   const at = new Date(savedAt);
   const store = async (db: Prisma.TransactionClient, orgId = transmission.orgId) => {
     const prior = priorState?.kind === 'abi_document'
       ? { ...priorState, releaseAnswerId: (await db.abiDocument.findUnique({ where: { id: copy.entityId }, select: { releaseAnswerId: true } }))?.releaseAnswerId ?? null }
       : priorState;
+    if (approval && orgId) await putBackApproval(db, approval);
     await db.cbpTransmission.create({
       data: {
         ...transmission, orgId, status: 'UNKNOWN', lastError: MAYBE_SENT, createdAt: at, sendStartedAt: at, sendProtocol: 2,

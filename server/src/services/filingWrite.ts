@@ -15,6 +15,7 @@ import { transmitIsfNative } from './cbp/nativeIsf.js';
 import { isfFilingDeadline } from './isfDeadline.js';
 import type { Filing } from '@prisma/client';
 import { prisma } from '../config/database.js';
+import type { SendAs } from './approvals/gate.js';
 import { abiGateway } from './abi/gateway.js';
 import { mapFilingToCCPayload } from './customscity.js';
 import { validateFiling, isValidTransition, getAllowedTransitions } from './validation.js';
@@ -114,6 +115,8 @@ export async function submitFilingToCBP(params: {
   acknowledgeWarnings?: Acknowledged;
   /** The request: which version the screen showed (editRecord.ts). */
   opened?: unknown;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }): Promise<SubmitOutcome> {
   const { filingId, orgId, userId, requestMeta = {} } = params;
 
@@ -167,7 +170,7 @@ export async function submitFilingToCBP(params: {
   // remains only as a per-org fallback (OrgCbpConfig.gateway = 'CC').
   const cbpConfig = await loadOrgCbpConfig(orgId);
   if ((cbpConfig?.gateway ?? 'NATIVE') === 'NATIVE') {
-    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late.map((e) => e.code), apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, acknowledgeWarnings: params.acknowledgeWarnings, checkedVersion: filing.version });
+    const native = await transmitIsfNative({ filingId: filing.id, orgId, userId, action: 'ADD', sentDespite: late, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, acknowledgeWarnings: params.acknowledgeWarnings, checkedVersion: filing.version, sendAs: params.sendAs });
     if (native.httpStatus >= 300) return native;
     // CBP has it: failing to read our copy back must not look like a failed send.
     const updated = await prisma.filing.findUnique({ where: { id: filing.id } }).catch(() => ({ ...filing, status: 'submitted' }));

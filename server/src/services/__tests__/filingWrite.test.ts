@@ -14,7 +14,7 @@ const { prisma, abiGateway, validation, billing, entitlements } = vi.hoisted(() 
     filing: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
     submissionLog: { create: vi.fn(), update: vi.fn() },
     filingStatusHistory: { create: vi.fn() },
-    $transaction: vi.fn(),
+    $transaction: vi.fn(), $queryRaw: async () => [{ scope: 'OFF', emergencySend: false }],
   },
   abiGateway: { createDocument: vi.fn(), sendDocument: vi.fn() },
   validation: { validateFiling: vi.fn(), isValidTransition: vi.fn(), getAllowedTransitions: vi.fn(() => []) },

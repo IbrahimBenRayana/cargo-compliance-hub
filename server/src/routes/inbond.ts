@@ -379,6 +379,7 @@ const caller = (req: AuthRequest) => ({
   orgId: req.user!.orgId,
   userId: req.user!.id,
   isPlatformAdmin: !!req.user!.isPlatformAdmin,
+  sendAs: { by: 'APP' } as const,
 });
 
 async function audit(req: AuthRequest, action: string, status: number) {

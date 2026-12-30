@@ -62,6 +62,7 @@ export function startNativeManifestQuery(opts: {
     entityId: opts.queryId,
     filerCode: SIGMA_FILER_CODE,
     reference: opts.bolNumber.slice(0, 35),
+    noClaim: 'query',
     buildWire: (userDataTag) =>
       buildBatch({
         sender,

@@ -17,6 +17,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { giveBack } from '../approvals/gate.js';
 import { deriveEntryStatus } from './entryLifecycle.js';
 import { afterSettling, settleRelease } from './entryVerdicts.js';
 
@@ -201,7 +202,8 @@ export async function settleUnsent(id: string, lastError: string, by: 'sender' |
       data: { status: 'FAILED', lastError },
     });
     if (failed.count === 0) return false;
-    const row = await tx.cbpTransmission.findUniqueOrThrow({ where: { id }, select: { entityId: true, priorState: true } });
+    const row = await tx.cbpTransmission.findUniqueOrThrow({ where: { id }, select: { entityId: true, priorState: true, approvalId: true } });
+    if (row.approvalId) await giveBack(tx, row.approvalId);
     if (row.priorState && row.entityId) ({ after } = await restore(tx, { id, entityId: row.entityId }, row.priorState as unknown as PriorState));
     return true;
   });
