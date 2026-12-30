@@ -17,7 +17,7 @@ import {
   type FdaScenarioRules,
 } from '../../../data/fda/index.js';
 import type { PgaDeclaration, PgaEntryContext, PgaIssue } from '../types.js';
-import { checkCanned, checkFoodUnits, misformed, MOT, NATURAL_STATE_MAKERS } from './food.js';
+import { checkCanned, checkFoodUnits, misformed, MOT, NATURAL_STATE_MAKERS, tripOf } from './food.js';
 import type { FdaAffirmationData, FdaLineData, FdaPartyRef } from './types.js';
 
 /** Appendix PGA entity identification codes FDA takes in PG19 (SG Tables 5-14, 9-17). */
@@ -261,26 +261,33 @@ function checkPriorNotice(
   // PN in the entry (SG ch. 9, 21 CFR 1.281(a)).
   if (industry && !isPriorNoticeProduct(data.productCode)) warn('FDA_PN_NOT_NEEDED', `${at}.priorNotice`, 'FDA does not ask for a Prior Notice for this product code (SG 9.4). Check the code, or leave the Prior Notice out.');
   const mot = ctx.modeOfTransport ?? '';
+  const trip = tripOf(data, ctx);
   if (!str(data.countryOfShipment)) error('FDA_PN_COUNTRY_OF_SHIPMENT', `${at}.countryOfShipment`, 'Prior Notice needs the country of shipment (PG06 CSH, SG 9.5 Note 1).', 'FPE5');
-  if (MOT.water.has(mot) && !str(pn.vesselName ?? ctx.vesselName)) error('FDA_PN_VESSEL', `${at}.priorNotice.vesselName`, 'Prior Notice by water needs the vessel name (AoC VES, SG Table 9-21).', 'FPN9');
-  if (MOT.rail.has(mot) && (pn.railCars ?? ctx.railCars ?? []).length === 0) {
+  if (MOT.water.has(mot) && !trip.vesselName) error('FDA_PN_VESSEL', `${at}.priorNotice.vesselName`, 'Prior Notice by water needs the vessel name (AoC VES, SG Table 9-21).', 'FPN9');
+  if (MOT.rail.has(mot) && !trip.railCars) {
     error('FDA_PN_RAIL_CAR', `${at}.priorNotice.railCars`, "Prior Notice by rail needs the rail car numbers (AoC RNO); enter 'DOES NOT EXIST' if there is none (SG Table 9-21).");
   }
-  if (!str(pn.voyageNumber ?? ctx.voyageNumber)) {
+  if (!trip.voyageNumber) {
     const ask = "Prior Notice needs the voyage, flight or trip number (AoC VFT); enter 'DOES NOT EXIST' if there is none (SG Table 9-21).";
     if (MOT.air.has(mot) || MOT.road.has(mot) || MOT.rail.has(mot)) error('FDA_PN_VOYAGE', `${at}.priorNotice.voyageNumber`, ask);
     else if (MOT.water.has(mot)) warn('FDA_PN_VOYAGE', `${at}.priorNotice.voyageNumber`, 'Add the voyage number if the vessel has one (AoC VFT, SG Table 9-21).');
   }
-  if (!ctx.carrierCode && !str(pn.carrierName ?? ctx.carrierName)) {
+  if (!ctx.carrierCode && !trip.carrierName) {
     error('FDA_PN_CARRIER', `${at}.priorNotice.carrierName`, 'Prior Notice needs the carrier name when no SCAC or IATA code is on the entry (AoC CAN, SG Table 9-21).');
   }
-  if (MOT.containerized.has(mot) && (pn.containers ?? ctx.containers ?? []).length === 0) {
+  if (MOT.containerized.has(mot) && !trip.containers) {
     error('FDA_PN_CONTAINERS', `${at}.priorNotice.containers`, 'Containerized food needs its container numbers, as on the bill (PG27, SG Table 9-28).', 'FPW5');
   }
   if (!str(ctx.portOfUnlading)) error('FDA_PN_ARRIVAL_PORT', 'entry.portOfUnlading', 'Prior Notice needs the port of arrival (PG30, SG Table 9-30).', 'FPT7');
   const time = arrivalTimeOf(data, ctx);
   if (!time || !ARRIVAL_TIME.test(time)) {
     error('FDA_PN_ARRIVAL_TIME', `${at}.${pn.arrivalTime ? 'priorNotice.' : ''}arrivalTime`, 'Prior Notice needs the anticipated arrival time, HHMM, with midnight as 2400 (21 CFR 1.281(a)).');
+  }
+
+  // SG Table 9-8: it "must match" the country of the maker (39), or of the grower or consolidator (262).
+  const maker = data.parties.find((p) => (decl.processing === 'NSF' ? NATURAL_STATE_MAKERS.has(p.role) : p.role === 'MF'));
+  if (maker?.party.country && str(data.countryOfProduction) && maker.party.country !== data.countryOfProduction) {
+    error('FDA_MAKER_COUNTRY', `${at}.countryOfProduction`, `The food was ${decl.processing === 'NSF' ? 'grown' : 'made'} by a firm in another country (${maker.party.country}). For a Prior Notice the two must be the same: correct the country, or choose the firm that ${decl.processing === 'NSF' ? 'grew' : 'made'} it (SG Table 9-8).`);
   }
 
   // Timing (21 CFR 1.279(a)-(b)): a warning, never a block (spec Q7).
@@ -315,9 +322,10 @@ function checkRoles(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenar
     const present = group.filter((g) => seen.has(g.code));
     // Food in its natural state has a grower or a consolidator; other food has only its maker.
     if (present.length === 0 && decl.processing !== 'NSF') error('FDA_ROLE_MISSING', `${at}.parties.MF`, 'Add the manufacturer (role MF, SG Table 9-14).', 'FPDL');
-    else if (present.length === 0) error('FDA_ROLE_ONE_OF', `${at}.parties`, 'Name the grower, or the consolidator when the grower is not known, or the manufacturer (SG Table 9-14).', 'FPDL');
+    else if (present.length === 0) error('FDA_ROLE_ONE_OF', `${at}.parties`, 'Name the grower, or the consolidator when the grower is not known (SG Table 9-14).', 'FPDL');
     else if (present.length > 1) error('FDA_ROLE_ONE_OF', `${at}.parties`, `Name only one of ${group.map((g) => `${g.code} (${g.description})`).join(', ')} (SG Table 9-14).`, 'FPDM');
   }
+  if (scenario.id === 'FOO_PN' && decl.processing === 'NSF' && seen.has('MF')) error('FDA_ROLE_NATURAL_STATE', `${at}.parties`, 'Food in its natural state has a grower, or a consolidator when the grower is not known, in place of a manufacturer (SG Table 9-14).');
   for (const role of NATURAL_STATE_MAKERS) {
     if (seen.has(role) && decl.processing !== 'NSF') error('FDA_ROLE_NATURAL_STATE', `${at}.parties`, `Role ${role} is only for natural state food (NSF); send the manufacturer (MF).`);
   }
@@ -325,6 +333,11 @@ function checkRoles(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenar
 
 function checkParties(data: FdaLineData, scenario: FdaScenarioRules, processing: string | undefined, at: string, error: Report) {
   const food = scenario.program === 'FOO';
+  // Who must carry a full contact (name, phone, email).
+  const needsContact: string[] = [];
+  if (!food) needsContact.push('FD1'); // SG 5.10, 6.10, 11.10, 13.9
+  if (scenario.id === 'FOO_PN') needsContact.push('PNS', 'PNT'); // SG 9.12
+  if (scenario.id === 'FOO_NON_PN' && processing === 'CCW') needsContact.push('FD1'); // SG 10.10
   data.parties.forEach((ref, i) => {
     const pat = `${at}.parties[${i}]`;
     const { party } = ref;
@@ -357,14 +370,11 @@ function checkParties(data: FdaLineData, scenario: FdaScenarioRules, processing:
       if (!str(c.name)) error('FDA_CONTACT', `${pat}.contact.name`, `${ref.role} contact: add the name (SG 9.12).`);
       if (!str(c.phone) || !PHONE.test(c.phone)) error('FDA_CONTACT', `${pat}.contact.phone`, `${ref.role} contact: add a phone number of 7 to 15 characters (SG 9.12).`, 'FPI9');
     }
-    if (c.email !== undefined && !EMAIL.test(c.email)) error('FDA_CONTACT', `${pat}.contact.email`, `${ref.role} contact: one plain email address, like NAME@EXAMPLE.COM.`);
+    // Those that must have a contact are asked for all of it below.
+    if (!str(c.email) && ref.role !== 'FSV' && !needsContact.includes(ref.role)) error('FDA_CONTACT', `${pat}.contact.email`, `${ref.role} contact: add an email address, or leave the contact out (SG Table 9-19).`);
+    else if (c.email !== undefined && !EMAIL.test(c.email)) error('FDA_CONTACT', `${pat}.contact.email`, `${ref.role} contact: one plain email address, like NAME@EXAMPLE.COM.`);
   });
 
-  // Who must carry a full contact (name, phone, email).
-  const needsContact: string[] = [];
-  if (!food) needsContact.push('FD1'); // SG 5.10, 6.10, 11.10, 13.9
-  if (scenario.id === 'FOO_PN') needsContact.push('PNS', 'PNT'); // SG 9.12
-  if (scenario.id === 'FOO_NON_PN' && processing === 'CCW') needsContact.push('FD1'); // SG 10.10
   for (const role of needsContact) {
     const i = data.parties.findIndex((p) => p.role === role);
     if (i < 0) continue; // the missing role is reported by checkRoles

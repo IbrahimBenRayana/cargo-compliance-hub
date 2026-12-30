@@ -4,7 +4,7 @@ import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, Firm, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
 import { ComboboxField, SelectField } from '../shared';
 import { FirmPicker } from './FirmPicker';
-import { firmsOnEntry, FSVP_EXEMPTIONS, kindOf, placesOf, roleName, rolesFor, seat, unseat, type DraftItem } from './lineData';
+import { firmsOnEntry, FSVP_EXEMPTIONS, kindOf, MAKERS, placesOf, roleName, rolesFor, seat, unseat, type DraftItem } from './lineData';
 
 /** Roles of firms where the goods come from: the line's own firms are offered first. */
 const ABROAD = new Set(['MF', 'DEQ', 'DFI', 'FDC']);
@@ -31,13 +31,17 @@ export function FdaFirms({ choice, declaration, draft, item, issues, showBlank, 
   const onEntry = firmsOnEntry(draft, item);
   const about = [...new Set(errors.filter((i) => i.field === 'data.parties' && (showBlank || maker)).map((i) => i.message))];
 
+  // Said at the question itself, where there is one.
+  const whoMade = oneOf.length > 1 ? about.join(' ') || undefined : undefined;
+
   const problems = (code: string) => {
     const at = parties.findIndex((p) => p.role === code);
     return [...new Set(errors.filter((i) => (at < 0 ? showBlank && i.field === `data.parties.${code}` : i.field.startsWith(`data.parties[${at}]`))).map((i) => i.message))];
   };
   const remove = (code: string) => { setAdded((a) => a.filter((c) => c !== code)); onChange((now) => unseat(now, code)); };
   const makeIt = (code: string) => {
-    const others = oneOf.map((r) => r.code).filter((c) => c !== code);
+    // Also one these rules no longer offer: only one of them can be named.
+    const others = [...MAKERS].filter((c) => c !== code);
     setAdded((a) => [...a.filter((c) => !others.includes(c)), code]);
     onChange((now) => others.reduce(unseat, now));
   };
@@ -50,9 +54,9 @@ export function FdaFirms({ choice, declaration, draft, item, issues, showBlank, 
   return (
     <div className="space-y-3">
       <h6 className="text-[13px] font-semibold">Firms</h6>
-      {about.length > 0 && <ul className="space-y-0.5 text-xs text-urgent">{about.map((m) => <li key={m}>{m}</li>)}</ul>}
+      {!whoMade && about.length > 0 && <ul className="space-y-0.5 text-xs text-urgent">{about.map((m) => <li key={m}>{m}</li>)}</ul>}
       {oneOf.length > 1 && (
-        <SelectField label="Who grew or made it" required value={maker ?? ''} placeholder="Choose one" note="Name the grower if you know it, else the consolidator." className="md:max-w-[50%]" options={oneOf.map((r) => ({ value: r.code, label: roleName(r) }))} onChange={makeIt} />
+        <SelectField label="Who grew it" required value={maker ?? ''} placeholder="Choose one" error={whoMade} note="The grower if you know it, else the consolidator." className="md:max-w-[50%]" options={oneOf.map((r) => ({ value: r.code, label: roleName(r) }))} onChange={makeIt} />
       )}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {shown.map((r) => {

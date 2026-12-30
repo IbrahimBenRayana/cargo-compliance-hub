@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, FdaProduct, Firm, PgaDeclaration } from '@/types/pga';
-import { copyTo, fromProduct, seat, stillStands, toProduct, unseat, withFirm, withKind } from '../lineData';
-import { leftBehind, listOf, onEveryNotice, tripOf, unitsOn, withNotice } from '../priorNotice';
+import { copyTo, fromProduct, linesOf, seat, stillStands, toProduct, unseat, withFirm, withKind } from '../lineData';
+import { leftBehind, listOf, onEveryNotice, tripOf, unitsOn, withMode, withNotice } from '../priorNotice';
 
 const role = (code: string, need: 'required' | 'oneOf' | 'conditional' = 'required') => ({ code, description: code, need });
 const processing = [{ code: 'NSF', description: 'x' }, { code: 'PRO', description: 'x' }];
@@ -79,6 +79,28 @@ describe('how the Prior Notice is filed', () => {
     expect(items[1].pga![0]).toBe(other);
     expect(items[1].pga![1].data!.priorNotice).toEqual({ kind: 'inEntry', containers: ['X'] });
     expect(items[2]).toEqual({});
+  });
+});
+
+it('drops what was said of the trip with another mode of transport, but for the containers', () => {
+  const was = { ...draft([{ pga: [inEntry()] }, { pga: [food({ priorNotice: { kind: 'filed', confirmationNumber: '1' } })] }, {}]), modeOfTransport: '11' };
+  const notices = (mode: string) => linesOf({ ...was, ...withMode(was, mode) }).map((l) => l.item.pga?.[0].data?.priorNotice);
+  expect(notices('40')).toEqual([{ kind: 'inEntry', containers: ['MAEU1234567'] }, { kind: 'filed', confirmationNumber: '1' }, undefined]);
+  expect(notices('10')[0]).toMatchObject({ voyageNumber: '82E' });
+  expect(withMode(draft([{}]), '40')).toEqual({ modeOfTransport: '40' });
+});
+
+describe('the registration of who made the food', () => {
+  const saved = firm('f1', '12345678901');
+  const made = (over: object) => inEntry({ parties: [{ ...party('MF'), party: { name: 'f1', city: 'Leeds', country: 'GB', identifiers: saved.identifiers } }], ...over });
+  it('comes with rules that ask for it, when the firm was chosen before', () => {
+    const filed = made({ priorNotice: { kind: 'filed', confirmationNumber: '1' } });
+    expect(withNotice(filed, 'inEntry', CHOICES, { facts: {} }).data!.affirmations).toEqual([{ code: 'PFR', value: '12345678901', role: 'MF' }]);
+  });
+  it('stays as typed when something else of the firm is corrected', () => {
+    const typed = made({ affirmations: [{ code: 'FME', value: 'C', role: 'MF' }] });
+    expect(seat(typed, 'MF', { ...saved, city: 'York' }, PN).data!.affirmations).toEqual([{ code: 'FME', value: 'C', role: 'MF' }]);
+    expect(seat(typed, 'MF', firm('f1', '99999999999'), PN).data!.affirmations).toEqual([{ code: 'PFR', value: '99999999999', role: 'MF' }]);
   });
 });
 

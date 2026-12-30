@@ -26,7 +26,11 @@ const NEEDS_VALUE = new Set(FDA_AOC_CODES.filter((a) => a.qualifierRequired).map
 
 export const FDA_CHOICES: readonly FdaChoice[] = FDA_SCENARIOS.map((s) => {
   const roles = (list: RoleEntry[], need: FdaChoice['roles'][number]['need']) =>
-    list.map(({ code, description }) => ({ code, description, need, ...(s.program === 'FOO' && NATURAL_STATE_MAKERS.has(code) && { processing: ['NSF'] }) }));
+    list.map(({ code, description }) => ({ code, description, need, ...madeBy(code) }));
+  // Food in its natural state has a grower or a consolidator; a manufacturer only once its Prior Notice was filed (SG Tables 9-14, 10-12).
+  const madeBy = (code: string) =>
+    s.program === 'FOO' && NATURAL_STATE_MAKERS.has(code) ? { processing: ['NSF'] }
+      : s.id === 'FOO_PN' && code === 'MF' ? { processing: s.processingCodes.map((p) => p.code).filter((p) => p !== 'NSF') } : {};
   const { mandatory, exactlyOneOf, conditional, optional } = s.entityRoles;
   const held = new Set([...mandatory, ...exactlyOneOf.flat(), ...conditional, ...optional].map((r) => r.code));
   return {

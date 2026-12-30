@@ -25,7 +25,7 @@ const COMMON = [
 ];
 const CHOICES: FdaChoice[] = [
   {
-    id: 'FOO_PN', program: 'FOO', processing, intendedUse: [], units, roles: [role('UC', 'required'), role('MF', 'oneOf'), role('DFI', 'oneOf', ['NSF']), role('FDC', 'oneOf', ['NSF']), role('FSV', 'conditional')],
+    id: 'FOO_PN', program: 'FOO', processing, intendedUse: [], units, roles: [role('UC', 'required'), role('MF', 'oneOf', ['PRO']), role('DFI', 'oneOf', ['NSF']), role('FDC', 'oneOf', ['NSF']), role('FSV', 'conditional')],
     affirmations: [{ code: 'FME', description: 'Exemption', takesValue: true, role: 'MF', values: [{ code: 'C', description: 'Facility is a restaurant' }] }, { code: 'PFR', description: 'Food facility registration', takesValue: true, role: 'MF' }, ...COMMON],
     facts: [
       { fact: 'vesselName', label: 'Vessel name', modes: ['12'] }, { fact: 'voyageNumber', label: 'Voyage number', modes: ['10', '11', '12'], optional: true }, { fact: 'voyageNumber', label: 'Flight number', modes: ['40', '41'] },
@@ -144,9 +144,9 @@ describe('who made it', () => {
     expect(await screen.findByText('No other saved firms.')).toBeTruthy();
   });
 
-  it('can be the grower, the consolidator or the maker of food in its natural state', async () => {
+  it('is the grower or the consolidator of food in its natural state, in place of a maker named before', async () => {
     await open([{ ...LINE, pga: [food({ parties: [maker] }, 'NSF')] }]);
-    await choose(/Who grew or made it/, /Grower/);
+    await choose(/Who grew it/, /Grower/);
     expect(data().parties).toEqual([]);
     await choose(/^Grower/, /Maker Ltd/);
     expect(data().parties.map((p) => p.role)).toEqual(['DFI']);
@@ -198,6 +198,40 @@ describe('packaging', () => {
     expect(data().packaging).toEqual([{ quantityHundredths: 100000, uom: 'CS' }, { quantityHundredths: 2450, uom: 'KG' }]);
     press('Remove level 1');
     expect(data().packaging).toEqual([{ quantityHundredths: 2450, uom: 'KG' }]);
+  });
+
+  it('does not bring a number to the line that moves up when one is removed', async () => {
+    const filed = (n: string) => food({ priorNotice: { kind: 'filed', confirmationNumber: n } });
+    await open([{ ...LINE, pga: [filed('111111111111')] }, { ...LINE, sku: 'L2', pga: [food()] }]);
+    fireEvent.click(screen.getByRole('radio', { name: /File it with this entry/ }));
+    press(/Remove item/);
+    const yes = screen.queryByRole('alertdialog');
+    if (yes) fireEvent.click(within(yes).getAllByRole('button').at(-1)!);
+    await waitFor(() => expect(latest.manifest![0]!.invoices![0]!.items).toHaveLength(1));
+    if (!screen.queryByText('Firms')) press('Open');
+    fireEvent.click(await screen.findByRole('radio', { name: /Already filed/ }));
+    expect(data().priorNotice).toEqual({ kind: 'filed', confirmationNumber: '' });
+  });
+
+  it('keeps the carrier box while it is blank for a moment, and ties a wrong choice to the choices', async () => {
+    api.check.mockResolvedValue({ issues: [issue('data.priorNotice', 'This product needs a Prior Notice.')] });
+    await open([{ ...LINE, pga: [food({ priorNotice: { kind: 'inEntry', carrierName: 'MAERSK' } })] }]);
+    const box = screen.getByLabelText(/Carrier name/);
+    type(/Carrier name/, '');
+    expect(screen.getByLabelText(/Carrier name/)).toBe(box);
+    await screen.findByText('This product needs a Prior Notice.');
+    const group = screen.getByRole('radiogroup', { name: 'Prior Notice' });
+    expect(group.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toContain('needs a Prior Notice');
+  });
+
+  it('finds everything as it was after a wrong kind of product', async () => {
+    const was = food({ countryOfShipment: 'GB', parties: [{ ...maker, role: 'DFI' }], packaging: [{ quantityHundredths: 50000, uom: 'KG' }] }, 'NSF');
+    await open([{ ...LINE, pga: [was] }]);
+    await choose(/Kind of product/, /Food: processed/);
+    expect(data().parties).toEqual([]);
+    await choose(/Kind of product/, /Food: natural/);
+    expect(data()).toEqual(was.data);
   });
 
   it('says at its first box that nothing is given', async () => {

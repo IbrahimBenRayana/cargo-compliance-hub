@@ -1,6 +1,6 @@
 /** What the FDA panel does to a line's FDA data. What FDA takes comes from the server (FdaChoice); so does what is wrong. */
 import type { ABIDocumentDraft, ABIItem } from '@/api/client';
-import type { FdaChoice, FdaLineData, FdaPartyRef, FdaProduct, FdaProductInput, Firm, FirmInput, PgaContact, PgaDeclaration, PgaDraftIssue, PgaPartyData, TripFacts } from '@/types/pga';
+import type { FdaAffirmation, FdaChoice, FdaLineData, FdaPartyRef, FdaProduct, FdaProductInput, Firm, FirmInput, PgaContact, PgaDeclaration, PgaDraftIssue, PgaPartyData, TripFacts } from '@/types/pga';
 
 export type DraftItem = Partial<Omit<ABIItem, 'pga'>> & { pga?: PgaDeclaration[] };
 
@@ -47,7 +47,7 @@ function contactFor(role: string, d: Pick<PgaDeclaration, 'program' | 'processin
   if (!contact || !Object.values(contact).some(Boolean)) return undefined;
   if (!(d.program === 'FOO' ? ['FD1', 'PK', 'FSV', 'PNS', 'PNT'] : ['FD1', 'PK']).includes(role)) return undefined;
   // Not asked for on this one: half a contact would be refused.
-  if (role === 'FD1' && takesPriorNotice(d) && !(contact.name && contact.phone)) return undefined;
+  if ((role === 'PK' || (role === 'FD1' && takesPriorNotice(d))) && !(contact.name && contact.phone && contact.email)) return undefined;
   return contact;
 }
 
@@ -93,7 +93,21 @@ export function fitted(d: PgaDeclaration, choices: FdaChoice[]): PgaDeclaration 
     return [{ ...p, role, ...(person && { contact: person }) }];
   });
   data.affirmations = (data.affirmations ?? []).filter((a) => choice.affirmations.some((x) => x.code === a.code) && (!a.role || data.parties.some((p) => p.role === a.role)));
+  // Rules that ask for the maker's registration: we may have had it all along.
+  for (const p of data.parties) {
+    const number = data.affirmations.some((a) => a.role === p.role) ? undefined : registrationOf(p.role, p.party.identifiers, choice);
+    if (number) data.affirmations.push(number);
+  }
   return next;
+}
+
+/** Who makes the food: FDA asks for the registration of these. */
+export const MAKERS = new Set(['MF', 'DFI', 'FDC']);
+const numberIn = (ids: PgaPartyData['identifiers']) => ids?.find((i) => i.type === 'FFR')?.value;
+function registrationOf(role: string, ids: PgaPartyData['identifiers'], choice: FdaChoice | undefined): FdaAffirmation | undefined {
+  const code = MAKERS.has(role) ? choice?.affirmations.find((a) => a.role === role && !a.values)?.code : undefined;
+  const value = numberIn(ids);
+  return code && value ? { code, value, role } : undefined;
 }
 
 /** Another kind of product. A Prior Notice for food goes with the entry, unless the filer says otherwise. */
@@ -110,9 +124,6 @@ export function withKind(d: PgaDeclaration, kind: string, choices: FdaChoice[], 
 /** Affirmations that say the FSVP rule does not apply. */
 export const FSVP_EXEMPTIONS: Record<string, string> = { FSX: 'No, these goods are exempt', RNE: 'No, they are for research or evaluation' };
 
-/** Who makes the food: FDA asks for the registration of these. */
-const MAKERS = new Set(['MF', 'DFI', 'FDC']);
-
 /** A saved firm takes a role on the line. The registration of whoever made the food comes with it, and a former firm's numbers go. */
 export function seat(d: PgaDeclaration, role: string, firm: Firm, choice: FdaChoice | undefined): PgaDeclaration {
   const data = d.data!;
@@ -120,9 +131,10 @@ export function seat(d: PgaDeclaration, role: string, firm: Firm, choice: FdaCho
   const was = data.parties.find((p) => p.role === role);
   let affirmations = data.affirmations ?? [];
   if (was?.partyId !== firm.id) affirmations = affirmations.filter((a) => a.role !== role);
-  const code = MAKERS.has(role) ? choice?.affirmations.find((a) => a.role === role && !a.values)?.code : undefined;
-  const value = firm.identifiers.find((i) => i.type === 'FFR')?.value;
-  if (code && value && !affirmations.some((a) => a.code === code && a.value === value)) affirmations = [...affirmations.filter((a) => a.role !== role), { code, value, role }];
+  const number = registrationOf(role, firm.identifiers, choice);
+  // The same firm, corrected: what was typed on the line stays, unless its registration is what was corrected.
+  const known = affirmations.some((a) => a.role === role) && number?.value === numberIn(was?.party.identifiers);
+  if (number && !known) affirmations = [...affirmations.filter((a) => a.role !== role), number];
   return { ...d, data: { ...data, parties: was ? data.parties.map((p) => (p === was ? ref : p)) : [...data.parties, ref], ...(affirmations !== data.affirmations && (affirmations.length > 0 || data.affirmations) && { affirmations }) } };
 }
 

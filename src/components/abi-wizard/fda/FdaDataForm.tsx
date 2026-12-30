@@ -13,7 +13,7 @@ import { FdaPackaging } from './FdaPackaging';
 import { FdaPriorNotice } from './FdaPriorNotice';
 import { ProductCodePicker } from './ProductCodePicker';
 import { ProductCodeSuggestions } from './ProductCodeSuggestions';
-import { choiceFor, clockOf, errorsIn, FSVP_EXEMPTIONS, hhmmOf, intendedUseFor, kindOf, kinds, takesPriorNotice, withKind, type DraftItem, type Trip } from './lineData';
+import { choiceFor, clockOf, errorsIn, FSVP_EXEMPTIONS, hhmmOf, intendedUseFor, kindOf, kinds, placesOf, takesPriorNotice, withKind, type DraftItem, type Trip } from './lineData';
 
 /** Fields with a place of their own; anything else that is wrong is said at the end. */
 const PLACED = /^(program|processing|data\.(productCode|intendedUseCode|tradeName|commonName|countryOfProduction|arrivalTime|parties|affirmations|priorNotice|countryOfShipment|packaging|lotNumbers|containerDimensions))/;
@@ -41,6 +41,16 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
   const errors = errorsIn(issues);
   const placed = (field: string) => PLACED.test(field) && (!/^data\.(packaging|lotNumbers|containerDimensions)/.test(field) || !!choice?.units);
 
+  // A wrong click on the kind of product: going straight back finds everything as it was.
+  const before = useRef<{ was: PgaDeclaration; now: string; places: string }>();
+  const changeKind = (kind: string) => {
+    const undo = before.current?.now === JSON.stringify(declaration) && before.current.places === placesOf(draft) ? before.current.was : undefined;
+    // What another line says of the trip by now still holds.
+    const back = undo && kindOf(undo) === kind ? { ...undo, data: { ...undo.data!, ...(undo.data!.priorNotice?.kind === 'inEntry' && { priorNotice: { ...undo.data!.priorNotice, ...trip.facts } }) } } : undefined;
+    const next = back ?? withKind(declaration, kind, choices, trip);
+    before.current = { was: undo && !back ? undo : declaration, now: JSON.stringify(next), places: placesOf(draft) };
+    onChange((now) => back ?? withKind(now, kind, choices, trip));
+  };
   const set = (patch: Partial<FdaLineData>) => onChange((now) => ({ ...now, data: { ...now.data!, ...patch } }));
   const messages = (field: string, severity: 'error' | 'warning') => issues.find((i) => i.severity === severity && i.field.startsWith(field))?.message;
   /** Wrong is said at once, blank only once asked. */
@@ -57,7 +67,7 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
         <SelectField
           label="Kind of product" required value={kindOf(declaration)} options={kinds(choices)} placeholder="Choose what it is"
           hint="Drugs, biologics, tobacco and veterinary products cannot be entered here yet." error={program || showBlank ? messages('program', 'error') ?? messages('processing', 'error') : undefined}
-          onChange={(kind) => onChange((now) => withKind(now, kind, choices, trip))}
+          onChange={changeKind}
         />
         {program && (
           <>
@@ -101,7 +111,7 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
         )}
       </div>
       {messages('data.intendedUseCode', 'warning') && <p className="text-xs text-soon">{messages('data.intendedUseCode', 'warning')}</p>}
-      {takesPriorNotice(declaration) && <FdaPriorNotice declaration={declaration} choices={choices} choice={choice} trip={trip} mode={draft.modeOfTransport} issues={issues} showBlank={showBlank} onChange={onChange} onTrip={onTrip} />}
+      {takesPriorNotice(declaration) && <FdaPriorNotice key={placesOf(draft)} declaration={declaration} choices={choices} choice={choice} trip={trip} mode={draft.modeOfTransport} issues={issues} showBlank={showBlank} onChange={onChange} onTrip={onTrip} />}
       {choice && (
         <>
           <FdaFirms choice={choice} declaration={declaration} draft={draft} item={item} issues={issues} showBlank={showBlank} onChange={onChange} onEdited={onFirmEdited} />

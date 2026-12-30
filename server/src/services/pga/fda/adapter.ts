@@ -9,7 +9,7 @@ import type { PgaAffirmation, PgaDataSet, PgaEntity, PgaSourceCountry } from '..
 import type { PgaAdapter, PgaDeclaration, PgaEntryContext } from '../types.js';
 import type { FdaPartyRef } from './types.js';
 import { arrivalTimeOf, checkFda, FDA_IDENTIFICATION_CODES, isFdaLineData, sentIdentifier } from './check.js';
-import { MOT } from './food.js';
+import { given, tripOf } from './food.js';
 
 function entityFor(ref: FdaPartyRef): PgaEntity {
   const { party } = ref;
@@ -37,6 +37,7 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
   const data = decl.data;
   const pn = data.priorNotice;
   const inEntry = pn?.kind === 'inEntry' ? pn : undefined;
+  const trip = tripOf(data, ctx);
 
   // PG06 (SG 9.5): growth (262) for natural state food, else production (39);
   // then country of shipment (CSH); then each refusing country (294).
@@ -52,14 +53,10 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
 
   // Prior Notice in the entry: conveyance AoCs from the entry's facts (SG Table 9-21).
   if (inEntry) {
-    const mot = ctx.modeOfTransport ?? '';
-    const vessel = inEntry.vesselName ?? ctx.vesselName;
-    const voyage = inEntry.voyageNumber ?? ctx.voyageNumber;
-    const carrierName = inEntry.carrierName ?? ctx.carrierName;
-    if (MOT.water.has(mot) && vessel) lineAffirmations.push({ code: 'VES', qualifier: vessel });
-    if (voyage) lineAffirmations.push({ code: 'VFT', qualifier: voyage });
-    if (MOT.rail.has(mot)) for (const car of inEntry.railCars ?? ctx.railCars ?? []) lineAffirmations.push({ code: 'RNO', qualifier: car });
-    if (carrierName && !ctx.carrierCode) lineAffirmations.push({ code: 'CAN', qualifier: carrierName });
+    if (trip.vesselName) lineAffirmations.push({ code: 'VES', qualifier: trip.vesselName });
+    if (trip.voyageNumber) lineAffirmations.push({ code: 'VFT', qualifier: trip.voyageNumber });
+    for (const car of trip.railCars ?? []) lineAffirmations.push({ code: 'RNO', qualifier: car });
+    if (trip.carrierName) lineAffirmations.push({ code: 'CAN', qualifier: trip.carrierName });
   }
   for (const a of data.affirmations ?? []) {
     const aff: PgaAffirmation = { code: a.code, qualifier: a.value };
@@ -71,8 +68,6 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
     if (!entity) throw new Error(`FDA affirmation ${a.code} names role ${a.role}, which is not on the line`);
     (entity.affirmations ??= []).push(aff);
   }
-
-  const containers = inEntry ? (inEntry.containers ?? ctx.containers) : undefined;
 
   return [
     {
@@ -95,10 +90,8 @@ function toSets(decl: PgaDeclaration, ctx: PgaEntryContext): PgaDataSet[] {
         uom: p.uom,
       })),
       // Who gave the lot its number goes on the first record only (SG Table 9-24).
-      lots: data.lotNumbers?.length
-        ? data.lotNumbers.map((lotNumber, i) => (i === 0 ? { lotQualifier: decl.processing === 'NSF' ? '3' as const : '1' as const, lotNumber } : { lotNumber }))
-        : undefined,
-      containers: containers && containers.length > 0 ? containers : undefined,
+      lots: given(data.lotNumbers)?.map((lotNumber, i) => (i === 0 ? { lotQualifier: decl.processing === 'NSF' ? '3' as const : '1' as const, lotNumber } : { lotNumber })),
+      containers: inEntry && trip.containers,
       dimensionsAndTracking: data.containerDimensions?.length ? { containerDimensions: data.containerDimensions } : undefined,
       // PG30: arrival from the entry; PN adds the Schedule D port, location code 2 (SG Table 9-30).
       arrival: ctx.arrival

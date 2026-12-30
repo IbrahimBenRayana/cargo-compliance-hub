@@ -5,6 +5,7 @@
  * choices.ts offers it.
  */
 import { FDA_FOOD_BASE_UNITS, FDA_FOOD_CONTAINER_UNITS, type FdaProductCodeParts } from '../../../data/fda/index.js';
+import type { PgaEntryContext } from '../types.js';
 import type { FdaLineData } from './types.js';
 
 /** CBP modes of transportation, grouped for the Prior Notice rules. */
@@ -26,6 +27,26 @@ export const PN_FACTS: readonly { fact: 'vesselName' | 'voyageNumber' | 'railCar
   { fact: 'railCars', label: 'Rail car numbers', modes: [...MOT.rail] },
   { fact: 'containers', label: 'Container numbers', modes: [...MOT.containerized] },
 ];
+
+export const given = (list: string[] | undefined) => (list?.some((x) => x.trim()) ? list.filter((x) => x.trim()) : undefined);
+/**
+ * What a Prior Notice in the entry says of the trip. A fact its mode of
+ * transport does not ask for can be left over from another mode, where the
+ * form no longer shows it: it is neither checked nor sent.
+ */
+export function tripOf(data: FdaLineData, ctx: PgaEntryContext) {
+  const pn = data.priorNotice?.kind === 'inEntry' ? data.priorNotice : undefined;
+  const mot = ctx.modeOfTransport ?? '';
+  const [mine, entrys] = [pn?.vesselName?.trim(), ctx.vesselName?.trim()];
+  return {
+    // The entry has a vessel of its own for the other water modes.
+    vesselName: (MOT.water.has(mot) && (mot === '12' ? mine || entrys : entrys || mine)) || undefined,
+    voyageNumber: pn?.voyageNumber?.trim() || ctx.voyageNumber?.trim() || undefined,
+    railCars: MOT.rail.has(mot) ? given(pn?.railCars) ?? given(ctx.railCars) : undefined,
+    containers: MOT.containerized.has(mot) ? given(pn?.containers) ?? given(ctx.containers) : undefined,
+    carrierName: ctx.carrierCode ? undefined : pn?.carrierName?.trim() || ctx.carrierName?.trim() || undefined,
+  };
+}
 
 /** Stand in for the manufacturer of food in its natural state only (SG Table 9-14). */
 export const NATURAL_STATE_MAKERS: ReadonlySet<string> = new Set(['DFI', 'FDC']);
@@ -81,7 +102,7 @@ export function checkFoodUnits(levels: NonNullable<FdaLineData['packaging']>, at
 
 /** Lot numbers, and the size of a can when its volume is not given. */
 export function checkCanned(data: FdaLineData, product: FdaProductCodeParts | undefined, pnInEntry: boolean, at: string, error: Report) {
-  if (pnInEntry && needsLots(product) && (data.lotNumbers ?? []).length === 0) {
+  if (pnInEntry && needsLots(product) && !given(data.lotNumbers)) {
     error('FDA_LOTS', `${at}.lotNumbers`, 'Prior Notice needs the lot numbers of infant formula, and of low-acid canned and acidified food (SG Table 9-24).');
   }
   const canned = isCanned(product);

@@ -62,6 +62,23 @@ export function onEveryNotice(item: DraftItem, facts: TripFacts): DraftItem {
   };
 }
 
+/**
+ * Another mode of transport. The number of a voyage is not that of a flight, so what was said of the trip goes,
+ * but for its containers: they may be the same, and are left out for a mode without them.
+ */
+export function withMode(draft: ABIDocumentDraft, mode: string): Partial<ABIDocumentDraft> {
+  const by = (code: string | undefined) => (code === '12' ? 'other vessel' : code?.[0]);
+  const said = (d: PgaDeclaration) => d.data?.priorNotice?.kind === 'inEntry';
+  if (by(mode) === by(draft.modeOfTransport) || !linesOf(draft).some((l) => l.item.pga?.some(said))) return { modeOfTransport: mode };
+  const left = (d: PgaDeclaration): PgaDeclaration => {
+    if (d.data?.priorNotice?.kind !== 'inEntry') return d;
+    const { vesselName: _vessel, voyageNumber: _voyage, railCars: _cars, carrierName: _carrier, ...priorNotice } = d.data.priorNotice;
+    return { ...d, data: { ...d.data, priorNotice } };
+  };
+  const manifest = draft.manifest!.map((m) => ({ ...m, invoices: m?.invoices?.map((inv) => ({ ...inv, items: inv?.items?.map((it) => ((it as DraftItem)?.pga ? { ...it, pga: (it as DraftItem).pga!.map(left) } : it)) })) }));
+  return { modeOfTransport: mode, manifest: manifest as ABIDocumentDraft['manifest'] };
+}
+
 /** Hundredths of what was typed, or nothing while it is no number of at most two decimals. */
 export function hundredths(typed: string): number | undefined {
   const plain = typed.replace(/[,\s]/g, '');

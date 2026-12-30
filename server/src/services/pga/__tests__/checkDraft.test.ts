@@ -117,7 +117,8 @@ describe('FDA_CHOICES', () => {
     expect(notice.affirmations.filter((a) => ['VES', 'VFT', 'CAN', 'RNO'].includes(a.code))).toEqual([]);
     expect(notice.facts!.filter((f) => f.modes.includes('40')).map((f) => [f.fact, f.label])).toEqual([['voyageNumber', 'Flight number']]);
     expect(notice.facts!.filter((f) => f.modes.includes('11')).map((f) => f.fact)).toEqual(['voyageNumber', 'containers']);
-    expect(notice.roles.filter((r) => r.need === 'oneOf').map((r) => [r.code, r.processing])).toEqual([['MF', undefined], ['DFI', ['NSF']], ['FDC', ['NSF']]]);
+    expect(notice.roles.filter((r) => r.need === 'oneOf').map((r) => [r.code, r.processing])).toEqual([['MF', expect.not.arrayContaining(['NSF'])], ['DFI', ['NSF']], ['FDC', ['NSF']]]);
+    expect(FDA_CHOICES.find((c) => c.id === 'FOO_NON_PN')!.roles.find((r) => r.code === 'MF')).not.toHaveProperty('processing');
     expect(notice.units!.base).toContainEqual({ code: 'FOZ', description: 'Fluid ounces' });
     expect(FDA_CHOICES.find((c) => c.id === 'COS')).not.toHaveProperty('units');
     expect(FDA_CHOICES.find((c) => c.id === 'FOO_PN')!.roles.filter((r) => r.need === 'oneOf').map((r) => r.code)).toEqual(expect.arrayContaining(['MF', 'FDC', 'DFI']));

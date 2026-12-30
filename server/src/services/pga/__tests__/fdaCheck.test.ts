@@ -298,11 +298,36 @@ describe('Prior Notice (spec R-8)', () => {
     const line = (lotNumbers?: string[]) => codes(run(BASES.FOO_PN(), (d) => { d.productCode = productCode; d.lotNumbers = lotNumbers; if (productCode === '33LGF07') d.affirmations!.push(...canned); }));
     expect(line()).toEqual(needed ? ['FDA_LOTS'] : []);
     expect(line(['L-1'])).toEqual([]);
+    expect(line([' '])).toEqual(needed ? ['FDA_LOTS'] : []);
   });
   it('asks who made processed food by name, and offers the three for food in its natural state', () => {
     const without = (processing: string, productCode: string) => errors(run(BASES.FOO_PN(), (d, decl) => { decl.processing = processing; d.productCode = productCode; d.parties = d.parties.filter((p) => p.role !== 'MF'); d.affirmations = []; })).map((i) => [i.code, i.path]);
     expect(without('PRO', '33LGT07')).toEqual([['FDA_ROLE_MISSING', 'pga[0].data.parties.MF']]);
     expect(without('NSF', '20AGT07')).toEqual([['FDA_ROLE_ONE_OF', 'pga[0].data.parties']]);
+  });
+  it('takes a manufacturer for food in its natural state only when its Prior Notice was filed before (SG Table 9-14 Note 2)', () => {
+    const natural = (base: () => Base) => errors(run(base(), (d, decl) => { decl.processing = 'NSF'; d.productCode = '20AGT07'; })).map((i) => [i.code, i.path]);
+    expect(natural(BASES.FOO_PN)).toEqual([['FDA_ROLE_NATURAL_STATE', 'pga[0].data.parties']]);
+    expect(natural(BASES.FOO_FILED_PN)).toEqual([]);
+  });
+  it('needs the country of production to be the country of whoever made or grew the food (SG Table 9-8)', () => {
+    const issues = run(BASES.FOO_PN(), (d) => (d.countryOfProduction = 'VN'));
+    expect(errors(issues).map((i) => [i.code, i.path])).toEqual([['FDA_MAKER_COUNTRY', 'pga[0].data.countryOfProduction']]);
+    // The guide says so of a Prior Notice in the entry only.
+    expect(codes(run(BASES.FOO_FILED_PN(), (d) => (d.countryOfProduction = 'VN')))).toEqual([]);
+  });
+  it('sends of the trip only what the mode of transport asks for', () => {
+    const sent = (modeOfTransport: string, over: object = {}) => {
+      const { decl, data } = BASES.FOO_PN();
+      data.priorNotice = { kind: 'inEntry', vesselName: 'LEFT OVER', voyageNumber: '82E', railCars: ['TTGX1'], containers: ['MAEU1234567'] };
+      const set = fdaAdapter.toSets(decl, { ...ctx, vesselName: 'MANIFEST SHIP', modeOfTransport, ...over })[0] as { containers?: string[]; affirmations?: { code: string; qualifier?: string }[] };
+      return [set.containers, set.affirmations?.filter((a) => ['VES', 'RNO'].includes(a.code)).map((a) => a.qualifier)];
+    };
+    expect(sent('11')).toEqual([['MAEU1234567'], ['MANIFEST SHIP']]);
+    expect(sent('10')).toEqual([undefined, ['MANIFEST SHIP']]);
+    expect(sent('12')).toEqual([undefined, ['LEFT OVER']]);
+    expect(sent('30')).toEqual([undefined, []]);
+    expect(sent('21')).toEqual([['MAEU1234567'], ['TTGX1']]);
   });
   it('by rail needs rail car numbers', () => {
     expect(codes(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '20' }))).toEqual(['FDA_PN_RAIL_CAR']);
@@ -314,6 +339,16 @@ describe('Prior Notice (spec R-8)', () => {
     expect(warnings(late)).toEqual(['FDA_PN_TIMING']);
     expect(warnings(run(BASES.FOO_PN(), undefined, { ...ctx, now: new Date('2026-07-01T00:00:00Z') }))).toEqual(['FDA_PN_TIMING']);
     expect(warnings(run(BASES.FOO_PN(), undefined, { ...ctx, modeOfTransport: '31', now: new Date('2026-08-20T03:00:00Z') }))).toEqual([]);
+  });
+});
+
+describe('contacts', () => {
+  it('needs an email on every contact it sends (SG Tables 9-19 and 10-17)', () => {
+    for (const base of [BASES.FOO_PN, BASES.FOO_FILED_PN]) {
+      const issues = run(base(), (d) => { d.parties.find((p) => p.role === 'FD1')!.contact = { name: 'A PERSON', phone: '2135550100' }; });
+      expect(errors(issues).map((i) => i.code)).toEqual(['FDA_CONTACT']);
+      expect(errors(issues)[0].path).toMatch(/contact\.email$/);
+    }
   });
 });
 
