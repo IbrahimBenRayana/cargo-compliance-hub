@@ -1,4 +1,5 @@
 /** Approval before a filing goes to CBP: ISF, several at once, in-bond and air. */
+import { onWarningsQuestion } from '@/lib/sendWarnings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -149,6 +150,18 @@ describe('several ISFs at once', () => {
     expect(unsentLines(out.results)).toBe('C: No.');
   });
 
+  it.each([[true, { several: true, askApproval: true }], [false, { several: true }]])('after a warning says what the answer does, and marks it as one of several (asking: %s)', async (asking, marks) => {
+    const questions: unknown[] = [];
+    const stop = onWarningsQuestion((q) => { if (q) { questions.push(q.asking); q.answer(true); } });
+    fetched.mockResolvedValueOnce(reply(200, answerOf([result('a', { code: 'CBP_WARNINGS_UNACKNOWLEDGED', warnings: [{ code: 'POWER_EXPIRED', message: 'Expired.' }] })])))
+      .mockResolvedValueOnce(reply(409, { code: 'APPROVAL_REQUESTED', error: 'Asked.' }));
+    await submit(asking);
+    stop();
+    expect(questions).toEqual([asking]);
+    expect(bodies()[1]).toMatchObject(marks);
+    expect('askApproval' in bodies()[1]).toBe(asking);
+  });
+
   it('only lists them for somebody who may approve, and when asking fails', async () => {
     fetched.mockResolvedValueOnce(reply(200, answerOf(first)));
     expect(await submit(false)).toMatchObject({ submitted: 1, asked: 0, failed: 2 });
@@ -173,7 +186,7 @@ describe('an in-bond', () => {
     fireEvent.click(await button('Ask for approval'));
     expect(inbond.transmit).not.toHaveBeenCalled();
     await answer('Ask for approval');
-    await waitFor(() => expect(inbond.transmit).toHaveBeenCalledWith('f1', { askApproval: true }));
+    await waitFor(() => expect(inbond.transmit).toHaveBeenCalledWith('f1', expect.anything(), { askApproval: true }));
     await closed();
   });
 
@@ -205,7 +218,7 @@ describe('an air waybill', () => {
     await waitFor(async () => expect(await button('Send amendment')).toBeEnabled());
     fireEvent.click(await button('Send amendment'));
     await answer('Ask for approval');
-    await waitFor(() => expect(air.send).toHaveBeenLastCalledWith('w1', { action: 'FRC', amendment: { code: '03' }, askApproval: true }));
+    await waitFor(() => expect(air.send).toHaveBeenLastCalledWith('w1', expect.objectContaining({ action: 'FRC', amendment: { code: '03' }, askApproval: true })));
     await closed();
   });
 
@@ -215,6 +228,6 @@ describe('an air waybill', () => {
     expect(await screen.findByText(/16 · Error in quantity/, { selector: 'p' })).toBeInTheDocument();
     fireEvent.click(await button('Send to CBP'));
     await answer('Send amendment');
-    await waitFor(() => expect(air.send).toHaveBeenCalledWith('w1', { action: 'FRC', amendment: { code: '16' } }));
+    await waitFor(() => expect(air.send).toHaveBeenCalledWith('w1', expect.objectContaining({ action: 'FRC', amendment: { code: '16' } })));
   });
 });

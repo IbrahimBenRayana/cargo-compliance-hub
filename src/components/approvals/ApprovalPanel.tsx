@@ -17,11 +17,12 @@ const by = (r: ApprovalPast) => `${r.decidedByName ?? 'An approver'}${r.decidedA
 
 /** One line for each, in the list of what was. */
 function past(r: ApprovalPast): string {
+  const never = r.outcome === 'FAILED' ? ' The message never left.' : '';
   const asked = `Asked for by ${r.requestedByName}, ${stamp(r.requestedAt)}`;
-  if (r.kind === 'EMERGENCY') return `Sent without approval by ${r.requestedByName}, ${stamp(r.requestedAt)}: ${r.note}${r.reviewedByName ? ` Reviewed by ${r.reviewedByName}.` : ''}`;
-  if (r.kind === 'OWN_SEND') return `Approved and sent by ${by(r)}.`;
+  if (r.kind === 'EMERGENCY') return `Sent without approval by ${r.requestedByName}, ${stamp(r.requestedAt)}: ${r.note}${never}${r.reviewedByName ? ` Reviewed by ${r.reviewedByName}.` : ''}`;
+  if (r.kind === 'OWN_SEND') return `Approved and sent by ${by(r)}.${never}`;
   switch (r.status) {
-    case 'USED': return `Approved by ${by(r)}, and sent. ${asked}.`;
+    case 'USED': return `Approved by ${by(r)}, and sent.${never} ${asked}.`;
     case 'RETURNED': return `Sent back by ${by(r)}: ${r.note} ${asked}.`;
     case 'CANCELLED': return `${asked}.${r.endedWhy ? ` ${r.endedWhy}` : ''}`;
     case 'APPROVED': return `Approved by ${by(r)}. ${asked}.`;
@@ -29,8 +30,10 @@ function past(r: ApprovalPast): string {
   }
 }
 
-export function ApprovalPanel({ recordId, onSend, canSend }: {
+export function ApprovalPanel({ recordId, version, onSend, canSend }: {
   recordId: string;
+  /** Of the record as the page shows it: only that is approved. */
+  version?: number;
   /** Opens the page's own question before a send. `entityId` is the event's for an in-bond event. */
   onSend: (action: ApprovalAction, emergency: boolean, entityId: string) => void;
   canSend: (action: ApprovalAction, entityId: string) => boolean;
@@ -47,7 +50,7 @@ export function ApprovalPanel({ recordId, onSend, canSend }: {
   return (
     <section aria-labelledby="approval-title" className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-card">
       <h2 id="approval-title" className="border-b border-border/70 px-5 py-3.5 text-[15px] font-semibold">Approval</h2>
-      {shown.map((r) => <Current key={r.id} row={r} mayApprove={team.me.mayApprove} emergencySend={team.emergencySend} onSend={onSend} canSend={canSend(r.action, r.entityId)} />)}
+      {shown.map((r) => <Current key={r.id} row={r} version={version} mayApprove={team.me.mayApprove} emergencySend={team.emergencySend} onSend={onSend} canSend={canSend(r.action, r.entityId)} />)}
       {rest.length > 0 && (
         <details className="group border-t border-border/70 px-5 py-3 first-of-type:border-t-0" open={shown.length === 0 && rest.length === 1}>
           <summary className="cursor-pointer text-[13px] font-medium">{shown.length > 0 ? 'Earlier' : 'History'} ({rest.length})</summary>
@@ -60,8 +63,8 @@ export function ApprovalPanel({ recordId, onSend, canSend }: {
   );
 }
 
-function Current({ row: r, mayApprove, emergencySend, onSend, canSend }: {
-  row: ApprovalPast; mayApprove: boolean; emergencySend: boolean; onSend: (action: ApprovalAction, emergency: boolean, entityId: string) => void; canSend: boolean;
+function Current({ row: r, version, mayApprove, emergencySend, onSend, canSend }: {
+  row: ApprovalPast; version?: number; mayApprove: boolean; emergencySend: boolean; onSend: (action: ApprovalAction, emergency: boolean, entityId: string) => void; canSend: boolean;
 }) {
   const id = useId();
   const me = useAuthStore((s) => s.user?.id);
@@ -73,7 +76,7 @@ function Current({ row: r, mayApprove, emergencySend, onSend, canSend }: {
   const waiting = r.status === 'REQUESTED' && !r.problem;
   const tone: Tone = emergency ? 'urgent' : r.status === 'APPROVED' && !r.problem ? 'done' : 'soon';
   const busy = decide.isPending;
-  const act = (what: 'approve' | 'withdraw' | 'review') => decide.mutate({ id: r.id, what });
+  const act = (what: 'approve' | 'withdraw' | 'review') => decide.mutate({ id: r.id, what, version });
 
   const title = emergency ? 'Sent without approval'
     : r.problem === 'CHANGED' ? 'Changed since, so it needs approval again'
@@ -81,7 +84,7 @@ function Current({ row: r, mayApprove, emergencySend, onSend, canSend }: {
     : { REQUESTED: 'Waiting for approval', APPROVED: 'Approved', RETURNED: 'Sent back' }[r.status as string];
   const text = emergency
     ? `${r.requestedByName} sent it ${stamp(r.requestedAt)}: ${r.note}${r.outcome === 'FAILED' ? ' The message never left.' : ''}`
-    : r.problem === 'APPROVER_GONE' ? `${r.decidedByName} approved it, but can no longer approve filings. Ask for approval again.`
+    : r.problem === 'APPROVER_GONE' ? `${r.decidedByName} approved it, but their right to approve ended or changed since, or their two-step sign-in is off. Ask for approval again.`
     : r.status === 'APPROVED' ? `By ${by(r)}.${r.problem ? '' : ' It can go to CBP as long as nothing in it changes.'}`
     : r.status === 'RETURNED' ? `By ${by(r)}: ${r.note}`
     : `${r.requestedByName} asked for approval ${ACTION[r.action].to}, ${stamp(r.requestedAt)}.`;

@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { approvalsApi } from '@/api/client';
 import { useAuthStore } from '@/hooks/useAuth';
 import { needsApproval } from '@/lib/approvalCodes';
+import { shownAs } from '@/lib/openRecord';
 import type { ApprovalAction, ApprovalKind, ApprovalPast, ApproversChange, SendAs } from '@/types/approval';
 
 const useOn = () => useAuthStore((s) => !!s.user?.features?.approvals);
@@ -36,8 +37,12 @@ export function useDecide() {
   const queryClient = useQueryClient();
   return useMutation({
     networkMode: 'always',
-    mutationFn: ({ id, what, note }: { id: string; what: Parameters<typeof approvalsApi.decide>[1]; note?: string }) => approvalsApi.decide(id, what, note),
-    onError: (err: Error) => { toast.error(err.message || 'Nothing was changed. Try again in a moment.'); },
+    mutationFn: ({ id, what, note, version }: { id: string; what: Parameters<typeof approvalsApi.decide>[1]; note?: string; /** Of the record on the page. */ version?: number }) => approvalsApi.decide(id, what, note, shownAs({ version })),
+    onError: (err: Error) => {
+      toast.error(err.message || 'Nothing was changed. Try again in a moment.');
+      // Usually the filing itself changed too: the page must not keep showing the old one next to a new request.
+      void queryClient.invalidateQueries();
+    },
     onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['approvals'] }); },
   });
 }
@@ -100,7 +105,12 @@ export function useSendApproval(kind: ApprovalKind, recordId: string | undefined
       void queryClient.invalidateQueries({ queryKey: ['approvals'] });
       if (code === 'APPROVAL_REQUESTED') toast.success('Approval asked for. Nothing was sent to CBP yet.');
       else if (code === 'ALREADY_APPROVED') toast.info('This is approved already. You can send it now.');
-      else { setRefused({ action, approval: live?.id, message: body?.error ?? 'This needs approval. Nothing was sent.' }); return 'again'; }
+      else {
+        // Turned on since this page was loaded, or the team could not be read: the question changes once that is known.
+        if (!needed) { toast.error(body?.error ?? 'This needs approval. Nothing was sent.'); void queryClient.invalidateQueries({ queryKey: ['currentUser'] }); }
+        setRefused({ action, approval: live?.id, message: body?.error ?? 'This needs approval. Nothing was sent.' });
+        return 'again';
+      }
       return 'done';
     },
   };

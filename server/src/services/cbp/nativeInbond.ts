@@ -19,7 +19,7 @@
  *      SENT wait for CBP
  */
 import type { InbondEvent, InbondFiling, Prisma } from '@prisma/client';
-import { CHANGED_WHILE_SENDING } from '../editRecord.js';
+import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
 import type { SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
@@ -243,12 +243,13 @@ const ALREADY_PENDING: InbondTransmitOutcome = {
   body: { error: 'This in-bond is already being transmitted.', code: 'INBOND_ALREADY_PENDING' },
 };
 
-export async function transmitInbondAdd(caller: Caller): Promise<InbondTransmitOutcome> {
+export async function transmitInbondAdd(caller: Caller & { /** What the screen shows (editRecord.ts). */ opened?: unknown }): Promise<InbondTransmitOutcome> {
   const refused = switchRefusal(caller.isPlatformAdmin);
   if (refused) return refused;
 
   const filing = await prisma.inbondFiling.findFirst({ where: { id: caller.filingId, orgId: caller.orgId } });
   if (!filing) return { httpStatus: 404, body: { error: 'In-bond filing not found' } };
+  if (isStale(caller.opened, filing)) return { httpStatus: 409, body: STALE_SEND };
   const allowed = canStartInbondAdd(filing);
   if (!allowed.ok) return { httpStatus: 409, body: { error: allowed.reason, code: 'INBOND_ACTION_NOT_ALLOWED' } };
 

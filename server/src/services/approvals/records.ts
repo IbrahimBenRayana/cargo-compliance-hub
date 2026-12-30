@@ -1,6 +1,7 @@
 /** What people call the filing an approval is about, and its page. */
 import type { FilingApproval, Prisma } from '@prisma/client';
 import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
+import { isStale } from '../editRecord.js';
 
 /** Said in every notice: an approver must see that it is a deletion, not a filing. */
 export const WHAT: Record<string, { of: (label: string) => string; todo: string }> = {
@@ -58,4 +59,16 @@ export async function changedSince(db: Prisma.TransactionClient, { entityType, e
     }
     default: return false;
   }
+}
+
+/** Whether the page of the approver shows an older version than what is stored. A page that does not say is let through. */
+export async function notWhatIsShown(db: Prisma.TransactionClient, { entityType, entityId: id, action }: Pick<FilingApproval, 'entityType' | 'entityId' | 'action'>, opened: unknown): Promise<boolean> {
+  if (action === 'CANCEL' || action === 'EVENT') return false;
+  const of = { where: { id }, select: { version: true, lastEditor: true } } as const;
+  const now = entityType === 'filing' ? await db.filing.findUnique(of)
+    : entityType === 'abi_document' ? await db.abiDocument.findUnique(of)
+    : entityType === 'inbond_filing' ? await db.inbondFiling.findUnique(of)
+    : entityType === 'air_house_waybill' ? await db.airHouseWaybill.findUnique(of)
+    : null;
+  return !!now && isStale(opened, now);
 }

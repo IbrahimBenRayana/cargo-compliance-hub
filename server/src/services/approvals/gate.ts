@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { notifyIn } from '../notifications.js';
 import { recordsOf, WHAT } from './records.js';
-import { contentHash, decide, needsApproval, warningKey, type ApprovalAction, type ApprovalEntity } from './rule.js';
+import { allKnown, contentHash, decide, needsApproval, warningKey, type ApprovalAction, type ApprovalEntity } from './rule.js';
 
 export interface SendAs {
   /** A person sending one filing, a person sending several, or a key. */
@@ -169,6 +169,11 @@ export async function letGo(tx: Prisma.TransactionClient, org: OrgApprovals, ask
   if (!decision.ok) throw new NotApproved(decision.code, decision.message, orgId, ask, under);
   if (decision.use === 'NOT_NEEDED') return null;
 
+  // A deletion was asked for of what CBP held before this correction.
+  if (ask.action === 'CORRECT') {
+    await tx.filingApproval.updateMany({ where: { ...sameThing(orgId, ask), action: 'CANCEL', ...live }, data: { status: 'CANCELLED', endedWhy: 'A correction was sent since.' } });
+  }
+
   if (decision.use === 'APPROVAL') {
     const { count } = await tx.filingApproval.updateMany({ where: { id: decision.approvalId, status: 'APPROVED' }, data: { status: 'USED' } });
     if (count === 0) throw new NotApproved('APPROVAL_NEEDED', 'The approval was just withdrawn. Nothing was sent.', orgId, ask, under);
@@ -220,7 +225,7 @@ async function request(orgId: string, ask: ApprovalAsk, under: Under, refusedAt:
     const last = await tx.filingApproval.findFirst({ where: { ...sameThing(orgId, ask), ...counts(org), status: { in: ['REQUESTED', 'APPROVED', 'RETURNED', 'USED'] } }, orderBy: { requestedAt: 'desc' } });
     // Another reason for a second filing is something new to look at.
     const sameReason = !ask.duplicateReason || ask.duplicateReason === last?.duplicateReason;
-    if (last && last.contentHash === now.contentHash && now.warnings.every((w) => keysOf(last.warnings).includes(w.key))) {
+    if (last && last.contentHash === now.contentHash && allKnown(now.warnings.map((w) => w.key), keysOf(last.warnings))) {
       if (last.status === 'REQUESTED' && sameReason) return { is: 'WAITING' };
       if (last.status === 'RETURNED' && sameReason && !ask.sendAs?.ask) return { is: 'SENT_BACK', note: last.note };
       if (last.status === 'APPROVED' && last.approverId && await rightOf(tx, orgId, { id: last.approverId })) return { is: 'APPROVED' };

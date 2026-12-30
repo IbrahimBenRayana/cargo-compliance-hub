@@ -11,6 +11,8 @@ export interface WarningsQuestion {
   warnings: SendWarning[];
   /** Which one of several it is about. */
   about?: string;
+  /** Approval is being asked for: nothing is sent yet. */
+  asking?: boolean;
   answer: (sendAnyway: boolean) => void;
 }
 
@@ -26,10 +28,10 @@ export function onWarningsQuestion(show: typeof ask): () => void {
   return () => { if (ask === show) ask = null; };
 }
 
-export const askWarnings = (warnings: SendWarning[], about?: string): Promise<boolean> => inTurn(async () => {
+export const askWarnings = (warnings: SendWarning[], about?: string, asking = false): Promise<boolean> => inTurn(async () => {
   const show = ask;
   if (!show) return false;
-  const yes = await new Promise<boolean>((answer) => show({ warnings, about, answer }));
+  const yes = await new Promise<boolean>((answer) => show({ warnings, about, asking, answer }));
   show(null);
   return yes;
 });
@@ -38,12 +40,12 @@ export const askWarnings = (warnings: SendWarning[], about?: string): Promise<bo
 export const seenCodes = (warnings: SendWarning[]) => warnings.map((w) => w.code);
 
 /** `send` gets what the next try has to carry. */
-export async function withWarningsSeen<T>(send: (seen: { acknowledgeWarnings?: string[] }) => Promise<T>, about?: string, shown?: SendWarning[]): Promise<T> {
+export async function withWarningsSeen<T>(send: (seen: { acknowledgeWarnings?: string[] }) => Promise<T>, about?: string, shown?: SendWarning[], asking = false): Promise<T> {
   try {
     return await send(shown ? { acknowledgeWarnings: seenCodes(shown) } : {});
   } catch (err) {
     const warnings = warningsFrom(err);
-    if (!warnings || !(await askWarnings(warnings, about))) throw err;
-    return withWarningsSeen(send, about, warnings);
+    if (!warnings || !(await askWarnings(warnings, about, asking))) throw err;
+    return withWarningsSeen(send, about, warnings, asking);
   }
 }

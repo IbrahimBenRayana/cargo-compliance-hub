@@ -102,7 +102,7 @@ router.patch('/members/:id/role', requireRole('owner', 'admin'), async (req: Aut
     }
 
     await prisma.$transaction(async (tx) => {
-      await mayBecome(tx, req.user!.orgId, id, role);
+      await mayBecome(tx, req.user!.orgId, { userId: req.user!.id, ...getRequestMeta(req as never) }, id, role);
       await tx.user.updateMany({ where: { id, orgId: req.user!.orgId }, data: { role } });
     });
     const updated = await prisma.user.findFirst({

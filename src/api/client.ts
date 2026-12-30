@@ -527,14 +527,14 @@ export const filingsApi = {
       sendResponse?: { success?: boolean; 'Documents sent'?: number } & Record<string, unknown>;
       /** Present when the org files through the native engine. */
       native?: { transmissionId: string; outcome: 'SENT' | 'UNKNOWN'; filerCode: string; status: string; pendingAction: string | null };
-    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...sendAs, ...seen, ...(duplicateReason && { duplicateReason }) }) }), !!sendAs.askApproval));
+    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...sendAs, ...seen, ...(duplicateReason && { duplicateReason }) }) }), !!sendAs.askApproval), undefined, undefined, !!sendAs.askApproval);
   },
 
   amend(id: string, data?: Partial<Filing> & Record<string, unknown>, sendAs: SendAs = {}) {
     return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
       method: 'POST',
       ...bodyOf({ ...data, ...sendAs, ...seen, ...(duplicateReason && { duplicateReason }) }),
-    }), !!sendAs.askApproval));
+    }), !!sendAs.askApproval), undefined, undefined, !!sendAs.askApproval);
   },
 
   cancel(id: string, reason?: string, sendAs: SendAs = {}) {
@@ -935,24 +935,17 @@ export const bulkApi = {
       }
     }
     for (const r of answer.results ?? []) {
-      const post = (body: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...body }) });
-      const send = async (more: object) => {
-        if (asking.has(r.filingId)) return post({ ...more, askApproval: true });
-        try {
-          return await post(more);
-        } catch (err) {
-          // The answers just given go with the request, so they are not asked for again.
-          if (askWhereNeeded && needsApproval((err as { body?: { code?: string } }).body?.code)) return post({ ...more, askApproval: true });
-          throw err;
-        }
-      };
+      // `several`: still one of many, so it never counts as an approver's own approval.
+      const post = (body: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...body, several: true }) });
+      // The question said that approval is asked for, so nothing goes out on that answer, also not what is approved already.
+      const send = (more: object) => post(askWhereNeeded ? { ...more, askApproval: true } : more);
       const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill, askWhereNeeded);
       const about = `Bill ${r.bol}`;
-      const seen = !!r.warnings && await askWarnings(r.warnings, about);
+      const seen = !!r.warnings && await askWarnings(r.warnings, about, askWhereNeeded);
       if (!duplicateReason && !seen) continue;
       try {
         // The bill is only looked at once the warnings are out of the way.
-        await (seen ? withWarningsSeen((yes) => withSameBillReason('isf', (reason) => send({ ...yes, ...(reason && { duplicateReason: reason }) }), askWhereNeeded), about, r.warnings) : send({ duplicateReason }));
+        await (seen ? withWarningsSeen((yes) => withSameBillReason('isf', (reason) => send({ ...yes, ...(reason && { duplicateReason: reason }) }), askWhereNeeded), about, r.warnings, askWhereNeeded) : send({ duplicateReason }));
         Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
         answer.submitted += 1;
         answer.failed -= 1;
@@ -2886,8 +2879,9 @@ export const approvalsApi = {
   history(recordId: string) {
     return apiFetch<{ data: ApprovalPast[] }>(`/api/v1/approvals/history/${recordId}`);
   },
-  decide(id: string, what: 'approve' | 'send-back' | 'withdraw' | 'review', note?: string) {
-    return apiFetch<unknown>(`/api/v1/approvals/requests/${id}/${what}`, { method: 'POST', ...bodyOf(note ? { note } : {}) });
+  /** `opened`: what the page shows, so that nobody approves what they have not seen. */
+  decide(id: string, what: 'approve' | 'send-back' | 'withdraw' | 'review', note?: string, opened: Opened = {}) {
+    return apiFetch<unknown>(`/api/v1/approvals/requests/${id}/${what}`, { method: 'POST', ...bodyOf({ ...(what === 'approve' && opened), ...(note && { note }) }) });
   },
 };
 
@@ -3406,8 +3400,8 @@ export const inbondApi = {
   },
 
   /** Send the in-bond add to CBP. Errors: 403 INBOND_NATIVE_OFF, 409, 422 issues, 502, 503. */
-  transmit(id: string, sendAs: SendAs = {}) {
-    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST', ...bodyOf(sendAs) });
+  transmit(id: string, opened: Opened = {}, sendAs: SendAs = {}) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST', ...bodyOf({ ...opened, ...sendAs }) });
   },
 
   /** Send a CBP delete; the filing becomes CANCELLED only when CBP accepts. */
@@ -4105,7 +4099,7 @@ export const airManifestApi = {
   remove(id: string) {
     return apiFetch<{ deleted: true }>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
-  send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string } & SendAs) {
+  send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string } & SendAs & Opened) {
     return apiFetch<AirSendResult>(`/api/v1/air-manifest/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(body) });
   },
 };

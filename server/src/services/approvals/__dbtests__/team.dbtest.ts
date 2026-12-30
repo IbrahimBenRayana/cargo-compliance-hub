@@ -167,6 +167,14 @@ describe('after that only a licence holder', () => {
     expect((await view(c.helper.id)).status).toBe(200);
   });
 
+  it('ends the right of an approver who is made view-only', async () => {
+    const c = await companyOn();
+    await name(c.holder.id, { userId: c.helper.id });
+    expect((await api.call(c.owner.id, 'PATCH', `/organization/members/${c.helper.id}/role`, { role: 'viewer' })).status).toBe(200);
+    expect(await rightOf(c.helper.id)).toBeNull();
+    expect((await audited(c.orgId)).at(-1)).toMatchObject({ action: 'approvals.approver_ended', userId: c.owner.id, entityId: c.helper.id });
+  });
+
   it('two at the same moment cannot remove each other', async () => {
     const c = await companyOn();
     await name(c.holder.id, { userId: c.helper.id, isLicenceHolder: true, licenceNumber: '777' });

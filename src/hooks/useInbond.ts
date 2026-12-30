@@ -1,5 +1,5 @@
 import { optimisticSave } from '@/lib/optimisticSave';
-import { saveRecord } from '@/lib/openRecord';
+import { saveRecord, shownAs } from '@/lib/openRecord';
 import type { SendAs } from '@/types/approval';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -134,7 +134,7 @@ function useInvalidateFiling() {
 export function useTransmitInbond() {
   const invalidate = useInvalidateFiling();
   return useMutation({
-    mutationFn: ({ id, sendAs }: { id: string; sendAs?: SendAs }) => inbondApi.transmit(id, sendAs),
+    mutationFn: ({ id, version, sendAs }: { id: string; version?: number; sendAs?: SendAs }) => inbondApi.transmit(id, shownAs({ version }), sendAs),
     onSettled: (_data, _err, { id }) => invalidate(id),
   });
 }

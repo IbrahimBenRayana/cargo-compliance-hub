@@ -769,7 +769,7 @@ export default function InbondDetailPage() {
   const handleTransmit = async () => {
     setBuildIssues(null);
     try {
-      const result = await transmitMut.mutateAsync({ id: filing.id, sendAs: sendApproval.sendAs });
+      const result = await transmitMut.mutateAsync({ id: filing.id, version: filing.version, sendAs: sendApproval.sendAs });
       sentToast(result, 'Sent to CBP. Waiting for CBP\'s answer.');
     } catch (err) {
       const about = sendApproval.answered(err);
@@ -1049,6 +1049,7 @@ export default function InbondDetailPage() {
 
       <ApprovalPanel
         recordId={filing.id}
+        version={filing.version}
         canSend={(action, eventId) => native && !busy && (action === 'CANCEL' ? canCancelAtCbp
           : action === 'EVENT' ? !eventSendBlocked && events.some((e) => e.id === eventId && (e.status === 'RECORDED' || e.status === 'REJECTED'))
           : canSend)}

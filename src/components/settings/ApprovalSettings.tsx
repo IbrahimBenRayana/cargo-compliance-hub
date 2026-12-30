@@ -19,6 +19,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApprovalTeam, useChangeApprovers } from '@/hooks/useApprovals';
+import { useAuthStore } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import type { ApprovalPerson, ApprovalTeam } from '@/types/approval';
 
@@ -175,6 +176,7 @@ type Approver = ApprovalTeam['approvers'][number];
 function NameForm({ team, about, onDone }: { team: ApprovalTeam; about?: Approver; onDone: () => void }) {
   const id = useId();
   const change = useChangeApprovers();
+  const me = useAuthStore((s) => s.user?.id);
   const [person, setPerson] = useState(about?.userId ?? '');
   const [isLicenceHolder, setHolder] = useState(about?.isLicenceHolder ?? false);
   const [number, setNumber] = useState(about?.licenceNumber ?? '');
@@ -204,6 +206,11 @@ function NameForm({ team, about, onDone }: { team: ApprovalTeam; about?: Approve
         </div>
       </div>
       {isLicenceHolder && <div className="sm:max-w-sm"><NumberField id={`${id}-number`} value={number} onChange={setNumber} /></div>}
+      {about && about.isLicenceHolder !== isLicenceHolder && (
+        <p role="status" className="rounded-lg bg-soon-tint px-3 py-2">
+          What {about.name} approved and nobody sent yet no longer counts.{about.userId === me && !isLicenceHolder && ' You can no longer change these settings.'}
+        </p>
+      )}
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={!ready || change.isPending}>{change.isPending && spins}Save</Button>
         <Button type="button" size="sm" variant="outline" onClick={onDone} disabled={change.isPending}>Cancel</Button>

@@ -41,13 +41,13 @@ export interface ApprovalRow {
   reviewedAt: string | null;
   /** How the message of an emergency send ended. */
   outcome: string | null;
+  /** Why it no longer counts. */
+  problem: 'CHANGED' | 'APPROVER_GONE' | null;
 }
 export interface QueuedApproval extends ApprovalRow { label: string; importer: string | null; linkUrl: string | null }
 export interface ApprovalPast extends ApprovalRow {
   warnings: string[];
   duplicateReason: string | null;
-  /** Why it no longer counts. */
-  problem: 'CHANGED' | 'APPROVER_GONE' | null;
   /** Of one that is still open, what its page does not show: the edits of an ISF correction next to what CBP holds, the reason of an air amendment, an in-bond event. */
   proposed: { edits?: Record<string, unknown>; held?: Record<string, unknown>; amendment?: string; event?: { action: InbondEventAction; occurredAt: string } } | null;
 }

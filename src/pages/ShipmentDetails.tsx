@@ -928,7 +928,7 @@ export default function ShipmentDetails() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>{deletesAtCbp && cancelApproval.asking ? 'Ask for approval to cancel it?' : 'Cancel this filing?'}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {!deletesAtCbp ? 'CBP does not have this filing, so nothing is sent. This action cannot be undone.'
+                    {filing.status === 'draft' ? 'CBP does not have this filing, so nothing is sent. This action cannot be undone.'
                       : cancelApproval.asking ? ASKING
                       : 'This will send a cancellation request to CBP. This action cannot be undone.'}
                   </AlertDialogDescription>
@@ -999,6 +999,7 @@ export default function ShipmentDetails() {
           {/* The work first: send a draft, fix a rejection, read CBP's answers. */}
           <ApprovalPanel
             recordId={filing.id}
+            version={filing.version}
             canSend={(action) => (action === 'CORRECT' ? canAmend(filing) : action === 'CANCEL' ? cancellable && deletesAtCbp && !filing.pendingAction : filing.status === 'draft' || filing.status === 'rejected')}
             onSend={(action, emergency) => {
               if (action === 'CORRECT') { correctApproval.start(emergency); setCorrectOpen(true); }

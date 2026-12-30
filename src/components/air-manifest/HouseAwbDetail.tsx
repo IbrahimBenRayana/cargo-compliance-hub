@@ -3,7 +3,7 @@
  * CAMIR-Air lines that would go to CBP, the actions the bill's state allows,
  * and every message exchanged with CBP. Status moves on CBP's answers only.
  */
-import { openedRecord, saveRecord } from '@/lib/openRecord';
+import { openedRecord, saveRecord, shownAs } from '@/lib/openRecord';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -59,6 +59,7 @@ function SendPanel({ detail, amendment, setAmendment }: { detail: AirHouseDetail
   const send = useMutation({
     mutationFn: ({ action, sendAs, reason }: { action: AirHouseAction; sendAs?: SendAs; reason: string }) =>
       airManifestApi.send(id, {
+        ...shownAs(detail.data),
         ...sendAs,
         action,
         ...(action === 'FRC' || action === 'FRX' ? { amendment: { code: reason } } : {}),
@@ -92,6 +93,7 @@ function SendPanel({ detail, amendment, setAmendment }: { detail: AirHouseDetail
     <>
       <ApprovalPanel
         recordId={id}
+        version={detail.data.version}
         canSend={(a) => detail.allowedActions.some((x) => x !== 'FSQ' && APPROVES[x] === a) && (a === 'CANCEL' || !blocked)}
         onSend={(a, emergency) => open(a === 'SEND' ? 'FRI' : a === 'CORRECT' ? 'FRC' : 'FRX', emergency)}
       />

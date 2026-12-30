@@ -67,6 +67,13 @@ describe('the approvals line', () => {
     expect(await line()).toHaveTextContent(/^1 of your filings is approved and can be sent. 1 of your filings was sent back\.Open approvals$/);
   });
 
+  it('does not promise that what no longer counts can be sent', async () => {
+    as('clerk', false, [row({ status: 'APPROVED', problem: 'CHANGED' })]);
+    show();
+    expect(await line()).toHaveTextContent('1 of your filings needs approval again.');
+    expect(await line()).not.toHaveTextContent('can be sent');
+  });
+
   it('is not there when nothing waits, or without the feature', async () => {
     as('clerk', false, [row({})]);
     show();

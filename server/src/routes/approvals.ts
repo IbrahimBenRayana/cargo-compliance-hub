@@ -59,7 +59,7 @@ router.get('/requests/:id', async (req: AuthRequest, res: Response): Promise<voi
 });
 /** By the id of the filing. */
 router.get('/history/:id', async (req: AuthRequest, res: Response): Promise<void> => { res.json({ data: await readHistory(req.user!.orgId, idOf(req)) }); });
-router.post('/requests/:id/approve', ...does((req) => approve(req.user!.orgId, by(req), idOf(req)), request));
+router.post('/requests/:id/approve', ...does((req) => approve(req.user!.orgId, by(req), idOf(req), req.body), request));
 router.post('/requests/:id/send-back', ...does((req) => sendBack(req.user!.orgId, by(req), idOf(req), noteSchema.parse(req.body).note), request));
 router.post('/requests/:id/withdraw', ...does((req) => withdraw(req.user!.orgId, by(req), idOf(req)), request));
 router.post('/requests/:id/review', ...does((req) => review(req.user!.orgId, by(req), idOf(req)), request));

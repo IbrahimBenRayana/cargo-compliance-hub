@@ -394,7 +394,7 @@ async function audit(req: AuthRequest, action: string, status: number) {
 
 // ─── POST /:id/transmit ── send the in-bond (QP add) ──────
 router.post('/:id/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
-  const out = await transmitInbondAdd(caller(req));
+  const out = await transmitInbondAdd({ ...caller(req), opened: req.body });
   await audit(req, 'inbond.transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });

@@ -1,8 +1,10 @@
 /** Approval before a filing goes to CBP, on the entry page and in the queue. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { useSendApproval } from '@/hooks/useApprovals';
 import { useAuthStore } from '@/hooks/useAuth';
 import { ApprovalQueue } from '@/components/approvals/ApprovalQueue';
 import type { User } from '@/types/auth';
@@ -67,7 +69,7 @@ describe('somebody who prepares', () => {
     expect(screen.getByText('Waiting for approval')).toBeInTheDocument();
     for (const name of ['Transmit to CBP', 'Ask for approval', 'Approve', 'Send without approval']) expect(screen.queryByRole('button', { name })).toBeNull();
     await press('Withdraw');
-    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r1', 'withdraw', undefined));
+    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r1', 'withdraw', undefined, expect.anything()));
   });
 
   it('sends what is approved as always', async () => {
@@ -118,12 +120,12 @@ describe('an approver', () => {
     expect(screen.getByText('The power of attorney expired.')).toBeInTheDocument();
     expect(screen.getByText('Split shipment')).toBeInTheDocument();
     await press('Approve');
-    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r1', 'approve', undefined));
+    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r1', 'approve', undefined, expect.objectContaining({ version: 3 })));
     fireEvent.click(await button('Send back'));
     expect(await button('Send back')).toBeDisabled();
     fireEvent.change(screen.getByLabelText('What has to change'), { target: { value: 'Check the value' } });
     await press('Send back');
-    await waitFor(() => expect(approvals.decide).toHaveBeenLastCalledWith('r1', 'send-back', 'Check the value'));
+    await waitFor(() => expect(approvals.decide).toHaveBeenLastCalledWith('r1', 'send-back', 'Check the value', expect.anything()));
   });
 
   it('cannot approve what was changed since', async () => {
@@ -146,7 +148,7 @@ describe('an approver', () => {
     await show([row(emergency), row({ ...emergency, id: 'r2', requestedById: 'lee' })]);
     expect(screen.getAllByRole('button', { name: 'Mark as reviewed' })).toHaveLength(1);
     await press('Mark as reviewed');
-    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r1', 'review', undefined));
+    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r1', 'review', undefined, expect.anything()));
   });
 });
 
@@ -161,6 +163,20 @@ it('with approvals off everything is as before, and nothing is asked of the serv
   expect(approvals.history).not.toHaveBeenCalled();
 });
 
+describe('a page loaded before approvals were turned on', () => {
+  it('says why nothing was sent, and reads again who the person is', async () => {
+    user('clerk', false); team(false);
+    const toasts = vi.spyOn(toast, 'error');
+    const spy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const { result } = renderHook(() => useSendApproval('abi_document', 'e1', 'SEND'), { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
+    let answer: unknown;
+    act(() => { answer = result.current.answered(refused('APPROVAL_NEEDED', 'This filing needs approval.')); });
+    expect(answer).toBe('again');
+    expect(toasts).toHaveBeenCalledWith('This filing needs approval.');
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['currentUser'] });
+  });
+});
+
 describe('the queue', () => {
   const queued = (over: object) => ({ ...row(over), label: 'Entry QA1-9000070-3', importer: 'Harbor Tools LLC', linkUrl: '/abi-documents/e1', ...over });
   it('groups what waits, with emergency sends first', async () => {
@@ -171,7 +187,13 @@ describe('the queue', () => {
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Sent without approval, to review1', 'Waiting for approval1', 'Sent back1']);
     expect(screen.getByText(/The message never left/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Entry QA1-9000070-3 as reviewed' }));
-    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r2', 'review', undefined));
+    await waitFor(() => expect(approvals.decide).toHaveBeenCalledWith('r2', 'review', undefined, expect.anything()));
+  });
+  it('keeps apart what no longer counts, whether approved or only asked for', async () => {
+    user('lee'); team(true);
+    approvals.queue.mockResolvedValue({ more: false, data: [queued({ problem: 'CHANGED' }), queued({ id: 'r2', ...APPROVED, problem: 'APPROVER_GONE' })] });
+    wrap(<ApprovalQueue />);
+    expect((await screen.findAllByRole('heading', { level: 2 })).map((h) => h.textContent)).toEqual(['Needs approval again2']);
   });
   it('says when there is nothing, and when it could not load', async () => {
     approvals.queue.mockResolvedValue({ more: false, data: [] });

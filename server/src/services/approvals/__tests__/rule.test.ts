@@ -1,6 +1,6 @@
 /** Who may let a filing go to CBP (docs/specs/filing-approval.md). */
 import { describe, expect, it } from 'vitest';
-import { contentHash, decide, warningKey, type Question } from '../rule.js';
+import { allKnown, contentHash, decide, warningKey, type Question } from '../rule.js';
 
 const HASH = 'a'.repeat(64);
 const approval = { id: 'ap1', contentHash: HASH, warningKeys: ['POWER_EXPIRED:x'], rightLive: true };
@@ -82,6 +82,17 @@ describe('contentHash', () => {
     const others = [{ lines: ['SE10A'] }, { lines: ['SE10A\nSE20B'] }, { lines: ['SE20B', 'SE10A'] }, { filerCode: 'S7P' }, { environment: 'PROD' }, { port: '2704' }, { clientId: 'c1' }];
     const all = [content, ...others.map((o) => ({ ...content, ...o }))].map(contentHash);
     expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe('what the clock adds', () => {
+  const late = warningKey({ code: 'DEADLINE_PASSED', message: 'This ISF is late.' });
+  it('does not stop what was approved in time', () => {
+    expect(allKnown([late], [])).toBe(true);
+    expect(allKnown([late, 'POWER_EXPIRED:x'], [])).toBe(false);
+  });
+  it('is the same warning an hour later', () => {
+    expect(warningKey({ code: 'FDA_PN_TIMING', message: 'arrival is in 7 hours' })).toBe(warningKey({ code: 'FDA_PN_TIMING', message: 'arrival is in 6 hours' }));
   });
 });
 

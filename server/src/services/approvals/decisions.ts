@@ -7,7 +7,7 @@ import type { FilingApproval, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { notifyIn } from '../notifications.js';
 import { counts, lockApprovals, lockThing, nameOf, rightOf } from './gate.js';
-import { changedSince, recordsOf, WHAT, type About } from './records.js';
+import { changedSince, notWhatIsShown, recordsOf, WHAT, type About } from './records.js';
 import { needsApproval, type ApprovalEntity } from './rule.js';
 import { record, refuse, type By } from './team.js';
 
@@ -41,9 +41,10 @@ async function tellRequester(tx: Tx, row: FilingApproval, about: About, by: By, 
 }
 
 /** Sends nothing: whoever prepared it sends it, or the approver does. */
-export async function approve(orgId: string, by: By, id: string): Promise<void> {
+export async function approve(orgId: string, by: By, id: string, /** What the page shows. */ opened?: unknown): Promise<void> {
   const publish = await prisma.$transaction(async (tx) => {
     const { row, right, about, name } = await open(tx, orgId, id, by.userId);
+    if (await notWhatIsShown(tx, row, opened)) refuse(409, 'STALE_VERSION', 'Not approved. This was changed somewhere else after you opened it. Read it again, then decide.');
     if (row.status === 'REQUESTED' && await changedSince(tx, row)) refuse(409, 'CHANGED_SINCE', 'This was changed after approval was asked for. It has to be asked for again.');
     const { count } = await tx.filingApproval.updateMany({
       where: { id, status: 'REQUESTED' }, data: { status: 'APPROVED', decidedById: by.userId, decidedByName: name, decidedAt: new Date(), approverId: right.id },
@@ -103,9 +104,9 @@ const brief = ({ id, entityType, entityId, action, kind, status, requestedById, 
 
 const LISTED = 200;
 
-/** How the message of an emergency send ended: it can have never left. */
-async function outcomes(rows: Array<{ id: string; kind: string }>): Promise<Map<string, string>> {
-  const ids = rows.filter((r) => r.kind === 'EMERGENCY').map((r) => r.id);
+/** How the message of each send ended: it can have never left. */
+async function outcomes(rows: Array<{ id: string; status: string }>): Promise<Map<string, string>> {
+  const ids = rows.filter((r) => r.status === 'USED').map((r) => r.id);
   if (ids.length === 0) return new Map();
   return new Map((await prisma.cbpTransmission.findMany({ where: { approvalId: { in: ids } }, select: { approvalId: true, status: true } })).map((t) => [t.approvalId!, t.status]));
 }
@@ -128,7 +129,7 @@ export async function readQueue(orgId: string) {
   const sent = await outcomes(rows);
   const about = await recordsOf(prisma, rows);
   // A deleted draft has nothing left to approve; what was sent stays.
-  const data = rows.filter((r) => about.has(r.entityId) || r.kind === 'EMERGENCY').map((r) => ({ ...brief(r), label: about.get(r.entityId)?.label ?? 'Deleted filing', importer: about.get(r.entityId)?.importer ?? null, linkUrl: about.get(r.entityId)?.linkUrl ?? null, outcome: sent.get(r.id) ?? null }));
+  const data = await Promise.all(rows.filter((r) => about.has(r.entityId) || r.kind === 'EMERGENCY').map(async (r) => ({ ...brief(r), problem: await problemOf(r), label: about.get(r.entityId)?.label ?? 'Deleted filing', importer: about.get(r.entityId)?.importer ?? null, linkUrl: about.get(r.entityId)?.linkUrl ?? null, outcome: sent.get(r.id) ?? null })));
   return { data, more: last.length === LISTED || emergencies.length === LISTED };
 }
 
@@ -147,7 +148,6 @@ async function problemOf(row: Omit<FilingApproval, 'content'>): Promise<'CHANGED
   return await changedSince(prisma, await prisma.filingApproval.findUniqueOrThrow({ where: { id: row.id } })) ? 'CHANGED' : null;
 }
 
-/** What was asked for and decided on one record, newest first; for an in-bond also on its events. */
 /** What the page itself does not show: a correction not saved yet, next to what CBP holds, the reason of an air amendment, an event. */
 function proposedIn(content: unknown) {
   const { edits, filing, amendment, event } = content as { edits?: Record<string, unknown>; filing?: Record<string, unknown>; amendment?: { code: string }; event?: { action: string; occurredAt: string } };
@@ -158,6 +158,7 @@ function proposedIn(content: unknown) {
   };
 }
 
+/** What was asked for and decided on one record, newest first; for an in-bond also on its events. */
 export async function readHistory(orgId: string, entityId: string) {
   const events = await prisma.inbondEvent.findMany({ where: { filingId: entityId, filing: { orgId } }, select: { id: true } });
   const rows = await prisma.filingApproval.findMany({ where: { orgId, entityId: { in: [entityId, ...events.map((e) => e.id)] } }, omit: { content: true }, orderBy: { requestedAt: 'desc' }, take: 50 });

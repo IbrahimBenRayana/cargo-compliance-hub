@@ -23,7 +23,7 @@ Decided by the founder, Dec 30 2026: the licence holder and the people they name
 3. **An approver's own send counts as their approval** of what they send, one filing at a time. It is recorded as one. Bulk send never approves: it sends what is already approved and lists the rest.
 4. **The public API never approves.** A send by key that needs approval answers 409 `APPROVAL_NEEDED` and leaves a request in the queue. The request is written after the refused send is undone, in its own transaction, and repeating the call does not make a second one. Sent back with the same content, it answers `APPROVAL_SENT_BACK` with the note. After approval, the same call sends it.
 5. **Content, not just the record.** The approval keeps a hash and a copy of the content. At the send, the hash of what is going out must be the same. An edit, another client, another action: a new approval. So does a new tariff or exchange rate that changes the figures: the page then says that the figures changed, not the entry.
-6. **Warnings are part of it.** The approval keeps each warning the approver saw, code and text, and which other filings share the bill. The reason typed for a second filing on a bill is kept on the approval, and used without typing it again by the send that uses that approval, if the approver saw every one of those filings. Any other send asks for the reason. A warning at the send that the approver did not see needs a new approval.
+6. **Warnings are part of it.** The approval keeps each warning the approver saw, code and text, and which other filings share the bill. The reason typed for a second filing on a bill is kept on the approval, and used without typing it again by the send that uses that approval, if the approver saw every one of those filings. Any other send asks for the reason. A warning at the send that the approver did not see needs a new approval, except the two that come from the clock alone (`DEADLINE_PASSED`, `FDA_PN_TIMING`): lateness never blocks a filing, so it must not void an approval either. They are shown to whoever sends and kept with the send.
 7. **Used once.** An approval belongs to the send that used it. If that send provably never left (`FAILED`), a requested approval can be used again. An approver's own send and an emergency send cover that one message only and are never matched later. After CBP has answered, or may have received it (`UNKNOWN`, also when our staff later settle it as not received), the next send needs a new one, also with the same content. A record and action have at most one live approval, asked for or given.
 8. **The approver still has to be one at the send.** While their two-step sign-in is off, what they approved does not count. Removed, deactivated or no longer named: the approvals they gave and nobody used are void, and stay void if they are named again: an approval points at the right it was given under.
 9. **Emergency send.** Only if the licence holder allowed it; by a person in the app, never by key or in bulk; to send, correct, release or report an in-bond event, never to cancel; with a typed reason. All approvers are told at once: the notices are written with the send, and if they cannot be, or nobody else can review it, it does not go. This notice cannot be switched off. The queue says when the message never left. It stays in the queue until an approver has reviewed it.
@@ -99,3 +99,15 @@ The off-site copy of a message carries its approval, and a restore puts the appr
 
 1. Are ISFs covered by default when a broker turns approvals on? Built as a choice; suggested: entries only, because an ISF has a deadline before loading.
 2. For a customs lawyer: may a person without a licence approve on the licence holder's behalf?
+
+## Added after the review
+
+- An approval is for the version on the approver's page. If the record changed since the page was opened, approving is refused (`STALE_VERSION`), also when a new request for the newer version was made meanwhile. In-bond and air sends check the shown version too, as ISF and entries did.
+- An approval to delete ends when a correction is sent.
+- Making an approver view-only ends their right. A licence holder has to give theirs up first.
+- One of several filings that is sent alone after a question still counts as bulk, so it is never an approver's own approval.
+- The queue says which requests and approvals no longer count.
+
+### Going back to an older version of the server
+
+An older version does not know the setting: a company that has approvals on would send without them, and nobody would be told. So before going back while any company has approvals on: tell those companies. Before going forward again: end the rights of everybody who was deactivated or removed in between. Going back while every company has them off changes nothing.

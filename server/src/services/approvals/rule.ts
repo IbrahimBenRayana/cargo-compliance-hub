@@ -56,7 +56,7 @@ export function decide(q: Question): Decision {
   const problem = !approval ? 'APPROVAL_NEEDED'
     : !approval.rightLive ? 'APPROVAL_VOID'
     : approval.contentHash !== q.contentHash ? 'APPROVAL_OUTDATED'
-    : q.warningKeys.some((key) => !approval.warningKeys.includes(key)) ? 'APPROVAL_NEW_WARNING'
+    : !allKnown(q.warningKeys, approval.warningKeys) ? 'APPROVAL_NEW_WARNING'
     : null;
   if (approval && !problem) return { ok: true, use: 'APPROVAL', approvalId: approval.id };
 
@@ -85,7 +85,18 @@ export function contentHash({ lines, filerCode, environment, port, clientId }: F
   return sha256(JSON.stringify([lines, filerCode, environment, port, clientId]));
 }
 
+/**
+ * Said because time passed, not because the filing changed: that it is late or
+ * how many hours are left. Whoever sends sees it. It must not stop a filing
+ * that was approved in time.
+ */
+const FROM_THE_CLOCK: readonly string[] = ['DEADLINE_PASSED', 'FDA_PN_TIMING'];
+
+/** Whether the approver saw each of these warnings, apart from what the clock adds. */
+export const allKnown = (now: string[], seen: string[]) => now.every((key) => FROM_THE_CLOCK.includes(key) || seen.includes(key));
+
 /** A code alone hides that a warning now says something else. */
 export function warningKey(warning: { code: string; message: string }): string {
+  if (FROM_THE_CLOCK.includes(warning.code)) return warning.code;
   return `${warning.code}:${sha256(warning.message).slice(0, 16)}`;
 }

@@ -185,13 +185,15 @@ export async function endMembership(tx: Tx, orgId: string, userId: string, by: B
   for (const right of await tx.filingApprover.findMany({ where: { orgId, userId, endedAt: null } })) await end(tx, orgId, by, right, why);
 }
 
-/** First in a change of role: a licence holder who can only view could decide nothing. */
-export async function mayBecome(tx: Tx, orgId: string, userId: string, role: string): Promise<void> {
+/** First in a change of role: somebody who can only view decides nothing. An approver's right ends; a licence holder has to give theirs up first. */
+export async function mayBecome(tx: Tx, orgId: string, by: By, userId: string, role: string): Promise<void> {
   if (role !== 'viewer') return;
   await lockTeam(tx, orgId);
-  if ((await rights(tx, orgId)).some((r) => r.isLicenceHolder && r.userId === userId)) {
+  const own = (await rights(tx, orgId)).find((r) => r.userId === userId);
+  if (own?.isLicenceHolder) {
     refuse(409, 'LICENCE_HOLDER', 'This person is a licence holder who decides about approvals, so they cannot be made view-only.');
   }
+  if (own) await end(tx, orgId, by, own, 'Made view-only');
 }
 
 const nameOf = (u: { firstName: string | null; lastName: string | null; email: string }) => `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() || u.email;

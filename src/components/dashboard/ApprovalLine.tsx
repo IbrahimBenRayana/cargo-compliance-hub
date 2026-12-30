@@ -13,13 +13,15 @@ export function ApprovalLine() {
   if (!queue || !team) return null;
   const rows = queue.data;
   const mine = rows.filter((r) => r.requestedById === me && r.kind !== 'EMERGENCY');
+  const good = (r: (typeof rows)[number]) => !r.problem;
   const count = (of: typeof rows, one: string, more: string) => (of.length === 0 ? [] : [`${of.length}${queue.more ? ' or more' : ''} ${of.length === 1 && !queue.more ? one : more}`]);
   const review = team.me.mayApprove ? rows.filter((r) => r.kind === 'EMERGENCY' && r.requestedById !== me) : [];
   const parts = [
     ...count(review, 'filing sent without approval has to be reviewed', 'filings sent without approval have to be reviewed'),
-    ...(team.me.mayApprove ? count(rows.filter((r) => r.status === 'REQUESTED'), 'filing waits for approval', 'filings wait for approval') : []),
-    ...count(mine.filter((r) => r.status === 'APPROVED'), 'of your filings is approved and can be sent', 'of your filings are approved and can be sent'),
+    ...(team.me.mayApprove ? count(rows.filter((r) => r.status === 'REQUESTED' && good(r)), 'filing waits for approval', 'filings wait for approval') : []),
+    ...count(mine.filter((r) => r.status === 'APPROVED' && good(r)), 'of your filings is approved and can be sent', 'of your filings are approved and can be sent'),
     ...count(mine.filter((r) => r.status === 'RETURNED'), 'of your filings was sent back', 'of your filings were sent back'),
+    ...count(mine.filter((r) => !good(r)), 'of your filings needs approval again', 'of your filings need approval again'),
   ];
   if (parts.length === 0) return null;
   return (

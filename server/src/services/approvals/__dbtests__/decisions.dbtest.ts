@@ -29,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
+const onFileIsf = { status: 'accepted', cbpState: 'ON_FILE', cbpTransactionId: 'ABC-12345678901', isfFilerCode: 'S7P' };
 const messages = () => sends.reduce((n, s) => n + s.mock.calls.length, 0);
 
 const person = (orgId: string, firstName: string, over: Record<string, unknown> = {}) => prisma.user.create({
@@ -62,7 +63,6 @@ const noticesOf = (orgId: string, type: string) => prisma.notification.findMany(
 const audited = (orgId: string) => prisma.auditLog.findMany({ where: { orgId, action: { startsWith: 'approvals.' } }, orderBy: { createdAt: 'asc' } });
 
 describe('asking for approval', () => {
-  const onFileIsf = { status: 'accepted', cbpState: 'ON_FILE', cbpTransactionId: 'ABC-12345678901', isfFilerCode: 'S7P' };
   const ways: Array<[string, string, (c: Company) => Promise<[path: string, body?: object]>]> = [
     ['an entry', 'SEND', async (c) => [`/abi/${await entry(c)}/send`]],
     ['a release', 'RELEASE', async (c) => [`/abi/${await entry(c)}/release`]],
@@ -478,6 +478,23 @@ describe('the queue', () => {
     expect(await queue(c.lee.id)).toMatchObject([{ kind: 'EMERGENCY', outcome: 'FAILED' }]);
   });
 
+  it('says when an approver sent it and it never left', async () => {
+    const c = await company();
+    const id = await entry(c);
+    sends[0].mockRejectedValueOnce(new CbpTransportUnavailableError('no connection'));
+    expect((await sendEntry(c.lee.id, id)).status).toBe(502);
+    expect((await api.call(c.clerk.id, 'GET', `/approvals/history/${id}`)).body.data).toMatchObject([{ kind: 'OWN_SEND', outcome: 'FAILED' }]);
+  });
+
+  it('says what no longer counts', async () => {
+    const c = await company();
+    const id = await entry(c);
+    await ask(c, id);
+    const { payload } = await prisma.abiDocument.findUniqueOrThrow({ where: { id } });
+    await prisma.abiDocument.update({ where: { id }, data: { payload: { ...(payload as object), note: 'x' } } });
+    expect(await queue(c.lee.id)).toMatchObject([{ status: 'REQUESTED', problem: 'CHANGED' }]);
+  });
+
   it('has the events of an in-bond in its history', async () => {
     const c = await company();
     const filing = await makeInbond(c.orgId, c.clerk.id, { status: 'AUTHORIZED', cbpState: 'ON_FILE', filerCode: c.filerCode });
@@ -487,7 +504,49 @@ describe('the queue', () => {
   });
 });
 
+describe('what the approver has on the screen', () => {
+  it('is what is approved: not a newer version asked for meanwhile', async () => {
+    const c = await company();
+    const id = await entry(c);
+    const { version, payload } = await prisma.abiDocument.findUniqueOrThrow({ where: { id } });
+    await prisma.abiDocument.update({ where: { id }, data: { payload: { ...(payload as object), iorName: 'Somebody else' } } });
+    const request = await ask(c, id);
+    expect(await decide(c.lee.id, request, 'approve', { version })).toMatchObject({ status: 409, body: { code: 'STALE_VERSION' } });
+    expect((await decide(c.lee.id, request, 'approve', { version: version + 1 })).status).toBe(200);
+  });
+});
+
+describe('an approval over time', () => {
+  it('still counts when the ISF became late meanwhile', async () => {
+    const c = await company();
+    const { id } = await makeIsf(c.orgId, c.clerk.id, { filingDeadline: new Date(Date.now() + 60_000) });
+    const send = (body: object = {}) => api.call(c.clerk.id, 'POST', `/filings/${id}/submit`, { acknowledgeWarnings: true, ...body });
+    expect(await send({ askApproval: true })).toMatchObject({ body: { code: 'APPROVAL_REQUESTED' } });
+    const [row] = await rowsOf(id);
+    expect((await decide(c.lee.id, row.id, 'approve')).status).toBe(200);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 30 * 60_000 });
+    try { expect((await send()).status).toBeLessThan(300); } finally { vi.useRealTimers(); }
+    expect(messages()).toBe(1);
+  });
+
+  it('to delete it ends when a correction is sent', async () => {
+    const c = await company();
+    const { id, version } = await makeIsf(c.orgId, c.clerk.id, onFileIsf);
+    expect(await api.call(c.clerk.id, 'POST', `/filings/${id}/cancel`, { reason: 'Not shipped', askApproval: true })).toMatchObject({ body: { code: 'APPROVAL_REQUESTED' } });
+    expect((await decide(c.lee.id, (await rowsOf(id))[0].id, 'approve')).status).toBe(200);
+    expect((await api.call(c.lee.id, 'POST', `/filings/${id}/amend`, { vesselName: 'NEW VESSEL', version, acknowledgeWarnings: true })).status).toBeLessThan(300);
+    expect((await rowsOf(id))[0]).toMatchObject({ action: 'CANCEL', status: 'CANCELLED', endedWhy: 'A correction was sent since.' });
+  });
+});
+
 describe('asking in other ways', () => {
+  it('one of several is never an own approval, also when it is sent alone after a question', async () => {
+    const c = await company();
+    const { id: isf } = await makeIsf(c.orgId, c.clerk.id);
+    expect(await api.call(c.lee.id, 'POST', `/filings/${isf}/submit`, { acknowledgeWarnings: true, several: true })).toMatchObject({ status: 409, body: { code: 'APPROVAL_NEEDED' } });
+    expect(messages()).toBe(0);
+  });
+
   it('in bulk says which filings need approval, and asks for them when told to', async () => {
     const c = await company();
     const { id, version } = await makeIsf(c.orgId, c.clerk.id);

@@ -115,6 +115,14 @@ describe('approval settings', () => {
     await waitFor(() => expect(api.change).toHaveBeenCalledWith({ what: 'name', body }));
   });
 
+  it('says what a change of role ends', async () => {
+    await show(HOLDER);
+    click('Change Ana Helper');
+    expect(screen.queryByText(/no longer counts/)).toBeNull();
+    click('Licence holder', 'checkbox');
+    expect(screen.getByText(/What Ana Helper approved and nobody sent yet no longer counts/)).toBeInTheDocument();
+  });
+
   it('removes somebody after a question, and says what the server refuses', async () => {
     await show(HOLDER);
     api.change.mockRejectedValue(new Error('This is the only licence holder.'));

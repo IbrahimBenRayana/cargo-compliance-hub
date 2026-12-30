@@ -17,6 +17,7 @@
  */
 import { Prisma, type AirHouseWaybill } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import { isStale, STALE_SEND } from '../editRecord.js';
 import { NOTHING_TO_ASK, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import {
@@ -47,6 +48,8 @@ export interface AirCaller {
   orgId: string;
   userId: string;
   isPlatformAdmin: boolean;
+  /** What the screen shows (editRecord.ts). */
+  opened?: unknown;
   /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
   sendAs?: SendAs;
 }
@@ -151,6 +154,8 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
 
   const bill = await prisma.airHouseWaybill.findFirst({ where: { id: caller.waybillId, orgId: caller.orgId } });
   if (!bill) return { httpStatus: 404, body: { error: 'House air waybill not found.' } };
+  // Only these two carry what a person entered.
+  if ((action === 'FRI' || action === 'FRC') && isStale(caller.opened, bill)) return { httpStatus: 409, body: STALE_SEND };
 
   const state: HouseState = {
     status: bill.status as HouseStatus,

@@ -15,13 +15,15 @@ const TH = 'px-4 py-2 text-left text-[12px] font-medium text-muted-foreground';
 const TD = 'block align-top text-[13px] lg:table-cell lg:px-4 lg:py-3';
 const Lead = ({ children }: { children: string }) => <span className="text-muted-foreground lg:hidden">{children} </span>;
 const EMERGENCY = 'EMERGENCY';
+const AGAIN = 'AGAIN';
 const GROUPS: Array<{ key: string; title: string; tone: Tone; person: string }> = [
   { key: EMERGENCY, title: 'Sent without approval, to review', tone: 'urgent', person: 'Sent by' },
   { key: 'REQUESTED', title: 'Waiting for approval', tone: 'soon', person: 'Asked by' },
+  { key: AGAIN, title: 'Needs approval again', tone: 'soon', person: 'Asked by' },
   { key: 'RETURNED', title: 'Sent back', tone: 'soon', person: 'Sent back by' },
   { key: 'APPROVED', title: 'Approved, not sent yet', tone: 'done', person: 'Approved by' },
 ];
-const groupOf = (r: QueuedApproval) => (r.kind === EMERGENCY ? EMERGENCY : r.status);
+const groupOf = (r: QueuedApproval) => (r.kind === EMERGENCY ? EMERGENCY : r.problem ? AGAIN : r.status);
 
 function Notice({ tone, title, children }: { tone: Tone; title: string; children?: React.ReactNode }) {
   const Icon = tone === 'urgent' ? AlertTriangle : UserCheck;
