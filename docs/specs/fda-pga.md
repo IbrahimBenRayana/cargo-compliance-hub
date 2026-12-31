@@ -913,7 +913,7 @@ shows the date of the newest refusal we hold. The job runs only where `FDA_DASHB
 | Match | Rule | Said as |
 |---|---|---|
 | Number | the firm's FEI, leading zeros aside | "FDA refused goods from this firm in 3 shipments since January 2024" |
-| Name | no refusal under its FEI, or no FEI given: the same name in the same country, with case, accents, punctuation and legal forms (Ltd, GmbH, PT) left out. All FEIs FDA holds under the name count together | "... from a firm with the same name in the same country", with the city FDA has, "It may be another firm", and "under another FDA number" when the firm has an FEI of its own. A name can stand for many sites: 1,249 of 17,657 have more than one FEI, the most 73 |
+| Name | no refusal under its FEI, or no FEI given: the same name in the same country, with case, accents, punctuation and legal forms (Ltd, GmbH, PT) left out. All FEIs FDA holds under the name count together | "... from a firm with the same name in the same country", with the city FDA has, "It may be another firm", and "under another FDA number" when the firm has an FEI of its own. A name can stand for many sites: 1,278 of 17,594 have more than one FEI, the most 73 |
 
 Names must be the same, not alike: a near match would warn about strangers. So a name spelled another way
 is missed, which is one more reason to fill in the FEI.

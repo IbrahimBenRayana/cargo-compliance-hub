@@ -31,10 +31,10 @@ export class RefusalsError extends Error {}
 
 const LEGAL = new Set((
   'CO COMPANY CORP CORPORATION INC INCORPORATED LTD LIMITED LTDA LIMITADA LLC LLP LP PLC PTE PTY PVT PRIVATE PT TBK SDN BHD CV UD SA SAS SRL SARL SPA SL SLU SAC SAA CA ' +
-  'AG AB AS ASA OY OYJ APS KG KGAA GMBH MBH EK NV BV BVBA KK EIRL EURL JSC OJSC SRO DOO KFT ZOO THE AND ET Y E DE'
+  'AG AB AS ASA OY OYJ APS KG KGAA GMBH MBH EK NV BV BVBA KK EIRL EURL JSC OJSC SRO DOO KFT THE AND ET Y E DE'
 ).split(' '));
 /** Legal forms that are words of their own elsewhere. */
-const LEGAL_PHRASES = /\b(JOINT STOCK|SP ZOO)\b/g;
+const LEGAL_PHRASES = /\b(JOINT STOCK|(SP|SPOLKA) ZOO)\b/g;
 /** Letters that do not come apart into a letter and an accent. */
 const LETTERS: Record<string, string> = { Ø: 'O', Ł: 'L', Đ: 'D', Æ: 'AE', Œ: 'OE', Þ: 'TH', ı: 'I' };
 

@@ -23,6 +23,7 @@ describe('a firm name', () => {
     ...['Gelpharma S.A. de C.V.', 'Gelpharma S.A de C.V', 'GELPHARMA S. A. DE C. V.', 'Gelpharma S A DE CV', 'Gelpharma S/A'].map((n) => [n, 'GELPHARMA']),
     ['J. C. Udeozor & Sons', 'JC UDEOZOR SONS'],
     ['E & Y Trading', 'EY TRADING'],
+    ['BIO ZOO S.A. DE C.V.', 'BIO ZOO'],
     ['Top Glove Sdn. Bhd.', 'TOP GLOVE'],
     ['Minh Phu Joint Stock Company', 'MINH PHU'],
     ['Łódź Foods Sp. z o.o.', 'LODZ FOODS'],
