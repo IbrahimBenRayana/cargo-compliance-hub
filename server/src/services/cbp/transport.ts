@@ -35,6 +35,15 @@ export const cbpAirTransport: GuardedTransport = guardTransport(
   { environment: env.CBP_ENVIRONMENT },
 );
 
+/** The Document Image System queue pair on the ABI bridge (docs/specs/dis.md). Never used while DIS_NATIVE is off. */
+export const cbpDisTransport: GuardedTransport = guardTransport(
+  createTransport(
+    { ABI_TRANSPORT: env.ABI_TRANSPORT, MQIPT_BRIDGE_URL: env.MQIPT_BRIDGE_URL, MQIPT_BRIDGE_TOKEN: env.MQIPT_BRIDGE_TOKEN },
+    'dis',
+  ),
+  { environment: env.CBP_ENVIRONMENT },
+);
+
 /** Inputs for certTrafficGate / certTrafficAllowed. */
 export const cbpTrafficConfig = {
   transport: env.ABI_TRANSPORT,
