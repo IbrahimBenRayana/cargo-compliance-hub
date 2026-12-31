@@ -13,6 +13,10 @@ const BROWSE_TURN_MS = 90000;
 /** Bytes of unreadable messages sent along with one pull. */
 const MAX_UNREADABLE_BYTES = 8 * 1024 * 1024;
 
+/** Largest request. A DIS message has a file in it, so its sends may be larger. */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_DIS_BODY_BYTES = 24 * 1024 * 1024;
+
 const DELIMITERS = { lf: '\n', crlf: '\r\n', none: '' };
 
 /** mq is the ibmmq module, or a stand-in for tests. */
@@ -84,13 +88,13 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     res.end(payload);
   };
 
-  const readBody = (req) =>
+  const readBody = (req, limit) =>
     new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
       req.on('data', (c) => {
         size += c.length;
-        if (size > 8 * 1024 * 1024) {
+        if (size > limit) {
           reject(badRequest('request body too large'));
           req.destroy();
           return;
@@ -131,9 +135,9 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     'POST /send': async (body) => {
       const ch = channelOf(body.channel);
       if (ch.raw) {
-        // Air: the complete Type-B message, sent byte for byte.
-        if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > 1024 * 1024) {
-          return refused(400, 'text must be the complete air message (non-empty string)');
+        // Air: the complete Type-B message. DIS: the complete XML. Sent byte for byte.
+        if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > ch.maxText) {
+          return refused(400, `text must be the complete ${ch.name} message (non-empty string, up to ${ch.maxText} characters)`);
         }
         const messageId = await withSession((s) => s.put(ch.send, body.text, body.correlationId));
         return { status: 200, body: { messageId } };
@@ -253,7 +257,10 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     const handler = handlers[route];
     if (!handler) return json(res, 404, refused(404, `no route ${route}`).body);
     try {
-      const body = req.method === 'POST' ? await readBody(req) : {};
+      // Named in the address too, because the limit has to be known before the body is read.
+      const large = route === 'POST /send' && url.searchParams.get('channel') === 'dis';
+      const body = req.method === 'POST' ? await readBody(req, large ? MAX_DIS_BODY_BYTES : MAX_BODY_BYTES) : {};
+      if (large && body.channel !== 'dis') throw badRequest('the channel in the address and in the body differ');
       const result = await handler(body, url.searchParams);
       json(res, result.status, result.body);
     } catch (err) {

@@ -193,6 +193,23 @@ describe('MqiptTransport air channel (docs/specs/air-ams-native.md)', () => {
   });
 });
 
+describe('MqiptTransport DIS channel (docs/specs/dis.md)', () => {
+  it('sends the XML untouched, and names the channel in the address so that the bridge takes a large one', async () => {
+    respond = () => ({ status: 200, body: { messageId: 'dis1' } });
+    const t = createTransport({ ABI_TRANSPORT: 'mqipt', MQIPT_BRIDGE_URL: baseUrl }, 'dis');
+    expect(await t.send(['<DIS:a>x</DIS:a>'], { correlationId: 'MCLX' })).toEqual({ messageId: 'dis1' });
+    expect(requests[0]).toMatchObject({ url: '/send?channel=dis', body: { channel: 'dis', text: '<DIS:a>x</DIS:a>', correlationId: 'MCLX' } });
+  });
+
+  it('knows that nothing left when the bridge or the queue refuses it', async () => {
+    const t = new MqiptTransport({ bridgeUrl: baseUrl, channel: 'dis' });
+    respond = () => ({ status: 503, body: { error: 'no DIS queues', code: 'CHANNEL_NOT_CONFIGURED' } });
+    await expect(t.send(['<a/>'])).rejects.toThrow(`${BRIDGE_REFUSED}: no DIS queues`);
+    respond = () => ({ status: 502, body: { error: 'too large', phase: 'put', reasonCode: 2010, completionCode: 2 } });
+    await expect(t.send(['<a/>'])).rejects.toThrow(`${BRIDGE_REFUSED}: too large`);
+  });
+});
+
 describe('a send the bridge reports as failed', () => {
   const failing = async (body: object, status = 502) => {
     respond = () => ({ status, body: { error: 'MQ said no', ...body } });
@@ -204,7 +221,7 @@ describe('a send the bridge reports as failed', () => {
     expect(await failing({ phase, reasonCode: 2009, completionCode: 2 })).toBe(NOT_SENT);
   });
 
-  it.each([2030, 2031, 2051, 2053])('never left when the queue refused it (%i)', async (reasonCode) => {
+  it.each([2010, 2030, 2031, 2051, 2053])('never left when the queue refused it (%i)', async (reasonCode) => {
     expect(await failing({ phase: 'put', reasonCode, completionCode: 2 })).toBe(NOT_SENT);
     expect(await failing({ phase: 'put', reasonCode, completionCode: 1 }), 'only a warning').toBe('MQ said no');
   });

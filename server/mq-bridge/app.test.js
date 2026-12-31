@@ -202,3 +202,24 @@ test('a bridge for air alone sends air and never touches MQ for an ABI call', ()
   assert.equal(mq.calls.connect, 0);
   assert.equal((await post('/send', { channel: 'air', text: 'FSQ' })).status, 200);
 }));
+
+const WITH_DIS = { MQ_SEND_QUEUE: 'IN', MQ_RECEIVE_QUEUE: 'OUT', MQ_AIR_SEND_QUEUE: 'AIR.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT', MQ_DIS_SEND_QUEUE: 'DIS.IN', MQ_DIS_RECEIVE_QUEUE: 'DIS.OUT' };
+
+test('a DIS message with a 10 MB file goes through', () => withBridge({ queues: WITH_DIS }, async ({ post, mq }) => {
+  const text = `<a>${'x'.repeat(14 * 1024 * 1024)}</a>`;
+  assert.equal((await post('/send?channel=dis', { channel: 'dis', text })).status, 200);
+  assert.equal(mq.calls.put, 1);
+}));
+
+test('the larger limit is for DIS sends alone', () => withBridge({ queues: WITH_DIS }, async ({ post, mq }) => {
+  const large = 'x'.repeat(9 * 1024 * 1024);
+  const tried = (path, body) => post(path, body).catch(() => ({ status: 0 })); // the bridge hangs up on a body that is too large
+  for (const [path, body] of [['/send', { channel: 'dis', text: large }], ['/send?channel=air', { channel: 'air', text: large }], ['/browse?channel=dis', { channel: 'dis', large }]]) {
+    assert.notEqual((await tried(path, body)).status, 200);
+  }
+  // The address asks for room, the body for another queue.
+  assert.equal((await post('/send?channel=dis', { lines: [large] })).status, 400);
+  assert.equal((await post('/send?channel=dis', { channel: 'air', text: 'x' })).status, 400);
+  assert.equal((await post('/send', { channel: 'air', text: 'x'.repeat(1024 * 1024 + 1) })).status, 400);
+  assert.equal(mq.calls.put, 0);
+}));

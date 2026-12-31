@@ -83,7 +83,7 @@ const { server, session } = createBridge({ mq, config: CONFIG, channels: CHANNEL
 
 server.listen(CONFIG.port, () => {
   console.log(
-    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CHANNELS.abi?.send ?? 'off'} receive=${CHANNELS.abi?.receive ?? 'off'} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'}`
+    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CHANNELS.abi?.send ?? 'off'} receive=${CHANNELS.abi?.receive ?? 'off'} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'} dis=${CHANNELS.dis ? 'on' : 'off'}`
   );
 });
 
