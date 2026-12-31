@@ -100,6 +100,7 @@ const KNOWN_KINDS = [
   'approval_returned',
   'inbond_accepted',
   'inbond_rejected',
+  'inbond_due',
   'manifest_query_complete',
   'manifest_query_failed',
   'billing_subscription_changed',

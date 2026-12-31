@@ -1694,6 +1694,9 @@ model InbondFiling {
   exportedAt          DateTime? @map("exported_at") @db.Timestamptz()
   lastDispositionCode String?   @map("last_disposition_code") @db.VarChar(4)
   lastDispositionAt   DateTime? @map("last_disposition_at") @db.Timestamptz()
+  /// The last reminder: for which deadline (KIND:YYYYMMDD), and at how many days left (negative once late).
+  remindedFor         String?   @map("reminded_for") @db.VarChar(20)
+  remindedLeft        Int?      @map("reminded_left")
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 

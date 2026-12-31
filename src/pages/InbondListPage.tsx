@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DeadlineCell } from '@/components/inbond/InbondDeadline';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftRight, Plus, Search, MoreHorizontal, Eye, Pencil, Trash2, Loader2,
@@ -183,8 +184,8 @@ export default function InbondListPage() {
         >
           <Radio className="h-3.5 w-3.5 mt-0.5 shrink-0" />
           <span className="flex-1">
-            In-bond transmission to CBP is not available yet: it needs its own CBP
-            certification. Validated filings are saved as <span className="font-semibold">Ready</span>{' '}
+            Sending in-bonds to CBP is not switched on for your account yet. Validated
+            filings are saved as <span className="font-semibold">Ready</span>{' '}
             so they can be transmitted once it is.
           </span>
           <button
@@ -277,6 +278,7 @@ export default function InbondListPage() {
                   <TableHead className="text-xs">Carrier</TableHead>
                   <TableHead className="text-xs">Dest. Port</TableHead>
                   <TableHead className="text-xs">Status</TableHead>
+                  <TableHead className="text-xs">Deadline</TableHead>
                   <TableHead className="text-xs text-right">Events</TableHead>
                   <TableHead className="text-xs">Updated</TableHead>
                   <TableHead className="text-xs w-12 pr-4" />
@@ -286,7 +288,7 @@ export default function InbondListPage() {
                 {isLoading &&
                   Array.from({ length: 6 }).map((_, i) => (
                     <TableRow key={`skeleton-${i}`}>
-                      {Array.from({ length: 9 }).map((__, j) => (
+                      {Array.from({ length: 10 }).map((__, j) => (
                         <TableCell key={j}>
                           <Skeleton className="h-4 w-full" />
                         </TableCell>
@@ -296,7 +298,7 @@ export default function InbondListPage() {
 
                 {isError && !isLoading && (
                   <TableRow>
-                    <TableCell colSpan={9} className="py-10 text-center">
+                    <TableCell colSpan={10} className="py-10 text-center">
                       <p className="text-sm text-destructive">
                         Failed to load in-bond filings: {(error as any)?.message ?? 'Unknown error'}
                       </p>
@@ -306,7 +308,7 @@ export default function InbondListPage() {
 
                 {isEmptyFiltered && (
                   <TableRow>
-                    <TableCell colSpan={9} className="py-10 text-center">
+                    <TableCell colSpan={10} className="py-10 text-center">
                       <p className="text-sm text-muted-foreground">
                         No filings match these filters.
                       </p>
@@ -319,7 +321,7 @@ export default function InbondListPage() {
 
                 {isEmptyAbsolute && (
                   <TableRow>
-                    <TableCell colSpan={9} className="py-12">
+                    <TableCell colSpan={10} className="py-12">
                       <div className="flex flex-col items-center gap-3 text-center">
                         <div className="h-12 w-12 rounded-xl bg-teal-500/10 flex items-center justify-center">
                           <FilePlus className="h-6 w-6 text-teal-500" />
@@ -373,6 +375,9 @@ export default function InbondListPage() {
                         </TableCell>
                         <TableCell>
                           <InbondStatusPill status={filing.status} />
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <DeadlineCell deadline={filing.deadline} />
                         </TableCell>
                         <TableCell className="text-xs text-right tabular-nums">
                           {filing._count?.events ?? 0}

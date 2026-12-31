@@ -28,8 +28,10 @@ import {
   type InbondAddInput,
   type InbondEventInput,
 } from '../abi-engine/index.js';
+import { eventClock } from '../abi-engine/inbond/eventClock.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
+import logger from '../config/logger.js';
 import { chosenClient } from '../schemas/filing.js';
 import { notOurs } from '../services/clients/clients.js';
 import { editRecord, isStale, STALE } from '../services/editRecord.js';
@@ -38,6 +40,10 @@ import { actorOf, record } from '../services/history/record.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
+import { renderForm7512 } from '../services/form7512.js';
+import { form7512Args, WITH_FORM_NAMES } from '../services/inbondForm7512.js';
+import { contentDispositionAttachment } from '../utils/httpHeaders.js';
+import { DEADLINE_FIELDS, shownDeadline } from '../services/cbp/inbondDeadline.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
 import { sendAsOf } from './sendAs.js';
 
@@ -99,12 +105,17 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
     orderBy: { updatedAt: 'desc' },
     take: 200,
     select: {
-      id: true, status: true, entryType: true, inbondNumber: true, carrierCode: true,
+      ...DEADLINE_FIELDS, id: true, inbondNumber: true, carrierCode: true,
       portOfDestination: true, primaryBill: true, createdAt: true, updatedAt: true,
       _count: { select: { events: true } },
     },
   });
-  res.json({ filings });
+  const now = new Date();
+  res.json({
+    filings: filings.map(({ payload, events, history, cbpState, acceptedAt, ...row }) => ({
+      ...row, deadline: shownDeadline({ payload, events, history, cbpState, acceptedAt, status: row.status, entryType: row.entryType }, now),
+    })),
+  });
 });
 
 const createSchema = z.object({
@@ -157,7 +168,30 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     res.status(404).json({ error: 'In-bond filing not found' });
     return;
   }
-  res.json({ filing, nativeEnabled: nativeFor(req) });
+  const first = await prisma.inbondStatusHistory.findMany({ ...DEADLINE_FIELDS.history, where: { filingId: filing.id, ...DEADLINE_FIELDS.history.where } });
+  res.json({ filing, deadline: shownDeadline({ ...filing, history: first }, new Date()), nativeEnabled: nativeFor(req) });
+});
+
+// ─── GET /:id/pdf: CBP Form 7512 ──────────────────────────
+router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> => {
+  const filing = await prisma.inbondFiling.findFirst({ where: { id: String(req.params.id), orgId: req.user!.orgId }, include: WITH_FORM_NAMES });
+  if (!filing) {
+    res.status(404).json({ error: 'In-bond filing not found' });
+    return;
+  }
+  if (filing.status === 'CANCELLED') {
+    res.status(409).json({ error: 'This in-bond was cancelled, so there is no 7512 for it.' });
+    return;
+  }
+  try {
+    const pdf = await renderForm7512(await form7512Args(filing, req.user!.role));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', contentDispositionAttachment(`7512-${(filing.inbondNumber ?? filing.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`));
+    res.send(pdf);
+  } catch (err) {
+    logger.error({ err, filingId: filing.id }, '[Inbond] Form 7512 could not be made');
+    res.status(500).json({ error: 'Failed to make the 7512' });
+  }
 });
 
 const updateSchema = z.object({
@@ -328,12 +362,10 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
   }
   try {
     const occurred = new Date(parsed.data.occurredAt);
-    const wire = occurred.toISOString();
     const input = {
       action: parsed.data.action,
       entryType: existing.entryType,
-      date: `${wire.slice(2, 4)}${wire.slice(5, 7)}${wire.slice(8, 10)}`, // YYMMDD
-      time: `${wire.slice(11, 13)}${wire.slice(14, 16)}00`,
+      ...eventClock(occurred),
       inBondNumber: existing.inbondNumber ?? undefined,
       ...parsed.data.payload,
     } as unknown as InbondEventInput;
@@ -352,7 +384,7 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
         },
       });
       if (legacyStatusChange) await tx.inbondFiling.update({ where: { id: existing.id }, data: { status: EVENT_STATUS[parsed.data.action] } });
-      await record(tx, actorOf(req), { action: 'inbond.event_recorded', entityType: 'inbond_filing', entityId: existing.id, details: { eventId: made.id, event: made.action, occurredAt: wire } });
+      await record(tx, actorOf(req), { action: 'inbond.event_recorded', entityType: 'inbond_filing', entityId: existing.id, details: { eventId: made.id, event: made.action, occurredAt: occurred.toISOString() } });
       return made;
     });
     res.status(201).json({ event, wireLines: lines });

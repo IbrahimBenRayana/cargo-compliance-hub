@@ -14,9 +14,11 @@ import {
   AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, Ban, CalendarClock, ChevronDown,
   ChevronRight, Clock, Hourglass, Loader2, MapPin, Pencil, Plus, RotateCcw, Send,
   ShieldCheck, Terminal, Trash2, XCircle,
+  FileText,
 } from '@/components/icons';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
+import { DeadlineNote } from '@/components/inbond/InbondDeadline';
 import { InbondClient } from '@/components/inbond/InbondClient';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -49,6 +51,8 @@ import {
   useTransmitInbond,
   useTransmitInbondEvent,
 } from '@/hooks/useInbond';
+import { saveFile } from '@/lib/saveFile';
+import { inbondApi } from '@/api/client';
 import type {
   InbondEntryType,
   InbondEvent,
@@ -701,6 +705,7 @@ export default function InbondDetailPage() {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showEventDialog, setShowEventDialog] = useState(false);
   const [wireOpen, setWireOpen] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   // With approvals on, a send and an event are confirmed first; the question says who approves.
   const [question, setQuestion] = useState<'SEND' | 'EVENT' | null>(null);
   const [askedEvent, setAskedEvent] = useState<InbondEvent | null>(null);
@@ -794,6 +799,18 @@ export default function InbondDetailPage() {
       if (about === 'done') setShowCancelConfirm(false);
       if (about) return;
       toast.error(inbondSendErrorMessage(err, 'Could not send the cancellation to CBP'));
+    }
+  };
+
+  const handleDownload7512 = async () => {
+    setDownloading(true);
+    try {
+      const { blob, filename } = await inbondApi.downloadPdf(filing.id);
+      saveFile(blob, filename);
+    } catch (err: any) {
+      toast.error(err?.message || 'The 7512 could not be downloaded');
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -920,6 +937,12 @@ export default function InbondDetailPage() {
               <Hourglass className="h-4 w-4" />
               Waiting for CBP
             </span>
+          )}
+          {filing.status !== 'CANCELLED' && (
+            <Button variant="outline" className="gap-1.5" onClick={handleDownload7512} disabled={downloading}>
+              {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+              Form 7512
+            </Button>
           )}
           {canReopen && (
             <Button
@@ -1062,6 +1085,8 @@ export default function InbondDetailPage() {
           else askToSend(emergency);
         }}
       />
+
+      <DeadlineNote deadline={data.deadline} />
 
       {/* CBP rejection, in CBP's words */}
       {native && filing.status === 'REJECTED' && (
