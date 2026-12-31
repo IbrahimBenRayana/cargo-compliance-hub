@@ -55,8 +55,8 @@ const nameOf = (table: unknown, code?: string) => {
 };
 const isSsn = (id?: string) => /^\d{3}-?\d{2}-?\d{4}$/.test(id ?? '');
 
-const LETTERS: Record<string, string> = { Ł: 'L', ł: 'l', Đ: 'D', đ: 'd', ı: 'i', Œ: 'OE', œ: 'oe' };
-/** The PDF's own font holds the Latin-1 letters. Any other one would print as a wrong letter. */
+const LETTERS: Record<string, string> = { Ł: 'L', ł: 'l', Đ: 'D', đ: 'd', ı: 'i', Œ: 'OE', œ: 'oe', '‘': "'", '’': "'", '“': '"', '”': '"', '–': '-', '—': '-', '\n': ' ', '\r': ' ', '\t': ' ' };
+/** The PDF's own font holds the Latin-1 characters. Any other one would print as a wrong one. */
 const printable = (text: string) => text.replace(/[^\x20-\x7E\xA0-\xFF]/gu, (c) => LETTERS[c] ?? (c.normalize('NFKD').replace(/[^\x20-\x7E]/g, '') || '?'));
 
 export interface GoodsRow { marks?: string; goods: string; pounds?: string }
