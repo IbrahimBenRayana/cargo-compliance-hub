@@ -35,7 +35,7 @@ import { pollSentAbiDocuments } from './abiPolling.js';
 import { withAdvisoryLock } from './distributedLock.js';
 import { AT_CUSTOMSCITY, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
 import { earlierSendUnknown } from './cbp/sameBill.js';
-import { checkNewFiles } from './documents/fileCheck.js';
+import { checkFilesAgain, checkNewFiles } from './documents/fileCheck.js';
 import { remindOfPowers } from './clients/powerReminders.js';
 import { checkHistoryAndTell, sealHistory } from './history/seals.js';
 import { remindOfSummaries } from './cbp/summaryReminders.js';
@@ -504,6 +504,7 @@ let chargeRetryTask: ScheduledTask | null = null;
 let leadNotifyRetryTask: ScheduledTask | null = null;
 let historySealTask: ScheduledTask | null = null;
 let historyCheckTask: ScheduledTask | null = null;
+let documentCheckAgainTask: ScheduledTask | null = null;
 
 /** Retry every unsettled per-shipment charge (failed, 3DS, or stuck after a
  *  Stripe error), for any org — not only delinquent ones (billing audit G1/G2). */
@@ -585,6 +586,10 @@ export function startBackgroundJobs(): void {
   historySealTask = cron.schedule(CRON.HISTORY_SEAL, () => {
     withAdvisoryLock('jobs:history-seal', tracked('history-seal', async () => { await sealHistory(); }))
       .catch(err => logger.error({ err }, '[Jobs:HistorySeal] Unhandled'));
+  }, cronOpts);
+  documentCheckAgainTask = cron.schedule(CRON.DOCUMENT_CHECK_AGAIN, () => {
+    withAdvisoryLock('jobs:document-check-again', tracked('document-check-again', async () => { await checkFilesAgain(); }))
+      .catch(err => logger.error({ err }, '[Jobs:DocumentCheckAgain] Unhandled'));
   }, cronOpts);
   historyCheckTask = cron.schedule(CRON.HISTORY_CHECK, () => {
     withAdvisoryLock('jobs:history-check', tracked('history-check', checkHistoryAndTell))
@@ -697,6 +702,7 @@ export function stopBackgroundJobs(): void {
   documentFileCheckTask?.stop();
   historySealTask?.stop();
   historyCheckTask?.stop();
+  documentCheckAgainTask?.stop();
   powerRemindersTask?.stop();
   summaryRemindersTask?.stop();
   docExtractionSweepTask?.stop();
@@ -716,6 +722,7 @@ export function stopBackgroundJobs(): void {
   documentFileCheckTask = null;
   historySealTask = null;
   historyCheckTask = null;
+  documentCheckAgainTask = null;
   powerRemindersTask = null;
   summaryRemindersTask = null;
   docExtractionSweepTask = null;

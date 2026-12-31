@@ -75,7 +75,7 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
         <ul className="mt-1 divide-y divide-border/60">
           {own.map((d) => (
             <Row key={d.id} document={d} action={canEdit && (
-              <Button type="button" variant="ghost" size="sm" className="h-8 px-2" aria-label={data!.sent ? `Mark ${d.fileName} as replaced` : `Remove ${d.fileName}`} onClick={() => setOpen({ what: data!.sent ? 'replace' : 'remove', document: d })}>
+              <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 px-2 sm:ml-0" aria-label={data!.sent ? `Mark ${d.fileName} as replaced` : `Remove ${d.fileName}`} onClick={() => setOpen({ what: data!.sent ? 'replace' : 'remove', document: d })}>
                 {data!.sent ? 'Mark as replaced' : 'Remove'}
               </Button>
             )} />

@@ -823,7 +823,7 @@ model Document {
   fileSizeBytes Int       @map("file_size_bytes")
   /// Null until the file check has read the file.
   sha256        String?   @db.VarChar(64)
-  /// What the file check found: missing | size. Null when all is well.
+  /// What the file check found: missing | size | changed. Null when all is well.
   fileProblem   String?   @map("file_problem") @db.VarChar(20)
   storagePath   String    @map("storage_path") @db.VarChar(500)
   documentType  String    @map("document_type") @db.VarChar(50)
@@ -838,7 +838,7 @@ model Document {
   replacedAt     DateTime? @map("replaced_at") @db.Timestamptz()
   replacedById   String?   @map("replaced_by") @db.Uuid
   replacedReason String?   @map("replaced_reason") @db.VarChar(500)
-  /// When the stored file was last read and found as it was uploaded.
+  /// When the stored file was last read and found as it was uploaded; with a problem, when our staff were told.
   checkedAt     DateTime? @map("checked_at") @db.Timestamptz()
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 

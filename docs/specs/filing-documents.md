@@ -25,7 +25,7 @@ Done when:
 | 163.5 | An index, readable copies, one working copy and one backup elsewhere | List and search, checksum, off-site copy of the uploads |
 | 111.25, 163.6 | Produce within 30 days | The audit pack, next part |
 
-A lawyer should confirm the table, and what applies to an ISF or an in-bond without an entry. Until then these use the date of arrival, or of the first send where there is none, and the screen says "at least".
+A lawyer should confirm the table, and what applies to an ISF or an in-bond without an entry. Until then these use the date of arrival, or of the send where there is none, and the screen says "at least".
 
 ## Design
 
@@ -39,7 +39,7 @@ A lawyer should confirm the table, and what applies to an ISF or an in-bond with
 
 **Kinds of document:** commercial invoice, packing list, bill of lading, certificate of origin, agency document, delivery order, notice from CBP, other. Names already stored keep working.
 
-**Files are read again.** The present check reads each new file once. A second one goes over the oldest-checked files each night, at most a set amount, so that all are read within a month, and tells our staff of a file that is gone or has another checksum.
+**Files are read again.** The present check reads each new file once. A second one goes over the oldest-checked files each night, at most a set amount, so that all are read within a month, and tells our staff of a file that is gone or has another checksum: at once, and again each month until it is put back.
 
 ## Data
 
