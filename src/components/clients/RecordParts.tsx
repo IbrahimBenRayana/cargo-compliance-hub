@@ -13,7 +13,7 @@ import type { RecordFile } from '@/types/client';
 import { Section } from './fields';
 import { can, FILE_TYPES } from './recordForm';
 
-type Api = Pick<ClientRecordsApi<any, any>, 'name' | 'addFile' | 'file' | 'remove' | 'removeFile'>;
+type Api = Pick<ClientRecordsApi<any, any>, 'name' | 'addFile' | 'file' | 'remove' | 'removeFile'> & { cacheKey?: (ownerId: string) => string[] };
 
 /** `goTo`: scroll here, again whenever it changes. `what`: "powers of attorney". */
 export function RecordSection<R>({ title, about, what, records, goTo, children }: { title: string; about: string; what: string; records: UseQueryResult<R[]>; goTo?: string; children: (records: R[]) => React.ReactNode }) {

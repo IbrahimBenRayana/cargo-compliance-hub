@@ -38,10 +38,10 @@ export const useArchiveClient = () => useClientChange(({ id, archive }: { id: st
 export function useClientRecords<R>(clientId: string, api: { name: string; list: (clientId: string) => Promise<R[]> }) {
   return useQuery({ queryKey: ['clients', clientId, api.name], queryFn: () => api.list(clientId) });
 }
-/** Any change to them. The list is read again also when it failed: its answer may only have got lost. Nobody waits for that. */
-export function useRecordChange<T, R>(clientId: string, api: { name: string }, change: (input: T) => Promise<R>) {
+/** Any change to them. `cacheKey`: where a record that is not on a client is read from. The list is read again also when it failed: its answer may only have got lost. Nobody waits for that. */
+export function useRecordChange<T, R>(clientId: string, api: { name: string; cacheKey?: (ownerId: string) => string[] }, change: (input: T) => Promise<R>) {
   const queryClient = useQueryClient();
-  return useMutation({ networkMode: 'always', mutationFn: change, onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['clients', clientId, api.name] }); } });
+  return useMutation({ networkMode: 'always', mutationFn: change, onSettled: () => { void queryClient.invalidateQueries({ queryKey: api.cacheKey?.(clientId) ?? ['clients', clientId, api.name] }); } });
 }
 
 /** Under the suppliers in the cache, so it is read again whenever they change. */

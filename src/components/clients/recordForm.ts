@@ -35,7 +35,7 @@ export function useRefusal() {
 
 /** Saves the details and then the file. Trying again after either failed never adds a second record. */
 export function useRecordForm<R extends { id: string; version: number }, I>({ clientId, api, record, input, done, onClose }: {
-  clientId: string; api: Pick<ClientRecordsApi<R, I>, 'name' | 'add' | 'update' | 'addFile'>; record?: R; input: I; done: string; onClose: () => void;
+  clientId: string; api: Pick<ClientRecordsApi<R, I>, 'name' | 'add' | 'update' | 'addFile'> & { cacheKey?: (ownerId: string) => string[] }; record?: R; input: I; done: string; onClose: () => void;
 }) {
   const [saved, setSaved] = useState(record);
   const newId = useRef(crypto.randomUUID());

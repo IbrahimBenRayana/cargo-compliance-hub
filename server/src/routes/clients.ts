@@ -3,27 +3,21 @@
  * gets 404. Searching is a POST because the search can be an importer number,
  * and addresses end up in access logs.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { Router, type NextFunction, type Response } from 'express';
-import { fileTypeFromFile } from 'file-type';
-import multer from 'multer';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
 import { clientSchema, createClient, getClient, searchClients, searchSchema, setArchived, updateClient, type Answer } from '../services/clients/clients.js';
 import { bonds, bondSchema } from '../services/clients/bonds.js';
 import { seenOnFilings, suggestMid, suggestSchema, suppliers, supplierSchema } from '../services/clients/suppliers.js';
-import { withoutSsn, type clientRecords } from '../services/clients/clientRecords.js';
+import type { clientRecords } from '../services/clients/clientRecords.js';
 import { getStops, setStops, stopsSchema } from '../services/clients/readiness.js';
 import { addPastImporters, addSchema, pastImporters } from '../services/clients/fromFilings.js';
 import { clientChanges, clientDocuments, clientFilings, filingsSchema, pageSchema } from '../services/clients/history.js';
 import { checkSchema, importerChecks } from '../services/clients/importerChecks.js';
 import { powers, powerSchema, revokePower, revokeSchema } from '../services/clients/powers.js';
-import { uploadsDir } from '../services/docExtraction/store.js';
 import { seesRollout } from '../services/rollout.js';
-import { contentDispositionAttachment } from '../utils/httpHeaders.js';
+import { sendFile, takeFile } from './recordFiles.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -108,18 +102,6 @@ router.get('/:id/changes', async (req: AuthRequest, res: Response): Promise<void
 
 // ─── Records kept on a client ────────────────────────────
 
-const READABLE: Record<string, string> = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png' };
-const WRONG_TYPE = 'Only PDF, JPEG and PNG files can be added.';
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => { fs.mkdirSync(uploadsDir(), { recursive: true }); cb(null, uploadsDir()); },
-    // Nothing that was typed reaches a path.
-    filename: (_req, file, cb) => cb(null, `${crypto.randomBytes(16).toString('hex')}${READABLE[file.mimetype]}`),
-  }),
-  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
-  fileFilter: (_req, file, cb) => (file.mimetype in READABLE ? cb(null, true) : cb(new Error(WRONG_TYPE))),
-}).single('file');
-
 /** Everyone reads them; a viewer changes nothing and downloads nothing, and only an admin removes. */
 function recordRoutes<S extends z.ZodTypeAny>(name: string, one: string, schema: S, records: Pick<ReturnType<typeof clientRecords<any, z.output<S>, any>>, 'list' | 'create' | 'update' | 'remove' | 'missing' | 'addFile' | 'getFile' | 'removeFile'>, what: string) {
   const all = `/:id/${name}`;
@@ -148,43 +130,12 @@ function recordRoutes<S extends z.ZodTypeAny>(name: string, one: string, schema:
   });
 
   router.post(`${all}/:${param}/files`, canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
-    // Before the file is taken in.
-    const missing = await records.missing(req.user!, ...ids(req));
-    if (missing) return send(res, missing);
-    const refused = await new Promise<{ status: number; error: string } | null>((done) => {
-      upload(req, res, (err: unknown) => {
-        if (!err) return done(null);
-        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return done({ status: 413, error: 'This file is over the 10 MB limit.' });
-        return done({ status: 400, error: err instanceof Error && err.message === WRONG_TYPE ? WRONG_TYPE : 'The upload could not be read. Try again.' });
-      });
-    });
-    const file = req.file;
-    if (refused || !file) { res.status(refused?.status ?? 400).json({ error: refused?.error ?? 'Choose a file.' }); return; }
-    let kept = false;
-    try {
-      // What the file is comes from its content, not from what the browser says.
-      const type = (await fileTypeFromFile(file.path))?.mime;
-      if (!type || !(type in READABLE)) { res.status(400).json({ error: WRONG_TYPE }); return; }
-      // The browser sends the name as UTF-8; multer reads it as Latin-1.
-      const fileName = Array.from(Buffer.from(file.originalname, 'latin1').toString('utf8')).slice(-255).join('') || 'file';
-      const result = await records.addFile(req.user!, ...ids(req), { path: file.path, storedAs: file.filename, name: fileName, type, size: file.size, revocation: req.body?.revocation === 'yes' });
-      kept = result.kept;
-      send(res, result);
-    } finally {
-      if (!kept) await fs.promises.unlink(file.path).catch(() => undefined);
-    }
+    send(res, await takeFile(req, res, () => records.missing(req.user!, ...ids(req)), (file) => records.addFile(req.user!, ...ids(req), { ...file, revocation: req.body?.revocation === 'yes' })));
   });
 
   // Not for viewers: importer numbers stand on it in full.
   router.get(`${all}/:${param}/files/:fileId`, canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
-    const doc = await records.getFile(req.user!, ...ids(req), String(req.params.fileId));
-    const stored = doc && path.join(uploadsDir(), doc.storagePath);
-    if (!doc || !stored || !fs.existsSync(stored)) { res.status(404).json({ error: 'File not found' }); return; }
-    // Saved, never opened under our own address.
-    res.setHeader('Content-Disposition', contentDispositionAttachment(withoutSsn(doc.fileName)));
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    fs.createReadStream(stored).on('error', () => res.destroy()).pipe(res);
+    sendFile(res, await records.getFile(req.user!, ...ids(req), String(req.params.fileId)));
   });
   router.delete(`${all}/:${param}/files/:fileId`, isAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
     send(res, await records.removeFile(req.user!, ...ids(req), String(req.params.fileId)));
