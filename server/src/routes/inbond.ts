@@ -31,6 +31,7 @@ import {
 import { eventClock } from '../abi-engine/inbond/eventClock.js';
 import { RecordCodecError } from '../abi-engine/records/codec.js';
 import { env } from '../config/env.js';
+import logger from '../config/logger.js';
 import { chosenClient } from '../schemas/filing.js';
 import { notOurs } from '../services/clients/clients.js';
 import { editRecord, isStale, STALE } from '../services/editRecord.js';
@@ -39,6 +40,9 @@ import { actorOf, record } from '../services/history/record.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
+import { renderForm7512 } from '../services/form7512.js';
+import { form7512Args, WITH_FORM_NAMES } from '../services/inbondForm7512.js';
+import { contentDispositionAttachment } from '../utils/httpHeaders.js';
 import { DEADLINE_FIELDS, shownDeadline } from '../services/cbp/inbondDeadline.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
 import { sendAsOf } from './sendAs.js';
@@ -166,6 +170,28 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   }
   const first = await prisma.inbondStatusHistory.findMany({ ...DEADLINE_FIELDS.history, where: { filingId: filing.id, ...DEADLINE_FIELDS.history.where } });
   res.json({ filing, deadline: shownDeadline({ ...filing, history: first }, new Date()), nativeEnabled: nativeFor(req) });
+});
+
+// ─── GET /:id/pdf: CBP Form 7512 ──────────────────────────
+router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> => {
+  const filing = await prisma.inbondFiling.findFirst({ where: { id: String(req.params.id), orgId: req.user!.orgId }, include: WITH_FORM_NAMES });
+  if (!filing) {
+    res.status(404).json({ error: 'In-bond filing not found' });
+    return;
+  }
+  if (filing.status === 'CANCELLED') {
+    res.status(409).json({ error: 'This in-bond was cancelled, so there is no 7512 for it.' });
+    return;
+  }
+  try {
+    const pdf = await renderForm7512(await form7512Args(filing));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', contentDispositionAttachment(`7512-${(filing.inbondNumber ?? filing.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`));
+    res.send(pdf);
+  } catch (err) {
+    logger.error({ err, filingId: filing.id }, '[Inbond] Form 7512 could not be made');
+    res.status(500).json({ error: 'Failed to make the 7512' });
+  }
 });
 
 const updateSchema = z.object({

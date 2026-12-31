@@ -3258,7 +3258,6 @@ export interface InbondPayloadDraft {
   bills?: InbondBillDraft[];
 }
 
-/** Row returned by GET /api/v1/inbond (list). */
 /** The next deadline (docs/specs/native-inbond.md, P2-1). `due` is the last day on time, YYYYMMDD. */
 export interface InbondDeadline {
   kind: 'REPORT' | 'TRANSIT' | 'EXPORT' | 'ENTRY';
@@ -3267,6 +3266,7 @@ export interface InbondDeadline {
   left: number;
 }
 
+/** Row returned by GET /api/v1/inbond (list). */
 export interface InbondListItem {
   id: string;
   status: InbondStatus;
@@ -3389,6 +3389,11 @@ export const inbondApi = {
     if (params?.status) query.set('status', params.status);
     const qs = query.toString();
     return apiFetch<{ filings: InbondListItem[] }>(`/api/v1/inbond${qs ? `?${qs}` : ''}`);
+  },
+
+  /** CBP Form 7512. */
+  downloadPdf(id: string) {
+    return apiDownload(`/api/v1/inbond/${id}/pdf`);
   },
 
   create(body: { entryType: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }) {

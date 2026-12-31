@@ -297,17 +297,17 @@ and the document. An in-bond whose bonded carrier has none shows a warning, neve
 
 ### Phase 2 tasks
 
-- [ ] **T1 Event clock** (S): `abi-engine/inbond/eventClock.ts`, used by the scenarios and
+- [x] **T1 Event clock** (S): `abi-engine/inbond/eventClock.ts`, used by the scenarios and
   `routes/inbond.ts`. Done when an event at 21:00 in New York carries that day's date.
-- [ ] **T2 Deadline rule** (S): `services/cbp/inbondDeadline.ts`. Done when each row and choice
+- [x] **T2 Deadline rule** (S): `services/cbp/inbondDeadline.ts`. Done when each row and choice
   above has a test.
-- [ ] **T3 Reminders** (M): migration, `inbondReminders.ts`, job, notification kind. Done when the
+- [x] **T3 Reminders** (M): migration, `inbondReminders.ts`, job, notification kind. Done when the
   database test hears each step once.
-- [ ] **T4 Shown** (M): deadline on the detail page and the list.
+- [x] **T4 Shown** (M): deadline on the detail page and the list.
 - [ ] *Checkpoint: server and frontend tests and typechecks pass.*
-- [ ] **T5 Form renderer** (M): `services/form7512.ts` and its background images. Done when every
+- [x] **T5 Form renderer** (M): `services/form7512.ts` and its background images. Done when every
   authorization wording above has a test and the printed pages were looked at.
-- [ ] **T6 Route and button** (S).
+- [x] **T6 Route and button** (S).
 - [ ] *Checkpoint: review, then a pull request to staging.*
 - [ ] **T7 Bond permission** (M): own pull request.
 

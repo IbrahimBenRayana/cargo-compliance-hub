@@ -16,6 +16,10 @@ import { inbondSendErrorMessage } from '@/components/inbond/inbondSendErrors';
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toastMock }));
 
+const { downloadPdf, saveFile } = vi.hoisted(() => ({ downloadPdf: vi.fn(), saveFile: vi.fn() }));
+vi.mock('@/api/client', async (real) => ({ ...(await real<object>()), inbondApi: { downloadPdf } }));
+vi.mock('@/lib/saveFile', () => ({ saveFile }));
+
 let detail: InbondDetailResponse;
 const transmit = vi.fn();
 const cancel = vi.fn();
@@ -87,8 +91,8 @@ function makeEvent(over: Partial<InbondEvent> = {}): InbondEvent {
   };
 }
 
-function renderPage(filing: InbondFiling, nativeEnabled: boolean) {
-  detail = { filing, nativeEnabled };
+function renderPage(filing: InbondFiling, nativeEnabled: boolean, deadline: InbondDetailResponse['deadline'] = null) {
+  detail = { filing, nativeEnabled, deadline };
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider>
       <MemoryRouter initialEntries={['/inbond/f1']}>
@@ -252,4 +256,32 @@ describe('inbondSendErrorMessage', () => {
     expect(inbondSendErrorMessage(err(409, { error: 'A delete is already waiting.' }), 'f')).toBe('A delete is already waiting.');
     expect(inbondSendErrorMessage({}, 'fallback')).toBe('fallback');
   });
+});
+
+describe('Form 7512', () => {
+  it('is saved as the file the server sends', async () => {
+    const file = { blob: new Blob(['%PDF-']), filename: '7512-123456785.pdf' };
+    downloadPdf.mockResolvedValue(file);
+    renderPage(makeFiling(), false);
+    fireEvent.click(screen.getByRole('button', { name: 'Form 7512' }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledWith(file.blob, file.filename));
+    expect(downloadPdf).toHaveBeenCalledWith('f1');
+  });
+
+  it('says so when it cannot be made', async () => {
+    downloadPdf.mockRejectedValue(new Error('Failed to make the 7512'));
+    renderPage(makeFiling(), false);
+    fireEvent.click(screen.getByRole('button', { name: 'Form 7512' }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith('Failed to make the 7512'));
+  });
+
+  it('is not offered for a cancelled in-bond', () => {
+    renderPage(makeFiling({ status: 'CANCELLED' }), true);
+    expect(screen.queryByRole('button', { name: 'Form 7512' })).not.toBeInTheDocument();
+  });
+});
+
+it('shows the next deadline', () => {
+  renderPage(makeFiling({ status: 'AUTHORIZED' }), true, { kind: 'TRANSIT', due: '20270203', left: 3 });
+  expect(screen.getByRole('region', { name: 'Next deadline' })).toHaveTextContent('Arrive by Feb 3, 2027: 3 days left');
 });
