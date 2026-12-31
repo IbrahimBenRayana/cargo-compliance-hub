@@ -1,7 +1,7 @@
 {
  "version": "blind-1",
  "built": "2026-12-31",
- "note": "Products drawn at random from FDA's product list, at most a few per class, each described as an invoice line by a separate agent that saw FDA's names but never this code or its prompts. The code is the product drawn, so it is known, not judged. Split by hash, 40% development, 60% held out: do not read the held-out rows. N.E.C. products are not drawn.",
+ "note": "Products drawn at random from FDA's product list, at most a few per class, each described as an invoice line by a separate agent that saw FDA's names but never this code or its prompts. The code is the product drawn, so it is known, not judged. Split by hash, 40% development, 60% held out: the held-out rows were opened in the release run of Dec 31 2026 and are spent: do not score them again. N.E.C. products are not drawn.",
  "rows": [
   {
    "id": "00ceb7221a6a",
