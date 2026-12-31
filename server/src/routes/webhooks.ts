@@ -10,9 +10,12 @@ import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
 import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { Router, Response } from 'express';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js';
 import { WEBHOOK_EVENTS, generateWebhookSecret } from '../services/webhooks.js';
+import { changesBetween } from '../services/history/changes.js';
+import { actorOf, record } from '../services/history/record.js';
 import { assertPublicWebhookUrl, SsrfError } from '../services/ssrfGuard.js';
 
 const router = Router();
@@ -24,6 +27,16 @@ const PUBLIC_FIELDS = {
   description: true, lastStatus: true, lastError: true, lastDeliveryAt: true,
   createdAt: true, updatedAt: true,
 } as const;
+
+/** Only the host: the rest of the address can be a password of the other system. */
+const hostOf = (url: string) => new URL(url).host;
+/** Held until the transaction ends, so two saves at once each tell what they changed. */
+async function held(tx: Prisma.TransactionClient, id: string, orgId: string) {
+  await tx.$queryRaw`SELECT 1 FROM webhook_endpoints WHERE id = ${id}::uuid FOR UPDATE`;
+  return tx.webhookEndpoint.findFirst({ where: { id, orgId } });
+}
+const NOT_FOUND = { error: 'Webhook endpoint not found.' };
+const isId = (id: string) => z.string().uuid().safeParse(id).success;
 
 const createSchema = z.object({
   url: z.string().url().max(2048),
@@ -66,7 +79,8 @@ router.post('/', requireRole('owner', 'admin'), requireVerifiedEmail, requireMfa
     throw err;
   }
   const { secret, prefix } = generateWebhookSecret();
-  const created = await prisma.webhookEndpoint.create({
+  const created = await prisma.$transaction(async (tx) => {
+    const made = await tx.webhookEndpoint.create({
     data: {
       orgId: req.user!.orgId,
       url: parsed.data.url,
@@ -77,6 +91,9 @@ router.post('/', requireRole('owner', 'admin'), requireVerifiedEmail, requireMfa
       createdById: req.user!.id,
     },
     select: PUBLIC_FIELDS,
+    });
+    await record(tx, actorOf(req), { action: 'webhook.created', entityType: 'webhook', entityId: made.id, details: { host: hostOf(made.url), events: made.events } });
+    return made;
   });
   // The signing secret is shown exactly once.
   res.status(201).json({ ...created, secret });
@@ -101,50 +118,55 @@ router.patch('/:id', requireRole('owner', 'admin'), requireVerifiedEmail, requir
     }
   }
   const id = String(req.params.id);
-  const existing = await prisma.webhookEndpoint.findFirst({ where: { id, orgId: req.user!.orgId } });
-  if (!existing) {
-    res.status(404).json({ error: 'Webhook endpoint not found.' });
+  const updated = isId(id) && await prisma.$transaction(async (tx) => {
+    const before = await held(tx, id, req.user!.orgId);
+    if (!before) return null;
+    const { url, events, active, description } = parsed.data;
+    const after = await tx.webhookEndpoint.update({ where: { id }, data: { url, events, active, description }, select: PUBLIC_FIELDS });
+    const seen = (e: Pick<typeof before, 'events' | 'active' | 'description'>) => ({ events: e.events, active: e.active, description: e.description });
+    const changes = changesBetween(seen(before), seen(after));
+    if (after.url !== before.url) changes.list.unshift({ field: 'url', from: hostOf(before.url), to: hostOf(after.url) });
+    if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'webhook.updated', entityType: 'webhook', entityId: id, details: { host: hostOf(after.url) }, changes });
+    return after;
+  });
+  if (!updated) {
+    res.status(404).json(NOT_FOUND);
     return;
   }
-  const updated = await prisma.webhookEndpoint.update({
-    where: { id },
-    data: {
-      ...(parsed.data.url !== undefined ? { url: parsed.data.url } : {}),
-      ...(parsed.data.events !== undefined ? { events: parsed.data.events } : {}),
-      ...(parsed.data.active !== undefined ? { active: parsed.data.active } : {}),
-      ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
-    },
-    select: PUBLIC_FIELDS,
-  });
   res.json(updated);
 });
 
 // POST /api/v1/webhooks/:id/rotate — regenerate the signing secret (owner/admin).
 router.post('/:id/rotate', requireRole('owner', 'admin'), requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
-  const existing = await prisma.webhookEndpoint.findFirst({ where: { id, orgId: req.user!.orgId } });
-  if (!existing) {
-    res.status(404).json({ error: 'Webhook endpoint not found.' });
+  const { secret, prefix } = generateWebhookSecret();
+  const updated = isId(id) && await prisma.$transaction(async (tx) => {
+    if (!await held(tx, id, req.user!.orgId)) return null;
+    const after = await tx.webhookEndpoint.update({ where: { id }, data: { secret, secretPrefix: prefix }, select: PUBLIC_FIELDS });
+    await record(tx, actorOf(req), { action: 'webhook.secret_rotated', entityType: 'webhook', entityId: id, details: { host: hostOf(after.url) } });
+    return after;
+  });
+  if (!updated) {
+    res.status(404).json(NOT_FOUND);
     return;
   }
-  const { secret, prefix } = generateWebhookSecret();
-  const updated = await prisma.webhookEndpoint.update({
-    where: { id },
-    data: { secret, secretPrefix: prefix },
-    select: PUBLIC_FIELDS,
-  });
   res.json({ ...updated, secret });
 });
 
 // DELETE /api/v1/webhooks/:id — remove an endpoint (owner/admin).
 router.delete('/:id', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
-  const existing = await prisma.webhookEndpoint.findFirst({ where: { id, orgId: req.user!.orgId } });
-  if (!existing) {
-    res.status(404).json({ error: 'Webhook endpoint not found.' });
+  const gone = isId(id) && await prisma.$transaction(async (tx) => {
+    const before = await held(tx, id, req.user!.orgId);
+    if (!before) return null;
+    await tx.webhookEndpoint.delete({ where: { id } });
+    await record(tx, actorOf(req), { action: 'webhook.deleted', entityType: 'webhook', entityId: id, details: { host: hostOf(before.url) } });
+    return before;
+  });
+  if (!gone) {
+    res.status(404).json(NOT_FOUND);
     return;
   }
-  await prisma.webhookEndpoint.delete({ where: { id } });
   res.json({ success: true });
 });
 

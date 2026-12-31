@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { changesBetween } from '../services/history/changes.js';
+import { actorOf, record, type Person } from '../services/history/record.js';
 import logger from '../config/logger.js';
 
 // PATCH /profile only accepts name updates. Email changes need re-verification
@@ -93,19 +94,17 @@ router.patch('/profile', async (req: AuthRequest, res: Response): Promise<void> 
     }
     const { firstName, lastName } = parsed.data;
 
-    const updated = await prisma.user.update({
-      where: { id: req.user!.id },
-      data: {
-        ...(firstName !== undefined && { firstName }),
-        ...(lastName !== undefined && { lastName }),
-      },
-      select: {
-        id: true,
-        email: true,
-        firstName: true,
-        lastName: true,
-        role: true,
-      },
+    const id = req.user!.id;
+    const updated = await prisma.$transaction(async (tx) => {
+      const before = await tx.user.findUniqueOrThrow({ where: { id }, select: { firstName: true, lastName: true } });
+      const after = await tx.user.update({
+        where: { id },
+        data: { firstName, lastName },
+        select: { id: true, email: true, firstName: true, lastName: true, role: true },
+      });
+      const changes = changesBetween(before, { firstName: after.firstName, lastName: after.lastName });
+      if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'user.profile_updated', entityType: 'user', entityId: id, changes });
+      return after;
     });
 
     res.json(updated);
@@ -151,22 +150,12 @@ router.post('/change-password', authLimiter, async (req: AuthRequest, res: Respo
     // otherwise keep minting access tokens for the full 7-day window even
     // after the user "changes their password to be safe" — the exact reflex
     // we want to honour.
-    await prisma.user.update({
-      where: { id: req.user!.id },
-      data: { passwordHash, refreshToken: null },
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: req.user!.id }, data: { passwordHash, refreshToken: null } });
+      await record(tx, actorOf(req), { action: 'user.password_changed', entityType: 'user', entityId: req.user!.id });
     });
 
     res.json({ success: true, message: 'Password changed successfully' });
-
-    const meta = getRequestMeta(req);
-    writeAuditLog({
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      action: 'user.password_changed',
-      entityType: 'user',
-      entityId: req.user!.id,
-      ...meta,
-    });
   } catch (err: any) {
     logger.error({ err: err.message }, '[Settings] Error changing password:');
     res.status(500).json({ error: 'Failed to change password' });
@@ -217,57 +206,25 @@ router.patch('/organization', requireRole('owner', 'admin'), async (req: AuthReq
   try {
     const { name, iorNumber, einNumber, address, phone, website } = req.body;
 
-    // Read the previous values so the audit row can show the diff.
-    // Org IOR/EIN flow into every CBP submission downstream — anyone who
-    // rewrites them silently is the most dangerous insider action in the
-    // app, hence the audit entry below (audit Phase 7).
-    const before = await prisma.organization.findUnique({
-      where: { id: req.user!.orgId },
-      select: { name: true, iorNumber: true, einNumber: true, address: true, phone: true, website: true },
-    });
-
-    const updated = await prisma.organization.update({
-      where: { id: req.user!.orgId },
-      data: {
-        ...(name !== undefined && { name }),
-        ...(iorNumber !== undefined && { iorNumber }),
-        ...(einNumber !== undefined && { einNumber }),
-        ...(address !== undefined && { address }),
-        ...(phone !== undefined && { phone }),
-        ...(website !== undefined && { website }),
-      },
-      select: {
-        id: true,
-        name: true,
-        iorNumber: true,
-        einNumber: true,
-        ccEnvironment: true,
-        address: true,
-        phone: true,
-        website: true,
-      },
+    // Org IOR/EIN flow into every CBP submission downstream: whoever rewrites
+    // them is in the history, with what stood there before.
+    const orgId = req.user!.orgId;
+    const KEPT = { name: true, iorNumber: true, einNumber: true, address: true, phone: true, website: true } as const;
+    const updated = await prisma.$transaction(async (tx) => {
+      // Held until the end, so two saves at once each tell what they changed.
+      await tx.$queryRaw`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+      const before = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: KEPT });
+      const { id, ccEnvironment, ...after } = await tx.organization.update({
+        where: { id: orgId },
+        data: { name, iorNumber, einNumber, address, phone, website },
+        select: { id: true, ccEnvironment: true, ...KEPT },
+      });
+      const changes = changesBetween(before, after);
+      if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'organization.updated', entityType: 'organization', entityId: orgId, changes });
+      return { id, ccEnvironment, ...after };
     });
 
     res.json(updated);
-
-    const meta = getRequestMeta(req);
-    writeAuditLog({
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      action: 'organization.updated',
-      entityType: 'organization',
-      entityId: req.user!.orgId,
-      oldValue: before ?? undefined,
-      newValue: {
-        name: updated.name,
-        iorNumber: updated.iorNumber,
-        einNumber: updated.einNumber,
-        address: updated.address,
-        phone: updated.phone,
-        website: updated.website,
-      },
-      ...meta,
-    });
   } catch (err: any) {
     logger.error({ err: err.message }, '[Settings] Error updating organization:');
     res.status(500).json({ error: 'Failed to update organization' });
@@ -282,7 +239,9 @@ router.get('/audit-log', async (req: AuthRequest, res: Response): Promise<void> 
     const entityType = req.query.entityType as string;
     const action = req.query.action as string;
 
-    const where: any = { orgId: req.user!.orgId };
+    // Everything in the company for its owners and admins; the others see what they did themselves.
+    const seesAll = req.user!.role === 'owner' || req.user!.role === 'admin';
+    const where: any = { orgId: req.user!.orgId, ...(!seesAll && { userId: req.user!.id }) };
     if (entityType) where.entityType = entityType;
     if (action) where.action = { contains: action, mode: 'insensitive' };
 
@@ -374,7 +333,8 @@ router.get('/entry-blocks', async (req: AuthRequest, res: Response): Promise<voi
  * Register an entry number block for an org: from Settings by its owner or
  * admin, or from /admin by MyCargoLens staff. One set of rules for both.
  */
-export async function createEntryBlockFor(orgId: string, userId: string, req: Request, res: Response): Promise<void> {
+export async function createEntryBlockFor(by: Person, req: Request, res: Response): Promise<void> {
+  const { orgId } = by;
   const parsed = entryBlockCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Validation failed', issues: parsed.error.issues });
@@ -415,25 +375,12 @@ export async function createEntryBlockFor(orgId: string, userId: string, req: Re
     return;
   }
 
-  const block = await prisma.entryNumberBlock.create({
-    data: {
-      orgId,
-      filerCode,
-      rangeStart,
-      rangeEnd,
-      nextSequence: rangeStart,
-      label: label ?? null,
-    },
-  });
-
-  await writeAuditLog({
-    orgId,
-    userId,
-    action: 'entry_block.create',
-    entityType: 'entry_number_block',
-    entityId: block.id,
-    newValue: { filerCode, rangeStart, rangeEnd },
-    ...getRequestMeta(req),
+  const block = await prisma.$transaction(async (tx) => {
+    const made = await tx.entryNumberBlock.create({
+      data: { orgId, filerCode, rangeStart, rangeEnd, nextSequence: rangeStart, label: label ?? null },
+    });
+    await record(tx, by, { action: 'entry_block.create', entityType: 'entry_number_block', entityId: made.id, details: { filerCode, rangeStart, rangeEnd } });
+    return made;
   });
 
   res.status(201).json({ data: serializeEntryBlock(block) });
@@ -441,7 +388,7 @@ export async function createEntryBlockFor(orgId: string, userId: string, req: Re
 
 // POST /api/v1/settings/entry-blocks — register a new block
 router.post('/entry-blocks', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
-  await createEntryBlockFor(req.user!.orgId, req.user!.id, req, res);
+  await createEntryBlockFor(actorOf(req), req, res);
 });
 
 // PATCH /api/v1/settings/entry-blocks/:id — activate/deactivate, relabel, extend
@@ -488,24 +435,13 @@ router.patch('/entry-blocks/:id', requireRole('owner', 'admin'), async (req: Aut
     }
   }
 
-  const updated = await prisma.entryNumberBlock.update({
-    where: { id: block.id },
-    data: {
-      ...(parsed.data.active !== undefined && { active: parsed.data.active }),
-      ...(parsed.data.label !== undefined && { label: parsed.data.label }),
-      ...(parsed.data.rangeEnd !== undefined && { rangeEnd: parsed.data.rangeEnd }),
-    },
-  });
-
-  await writeAuditLog({
-    orgId: req.user!.orgId,
-    userId: req.user!.id,
-    action: 'entry_block.update',
-    entityType: 'entry_number_block',
-    entityId: block.id,
-    oldValue: { active: block.active, label: block.label, rangeEnd: block.rangeEnd },
-    newValue: parsed.data,
-    ...getRequestMeta(req),
+  const updated = await prisma.$transaction(async (tx) => {
+    const { active, label, rangeEnd } = parsed.data;
+    const after = await tx.entryNumberBlock.update({ where: { id: block.id }, data: { active, label, rangeEnd } });
+    const seen = (b: typeof after) => ({ active: b.active, label: b.label, rangeEnd: b.rangeEnd });
+    const changes = changesBetween(seen(block), seen(after));
+    if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'entry_block.update', entityType: 'entry_number_block', entityId: block.id, details: { filerCode: block.filerCode }, changes });
+    return after;
   });
 
   res.json({ data: serializeEntryBlock(updated) });

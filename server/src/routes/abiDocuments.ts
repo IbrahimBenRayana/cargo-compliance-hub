@@ -314,7 +314,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       return;
     }
     // Saved importers: remember a completed declaration for the next entry.
-    rememberImporter(orgId, (saved.doc.payload as { ior?: never }).ior, req.user!).catch((err) =>
+    rememberImporter(actorOf(req), (saved.doc.payload as { ior?: never }).ior, req.user!.email).catch((err) =>
       logger.warn({ err, docId: id }, '[AbiDocuments] saving the importer profile failed')
     );
     res.json({ data: saved.doc });

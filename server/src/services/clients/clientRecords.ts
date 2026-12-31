@@ -204,7 +204,13 @@ export function clientRecords<R extends Base, I extends object, V extends object
       });
     },
 
-    getFile: (actor: Actor, clientId: string, id: string, documentId: string) => fileOf(prisma, actor, clientId, id, documentId),
+    /** Whoever gets it takes it: that is in the history before the file leaves. */
+    async getFile(actor: Actor, clientId: string, id: string, documentId: string) {
+      const [r, doc] = await Promise.all([find(prisma, actor, clientId, id), fileOf(prisma, actor, clientId, id, documentId)]);
+      if (!r || !doc) return null;
+      await audit(prisma, actor, r, 'file_downloaded', { documentId: doc.id, fileName: doc.fileName });
+      return doc;
+    },
 
     /** Hidden, not erased. */
     async removeFile(actor: Actor, clientId: string, id: string, documentId: string): Promise<Answer> {

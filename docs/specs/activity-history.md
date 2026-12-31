@@ -38,7 +38,7 @@ Done when:
 ## Screens
 
 - **History on each filing** (entry, ISF, in-bond, air waybill, client): newest first; date, person, what happened in plain words, and what changed when opened. Everybody who may open the filing sees it.
-- **Settings, Activity:** the present list, for owners and admins, with filters for person, period and kind, and a CSV download. A person without that role sees their own actions, as now.
+- **Settings, Activity:** the present list, for owners and admins, with filters for person, period and kind, and a CSV download. A person without that role sees their own actions. The server has done so since task 3; before, every member could read all of it.
 
 ## Data
 
@@ -47,8 +47,8 @@ Done when:
 ## Tasks
 
 1. Table, trigger, seals, daily check, alert. Tests: a changed, a deleted and an inserted old row are each found; deleting a user keeps the name; the old version can still write.
-2. `record`, `actorOf`, `changes` with masking; ISF and entry: create, edit, delete, copy, reopen, and CBP's answer.
-3. In-bond, air, templates, importer profiles, documents (download too), webhooks, keys, company settings, members. The route test.
+2. (done) `record`, `actorOf`, `changes` with masking; ISF and entry: create, edit, delete, copy, reopen, and CBP's answer.
+3. (done) In-bond, air, templates, importer profiles, documents (download too), webhooks, keys, company settings, members. The route test.
 4. History on each filing.
 5. Settings, Activity: filters and download.
 6. Two independent reviews, then staging.

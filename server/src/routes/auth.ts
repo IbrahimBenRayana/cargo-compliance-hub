@@ -10,6 +10,7 @@ import { env } from '../config/env.js';
 import { seesRollout } from '../services/rollout.js';
 import { authMiddleware, AuthRequest, REFRESH_COOKIE, verifyRefreshToken } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { record } from '../services/history/record.js';
 import { endMembership } from '../services/approvals/team.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 import { sendWelcomeEmail, sendVerificationCodeEmail, sendPasswordResetEmail } from '../services/email.js';
@@ -286,6 +287,10 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
             data: { ...userData, isActive: true, isPlatformAdmin: false, mfaEnabled: false, mfaSecretEnc: null, refreshToken: null },
           })
         : await tx.user.create({ data: userData });
+      await record(tx, { orgId: org.id, userId: user.id, via: 'APP', ...getRequestMeta(req) }, {
+        action: 'user.registered', entityType: 'user', entityId: user.id,
+        details: { email: user.email, ...(invitation ? { invitationId: invitation.id, role } : { companyName: org.name }) },
+      });
 
       return { org, user };
     });
@@ -348,15 +353,6 @@ router.post('/register', authLimiter, async (req: Request, res: Response): Promi
         // Non-fatal — the user can hit /resend from the verify page.
       }
     })();
-
-    // Audit log (fire-and-forget)
-    const meta = getRequestMeta(req);
-    writeAuditLog({
-      orgId: result.org.id, userId: result.user.id,
-      action: 'user.registered', entityType: 'user', entityId: result.user.id,
-      newValue: { email: data.email, companyName: data.companyName },
-      ...meta,
-    });
 
     // Send welcome email (fire-and-forget)
     sendWelcomeEmail({
@@ -842,19 +838,14 @@ router.post('/set-password', authLimiter, async (req: Request, res: Response): P
   }
 
   const passwordHash = await bcrypt.hash(parsed.data.password, 12);
-  await prisma.user.update({
-    where: { id: userId },
-    // Clearing the refresh token signs out every existing session, so a reset
-    // locks out whoever may have had the old password.
-    data: { passwordHash, emailVerified: true, refreshToken: null },
-  });
-
-  writeAuditLog({
-    userId,
-    action: 'user.password_set',
-    entityType: 'user',
-    entityId: userId,
-    ...getRequestMeta(req),
+  await prisma.$transaction(async (tx) => {
+    const { orgId } = await tx.user.update({
+      where: { id: userId },
+      // Clearing the refresh token signs out every existing session, so a reset
+      // locks out whoever may have had the old password.
+      data: { passwordHash, emailVerified: true, refreshToken: null },
+    });
+    await record(tx, { orgId, userId, via: 'APP', ...getRequestMeta(req) }, { action: 'user.password_set', entityType: 'user', entityId: userId });
   });
 
   res.json({ success: true });

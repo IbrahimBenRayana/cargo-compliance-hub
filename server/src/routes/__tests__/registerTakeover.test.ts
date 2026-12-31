@@ -13,6 +13,7 @@ const { prisma } = vi.hoisted(() => {
     user: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     passwordSetupToken: { updateMany: vi.fn(), count: vi.fn() },
     filingApprover: { findMany: async () => [] },
+    auditLog: { create: vi.fn() },
     $queryRaw: async () => [{ scope: 'OFF', emergencySend: false }],
     $transaction: vi.fn(),
   };

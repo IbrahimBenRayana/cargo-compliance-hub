@@ -20,6 +20,7 @@ import { classifyHandler } from '../services/htsClassifier/http.js';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
+import { actorOf, record } from '../services/history/record.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
@@ -1185,8 +1186,9 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
 // pending candidates; admins inspect, fill
 // in case # + HTS prefixes, then promote to active (or dismiss).
 
-router.post('/admin/add-cvd/sync', requirePlatformAdmin, async (_req: AuthRequest, res: Response): Promise<void> => {
+router.post('/admin/add-cvd/sync', requirePlatformAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
   const result = await syncFromFederalRegister();
+  await record(prisma, { ...actorOf(req), via: 'STAFF' }, { action: 'add_cvd.synced', entityType: 'add_cvd_order', entityId: null });
   invalidateAddCvdCache();
   res.json(result);
 });
@@ -1216,14 +1218,18 @@ router.post('/admin/add-cvd/pending/:id/approve', requirePlatformAdmin, async (r
     res.status(400).json({ error: 'case is required (string)', details: parsed.error.flatten() });
     return;
   }
-  const updated = await prisma.addCvdOrder.update({
-    where: { id },
-    data: {
-      status:      'active',
-      case:        parsed.data.case,
-      htsPrefixes: parsed.data.htsPrefixes ?? [],
-      ...(parsed.data.note !== undefined ? { note: parsed.data.note } : {}),
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    const after = await tx.addCvdOrder.update({
+      where: { id },
+      data: {
+        status:      'active',
+        case:        parsed.data.case,
+        htsPrefixes: parsed.data.htsPrefixes ?? [],
+        ...(parsed.data.note !== undefined ? { note: parsed.data.note } : {}),
+      },
+    });
+    await record(tx, { ...actorOf(req), via: 'STAFF' }, { action: 'add_cvd.approved', entityType: 'add_cvd_order', entityId: id, details: { case: after.case, htsPrefixes: after.htsPrefixes } });
+    return after;
   });
   invalidateAddCvdCache();
   res.json(updated);
@@ -1235,9 +1241,10 @@ router.post('/admin/add-cvd/pending/:id/dismiss', requirePlatformAdmin, async (r
     res.status(400).json({ error: 'Invalid id' });
     return;
   }
-  const updated = await prisma.addCvdOrder.update({
-    where: { id },
-    data:  { status: 'dismissed' },
+  const updated = await prisma.$transaction(async (tx) => {
+    const after = await tx.addCvdOrder.update({ where: { id }, data: { status: 'dismissed' } });
+    await record(tx, { ...actorOf(req), via: 'STAFF' }, { action: 'add_cvd.dismissed', entityType: 'add_cvd_order', entityId: id });
+    return after;
   });
   res.json(updated);
 });

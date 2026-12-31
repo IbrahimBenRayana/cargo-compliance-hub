@@ -11,6 +11,7 @@ const { prisma, env, email } = vi.hoisted(() => ({
     entryNumberBlock: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
     user: { findUnique: vi.fn(), create: vi.fn() },
     subscription: { create: vi.fn() },
+    auditLog: { create: vi.fn() },
     $transaction: vi.fn(),
   },
   env: { ABI_TRANSPORT: 'mock', CBP_ENVIRONMENT: 'NONE', EMAIL_USER: 'u', EMAIL_PASS: 'p' } as Record<string, unknown>,
@@ -25,7 +26,6 @@ vi.mock('../../services/passwordSetup.js', () => ({ issuePasswordSetupToken: vi.
 
 import router from '../admin.js';
 import { env as liveEnv } from '../../config/env.js';
-import { writeAuditLog } from '../../services/auditLog.js';
 
 interface Layer { route?: { path: string; methods: Record<string, boolean>; stack: { handle: (...a: unknown[]) => unknown }[] } }
 async function call(method: string, path: string, body: object = {}) {
@@ -40,6 +40,7 @@ const connect = (ABI_TRANSPORT: string, CBP_ENVIRONMENT: string) => Object.assig
 beforeEach(() => {
   vi.clearAllMocks();
   connect('mock', 'NONE');
+  prisma.$transaction.mockImplementation(async (work: (tx: unknown) => unknown) => work(prisma));
   Object.assign(liveEnv, { EMAIL_USER: 'u', EMAIL_PASS: 'p' });
   prisma.organization.findUnique.mockResolvedValue({ id: 'o1' });
   prisma.orgCbpConfig.findFirst.mockResolvedValue(null);
@@ -73,7 +74,7 @@ describe('POST /admin/organizations/:id/entry-blocks', () => {
     const res = await add();
     expect(res.statusCode).toBe(201);
     expect(prisma.entryNumberBlock.create.mock.calls[0][0].data).toMatchObject({ orgId: 'o1', filerCode: 'ABC', rangeStart: 1000, rangeEnd: 1999, nextSequence: 1000 });
-    expect(writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'o1', userId: 'staff', action: 'entry_block.create' }));
+    expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({ orgId: 'o1', userId: 'staff', via: 'STAFF', action: 'entry_block.create' });
   });
 
   it('refuses a range that overlaps any block of that filer code, in any org', async () => {

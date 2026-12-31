@@ -341,8 +341,8 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
     const lines = buildInbondEvent(input);
     // Native on: the event is only recorded; CBP's verdict moves the filing.
     const legacyStatusChange = !nativeFor(req) && EVENT_STATUS[parsed.data.action];
-    const [event] = await prisma.$transaction([
-      prisma.inbondEvent.create({
+    const event = await prisma.$transaction(async (tx) => {
+      const made = await tx.inbondEvent.create({
         data: {
           filingId: existing.id,
           action: parsed.data.action,
@@ -351,16 +351,11 @@ router.post('/:id/events', async (req: AuthRequest, res: Response): Promise<void
           occurredAt: occurred,
           status: 'RECORDED',
         },
-      }),
-      ...(legacyStatusChange
-        ? [
-            prisma.inbondFiling.update({
-              where: { id: existing.id },
-              data: { status: EVENT_STATUS[parsed.data.action] },
-            }),
-          ]
-        : []),
-    ]);
+      });
+      if (legacyStatusChange) await tx.inbondFiling.update({ where: { id: existing.id }, data: { status: EVENT_STATUS[parsed.data.action] } });
+      await record(tx, actorOf(req), { action: 'inbond.event_recorded', entityType: 'inbond_filing', entityId: existing.id, details: { eventId: made.id, event: made.action, occurredAt: wire } });
+      return made;
+    });
     res.status(201).json({ event, wireLines: lines });
   } catch (err) {
     const issues = issuesFrom(err);
@@ -427,18 +422,22 @@ router.post('/:id/reopen', async (req: AuthRequest, res: Response): Promise<void
     res.status(409).json({ error: allowed.reason, code: 'INBOND_ACTION_NOT_ALLOWED' });
     return;
   }
-  const claimed = await prisma.inbondFiling.updateMany({
-    where: { id: existing.id, status: existing.status, pendingAction: null },
-    data: { status: 'DRAFT', wireText: null },
+  const reopened = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.inbondFiling.updateMany({
+      where: { id: existing.id, status: existing.status, pendingAction: null },
+      data: { status: 'DRAFT', wireText: null },
+    });
+    if (count === 0) return false;
+    await tx.inbondStatusHistory.create({
+      data: { filingId: existing.id, status: 'DRAFT', message: `Reopened from ${existing.status.toLowerCase()} for correction`, changedById: req.user!.id },
+    });
+    await record(tx, actorOf(req), { action: 'inbond.reopened', entityType: 'inbond_filing', entityId: existing.id, details: { was: existing.status } });
+    return true;
   });
-  if (claimed.count === 0) {
+  if (!reopened) {
     res.status(409).json({ error: 'This in-bond changed while you were reopening it; reload and try again.' });
     return;
   }
-  await prisma.inbondStatusHistory.create({
-    data: { filingId: existing.id, status: 'DRAFT', message: `Reopened from ${existing.status.toLowerCase()} for correction`, changedById: req.user!.id },
-  });
-  await audit(req, 'inbond.reopened', 200);
   const filing = await prisma.inbondFiling.findUnique({ where: { id: existing.id } });
   res.json({ filing });
 });

@@ -3,19 +3,20 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma, email } = vi.hoisted(() => ({
   prisma: {
+    auditLog: { create: vi.fn() },
+    $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(prisma),
     orgInvitation: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     user: { findFirst: vi.fn() },
     organization: { findUnique: vi.fn() },
   },
   email: { sendInvitationEmail: vi.fn(async () => true) },
-}));
+})) as unknown as { prisma: Record<string, Record<string, ReturnType<typeof vi.fn>>>; email: { sendInvitationEmail: ReturnType<typeof vi.fn> } };
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getRequestMeta: () => ({}) }));
 vi.mock('../../services/email.js', () => email);
 
 import router from '../organization.js';
-import { writeAuditLog } from '../../services/auditLog.js';
 
 type Handler = (req: unknown, res: unknown, next: () => void) => unknown;
 interface Layer { route?: { path: string; methods: Record<string, boolean>; stack: { handle: Handler }[] } }
@@ -82,8 +83,8 @@ describe('POST /organization/invitations/:id/link', () => {
     expect(prisma.orgInvitation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'i1', orgId: 'o1', status: 'pending', expiresAt: { gt: expect.any(Date) } },
     }));
-    expect(JSON.stringify(vi.mocked(writeAuditLog).mock.calls)).toContain('invitation.link_copied');
-    expect(JSON.stringify(vi.mocked(writeAuditLog).mock.calls)).not.toContain('SECRET-TOKEN');
+    expect(JSON.stringify(prisma.auditLog.create.mock.calls)).toContain('invitation.link_copied');
+    expect(JSON.stringify(prisma.auditLog.create.mock.calls)).not.toContain('SECRET-TOKEN');
   });
 
   it.each(['operator', 'viewer'])('refuses the %s', async (role) => {

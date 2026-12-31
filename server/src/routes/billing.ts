@@ -19,7 +19,8 @@ import { getOrgEntitlements } from '../services/entitlements.js';
 import type { OrgPricing } from '../services/pricing.js';
 import { retryOrgCharges } from '../services/shipmentBilling.js';
 import { notify } from '../services/notifications.js';
-import { writeAuditLog } from '../services/auditLog.js';
+import { changesBetween } from '../services/history/changes.js';
+import { actorOf, record } from '../services/history/record.js';
 import { env } from '../config/env.js';
 import logger from '../config/logger.js';
 
@@ -285,19 +286,14 @@ router.post('/select-tier', requireRole('owner', 'admin'), async (req: AuthReque
   const hasCard = !!existing?.defaultPaymentMethodId;
   // Preserve a delinquency; otherwise card-on-file if a card exists, else incomplete.
   const status = existing?.status === 'delinquent' ? 'delinquent' : hasCard ? 'card_on_file' : 'incomplete';
-  await prisma.subscription.upsert({
-    where: { orgId },
-    update: { planId: plan.id, status },
-    create: { orgId, planId: plan.id, status: 'incomplete' },
-  });
-  writeAuditLog({
-    orgId,
-    userId: req.user!.id,
-    action: 'billing.tier_selected',
-    entityType: 'subscription',
-    entityId: orgId,
-    oldValue: existing ? { planId: existing.planId } : undefined,
-    newValue: { planId: plan.id },
+  await prisma.$transaction(async (tx) => {
+    const saved = await tx.subscription.upsert({
+      where: { orgId },
+      update: { planId: plan.id, status },
+      create: { orgId, planId: plan.id, status: 'incomplete' },
+    });
+    const changes = changesBetween({ planId: existing?.planId }, { planId: plan.id });
+    if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'billing.tier_selected', entityType: 'subscription', entityId: saved.id, changes });
   });
   const ent = await getOrgEntitlements(orgId);
   res.json({ planId: plan.id, canFile: ent.canFile, cardOnFile: ent.cardOnFile });
@@ -374,13 +370,9 @@ router.post('/card', requireRole('owner', 'admin'), requireVerifiedEmail, requir
   }
   const pm = await setDefaultPaymentMethod(sub.stripeCustomerId, pmId);
   await recordPaymentMethod(orgId, pm);
-  writeAuditLog({
-    orgId,
-    userId: req.user!.id,
-    action: pm.type === 'card' ? 'billing.card_saved' : 'billing.bank_account_saved',
-    entityType: 'subscription',
-    entityId: orgId,
-    newValue: pm.type === 'card' ? { brand: pm.brand, last4: pm.last4 } : { bankName: pm.bankName, last4: pm.last4 },
+  await record(prisma, actorOf(req), {
+    action: pm.type === 'card' ? 'billing.card_saved' : 'billing.bank_account_saved', entityType: 'subscription', entityId: sub.id,
+    details: pm.type === 'card' ? { brand: pm.brand, last4: pm.last4 } : { bankName: pm.bankName, last4: pm.last4 },
   });
   const ent = await getOrgEntitlements(orgId);
   res.json({ card: pm.type === 'card' ? pm : null, bankAccount: pm.type === 'us_bank_account' ? pm : null, canFile: ent.canFile });

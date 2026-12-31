@@ -9,8 +9,10 @@ const { prisma } = vi.hoisted(() => ({
   prisma: {
     subscription: { findUnique: vi.fn(), update: vi.fn() },
     shipmentCharge: { count: vi.fn() },
+    auditLog: { create: vi.fn() },
+    $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(prisma),
   },
-}));
+})) as unknown as { prisma: Record<string, Record<string, ReturnType<typeof vi.fn>>> };
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getRequestMeta: () => ({}) }));
 

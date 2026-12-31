@@ -1353,22 +1353,18 @@ router.post('/:id/save-template', filingMutationLimiter, async (req: AuthRequest
     commodities: filing.commodities,
   };
 
-  const template = await prisma.filingTemplate.create({
-    data: {
-      orgId: req.user!.orgId,
-      createdById: req.user!.id,
-      name: name.trim(),
-      filingType: filing.filingType,
-      templateData: templateData as any,
-    },
-  });
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'template.created', entityType: 'filing_template', entityId: template.id,
-    newValue: { name: template.name, filingType: template.filingType, sourceFilingId: filing.id },
-    ...meta,
+  const template = await prisma.$transaction(async (tx) => {
+    const made = await tx.filingTemplate.create({
+      data: {
+        orgId: req.user!.orgId,
+        createdById: req.user!.id,
+        name: name.trim(),
+        filingType: filing.filingType,
+        templateData: templateData as any,
+      },
+    });
+    await record(tx, actorOf(req), { action: 'template.created', entityType: 'filing_template', entityId: made.id, details: { name: made.name, filingType: made.filingType, sourceFilingId: filing.id } });
+    return made;
   });
 
   res.status(201).json(template);

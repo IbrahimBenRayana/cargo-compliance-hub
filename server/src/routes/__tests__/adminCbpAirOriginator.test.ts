@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const { prisma } = vi.hoisted(() => {
   const p = {
     organization: { findUnique: vi.fn() },
+    auditLog: { create: vi.fn() },
     orgCbpConfig: { findFirst: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
     $transaction: (work: (tx: unknown) => unknown) => work(p),
   };

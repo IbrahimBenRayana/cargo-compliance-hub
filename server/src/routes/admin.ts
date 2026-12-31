@@ -21,7 +21,9 @@ import { randomBytes } from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { getRequestMeta } from '../services/auditLog.js';
+import { changesBetween } from '../services/history/changes.js';
+import { record, staffActorOf } from '../services/history/record.js';
 import { endMembership, lockTeam, nameHolderAsStaff, TeamRefusal } from '../services/approvals/team.js';
 import { issuePasswordSetupToken } from '../services/passwordSetup.js';
 import { sendAccountSetupEmail } from '../services/email.js';
@@ -201,7 +203,6 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
       return;
     }
   }
-  const before = await prisma.orgCbpConfig.findUnique({ where: { orgId } });
   const data = {
     ...(d.gateway !== undefined && { gateway: d.gateway }),
     ...(d.filerCode !== undefined && { filerCode: d.filerCode }),
@@ -217,22 +218,21 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
   const config = await prisma.$transaction(async (tx) => {
     // The legacy route cannot carry approvals; turning them on takes the same lock.
     if (d.gateway === 'CC' && (await lockTeam(tx, orgId)).scope !== 'OFF') return null;
-    return tx.orgCbpConfig.upsert({ where: { orgId }, create: { orgId, ...data }, update: data });
+    const before = await tx.orgCbpConfig.findUnique({ where: { orgId } });
+    const after = await tx.orgCbpConfig.upsert({ where: { orgId }, create: { orgId, ...data }, update: data });
+    // The company's owners read this too, so of our own notes only that they changed.
+    const seen = ({ gateway, filerCode, isfFilerModeDefault, airAmsOriginator, serviceCenterApprovedAt, serviceCenterApprovedBy }: typeof after) =>
+      ({ gateway, filerCode, isfFilerModeDefault, airAmsOriginator, serviceCenterApprovedAt: serviceCenterApprovedAt?.toISOString() ?? null, serviceCenterApprovedBy });
+    await record(tx, staffActorOf(req, orgId), {
+      action: 'admin.org_cbp_config_set', entityType: 'organization', entityId: orgId,
+      ...((before?.notes ?? null) !== after.notes && { details: { notesChanged: true } }), changes: changesBetween(before ? seen(before) : {}, seen(after)),
+    });
+    return after;
   });
   if (!config) {
     res.status(409).json({ error: 'This organization approves filings before they go to CBP, which the legacy route cannot do. Its licence holder has to turn approvals off first.', code: 'APPROVALS_ON' });
     return;
   }
-  writeAuditLog({
-    orgId,
-    userId: req.user!.id,
-    action: 'admin.org_cbp_config_set',
-    entityType: 'organization',
-    entityId: orgId,
-    oldValue: before ?? undefined,
-    newValue: config,
-    ...getRequestMeta(req),
-  });
   res.json({ cbp: config });
 });
 
@@ -263,7 +263,7 @@ router.get('/organizations/:id/entry-blocks', async (req: AuthRequest, res: Resp
 
 // POST /api/v1/admin/organizations/:id/entry-blocks
 router.post('/organizations/:id/entry-blocks', async (req: AuthRequest, res: Response): Promise<void> => {
-  await createEntryBlockFor(String(req.params.id), req.user!.id, req, res);
+  await createEntryBlockFor(staffActorOf(req, String(req.params.id)), req, res);
 });
 
 const provisionSchema = z.object({
@@ -324,6 +324,7 @@ router.post('/organizations', async (req: AuthRequest, res: Response): Promise<v
     await tx.subscription.create({
       data: { orgId: org.id, planId: tier.id, status: 'active' },
     });
+    await record(tx, staffActorOf(req, org.id), { action: 'admin.org_provisioned', entityType: 'organization', entityId: org.id, details: { companyName: org.name, planId: tier.id, ownerEmail: owner.email } });
     return { org, owner };
   });
 
@@ -339,15 +340,6 @@ router.post('/organizations', async (req: AuthRequest, res: Response): Promise<v
     expiresInDays,
   }, org.id);
 
-  writeAuditLog({
-    orgId: org.id,
-    userId: req.user!.id,
-    action: 'admin.org_provisioned',
-    entityType: 'organization',
-    entityId: org.id,
-    newValue: { companyName: org.name, planId: tier.id, ownerEmail: owner.email },
-    ...getRequestMeta(req),
-  });
   logger.info({ orgId: org.id, planId: tier.id, by: req.user!.email }, '✓ Client org provisioned');
 
   res.status(201).json({
@@ -378,21 +370,16 @@ router.patch('/organizations/:id/plan', async (req: AuthRequest, res: Response):
   // Keep a delinquency (billing audit G2): a plan change must not forgive an
   // unpaid charge or re-open filing. The hourly sweep keeps retrying it.
   const status = statusAfterPlanChange(existing);
-  const sub = await prisma.subscription.upsert({
-    where: { orgId },
-    update: { planId: tier.id, status },
-    create: { orgId, planId: tier.id, status },
-  });
-
-  writeAuditLog({
-    orgId,
-    userId: req.user!.id,
-    action: 'admin.org_plan_changed',
-    entityType: 'subscription',
-    entityId: sub.id,
-    oldValue: { planId: existing?.planId ?? null, status: existing?.status ?? null },
-    newValue: { planId: tier.id, status },
-    ...getRequestMeta(req),
+  await prisma.$transaction(async (tx) => {
+    const sub = await tx.subscription.upsert({
+      where: { orgId },
+      update: { planId: tier.id, status },
+      create: { orgId, planId: tier.id, status },
+    });
+    await record(tx, staffActorOf(req, orgId), {
+      action: 'admin.org_plan_changed', entityType: 'subscription', entityId: sub.id,
+      changes: changesBetween({ planId: existing?.planId, status: existing?.status }, { planId: tier.id, status }),
+    });
   });
 
   res.json({ orgId, plan: { id: tier.id, name: tier.name }, status });
@@ -472,24 +459,15 @@ router.put('/organizations/:id/pricing', async (req: AuthRequest, res: Response)
     data.isfCents ??= PILOT_DEFAULTS.isfCents;
     if (isfBands === undefined && existing.isfBands == null) data.isfBands = PILOT_DEFAULTS.isfBands;
   }
-  const updated = await prisma.subscription.update({
-    where: { orgId },
-    data,
-    include: { plan: true },
-  });
-  writeAuditLog({
-    orgId,
-    userId: req.user!.id,
-    action: 'admin.org_pricing_changed',
-    entityType: 'subscription',
-    entityId: existing.id,
-    oldValue: {
-      isfCents: existing.isfCents, entryLinkedCents: existing.entryLinkedCents, entryOnlyCents: existing.entryOnlyCents,
-      billingMode: existing.billingMode, monthlyMinimumCents: existing.monthlyMinimumCents, includedIsfs: existing.includedIsfs,
-      isfBands: existing.isfBands, billingStartsOn: existing.billingStartsOn, billingHold: existing.billingHold,
-    },
-    newValue: data,
-    ...getRequestMeta(req),
+  const updated = await prisma.$transaction(async (tx) => {
+    const after = await tx.subscription.update({ where: { orgId }, data, include: { plan: true } });
+    const seen = (p: typeof existing) => ({
+      isfCents: p.isfCents, entryLinkedCents: p.entryLinkedCents, entryOnlyCents: p.entryOnlyCents,
+      billingMode: p.billingMode, monthlyMinimumCents: p.monthlyMinimumCents, includedIsfs: p.includedIsfs,
+      isfBands: p.isfBands, billingStartsOn: p.billingStartsOn?.toISOString().slice(0, 10), billingHold: p.billingHold,
+    });
+    await record(tx, staffActorOf(req, orgId), { action: 'admin.org_pricing_changed', entityType: 'subscription', entityId: existing.id, changes: changesBetween(seen(existing), seen(after)) });
+    return after;
   });
   res.json({
     orgId,
@@ -571,14 +549,9 @@ router.post('/organizations/:id/invoices', async (req: AuthRequest, res: Respons
     res.status(outcome.httpStatus).json({ error: outcome.error });
     return;
   }
-  writeAuditLog({
-    orgId,
-    userId: req.user!.id,
-    action: 'admin.invoice_drafted',
-    entityType: 'billing_invoice',
-    entityId: outcome.invoice.id,
-    newValue: { period: parsed.data.period, kind: parsed.data.kind, totalCents: outcome.invoice.totalCents },
-    ...getRequestMeta(req),
+  await record(prisma, staffActorOf(req, orgId), {
+    action: 'admin.invoice_drafted', entityType: 'billing_invoice', entityId: outcome.invoice.id,
+    details: { period: parsed.data.period, kind: parsed.data.kind, totalCents: outcome.invoice.totalCents },
   });
   res.status(201).json({ invoice: outcome.invoice });
 });
@@ -600,6 +573,7 @@ router.post('/organizations/:id/resend-setup', async (req: AuthRequest, res: Res
   }
 
   const { token, expiresInDays } = await issuePasswordSetupToken(owner.id);
+  await record(prisma, staffActorOf(req, orgId), { action: 'admin.setup_link_made', entityType: 'user', entityId: owner.id, details: { email: owner.email } });
   const sent = await sendSetupEmail({
     to: owner.email,
     firstName: owner.firstName,
@@ -696,18 +670,16 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response): Promise<void
         where: { id: userId, orgId: target.orgId },
         data: { isActive: body.isActive, ...(body.isActive ? {} : { refreshToken: null }) },
       });
+      await record(tx, staffActorOf(req, target.orgId), {
+        action: body.isActive ? 'admin.user_activated' : 'admin.user_deactivated', entityType: 'user', entityId: target.id,
+        details: { email: target.email, ...(body.reason && { reason: body.reason }) },
+      });
     });
   } catch (err) {
     if (!(err instanceof TeamRefusal)) throw err;
     res.status(err.httpStatus).json({ error: `${err.message} To deactivate them anyway, give a reason.`, code: err.code });
     return;
   }
-  await writeAuditLog({
-    orgId: target.orgId, userId: req.user!.id,
-    action: body.isActive ? 'admin.user_activated' : 'admin.user_deactivated',
-    entityType: 'user', entityId: target.id,
-    ...getRequestMeta(req),
-  });
   res.json({ success: true, isActive: body.isActive });
 });
 
@@ -746,6 +718,7 @@ router.delete('/users/:id', async (req: AuthRequest, res: Response): Promise<voi
       // cascades (tokens, MFA, notifications) or nulls out (audit trail).
       await tx.orgInvitation.deleteMany({ where: { invitedById: target.id } });
       await tx.user.delete({ where: { id: target.id } });
+      await record(tx, staffActorOf(req, target.orgId), { action: 'admin.user_deleted', entityType: 'user', entityId: target.id, details: { email: target.email, role: target.role } });
     });
   } catch (err) {
     // FK race (activity created between the check and the delete).
@@ -756,12 +729,6 @@ router.delete('/users/:id', async (req: AuthRequest, res: Response): Promise<voi
     });
     return;
   }
-  await writeAuditLog({
-    orgId: target.orgId, userId: req.user!.id,
-    action: 'admin.user_deleted', entityType: 'user', entityId: target.id,
-    oldValue: { email: target.email, orgId: target.orgId, role: target.role },
-    ...getRequestMeta(req),
-  });
   logger.info({ email: target.email, orgId: target.orgId }, '[Admin] User hard-deleted, email released');
   res.json({ success: true, releasedEmail: target.email });
 });

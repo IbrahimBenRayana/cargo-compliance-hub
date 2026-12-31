@@ -6,6 +6,9 @@
  * entry, and the entry payload stays the legal declaration.
  */
 import { prisma } from '../config/database.js';
+import { maskNumber } from './clients/clients.js';
+import { changesBetween } from './history/changes.js';
+import { record, type Person } from './history/record.js';
 import { canonicalImporterNumber } from '../abi-engine/records/importerNumber.js';
 
 type IorSlice = {
@@ -74,8 +77,9 @@ export function profileFromIor(
 }
 
 /** Remember the entry's declaration; writes only when the answer changed. */
-export async function rememberImporter(orgId: string, ior: IorSlice | undefined, user: { id: string; email: string }): Promise<void> {
-  const next = profileFromIor(ior, user);
+export async function rememberImporter(by: Person, ior: IorSlice | undefined, email: string): Promise<void> {
+  const { orgId } = by;
+  const next = profileFromIor(ior, { id: by.userId, email });
   if (!next) return;
   const existing = await prisma.importerProfile.findUnique({
     where: { orgId_iorNumber: { orgId, iorNumber: next.iorNumber } },
@@ -91,10 +95,19 @@ export async function rememberImporter(orgId: string, ior: IorSlice | undefined,
   const declared = sameDeclaration && existing
     ? { declaredById: existing.declaredById, declaredByEmail: existing.declaredByEmail, declaredAt: existing.declaredAt }
     : { declaredById: next.declaredById, declaredByEmail: next.declaredByEmail, declaredAt: next.declaredAt };
-  await prisma.importerProfile.upsert({
-    where: { orgId_iorNumber: { orgId, iorNumber: next.iorNumber } },
-    create: { orgId, iorNumber: next.iorNumber, iorNumberType: next.iorNumberType, name, usIorStatus: next.usIorStatus, ctpatStatus, ...declared },
-    update: { name, usIorStatus: next.usIorStatus, ctpatStatus, ...declared },
+  const now = { name, usIorStatus: next.usIorStatus, ctpatStatus };
+  await prisma.$transaction(async (tx) => {
+    const saved = await tx.importerProfile.upsert({
+      where: { orgId_iorNumber: { orgId, iorNumber: next.iorNumber } },
+      create: { orgId, iorNumber: next.iorNumber, iorNumberType: next.iorNumberType, ...now, ...declared },
+      update: { ...now, ...declared },
+    });
+    await record(tx, by, {
+      action: 'importer_profile.saved', entityType: 'importer_profile', entityId: saved.id,
+      // A fresh confirmation of the same answer has no changes, and still is one.
+      details: { importerNumber: maskNumber(next.iorNumber), declaredByEmail: declared.declaredByEmail },
+      changes: changesBetween(existing ? { name: existing.name, usIorStatus: existing.usIorStatus, ctpatStatus: existing.ctpatStatus } : {}, now),
+    });
   });
 }
 

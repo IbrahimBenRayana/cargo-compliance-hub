@@ -21,6 +21,8 @@ export interface HistoryActor {
 }
 
 export const actorOf = (req: AuthRequest): Person => ({ orgId: req.user!.orgId, userId: req.user!.id, via: 'APP', ...getRequestMeta(req) });
+/** One of our own people, on another company. */
+export const staffActorOf = (req: AuthRequest, orgId: string): Person => ({ ...actorOf(req), orgId, via: 'STAFF' });
 export const keyActorOf = (req: ApiRequest): Person => ({ orgId: req.apiContext!.orgId, userId: req.apiContext!.actorUserId, via: 'API', apiKeyId: req.apiContext!.keyId, ...getRequestMeta(req) });
 export const systemActor = (orgId: string): HistoryActor => ({ orgId, userId: null, via: 'SYSTEM' });
 
@@ -30,7 +32,7 @@ export type Person = HistoryActor & { userId: string };
 export interface HistoryEvent {
   action: string;
   entityType: string;
-  entityId: string;
+  entityId: string | null;
   /** Never a whole identity number, a password or a key (changes.ts masks what it compares). */
   details?: Prisma.InputJsonObject;
   changes?: { list: Change[]; more: number };

@@ -24,6 +24,7 @@ import { env } from '../config/env.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { actorOf } from '../services/history/record.js';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -398,16 +399,11 @@ router.post('/disable', authLimiter, authMiddleware, async (req: AuthRequest, re
     }),
     prisma.mfaRecoveryCode.deleteMany({ where: { userId: user.id } }),
     prisma.mfaEmailCode.deleteMany({ where: { userId: user.id } }),
+    // Less protection is never without a trace.
+    prisma.auditLog.create({ data: { ...actorOf(req), action: 'user.mfa_disabled', entityType: 'user', entityId: user.id } }),
   ]);
 
   sendMfaDisabledEmail({ to: user.email, firstName: user.firstName }).catch(() => {});
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: user.orgId, userId: user.id,
-    action: 'user.mfa_disabled', entityType: 'user', entityId: user.id,
-    ...meta,
-  });
 
   res.json({ ok: true });
 });

@@ -9,7 +9,7 @@ const LISTED = 200;
 const LONGEST = 500;
 
 /** Fields that hold the number of a person or company, with or without dashes. */
-const IDENTITY = /(^|\.)(((importer|consignee|owner|buyer|seller)_?number)|ior\.number|principalOnPoa|tax_?payer_?id|tax_?id|ein|ssn|irs_?number|passport_?number|isffilernumber|bondholderid)$/i;
+const IDENTITY = /(^|\.)(((importer|consignee|owner|buyer|seller)_?number)|ior\.number|ior_?number|ein_?number|principalOnPoa|tax_?payer_?id|tax_?id|ein|ssn|irs_?number|passport_?number|isffilernumber|bondholderid)$/i;
 
 const empty = (v: unknown) => v === null || v === undefined || v === '';
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

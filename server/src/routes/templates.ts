@@ -12,7 +12,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { changesBetween } from '../services/history/changes.js';
 import { actorOf, record } from '../services/history/record.js';
 
 const router = Router();
@@ -70,22 +70,18 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
 
-  const template = await prisma.filingTemplate.create({
-    data: {
-      orgId: req.user!.orgId,
-      createdById: req.user!.id,
-      name: name.trim(),
-      filingType: filingType || 'ISF-10',
-      templateData: templateData || {},
-    },
-  });
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'template.created', entityType: 'filing_template', entityId: template.id,
-    newValue: { name: template.name, filingType: template.filingType },
-    ...meta,
+  const template = await prisma.$transaction(async (tx) => {
+    const made = await tx.filingTemplate.create({
+      data: {
+        orgId: req.user!.orgId,
+        createdById: req.user!.id,
+        name: name.trim(),
+        filingType: filingType || 'ISF-10',
+        templateData: templateData || {},
+      },
+    });
+    await record(tx, actorOf(req), { action: 'template.created', entityType: 'filing_template', entityId: made.id, details: { name: made.name, filingType: made.filingType } });
+    return made;
   });
 
   res.status(201).json(template);
@@ -93,27 +89,27 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // ─── PATCH /api/v1/templates/:id — Update template ────────
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const template = await prisma.filingTemplate.findFirst({
-    where: { id: paramId(req), orgId: req.user!.orgId },
-  });
-
-  if (!template) {
-    res.status(404).json({ error: 'Template not found' });
-    return;
-  }
-
+  const id = paramId(req);
+  const orgId = req.user!.orgId;
   const { name, templateData } = req.body;
   const updateData: any = {};
   if (name && typeof name === 'string') updateData.name = name.trim();
   if (templateData) updateData.templateData = templateData;
 
-  await prisma.filingTemplate.updateMany({
-    where: { id: template.id, orgId: req.user!.orgId },
-    data: updateData,
+  const updated = await prisma.$transaction(async (tx) => {
+    // Held until the end, so two saves at once each tell what they changed.
+    await tx.$queryRaw`SELECT 1 FROM filing_templates WHERE id = ${id}::uuid AND org_id = ${orgId}::uuid FOR UPDATE`;
+    const before = await tx.filingTemplate.findFirst({ where: { id, orgId } });
+    if (!before) return null;
+    const after = await tx.filingTemplate.update({ where: { id }, data: updateData });
+    const changes = changesBetween({ name: before.name, templateData: before.templateData }, { name: after.name, templateData: after.templateData });
+    if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'template.updated', entityType: 'filing_template', entityId: id, details: { name: after.name }, changes });
+    return after;
   });
-  const updated = await prisma.filingTemplate.findFirst({
-    where: { id: template.id, orgId: req.user!.orgId },
-  });
+  if (!updated) {
+    res.status(404).json({ error: 'Template not found' });
+    return;
+  }
 
   res.json(updated);
 });
@@ -129,14 +125,9 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
     return;
   }
 
-  await prisma.filingTemplate.deleteMany({ where: { id: template.id, orgId: req.user!.orgId } });
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'template.deleted', entityType: 'filing_template', entityId: template.id,
-    oldValue: { name: template.name },
-    ...meta,
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.filingTemplate.deleteMany({ where: { id: template.id, orgId: req.user!.orgId } });
+    if (count > 0) await record(tx, actorOf(req), { action: 'template.deleted', entityType: 'filing_template', entityId: template.id, details: { name: template.name } });
   });
 
   res.json({ success: true });
