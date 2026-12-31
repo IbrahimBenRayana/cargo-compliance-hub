@@ -707,7 +707,8 @@ gates G1-G7 of `docs/specs/document-extraction.md`:
 | AoC codes, syntax, scope | FDA AoC page + SG per-program AoC tables | transcribed; per-program required logic in code | with SG releases |
 | FDA product codes (7 chars) | **FDA's Product Code Builder API** (CSMS 17-000156, March 2017; docs at accessdata.fda.gov/scripts/ora/pcb/apidocs; base `https://www.accessdata.fda.gov/rest/pcbapi/v1`). It returns each industry's classes, subclasses and process indicators with their names (`/industryclass/{id}`, `/industrysubclass/{id}`, `/industrypic/{id}`), its products (`/industryproduct/{id}`, `/productcodeindustry/{id}`), product name search (`/product/name`) and a single-code check (`/productcode/{code}`). Requests carry `Authorization-User` and `Authorization-Key` headers; keys are requested through FDA's OII Unified Logon or by email to OIIWebApplicationTechTeam@fda.hhs.gov, which also gives help. Until the key is granted: FDA's import refusal data (Data Dashboard CSV and API, weekly) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages into `FdaReferenceProductCode` with sources and first and last seen dates, plus codes from our users' accepted filings (`--filings`, code only, no customer text). **The API's key was granted Dec 30 2026.** `npm run fda:refresh-product-list` reads every level into `server/src/data/fda/productCodeList.generated.json`: FDA's 3,041,333 codes are exactly 19,101 products times the subclasses and process indicators each industry allows (classes 52B, 52D, 52E and 52Y take one of each), so the file holds those, and the command writes nothing unless they give back exactly the codes FDA lists. A person runs it and the change is reviewed; no server holds the key. Import Alerts write `--` for "any packaging or process": FDA takes no such food code on an entry, so the picker leaves those out | weekly, server-side only (the API refuses browser calls) |
 | PGA flags per HTS-10 | CBP, via ABI HTS query (WL) and the HTS file update (VL) | see Flags | see Flags |
-| Import Alerts | FDA (see Import Alert screening) | scheduled fetch | daily |
+| Import refusals | FDA Data Dashboard API (see Past refusals of a firm) | scheduled fetch | weekly |
+| Import Alerts | FDA (see Import Alert screening) | none approved yet | daily once there is |
 | FEI existence and firm name | FDA FEI Portal API (key requested from FDA by email; no published terms) | lookup on save of a party, cached; format check only until we hold a key (Q9) | per lookup, cache 30 days |
 
 ### Flags: which source is authoritative and how it stays fresh
@@ -887,7 +888,43 @@ run, up to 1,137 AI calls.
   only among the codes the answers came from. Its held-out product lines are still unopened; its 47
   held-out vague lines were used in the run above and are development now.
 
-## Import Alert screening
+## Past refusals of a firm (task 13, first part; Ibrahim, Dec 31 2026)
+
+**Why this comes first.** FDA's site does not take automated requests for its Import Alert pages, so the
+daily read below needs an approved source first (Ibrahim asks FDA). FDA does offer its import refusals through an official API
+(Data Dashboard, with our key), and each row carries the firm's FEI, which Import Alerts lack.
+
+**What it is not.** A past refusal is not an Import Alert, and no refusal does not mean no alert. The
+screen says so. It is a warning only: it blocks nothing and asks for no confirmation.
+
+**Data.** `POST https://api-datadashboard.fda.gov/v1/import_refusals`, the last three years, read in full
+once a week, two weeks of dates per request, one request at a time (Dec 31 2026: 113,627 rows,
+20,007 firms, 44,260 entries in 2.5 minutes, exactly FDA's own totals). In FDA's answers
+`statuscode` 400 means success and 412 means no rows. A request whose rows do not add up to FDA's own
+total (after three tries), two weeks of the past without a refusal, or a read far smaller than what we
+hold, changes nothing: we keep the last good copy. The screen
+shows the date of the newest refusal we hold. The job runs only where `FDA_DASHBOARD_USER` and
+`FDA_DASHBOARD_KEY` are set and `FDA_PGA` is not off. `npm run fda:load-refusals` does the same by hand.
+
+**Counting.** A row is one entry line. We count shipments: distinct entries.
+
+**Who is compared.** The manufacturer, grower or consolidator, and the shipper of each FDA line.
+
+| Match | Rule | Said as |
+|---|---|---|
+| Number | the firm's FEI, leading zeros aside | "FDA refused goods from this firm in 3 shipments since January 2024" |
+| Name | no refusal under its FEI, or no FEI given: the same name in the same country, with case, accents, punctuation and legal forms (Ltd, GmbH, PT) left out. All FEIs FDA holds under the name count together | "... from a firm with the same name in the same country", with the city FDA has, "It may be another firm", and "under another FDA number" when the firm has an FEI of its own. A name can stand for many sites: 1,278 of 17,594 have more than one FEI, the most 73 |
+
+Names must be the same, not alike: a near match would warn about strangers. So a name spelled another way
+is missed, which is one more reason to fill in the FEI.
+
+**"Not the same firm".** On a name match with a saved firm the user can say so. It is kept per firm and
+FEI, recorded in the history, shown in one quiet line, and can be undone. A new FEI under the same name
+warns again.
+
+**Open:** confirm FDA's terms for showing this data before customers see it.
+
+## Import Alert screening (waits for an approved source)
 
 ### What FDA publishes (checked 2026-12-18)
 
@@ -938,8 +975,7 @@ job keeps the last good data, marks it stale after 3 days, and the warning text 
 Alert data last updated on <date>". An entry is re-screened at transmit time against the current
 data. Parsing is covered by tests over saved copies of a few alert pages.
 
-Not in version 1: screening against import refusal history (useful context, weaker signal) and
-alerting users when a firm they use is newly listed (a good follow-up once the data is stable).
+Not in version 1: alerting users when a firm they use is newly listed (a good follow-up once the data is stable).
 
 ## Flag
 
@@ -1002,7 +1038,7 @@ npx vitest run src/components/abi-wizard
 2. No FDA-flagged line can be transmitted without data or an allowed disclaimer (test plus CERT).
 3. SO and UC PGA statuses are stored and shown, unknown codes verbatim, within one inbound cycle.
 4. AI suggestion release gate met on the held-out set and recorded here.
-5. Import Alert screening shows possible matches with source and date and never blocks a filing.
+5. Past refusals, and Import Alerts once we may read them, show possible matches with source and date and never block a filing.
 6. The flag is off in production until Ibrahim's go; no public copy changes.
 
 ## Task breakdown (small PRs to `staging`, each green: tests and both typechecks; flag off)
@@ -1023,7 +1059,7 @@ Order is by dependency. Each PR is at most about five files of logic plus tests.
 | 10 | Known product codes loader (refusal data, Import Alert lines) + search picker | 2 | 2-3 days |
 | 11 | AI suggestions + golden set + eval harness; staff-only until the gate passes | 10 | 6-8 days |
 | 12 | CERT runs per program from the wizard; fix what CBP returns | 8, C1 answer | 1-2 weeks elapsed |
-| 13 | Import Alert loader + screening + display | 5, 10 | 4-5 days |
+| 13 | Past refusals first; then Import Alert loader + screening + display | 5, 10; Import Alerts: an approved source from FDA | 4-5 days |
 | 14 | Document extraction FDA mapper | extraction entry mapper | 3-4 days |
 
 **Effort:** about **9 to 13 weeks** of build for tasks 1-13 at the pace of the in-bond and air
@@ -1059,7 +1095,8 @@ Every question for Ibrahim below is settled at its recommended default:
 2. Build starts the week of Jan 11 2027 with the parts that do not touch the wizard; wizard and party
    work only after PR #242 merges.
 3. AI suggestions are in version 1, staff-only until the held-out gate passes.
-4. Import Alert screening is in version 1 as a warning only (task 13).
+4. Import Alert screening is in version 1 as a warning only (task 13). Dec 31 2026: past refusals first,
+   Import Alerts once FDA gives an approved way to read them.
 5. FDA parties live in a separate `PgaParty` table, same UI pattern as saved importers.
 6. No cargo-release-only (SE first) path in version 1.
 7. Prior Notice timing warns, never blocks.

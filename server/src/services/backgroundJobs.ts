@@ -39,6 +39,7 @@ import { checkFilesAgain, checkNewFiles } from './documents/fileCheck.js';
 import { remindOfPowers } from './clients/powerReminders.js';
 import { checkHistoryAndTell, sealHistory } from './history/seals.js';
 import { remindOfSummaries } from './cbp/summaryReminders.js';
+import { loadRefusals } from './pga/fda/refusals/load.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
 import { answersRead, inboundEnvironment, processInbound } from './cbp/inboundJob.js';
@@ -505,6 +506,7 @@ let leadNotifyRetryTask: ScheduledTask | null = null;
 let historySealTask: ScheduledTask | null = null;
 let historyCheckTask: ScheduledTask | null = null;
 let documentCheckAgainTask: ScheduledTask | null = null;
+let fdaRefusalsTask: ScheduledTask | null = null;
 
 /** Retry every unsettled per-shipment charge (failed, 3DS, or stuck after a
  *  Stripe error), for any org — not only delinquent ones (billing audit G1/G2). */
@@ -620,6 +622,15 @@ export function startBackgroundJobs(): void {
     logger.info('[Jobs] Document extraction sweep scheduled — every 5 minutes (UTC)');
   }
 
+  // Not under withAdvisoryLock: reading takes minutes, and that would hold a transaction open. The load locks its own write.
+  if (env.FDA_PGA !== 'off' && env.FDA_DASHBOARD_USER && env.FDA_DASHBOARD_KEY) {
+    fdaRefusalsTask = cron.schedule(CRON.FDA_REFUSALS, () => {
+      tracked('fda-refusals', async () => { logger.info(await loadRefusals(), '[Jobs:FdaRefusals] Done'); })()
+        .catch(err => logger.error({ err }, '[Jobs:FdaRefusals] Kept what we had'));
+    }, cronOpts);
+    logger.info('[Jobs] FDA import refusals scheduled — Sundays at 06:30 UTC');
+  }
+
   // ABI status sweep — the in-process post-send poller only covers ~30s;
   // this cron carries SENT documents to their terminal status (and therefore
   // to notification, webhook, and billing) no matter when CBP responds.
@@ -703,6 +714,7 @@ export function stopBackgroundJobs(): void {
   historySealTask?.stop();
   historyCheckTask?.stop();
   documentCheckAgainTask?.stop();
+  fdaRefusalsTask?.stop();
   powerRemindersTask?.stop();
   summaryRemindersTask?.stop();
   docExtractionSweepTask?.stop();
@@ -723,6 +735,7 @@ export function stopBackgroundJobs(): void {
   historySealTask = null;
   historyCheckTask = null;
   documentCheckAgainTask = null;
+  fdaRefusalsTask = null;
   powerRemindersTask = null;
   summaryRemindersTask = null;
   docExtractionSweepTask = null;

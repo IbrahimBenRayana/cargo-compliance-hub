@@ -2323,10 +2323,48 @@ model PgaParty {
   organization Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy    User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
   products     PgaProductParty[]
+  notSame      PgaPartyNotSame[]
 
   @@unique([id, orgId])
   @@index([orgId, name])
   @@map("pga_parties")
+}
+
+/// Goods FDA refused in the last three years, one row per entry line, replaced
+/// as a whole by each load (services/pga/fda/refusals). FDA's public data: not
+/// org-scoped, read-only to users.
+model FdaImportRefusal {
+  id        BigInt   @id @default(autoincrement())
+  /// FDA's number for the firm, without leading zeros.
+  fei       String   @db.VarChar(10)
+  firmName  String   @map("firm_name") @db.VarChar(200)
+  /// The name without case, accents, punctuation and legal forms.
+  nameKey   String   @map("name_key") @db.VarChar(200)
+  city      String?  @db.VarChar(100)
+  country   String   @db.VarChar(2)
+  product   String?  @db.VarChar(200)
+  refusedOn DateTime @map("refused_on") @db.Date
+  /// The entry the line was on: a shipment is counted once.
+  entry     String   @db.VarChar(40)
+
+  @@index([fei])
+  @@index([nameKey, country])
+  @@index([refusedOn])
+  @@map("fda_import_refusals")
+}
+
+/// A user said that a saved firm is not the one FDA knows by this number.
+model PgaPartyNotSame {
+  partyId String   @map("party_id") @db.Uuid
+  fei     String   @db.VarChar(10)
+  orgId   String   @map("org_id") @db.Uuid
+  saidBy  String?  @map("said_by") @db.Uuid
+  saidAt  DateTime @default(now()) @map("said_at") @db.Timestamptz()
+
+  party PgaParty @relation(fields: [partyId, orgId], references: [id, orgId], onDelete: Cascade)
+
+  @@id([partyId, fei])
+  @@map("pga_party_not_same")
 }
 
 /// What an organization told an agency about a product before, to fill the next

@@ -4,10 +4,8 @@ import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, Firm, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
 import { ComboboxField, SelectField } from '../shared';
 import { FirmPicker } from './FirmPicker';
+import { ABROAD, PastRefusalsOf } from './PastRefusals';
 import { firmsOnEntry, FSVP_EXEMPTIONS, kindOf, MAKERS, placesOf, roleName, rolesFor, seat, unseat, type DraftItem } from './lineData';
-
-/** Roles of firms where the goods come from: the line's own firms are offered first. */
-const ABROAD = new Set(['MF', 'DEQ', 'DFI', 'FDC']);
 
 export function FdaFirms({ choice, declaration, draft, item, issues, showBlank, onChange, onEdited }: {
   choice: FdaChoice; declaration: PgaDeclaration; draft: ABIDocumentDraft; item: DraftItem; issues: PgaDraftIssue[]; showBlank: boolean;
@@ -62,11 +60,14 @@ export function FdaFirms({ choice, declaration, draft, item, issues, showBlank, 
         {shown.map((r) => {
           const value = parties.find((p) => p.role === r.code);
           return (
-            <FirmPicker
-              key={r.code} label={roleName(r)} code={r.code} required={needed(r)} value={value} others={parties.filter((p) => p.role !== r.code)} onEntry={ABROAD.has(r.code) ? [...onEntry].reverse() : onEntry}
-              problems={problems(r.code)} onPick={(firm) => onChange((now) => seat(now, r.code, firm, choice))} onEdited={onEdited}
-              place={`${placesOf(draft)} ${kindOf(declaration)} ${declaration.data!.priorNotice?.kind ?? ''}`} onRemove={value || !needed(r) ? () => remove(r.code) : undefined}
-            />
+            <div key={r.code} className="space-y-1.5">
+              <FirmPicker
+                label={roleName(r)} code={r.code} required={needed(r)} value={value} others={parties.filter((p) => p.role !== r.code)} onEntry={ABROAD.has(r.code) ? [...onEntry].reverse() : onEntry}
+                problems={problems(r.code)} onPick={(firm) => onChange((now) => seat(now, r.code, firm, choice))} onEdited={onEdited}
+                place={`${placesOf(draft)} ${kindOf(declaration)} ${declaration.data!.priorNotice?.kind ?? ''}`} onRemove={value || !needed(r) ? () => remove(r.code) : undefined}
+              />
+              {value && <PastRefusalsOf firm={value} />}
+            </div>
           );
         })}
         {exemptions.length > 0 && (exemption || shown.some((r) => r.code === 'FSV')) && (

@@ -126,6 +126,9 @@ services:
       # stays off until the CBP client rep confirms FDA authorization.
       FDA_PGA: ${FDA_PGA:-off}
       FDA_PGA_PROD_ENABLED: ${FDA_PGA_PROD_ENABLED:-false}
+      # FDA's Data Dashboard API: past import refusals, read weekly; empty = off.
+      FDA_DASHBOARD_USER: ${FDA_DASHBOARD_USER:-}
+      FDA_DASHBOARD_KEY: ${FDA_DASHBOARD_KEY:-}
       # AI product code suggestions: off | staff | all; staff at most until the held-out gate passes.
       FDA_SUGGEST: ${FDA_SUGGEST:-off}
       FDA_AI_MODEL: ${FDA_AI_MODEL:-gpt-5.5}

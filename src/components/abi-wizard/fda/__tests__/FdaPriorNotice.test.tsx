@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({ check: vi.fn(), firms: { search: vi.fn(), get: v
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'admin', features: { fdaPga: true } } }) }));
 vi.mock('@/api/client', () => ({
   fdaApi: { productCodes: vi.fn().mockResolvedValue({ industries: [], usedBefore: [], known: [] }) },
-  pgaApi: { fdaChoices: vi.fn(async () => ({ choices: CHOICES })), check: api.check, fdaHints: vi.fn().mockResolvedValue({ hinted: [] }), firms: api.firms, products: { search: vi.fn().mockResolvedValue([]), add: vi.fn() } },
+  pgaApi: { pastRefusals: async () => ({ since: null, upTo: null, firms: [] }), fdaChoices: vi.fn(async () => ({ choices: CHOICES })), check: api.check, fdaHints: vi.fn().mockResolvedValue({ hinted: [] }), firms: api.firms, products: { search: vi.fn().mockResolvedValue([]), add: vi.fn() } },
 }));
 
 import Step5Invoices from '../../Step5Invoices';

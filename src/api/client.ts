@@ -4,7 +4,7 @@
 
 import { besideThePayload } from '@/lib/entryDraft';
 import { shownAs, type Opened } from '@/lib/openRecord';
-import type { FdaChoice, FdaProduct, FdaProductInput, Firm, FirmInput, PgaDeclaration, PgaDraftIssue } from '@/types/pga';
+import type { FdaChoice, FdaProduct, FdaProductInput, Firm, FirmInput, PgaDeclaration, PgaDraftIssue, FirmToCheck, PastRefusalsAnswer } from '@/types/pga';
 import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameBill';
 import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
@@ -2814,6 +2814,17 @@ export const pgaApi = {
   /** Of these tariff numbers, the ones our table connects with FDA. A hint, not CBP's flag. */
   fdaHints(hts: string[]) {
     return apiFetch<{ hinted: string[] }>('/api/v1/pga/fda/hints', { method: 'POST', body: JSON.stringify({ hts }) });
+  },
+  /** What FDA refused of these firms before, in the order asked. */
+  pastRefusals(firms: FirmToCheck[]) {
+    return apiFetch<PastRefusalsAnswer>('/api/v1/pga/fda/refusals', { method: 'POST', body: JSON.stringify({ firms }) });
+  },
+  /** A saved firm is not the one FDA knows by these numbers. */
+  notSameFirm(partyId: string, feis: string[]) {
+    return apiFetch<{ ok: true }>(`/api/v1/pga/parties/${partyId}/not-same`, { method: 'POST', body: JSON.stringify({ feis }) });
+  },
+  undoNotSameFirm(partyId: string) {
+    return apiFetch<{ ok: true }>(`/api/v1/pga/parties/${partyId}/not-same`, { method: 'DELETE' });
   },
   /** What the agency data on a draft still needs. Nothing is saved. */
   check(entry: object) {

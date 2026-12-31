@@ -14,6 +14,7 @@ import type { Answer } from '../services/clients/clients.js';
 import { searchSchema, type pgaBook } from '../services/pga/book.js';
 import { lookupPgaFlags } from '../services/compliance/pgaFlags.js';
 import { products, productSchema } from '../services/pga/fda/products.js';
+import { firmsSchema, notSameSchema, pastRefusals, sayNotSame, undoNotSame } from '../services/pga/fda/refusals/past.js';
 import { FDA_CHOICES } from '../services/pga/fda/choices.js';
 import { checkDraftPga, pgaEnabledFor } from '../services/pga/index.js';
 import { parties, partySchema } from '../services/pga/parties.js';
@@ -105,7 +106,20 @@ router.post('/check', (req: AuthRequest, res: Response): void => {
   if (input) res.json({ issues: checkDraftPga(input.entry as AbiDocumentBody) });
 });
 
+/** What FDA refused of these firms before. A POST, as searching is; a viewer may ask. */
+router.post('/fda/refusals', async (req: AuthRequest, res: Response): Promise<void> => {
+  const input = parse(firmsSchema, req, res);
+  if (input) res.json(await pastRefusals(req.user!, input.firms));
+});
+
 bookRoutes('/parties', 'party', 'Party', partySchema, parties);
+router.post('/parties/:partyId/not-same', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  const input = parse(notSameSchema, req, res);
+  if (input) send(res, await sayNotSame(req.user!, String(req.params.partyId), input.feis));
+});
+router.delete('/parties/:partyId/not-same', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await undoNotSame(req.user!, String(req.params.partyId)));
+});
 bookRoutes('/products', 'product', 'Product', productSchema, products);
 
 export default router;
