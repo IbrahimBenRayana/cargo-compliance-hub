@@ -53,7 +53,7 @@ export interface ApprovalPast extends ApprovalRow {
 }
 
 /** A document of an entry, for CBP: what it is sent as. */
-export interface ProposedDocument { fileName: string; label: string; name: string; agencies: string[]; /** CBP's number, UNSOLICITED or UNKNOWN. */ request: string; replaces?: string }
+export interface ProposedDocument { fileName: string; label: string; name: string; agencies: string[]; agencyNames?: string[]; entryId?: string; /** CBP's number, UNSOLICITED or UNKNOWN. */ request: string; replaces?: string }
 
 /** Goes with a send: only ask, or send without approval and say why. */
 export interface SendAs { askApproval?: true; emergencyReason?: string }

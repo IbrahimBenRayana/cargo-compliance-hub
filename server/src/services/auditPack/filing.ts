@@ -24,6 +24,7 @@ const SENT_AS: Record<string, string> = { REQUESTED: 'Asked for', OWN_SEND: 'Sen
 const APPROVAL: Record<string, string> = { REQUESTED: 'waiting', APPROVED: 'approved', RETURNED: 'sent back', USED: 'sent', CANCELLED: 'ended' };
 const STATUS: Record<string, string> = {
   QUEUED: 'Not sent yet', SENDING: 'Being sent', SENT: 'Sent, no answer yet', UNKNOWN: 'It is not known whether CBP got it', ACCEPTED: 'Accepted', REJECTED: 'Rejected', CONDITIONAL: 'Answered, not final', FAILED: 'Did not leave: CBP did not get it', NOT_RECEIVED: 'CBP did not have it', UNHANDLED: 'Received, but not handled by MyCargoLens yet',
+  DOCUMENT_RECEIVED: 'Received by CBP, which is not an approval', DOCUMENT_UNDER_REVIEW: 'CBP is reviewing it', DOCUMENT_ACCEPTED: 'Accepted', DOCUMENT_REJECTED: 'Rejected', DOCUMENT_REFUSED: 'Refused',
 };
 /** Meant for CBP, which does not have it. */
 const NOT_THERE = new Set(['QUEUED', 'FAILED', 'NOT_RECEIVED']);

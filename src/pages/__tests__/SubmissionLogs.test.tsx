@@ -18,8 +18,11 @@ const isf = {
 };
 const duty = { id: 'l1', orgId: 'o1', method: 'POST', url: '/api/duty-calculation-tool', responseStatus: 200, responseBody: { ok: true }, requestPayload: { a: 1 }, latencyMs: 640, createdAt: '2026-12-20T11:00:00Z' };
 
+const paper = (id: string, documentState: string, status = 'ACCEPTED') => ({ id, createdAt: '2026-12-20T10:00:00Z', cbp: { ...isf.cbp, what: `Document ${id}`, reference: null, href: null, status, documentState, answers: [] } });
+const papers = [paper('p1', 'RECEIVED'), paper('p2', 'REJECTED'), paper('p3', 'ACCEPTED'), paper('p4', 'REFUSED', 'REJECTED'), paper('p5', 'WAITING', 'SENT')];
+
 beforeEach(() => {
-  list.mockResolvedValue({ data: [isf, duty], pagination: { total: 2 } });
+  list.mockResolvedValue({ data: [isf, duty, ...papers], pagination: { total: 2 } });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter><SubmissionLogs /></MemoryRouter>
@@ -34,6 +37,10 @@ it('shows what was sent to CBP, under which filer, the result and the time it to
   expect(row).toHaveTextContent('QA1');
   expect(row).toHaveTextContent('12 s');
   expect(screen.getByRole('link', { name: 'ABCD0001' })).toHaveAttribute('href', '/shipments/f1');
+});
+
+it.each([['p1', 'Received by CBP'], ['p2', 'Rejected by CBP'], ['p3', 'Accepted by CBP'], ['p4', 'Refused by CBP'], ['p5', 'Sent, waiting for CBP']])('says of document %s what CBP said of it: %s', async (id, words) => {
+  expect((await screen.findByRole('button', { name: `Document ${id}` })).closest('tr')).toHaveTextContent(words);
 });
 
 it('opens to CBP’s own words', async () => {

@@ -10,7 +10,7 @@ import { CAPABILITIES } from '../../../config/plans.js';
 import { prisma } from '../../../config/database.js';
 import { env } from '../../../config/env.js';
 import { dispatchPending } from '../../cbp/dispatcher.js';
-import { transmissionLogWhere } from '../../cbp/transmissionLog.js';
+import { loadTransmissionLog, transmissionLogWhere } from '../../cbp/transmissionLog.js';
 import { cbpDisTransport, cbpTrafficConfig } from '../../cbp/transport.js';
 import { flagUnansweredTransmissions } from '../../cbp/unanswered.js';
 import { messagesOf } from '../../auditPack/messages.js';
@@ -130,6 +130,29 @@ describe('a send', () => {
     expect((await s.look()).sent).toEqual([]);
     expect(await s.send()).toMatchObject({ status: 202, body: { status: 'UNKNOWN' } });
     expect((await s.send()).body.code).toBe('DIS_ALREADY_SENT');
+    // Nor for a request: CBP can have it already.
+    expect((await s.send({ request: { kind: 'number', id: 'AIR9' } })).body.code).toBe('DIS_ALREADY_SENT');
+  });
+
+  it('can answer a later request once CBP has it', async () => {
+    const s = await setup();
+    await passed((await s.send()).id);
+    expect((await s.send()).body.code).toBe('DIS_ALREADY_SENT');
+    expect((await s.send({ request: { kind: 'number', id: 'AIR9' } })).status).toBe(202);
+  });
+
+  it('that our staff did not find at CBP can go again, until CBP answers it after all', async () => {
+    const s = await setup();
+    const isf = await makeIsf(s.org.id, s.user.id);
+    await prisma.abiDocument.update({ where: { id: s.entry.id }, data: { filingId: isf.id } });
+    const doc = await paper(s.org.id, s.user.id, { entityType: 'filing', entityId: isf.id });
+    const { id } = await s.send({ documentId: doc.id });
+    await prisma.cbpTransmission.updateMany({ where: { entityId: id }, data: { status: 'NOT_RECEIVED' } });
+    expect((await s.call('POST', `/dis/${s.entry.id}/preview`, s.ask({ documentId: doc.id }))).status).toBe(200);
+    await passed(id);
+    expect((await sendOf(id)).status).toBe('NOT_RECEIVED');
+    expect((await s.send({ documentId: doc.id })).body.code).toBe('DIS_ALREADY_SENT');
+    expect(await s.call('DELETE', `/records/filing/${isf.id}/documents/${doc.id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
   });
 
   it('can be of a paper on the ISF of the entry, which then stays', async () => {
@@ -144,6 +167,10 @@ describe('a send', () => {
 });
 
 describe('is refused', () => {
+  it.each(['UNSOLICITED', 'unknown'])('with %s for a request number', async (id) => {
+    const s = await setup();
+    expect(await s.send({ request: { kind: 'number', id } })).toMatchObject({ status: 400, body: { code: 'INVALID' } });
+  });
   const refused = async (s: Setup, input: Json, code: string, status = 409) => {
     const out = await s.send(input);
     expect(out, JSON.stringify(out.body)).toMatchObject({ status, body: { code } });
@@ -293,7 +320,7 @@ describe('approval', () => {
     expect(await s.send({ askApproval: true })).toMatchObject({ status: 409, body: { code: 'APPROVAL_REQUESTED' } });
     expect(await prisma.disSubmission.count({ where: { orgId: s.org.id } })).toBe(0);
     const [request] = await readHistory(s.org.id, s.entry.id);
-    expect(request).toMatchObject({ entityType: 'document', entityId: s.document.id, status: 'REQUESTED', problem: null, proposed: { document: { label: 'COMMERCIAL_INVOICE' } } });
+    expect(request).toMatchObject({ entityType: 'document', entityId: s.document.id, status: 'REQUESTED', problem: null, proposed: { document: { label: 'COMMERCIAL_INVOICE', entryId: s.entry.id } } });
     const queue = await prisma.notification.findMany({ where: { orgId: s.org.id, userId: s.boss.id } });
     expect(queue).toMatchObject([{ linkUrl: `/abi-documents/${s.entry.id}`, title: expect.stringContaining('ocument (Commercial invoice) of entry') }]);
     await prisma.filingApproval.update({ where: { id: request.id }, data: { status: 'APPROVED', approverId: s.right.id, decidedById: s.boss.id, decidedByName: 'Lee Holder', decidedAt: new Date() } });
@@ -318,5 +345,14 @@ it('is in the submission log and the audit pack of the entry', async () => {
   const s = await setup();
   const { id } = await s.send();
   expect(await prisma.cbpTransmission.findMany({ where: transmissionLogWhere(s.org.id), select: { entityId: true } })).toEqual([{ entityId: id }]);
-  expect((await messagesOf(s.org.id, 'abi_document', s.entry.id)).messages).toMatchObject([{ way: 'sent', application: 'DIS' }]);
+  expect((await messagesOf(s.org.id, 'abi_document', s.entry.id)).messages).toMatchObject([{ way: 'sent', application: 'DIS', status: 'SENT' }]);
+
+  // Received, and even rejected, its send went well; neither may read as accepted.
+  const seen = async () => { const tx = await sendOf(id); return [tx.status, (await loadTransmissionLog(s.org.id, [tx.id])).get(tx.id)!.documentState, (await messagesOf(s.org.id, 'abi_document', s.entry.id)).messages.find((m) => m.way === 'sent')!.status]; };
+  await passed(id);
+  expect(await seen()).toEqual(['ACCEPTED', 'RECEIVED', 'DOCUMENT_RECEIVED']);
+  await answer(review(sent[0], 'REJECTED', 'Not readable'));
+  expect(await seen()).toEqual(['ACCEPTED', 'REJECTED', 'DOCUMENT_REJECTED']);
+  const tx = await sendOf(id);
+  expect((await loadTransmissionLog(s.org.id, [tx.id])).get(tx.id)!.answers.at(-1)!.narrative).toBe('Not readable');
 });

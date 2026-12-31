@@ -80,8 +80,11 @@ export async function messagesOf(orgId: string, kind: FilingKind, id: string): P
   const waybills = new Set(sends.flatMap((s) => s.awbKey ?? []));
   const masters = [...waybills].filter((k) => k.split('-').length === 2);
   const others = new Set(masters.length === 0 ? [] : (await prisma.cbpTransmission.findMany({ where: { OR: masters.map((k) => ({ awbKey: { startsWith: `${k}-` } })) }, select: { awbKey: true }, distinct: ['awbKey'] })).map((t) => t.awbKey!));
+  const documents = new Map((await prisma.disSubmission.findMany({ where: { id: { in: sends.flatMap((s) => (s.entityType === 'dis_submission' && s.entityId) || []) } }, select: { id: true, state: true } })).map((d) => [d.id, d.state]));
+  // The send of a document counts as accepted once CBP has it: what CBP said of the document itself is what matters here.
+  const statusOf = (s: (typeof sends)[number]) => (documents.has(s.entityId ?? '') && ['ACCEPTED', 'REJECTED'].includes(s.status) ? `DOCUMENT_${documents.get(s.entityId!)}` : s.status);
   const messages: PackMessage[] = sends.map((s) => ({
-    at: s.sendStartedAt ?? s.sentAt ?? s.createdAt, way: 'sent', application: s.application, action: s.action, status: s.status, environment: s.environment, text: withoutPassword(s.wireText), cut: false,
+    at: s.sendStartedAt ?? s.sentAt ?? s.createdAt, way: 'sent', application: s.application, action: s.action, status: statusOf(s), environment: s.environment, text: withoutPassword(s.wireText), cut: false,
   }));
   let unclear = 0;
   for (const a of answers) {

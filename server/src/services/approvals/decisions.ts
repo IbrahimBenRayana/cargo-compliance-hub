@@ -150,11 +150,11 @@ async function problemOf(row: Omit<FilingApproval, 'content'>): Promise<'CHANGED
 
 /** What the page itself does not show: a correction not saved yet, next to what CBP holds, the reason of an air amendment, an event. */
 function proposedIn(content: unknown) {
-  const { edits, filing, amendment, event, document } = content as { document?: Record<string, unknown>; edits?: Record<string, unknown>; filing?: Record<string, unknown>; amendment?: { code: string }; event?: { action: string; occurredAt: string } };
+  const { edits, filing, amendment, event, document, entryId } = content as { entryId?: string; document?: Record<string, unknown>; edits?: Record<string, unknown>; filing?: Record<string, unknown>; amendment?: { code: string }; event?: { action: string; occurredAt: string } };
   return {
     ...(edits && { edits, held: Object.fromEntries(['filingType', ...Object.keys(edits)].map((key) => [key, filing?.[key] ?? null])) }),
     ...(amendment && { amendment: amendment.code }),
-    ...(document && { document }),
+    ...(document && { document: { ...document, entryId } }),
     ...(event && { event: { action: event.action, occurredAt: event.occurredAt } }),
   };
 }

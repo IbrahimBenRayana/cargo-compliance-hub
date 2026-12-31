@@ -22,6 +22,7 @@ import { CbpSenderMissingError, requireCbpSender } from '../cbp/sender.js';
 import { cbpDisTransport, cbpTrafficConfig } from '../cbp/transport.js';
 import { withoutSsn } from '../clients/clientRecords.js';
 import { entryAccountRefusal } from '../entryAccount.js';
+import { ANSWERED_AFTER_ALL } from '../cbp/airAmsVerdicts.js';
 import { DIS_ENTITY } from './answers.js';
 import { DisFileError, readFileForCbp } from './file.js';
 import { outcome, Refused, type Caller, type Outcome } from './outcome.js';
@@ -38,7 +39,7 @@ export const entrySendSchema = z.object({
   request: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('unsolicited') }).strict(),
     z.object({ kind: z.literal('unknown') }).strict(),
-    z.object({ kind: z.literal('number'), id: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,30}$/, "Enter CBP's request number as it is in the notice.") }).strict(),
+    z.object({ kind: z.literal('number'), id: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,30}$/, "Enter CBP's request number as it is in the notice.").refine((n) => n !== 'UNSOLICITED' && n !== 'UNKNOWN', "Enter CBP's request number as it is in the notice.") }).strict(),
   ]),
   /** The submission whose document this one takes the place of. */
   replaces: z.string().uuid().optional(),
@@ -77,9 +78,9 @@ const ofEntry = (entry: Entry) => ({
   links: { some: { OR: [{ entityType: 'abi_document', entityId: entry.id }, ...(entry.filingId ? [{ entityType: 'filing', entityId: entry.filingId }] : [])] } },
 });
 
-/** CBP has these, or may have them. */
-const REACHED = { notIn: ['FAILED', 'NOT_RECEIVED'] };
 type Sent = Submission & { sendStatus: string; lastError: string | null; answered: boolean };
+/** CBP has it, or may have it: also what our staff did not find there and CBP answered after all. */
+const reached = (s: Sent) => s.sendStatus !== 'NOT_RECEIVED' || s.lastError === ANSWERED_AFTER_ALL;
 /** What was sent for the entry, the newest first, without what never left. */
 async function sentOf(db: Db, entryId: string): Promise<Sent[]> {
   const rows = await db.disSubmission.findMany({ where: { abiDocumentId: entryId, certTest: null }, orderBy: { createdAt: 'desc' } });
@@ -95,8 +96,8 @@ const requestIdOf = (r: EntrySendRequest['request']) => (r.kind === 'number' ? r
 const labelName = (label: string) => disLabel(label)?.name ?? label;
 /** The latest of each document at CBP that a new one can take the place of. */
 const replaceable = (sent: Sent[]) => {
-  const reached = sent.filter((s) => REACHED.notIn.every((status) => s.sendStatus !== status) && s.state !== 'REFUSED');
-  return reached.filter((s, i) => ['RECEIVED', 'UNDER_REVIEW', 'ACCEPTED', 'REJECTED'].includes(s.state) && reached.findIndex((o) => o.disDocumentId === s.disDocumentId) === i);
+  const there = sent.filter((s) => reached(s) && s.state !== 'REFUSED');
+  return there.filter((s, i) => ['RECEIVED', 'UNDER_REVIEW', 'ACCEPTED', 'REJECTED'].includes(s.state) && there.findIndex((o) => o.disDocumentId === s.disDocumentId) === i);
 };
 
 /** What the form needs, and what became of each document sent before. */
@@ -125,8 +126,9 @@ export async function readEntryDocuments(orgId: string, entryId: string): Promis
 
 /** The rules that depend on what was sent before. Read again while the entry is held. */
 function checkAgainst(sent: Sent[], request: EntrySendRequest, sha256: string): Submission | null {
-  const reached = sent.filter((s) => s.sendStatus !== 'NOT_RECEIVED');
-  if (reached.some((s) => s.fileSha256 === sha256 && s.label === request.label && s.requestId === requestIdOf(request.request) && !['REFUSED', 'REJECTED'].includes(s.state))) {
+  // Until CBP answered clearly, not for another request either: it can be there already.
+  const open = (s: Sent) => s.state === 'WAITING' || s.sendStatus === 'CONDITIONAL';
+  if (sent.some((s) => reached(s) && s.fileSha256 === sha256 && s.label === request.label && (open(s) || (s.requestId === requestIdOf(request.request) && !['REFUSED', 'REJECTED'].includes(s.state))))) {
     throw refuse(409, 'DIS_ALREADY_SENT', 'This file was already sent to CBP as the same document. A slow answer is no reason to send it again.');
   }
   if (!request.replaces) return null;
@@ -220,7 +222,7 @@ export async function sendDocument(caller: Caller, entryId: string, request: Ent
     if (unpaid) return unpaid;
     const { entry, document, file, message: m } = p;
     const requestId = requestIdOf(request.request);
-    const about = { label: m.document.label, name: labelName(m.document.label), agencies: m.document.agencies ?? [], request: requestId, ...(request.replaces && { replaces: request.replaces }) };
+    const about = { label: m.document.label, name: labelName(m.document.label), agencies: m.document.agencies ?? [], agencyNames: (m.document.agencies ?? []).map(agencyName), request: requestId, ...(request.replaces && { replaces: request.replaces }) };
     const ask: ApprovalAsk = {
       kind: 'document', recordId: document.id, action: 'SEND',
       // What stays the same between asking and sending: not the message's own numbers, time or file name.

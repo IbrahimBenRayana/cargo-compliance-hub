@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { ANSWERED_AFTER_ALL } from '../cbp/airAmsVerdicts.js';
 import { prisma } from '../../config/database.js';
 import { masked, withoutSsn } from '../clients/clientRecords.js';
 import type { Answer } from '../clients/clients.js';
@@ -109,7 +110,7 @@ export async function takeDocument(by: HistoryActor, kind: FilingKind, id: strin
 /** Which of them were in a message that left, or may have (docs/specs/dis.md). */
 async function sentToCbp(db: Db, documentIds: string[]): Promise<Set<string | null>> {
   const sent = await db.disSubmission.findMany({ where: { documentId: { in: documentIds } }, select: { id: true, documentId: true } });
-  const left = await db.cbpTransmission.findMany({ where: { entityType: 'dis_submission', entityId: { in: sent.map((s) => s.id) }, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, select: { entityId: true } });
+  const left = await db.cbpTransmission.findMany({ where: { entityType: 'dis_submission', entityId: { in: sent.map((s) => s.id) }, OR: [{ status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, { status: 'NOT_RECEIVED', lastError: ANSWERED_AFTER_ALL }] }, select: { entityId: true } });
   const ids = new Set(left.map((t) => t.entityId));
   return new Set(sent.filter((s) => ids.has(s.id)).map((s) => s.documentId));
 }

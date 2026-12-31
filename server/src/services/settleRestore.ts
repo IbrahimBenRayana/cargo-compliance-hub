@@ -334,8 +334,10 @@ async function leftToDo({ sentSince: sent, assigned }: Awaited<ReturnType<typeof
   }
   for (const copy of sent) {
     if (!copy.file) continue;
+    const now = await prisma.cbpTransmission.findUnique({ where: { id: copy.id }, select: { status: true } });
+    if (now && ['FAILED', 'NOT_RECEIVED'].includes(now.status)) continue; // CBP did not get it
     const document = (await prisma.disSubmission.findUnique({ where: { id: copy.entityId }, select: { document: { select: { storagePath: true } } } }))?.document;
-    if (!document || !fs.existsSync(path.join(uploadsDir(), document.storagePath))) lines.push(`FILE NOT HERE: ${copy.file.name}, sent to CBP ${copy.savedAt}. Take it from copy ${copy.number}, where it is in base64, and add it to its entry again.`);
+    if (!document || !fs.existsSync(path.join(uploadsDir(), document.storagePath))) lines.push(`FILE NOT HERE: ${copy.file.name}, a document of entry ${copy.entryNumber}, sent to CBP or about to be ${copy.savedAt}. Take it from copy ${copy.number}, where it is in base64, and add it to that entry again.`);
   }
   for (const { entryNumber } of assigned) {
     const flat = entryNumber.replace(/-/g, '');

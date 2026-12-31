@@ -62,9 +62,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a, inOrder) === JSON.str
  * an approver and somebody asked. `ask`: only ask for approval. `waiting`: they
  * asked already. The server decides; until it is known here, `send` is tried.
  * Without a record it is about several at once. `edits`: a correction that is
- * not on the record yet, so an approval of other edits is not one of these.
+ * not on the record yet, so an approval of other edits is not one of these. `entryId`: a
+ * document can be a paper of several entries, each asked for by itself.
  */
-export function useSendApproval(kind: ApprovalKind, recordId: string | undefined, action: ApprovalAction, edits?: Record<string, unknown>) {
+export function useSendApproval(kind: ApprovalKind, recordId: string | undefined, action: ApprovalAction, edits?: Record<string, unknown>, entryId?: string) {
   const queryClient = useQueryClient();
   const { data: team, isLoading: teamLoading } = useApprovalTeam();
   const history = useApprovalHistory(recordId);
@@ -75,7 +76,7 @@ export function useSendApproval(kind: ApprovalKind, recordId: string | undefined
 
   const needed = !!team && team.scope !== 'OFF' && !(team.scope === 'ENTRIES' && (kind === 'filing' || kind === 'air_house_waybill'));
   const last = lastWords(history.data ?? []).find((r) => r.entityId === recordId && r.action === action);
-  const live = last && !last.problem && (last.status === 'REQUESTED' || last.status === 'APPROVED') && (!edits || same(edits, last.proposed?.edits)) ? last : undefined;
+  const live = last && !last.problem && (last.status === 'REQUESTED' || last.status === 'APPROVED') && (!edits || same(edits, last.proposed?.edits)) && (!entryId || last.proposed?.document?.entryId === entryId) ? last : undefined;
   const why = refused?.action === action && refused.approval === live?.id ? refused.message : null;
   const state = !needed ? 'send'
     : team.me.mayApprove ? (live?.status === 'REQUESTED' ? 'approve' : 'send')

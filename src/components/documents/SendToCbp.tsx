@@ -17,7 +17,7 @@ const ASKED = [{ value: 'number', label: 'Yes, with a request number' }, { value
 interface Props { entryId: string; document: FilingDocument; about: EntryDocumentsToCbp; onClose: () => void }
 
 export function SendToCbp(props: Props) {
-  const approval = useSendApproval('document', props.document.id, 'SEND');
+  const approval = useSendApproval('document', props.document.id, 'SEND', undefined, props.entryId);
   // What was asked for fills the form, so it has to be known first.
   if (approval.loading) return null;
   return <Form {...props} approval={approval} />;
@@ -30,7 +30,8 @@ function Form({ entryId, document: d, about, onClose, approval }: Props & { appr
   const [request, setRequest] = useState(!asked || asked.request === 'UNSOLICITED' ? '' : asked.request === 'UNKNOWN' ? 'unknown' : 'number');
   const [number, setNumber] = useState(asked && !['UNSOLICITED', 'UNKNOWN'].includes(asked.request) ? asked.request : '');
   const [agencies, setAgencies] = useState<string[]>(asked?.agencies ?? []);
-  const [replaces, setReplaces] = useState(asked?.replaces ?? '');
+  const earlier = about.sent.filter((s) => s.canReplace);
+  const [replaces, setReplaces] = useState(earlier.some((s) => s.id === asked?.replaces) ? asked!.replaces! : '');
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
   const [refusal, setRefusal] = useState('');
   const [tried, setTried] = useState(false);
@@ -38,7 +39,6 @@ function Form({ entryId, document: d, about, onClose, approval }: Props & { appr
   const sending = useRef(false);
 
   const labels = about.labels.map((l) => ({ value: l.label, label: l.agency ? `${l.name} (${l.agency})` : l.name })).sort((a, b) => a.label.localeCompare(b.label));
-  const earlier = about.sent.filter((s) => s.canReplace);
   const missing = !label ? 'Choose what the document is.' : request === 'number' && !number.trim() ? "Enter CBP's request number." : '';
   const input: DocumentToCbp | null = missing ? null : {
     submissionId, documentId: d.id, label, agencies, ...(replaces && { replaces }),
@@ -69,7 +69,8 @@ function Form({ entryId, document: d, about, onClose, approval }: Props & { appr
       if (about === 'again') return;
       // This message never left, so trying again is a new one. After a lost answer it stays the same one.
       if (err?.body?.code === 'DIS_NOT_SENT') setSubmissionId(crypto.randomUUID());
-      setRefusal(err?.body?.error || 'We did not hear whether it was sent. Check the document in the list before you try again.');
+      // Without a code of ours it is from something in between, and nobody knows whether it was sent.
+      setRefusal((err?.body?.code && err.body.error) || 'We did not hear whether it was sent. Check the document in the list before you try again.');
     } finally {
       sending.current = false;
     }
@@ -78,7 +79,7 @@ function Form({ entryId, document: d, about, onClose, approval }: Props & { appr
   return (
     <Shell
       title={only ? 'Ask for approval to send a document' : 'Send a document to CBP'} about={d.fileName} refusal={refusal} onRefuse={setRefusal} busy={send.isPending} working={only ? 'Asking…' : 'Sending…'}
-      blocked={(!!about.closed && !only) || !!problem || !approval.ready || (approval.state === 'waiting' && !approval.asEmergency)}
+      blocked={!!about.closed || (!!input && !preview.data) || !approval.ready || (approval.state === 'waiting' && !approval.asEmergency)}
       submit={approval.label('Send to CBP')} onSubmit={onSubmit} onClose={onClose}
     >
       {earlier.length > 0 && (
