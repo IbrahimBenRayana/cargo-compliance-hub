@@ -90,6 +90,16 @@ describe('the boxes', () => {
     expect(all).toContain('FIRMS Z999');
   });
 
+  it.each(['078-05-1120', '078051120'])('never show a Social Security number: %s', async (bondedCarrierId) => {
+    const { all } = await text(args({ ...SHORT, bondedCarrierId }));
+    expect(all.replace(/-/g, '')).not.toContain('078051120');
+  });
+
+  it('show names the font cannot write in plain letters, never in wrong ones', async () => {
+    const { shown } = await text(args(SHORT, { filer: 'ŁÓDŹ Trading Sp', client: { name: '上海 Çelik İhracat Škoda', irsNumber: null } }));
+    expect(shown).toEqual(expect.arrayContaining(['LÓDZ Trading Sp', '?? Çelik Ihracat Skoda']));
+  });
+
   it('are empty for a draft with nothing in it', async () => {
     const { all } = await text(args({} as never, { authorization: 'NONE' }));
     expect(all).not.toMatch(/undefined|NaN|null/);

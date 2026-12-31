@@ -53,7 +53,11 @@ const nameOf = (table: unknown, code?: string) => {
   const found = (table as [string, string][]).find(([c]) => c === code);
   return code ? words(code, found?.[1]) : '';
 };
-const isSsn = (id?: string) => /^\d{3}-\d{2}-\d{4}$/.test(id ?? '');
+const isSsn = (id?: string) => /^\d{3}-?\d{2}-?\d{4}$/.test(id ?? '');
+
+const LETTERS: Record<string, string> = { Ł: 'L', ł: 'l', Đ: 'D', đ: 'd', ı: 'i', Œ: 'OE', œ: 'oe' };
+/** The PDF's own font holds the Latin-1 letters. Any other one would print as a wrong letter. */
+const printable = (text: string) => text.replace(/[^\x20-\x7E\xA0-\xFF]/gu, (c) => LETTERS[c] ?? (c.normalize('NFKD').replace(/[^\x20-\x7E]/g, '') || '?'));
 
 export interface GoodsRow { marks?: string; goods: string; pounds?: string }
 
@@ -127,7 +131,8 @@ export async function renderForm7512(args: Form7512Args): Promise<Buffer> {
   const done = new Promise<Buffer>((resolve, reject) => { pdf.on('end', () => resolve(Buffer.concat(chunks))); pdf.on('error', reject); });
 
   /** One line that always fits its box: smaller first, then cut. */
-  const put = (text: string, x: number, y: number, width: number, options: { align?: 'right' } = {}) => {
+  const put = (raw: string, x: number, y: number, width: number, options: { align?: 'right' } = {}) => {
+    const text = printable(raw);
     if (!text) return;
     let size = 9;
     while (size > 6 && pdf.fontSize(size).widthOfString(text) > width) size -= 0.5;
@@ -145,7 +150,8 @@ export async function renderForm7512(args: Form7512Args): Promise<Buffer> {
   ) + 1.5;
   const sheets: GoodsRow[][] = [[]];
   let used = 0;
-  for (const row of goodsRows(args.payload)) {
+  for (const raw of goodsRows(args.payload)) {
+    const row = { ...raw, goods: printable(raw.goods), marks: raw.marks && printable(raw.marks) };
     const height = heightOf(row);
     if (used + height > GOODS.bottom - GOODS.top && used > 0) { sheets.push([]); used = 0; }
     sheets.at(-1)!.push(row);

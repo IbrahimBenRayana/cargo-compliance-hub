@@ -30,6 +30,9 @@ const TRANSIT_DAYS = 30;
 /** Export: 19 CFR 18.7(a)(2), 18.20(f), 18.25(c). Entry: 18.1(k), 18.12. */
 const AFTER_ARRIVAL_DAYS = 15;
 
+/** From here on the next step matters more than a late report. The first reminder comes then too. */
+const NEAR_DAYS = 7;
+
 const ARRIVALS = new Set(['1', '2', '3']);
 /** Not subject to the time limits: 19 CFR 18.1(i)(1). */
 const PIPELINE = '70';
@@ -56,13 +59,16 @@ function nextStep(f: DeadlineFacts): InbondDeadline | null {
   return { kind: f.entryType === '62' ? 'EXPORT' : 'ENTRY', due: laterDay(easternYmd(new Date(Math.max(...arrivals))), AFTER_ARRIVAL_DAYS) };
 }
 
-export function inbondDeadline(f: DeadlineFacts): InbondDeadline | null {
+export function inbondDeadline(f: DeadlineFacts, now: Date): InbondDeadline | null {
   if (f.cbpState !== 'ON_FILE') return null;
   const step = nextStep(f);
   const happened = unreported(f);
   if (!happened) return step;
   const report: InbondDeadline = { kind: 'REPORT', due: addWorkingDays(easternYmd(happened), REPORT_WORKING_DAYS) };
-  return step && step.due < report.due ? step : report;
+  if (!step) return report;
+  // An event nobody sends must not hide what comes next: it may be a mistake, and cannot be removed.
+  const overdue = daysLeft(report, now) < 0 && daysLeft(step, now) <= NEAR_DAYS;
+  return step.due < report.due || overdue ? step : report;
 }
 
 /** What a stored in-bond must be read with for `storedInbondDeadline`. */
@@ -74,9 +80,9 @@ export const DEADLINE_FIELDS = {
 
 type Stored = Prisma.InbondFilingGetPayload<{ select: typeof DEADLINE_FIELDS }>;
 
-export function storedInbondDeadline(row: Stored): InbondDeadline | null {
+export function storedInbondDeadline(row: Stored, now: Date): InbondDeadline | null {
   const { conveyance } = (row.payload ?? {}) as { conveyance?: { importMotCode?: string } };
-  return inbondDeadline({ ...row, firstAuthorizedAt: row.history[0]?.createdAt ?? row.acceptedAt, importMode: conveyance?.importMotCode ?? null });
+  return inbondDeadline({ ...row, firstAuthorizedAt: row.history[0]?.createdAt ?? row.acceptedAt, importMode: conveyance?.importMotCode ?? null }, now);
 }
 
 /** Days left on a deadline, negative once late: working days for a report, else calendar days. */
@@ -86,6 +92,6 @@ export function daysLeft({ kind, due }: InbondDeadline, now: Date): number {
 
 /** The deadline as the pages show it. */
 export function shownDeadline(row: Stored, now: Date): (InbondDeadline & { left: number }) | null {
-  const deadline = storedInbondDeadline(row);
+  const deadline = storedInbondDeadline(row, now);
   return deadline && { ...deadline, left: daysLeft(deadline, now) };
 }

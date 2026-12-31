@@ -42,7 +42,7 @@ const inWords = ({ filing, deadline: { kind, due }, left }: Due) => {
 
 function dueNow(rows: Row[], now: Date): Due[] {
   return rows.flatMap((filing) => {
-    const deadline = storedInbondDeadline(filing);
+    const deadline = storedInbondDeadline(filing, now);
     if (!deadline) return [];
     const left = daysLeft(deadline, now);
     // What is late on a weekend is told on Monday. Whether an entry was made, we do not know.

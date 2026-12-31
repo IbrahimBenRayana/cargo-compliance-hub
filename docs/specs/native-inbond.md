@@ -1,8 +1,8 @@
 # Native in-bond: send, track and certify
 
-Status: approved Dec 4 2026; Phase 1 being built on branch `feat/native-inbond`. Phase 1 makes us ready for CBP's in-bond
-certification test; Phase 2 makes it sellable. In-bond is **not certified** on our production
-profile, so nothing here may transmit to production until CBP turns it on.
+Status: Phase 1 is built and its CBP testing is finished (Dec 31 2026). Phase 2, which makes it
+sellable, is being built. Nothing here may transmit to production until our production profile is
+confirmed and `INBOND_PROD_ENABLED` is set on purpose.
 
 Source: ACE ABI CATAIR In-Bond chapter, Amendment 51, April 2026
 (https://www.cbp.gov/sites/default/files/2026-04/ace_catair_inbond_51_april_2026_508.pdf); page
@@ -257,7 +257,8 @@ One pure function, `inbondDeadline(filing, now)`, gives the next deadline of an 
 | `EXPORT` | 63 authorized, not exported | 15 calendar days after CBP first authorized it | 18.25(c) |
 | `ENTRY` | 61 arrived | 15 calendar days after the last accepted arrival | 18.1(k), 18.12 |
 
-The nearest one wins. Choices, all on the early side:
+The nearest one wins. Once a report is late, the next step takes over from 7 days before it is due: an
+event recorded by mistake is never sent, and must not hide the arrival. Choices, all on the early side:
 
 - The law starts the transit clock at the later of the conveyance's arrival and CBP's
   authorization, and the 63 clock at arrival. We never learn the real arrival at the first port,

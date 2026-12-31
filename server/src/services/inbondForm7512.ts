@@ -9,16 +9,18 @@ export const WITH_FORM_NAMES = {
   client: { select: { name: true, numbers: { where: { isMain: true, numberType: { not: '34' } }, take: 1, select: { number: true } } } },
 } satisfies Prisma.InbondFilingInclude;
 
-export async function form7512Args(filing: Prisma.InbondFilingGetPayload<{ include: typeof WITH_FORM_NAMES }>): Promise<Form7512Args> {
+export async function form7512Args(filing: Prisma.InbondFilingGetPayload<{ include: typeof WITH_FORM_NAMES }>, role: string): Promise<Form7512Args> {
   const add = await prisma.cbpTransmission.findFirst({
     where: { orgId: filing.orgId, entityType: 'inbond_filing', entityId: filing.id, application: 'QP', action: 'A', status: 'ACCEPTED' },
     orderBy: { createdAt: 'desc' }, select: { environment: true },
   });
+  // A viewer sees no importer number in full (clients.ts), so theirs is left blank.
+  const irsNumber = role === 'viewer' ? null : filing.client?.numbers[0]?.number ?? null;
   return {
     payload: filing.payload as unknown as Form7512Args['payload'],
     authorization: authorizationOf({ ...filing, environment: add?.environment ?? null }),
     authorizedAt: filing.acceptedAt,
     filer: filing.organization.name,
-    client: filing.client && { name: filing.client.name, irsNumber: filing.client.numbers[0]?.number ?? null },
+    client: filing.client && { name: filing.client.name, irsNumber },
   };
 }

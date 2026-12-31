@@ -9,7 +9,7 @@ import { form7512Args, WITH_FORM_NAMES } from '../inbondForm7512.js';
 afterAll(() => prisma.$disconnect());
 
 const ACCEPTED = { status: 'AUTHORIZED', cbpState: 'ON_FILE', filerCode: 'ZZZ', acceptedAt: new Date('2027-01-05T15:00:00Z') };
-const args = async (id: string) => form7512Args(await prisma.inbondFiling.findUniqueOrThrow({ where: { id }, include: WITH_FORM_NAMES }));
+const args = async (id: string, role = 'operator') => form7512Args(await prisma.inbondFiling.findUniqueOrThrow({ where: { id }, include: WITH_FORM_NAMES }), role);
 const sent = (orgId: string, entityId: string, environment: string, over: object = {}) => prisma.cbpTransmission.create({
   data: { orgId, entityId, entityType: 'inbond_filing', environment, application: 'QP', action: 'A', filerCode: 'ZZZ', userDataTag: randomUUID().slice(0, 21), wireText: 'x', status: 'ACCEPTED', ...over },
 });
@@ -37,6 +37,8 @@ it('names the chosen client, and never its Social Security number', async () => 
   const person = await client('SAM PERSON', '078-05-1120', '34');
   const of = async (clientId: string | null) => args((await makeInbond(org.id, user.id, { clientId })).id);
   expect(await of(company.id)).toMatchObject({ client: { name: 'SAMPLE IMPORTER INC', irsNumber: '98-7654321' }, filer: org.name, authorization: 'NONE', authorizedAt: null });
+  const seen = await args((await makeInbond(org.id, user.id, { clientId: company.id })).id, 'viewer');
+  expect(seen.client).toEqual({ name: 'SAMPLE IMPORTER INC', irsNumber: null });
   expect((await of(person.id)).client).toEqual({ name: 'SAM PERSON', irsNumber: null });
   expect((await of(null)).client).toBeNull();
 });
@@ -46,7 +48,7 @@ it('is sent as a file to its own company only, and not once cancelled', async ()
   const { handle } = (router as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === '/:id/pdf')!.route!.stack.at(-1)!;
   const get = async (orgId: string, id: string) => {
     const res = { code: 200, headers: {} as Record<string, string>, sent: undefined as any, status(c: number) { this.code = c; return this; }, json(b: unknown) { this.sent = b; }, send(b: unknown) { this.sent = b; }, setHeader(k: string, v: string) { this.headers[k] = v; } };
-    await handle({ params: { id }, user: { orgId } }, res);
+    await handle({ params: { id }, user: { orgId, role: 'operator' } }, res);
     return res;
   };
   const [ours, theirs] = [await makeOrg(), await makeOrg()];

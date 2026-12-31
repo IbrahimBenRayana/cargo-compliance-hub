@@ -184,7 +184,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
     return;
   }
   try {
-    const pdf = await renderForm7512(await form7512Args(filing));
+    const pdf = await renderForm7512(await form7512Args(filing, req.user!.role));
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', contentDispositionAttachment(`7512-${(filing.inbondNumber ?? filing.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`));
     res.send(pdf);

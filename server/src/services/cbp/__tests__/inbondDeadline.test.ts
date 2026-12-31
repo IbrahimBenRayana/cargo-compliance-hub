@@ -1,8 +1,10 @@
 /** The next deadline of an in-bond (docs/specs/native-inbond.md, P2-1). */
 import { describe, expect, it } from 'vitest';
-import { inbondDeadline, type DeadlineFacts } from '../inbondDeadline.js';
+import { inbondDeadline as deadlineAt, type DeadlineFacts } from '../inbondDeadline.js';
 
 const NOON = (day: string) => new Date(`${day}T17:00:00Z`); // noon in New York
+/** On the day CBP authorized it, unless told otherwise. */
+const inbondDeadline = (f: DeadlineFacts, today = '2027-01-04') => deadlineAt(f, NOON(today));
 const event = (action: string, status: string, day: string) => ({ action, status, occurredAt: NOON(day) });
 const facts = (over: Partial<DeadlineFacts> = {}): DeadlineFacts => ({
   entryType: '61', status: 'AUTHORIZED', cbpState: 'ON_FILE', firstAuthorizedAt: NOON('2027-01-04'), importMode: null, events: [], ...over,
@@ -52,6 +54,14 @@ describe('an event CBP has not accepted', () => {
 
   it('gives way to a nearer transit limit', () => {
     expect(inbondDeadline(facts({ events: [event('1', 'RECORDED', '2027-02-02')] }))).toEqual({ kind: 'TRANSIT', due: '20270203' });
+  });
+
+  it('does not hide the arrival for good when nobody sends it', () => {
+    const stuck = facts({ events: [event('A', 'RECORDED', '2027-01-06')] }); // report by Jan 8, arrive by Feb 3
+    expect(inbondDeadline(stuck, '2027-01-08')!.kind).toBe('REPORT');
+    expect(inbondDeadline(stuck, '2027-01-26')!.kind).toBe('REPORT');
+    expect(inbondDeadline(stuck, '2027-01-27')).toEqual({ kind: 'TRANSIT', due: '20270203' });
+    expect(inbondDeadline(stuck, '2027-02-05')!.kind).toBe('TRANSIT');
   });
 
   it('does not count when a later one of the same kind was accepted: it replaced it', () => {
