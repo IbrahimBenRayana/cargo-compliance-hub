@@ -28,7 +28,8 @@ export async function editRecord<T>(
 ): Promise<T> {
   const { entity, action, kept } = TABLES[table];
   return prisma.$transaction(async (db) => {
-    await db.$queryRaw`SELECT set_config('app.editor', ${opened(body).editor ?? ''}, true)`;
+    // The history keeps times as the database writes them: always in UTC.
+    await db.$queryRaw`SELECT set_config('app.editor', ${opened(body).editor ?? ''}, true), set_config('TimeZone', 'UTC', true)`;
     const read = async (lock = Prisma.empty) => {
       const [row] = await db.$queryRaw<Array<{ entered: Record<string, unknown> }>>`
         SELECT to_jsonb(t) AS entered FROM ${Prisma.raw(table)} AS t WHERE id = ${id}::uuid AND org_id = ${by.orgId}::uuid ${lock}`;

@@ -11,6 +11,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
+import type { FilingHistory, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
 import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
@@ -2883,6 +2884,12 @@ export interface EntryPgaStatus {
   summary: PgaSummary | null;
   lines: PgaLineTimeline[];
 }
+
+export const historyApi = {
+  filing(kind: HistoryKind, id: string, page: number) {
+    return apiFetch<FilingHistory>(`/api/v1/history/${kind}/${id}?page=${page}`);
+  },
+};
 
 export const approvalsApi = {
   team() {

@@ -18,6 +18,8 @@ const WORDS: Record<string, string> = {
   'filing.duplicated': 'Filing copied',
   'filing.updated': 'Filing changed',
   'filing.deleted': 'Filing deleted',
+  'filing.same_bill_sent': 'Sent, although another filing has the same bill',
+  'abi_document.same_bill_sent': 'Sent, although another entry has the same bill',
   'filing.submitted': 'Filing sent to CBP',
   'filing.amended': 'Change to a filing sent to CBP',
   'filing.cancelled': 'Filing cancelled',

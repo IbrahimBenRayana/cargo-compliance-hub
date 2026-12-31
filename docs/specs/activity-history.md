@@ -49,7 +49,7 @@ Done when:
 1. Table, trigger, seals, daily check, alert. Tests: a changed, a deleted and an inserted old row are each found; deleting a user keeps the name; the old version can still write.
 2. (done) `record`, `actorOf`, `changes` with masking; ISF and entry: create, edit, delete, copy, reopen, and CBP's answer.
 3. (done) In-bond, air, templates, importer profiles, documents (download too), webhooks, keys, company settings, members. The route test.
-4. History on each filing.
+4. (done) History on each filing: "Who did what" on the entry, ISF, in-bond and air waybill pages; the client page has its Changes.
 5. Settings, Activity: filters and download.
 6. Two independent reviews, then staging.
 

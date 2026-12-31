@@ -3,6 +3,7 @@ import { CbpTimeline } from '@/components/CbpTimeline';
 import { IsfRejectedChangesBanner } from '@/components/IsfRejectedChangesBanner';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
 import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { WhoDidWhat } from '@/components/history/WhoDidWhat';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
 import { ASKING } from '@/components/approvals/words';
 import { useSendApproval, type SendApproval } from '@/hooks/useApprovals';
@@ -1057,6 +1058,7 @@ export default function ShipmentDetails() {
           <FilingDetails filing={filing} />
           <DocumentsPanel filingId={filing.id} />
           <ScoreHistoryCard filingId={filing.id} />
+          <WhoDidWhat kind="filing" id={filing.id} rev={filing.updatedAt} />
         </div>
 
         {hasRail && <Rail filing={filing} related={related} now={now} />}

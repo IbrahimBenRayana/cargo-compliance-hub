@@ -9,6 +9,7 @@ import { hashApiKey } from '../../middleware/apiKeyAuth.js';
 import abiDocuments from '../abiDocuments.js';
 import airManifest from '../airManifest.js';
 import filings from '../filings.js';
+import history from '../history.js';
 import inbond from '../inbond.js';
 import publicApi from '../publicApi.js';
 
@@ -18,7 +19,7 @@ vi.mock('../../middleware/rateLimiter.js', async (original) =>
 let api: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
   vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ hasActiveTier: true, canFile: true, entryPricingSet: true, capabilities: Object.values(CAPABILITIES) } as never);
-  api = await serve({ '/isf': filings, '/entry': abiDocuments, '/inbond': inbond, '/air': airManifest });
+  api = await serve({ '/isf': filings, '/entry': abiDocuments, '/inbond': inbond, '/air': airManifest, '/history': history });
 });
 afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
 
@@ -111,5 +112,78 @@ describe('a new filing', () => {
       expect(made.status).toBe(201);
       expect(await rows(made.body.data.id)).toMatchObject([{ via: 'API', apiKeyId: key.id, userId: b.userId }]);
     } finally { await server.stop(); }
+  });
+});
+
+it('a day is kept as that day, whatever the time zone of the database', async () => {
+  const b = await broker();
+  const isf = await makeIsf(b.orgId, b.userId);
+  const [{ name }] = await prisma.$queryRaw<[{ name: string }]>`SELECT current_database() AS name`;
+  await prisma.$executeRawUnsafe(`ALTER DATABASE "${name}" SET TimeZone = 'America/Los_Angeles'`);
+  await prisma.$disconnect();
+  await b.call('PATCH', `/isf/${isf.id}`, { estimatedDeparture: '2027-01-10' });
+  await prisma.$executeRawUnsafe(`ALTER DATABASE "${name}" RESET TimeZone`);
+  await prisma.$disconnect();
+  const [row] = await rows(isf.id);
+  expect(row.newValue.changes).toContainEqual(expect.objectContaining({ field: 'estimated_departure', to: '2027-01-10T00:00:00+00:00' }));
+});
+
+describe('reading it on the filing', () => {
+  const ENTITY = { isf: 'filing', entry: 'abi_document', inbond: 'inbond_filing', air: 'air_house_waybill' };
+  const read = async (b: Broker, kind: keyof typeof KINDS, id: string, page = 1) => b.call('GET', `/history/${ENTITY[kind]}/${id}?page=${page}`);
+  const add = (b: Broker, entityType: string, entityId: string, action: string, newValue: Json = {}, more: Json = {}) =>
+    prisma.auditLog.create({ data: { orgId: b.orgId, userId: b.userId, via: 'APP', action, entityType, entityId, newValue, ...more } });
+
+  it.each(Object.keys(KINDS) as Array<keyof typeof KINDS>)('%s: who changed what; not for another company', async (kind) => {
+    const [b, other] = [await broker(), await broker()];
+    const made = await KINDS[kind].make(b) as Json;
+    await b.call('PATCH', `/${kind}/${made.id}`, KINDS[kind].edit(made));
+    const { status, body } = await read(b, kind, made.id) as { status: number; body: Json };
+    expect(status).toBe(200);
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]).toMatchObject({ by: 'Ann Broker', via: 'APP', changes: expect.arrayContaining([expect.objectContaining({ field: KINDS[kind].field, to: 'OTHER NAME' })]) });
+    // Made by the test, not by the app: nothing says when it began.
+    expect(body.whole).toBe(false);
+    expect((await read(other, kind, made.id)).status).toBe(404);
+  });
+
+  it('holds what happened to the release and the events, newest first, a page at a time', async () => {
+    const b = await broker();
+    const entry = await makeEntry(b.orgId, b.userId, b.filerCode);
+    const release = await prisma.cargoRelease.create({ data: { orgId: b.orgId, abiDocumentId: entry.id, entryNumber: 'X1' } });
+    await add(b, 'abi_document', entry.id, 'abi_document.created');
+    await add(b, 'cargo_release', release.id, 'release.native_add');
+    for (let i = 0; i < 20; i += 1) await add(b, 'abi_document', entry.id, 'abi_document.updated');
+    const [first, second] = [(await read(b, 'entry', entry.id)).body as Json, (await read(b, 'entry', entry.id, 2)).body as Json];
+    expect([first.data.length, first.whole, first.pagination.total, first.pagination.totalPages]).toEqual([20, true, 22, 2]);
+    expect(second.data.map((l: Json) => l.action)).toEqual(['release.native_add', 'abi_document.created']);
+
+    const inbondFiling = await makeInbond(b.orgId, b.userId, { filerCode: b.filerCode });
+    const event = await prisma.inbondEvent.create({ data: { filingId: inbondFiling.id, action: '1', payload: {}, occurredAt: new Date() } });
+    await add(b, 'inbond_event', event.id, 'cbp.answered', { verdict: 'ACCEPTED' });
+    expect(((await read(b, 'inbond', inbondFiling.id)).body as Json).data).toEqual([expect.objectContaining({ action: 'cbp.answered', facts: { verdict: 'ACCEPTED' } })]);
+  });
+
+  it('gives only what is meant to be read: names for clients and keys, no staff name, no whole number, one line per send', async () => {
+    const b = await broker();
+    const isf = await makeIsf(b.orgId, b.userId);
+    const client = await prisma.client.create({ data: { orgId: b.orgId, name: 'ACME', createdById: b.userId } });
+    const theirs = await prisma.client.create({ data: { orgId: (await broker()).orgId, name: 'SECRET CLIENT', createdById: b.userId } });
+    const key = await prisma.apiKey.create({ data: { orgId: b.orgId, name: 'Warehouse', prefix: 'p', keyHash: isf.id, scopes: [], createdById: b.userId } });
+    await add(b, 'filing', isf.id, 'filing.updated', { changes: [{ field: 'client_id', from: theirs.id, to: client.id }, { field: 'importer_name', to: 'A 12-3456789', secret: 1 }], more: 3 }, { via: 'API', apiKeyId: key.id });
+    await add(b, 'filing', isf.id, 'filing.native_add', { transmissionId: 'T', approval: { id: 'x', how: 'EMERGENCY' }, sentDespite: ['A', 'B'] });
+    await add(b, 'filing', isf.id, 'filing.submitted', { gateway: 'NATIVE' });
+    await add(b, 'filing', isf.id, 'document.uploaded', { files: [{ id: '1', name: 'a.pdf' }] }, { via: 'STAFF' });
+    const { data } = (await read(b, 'isf', isf.id)).body as Json;
+    expect(data.map(({ id: _id, at: _at, ...l }: Json) => l)).toEqual([
+      { action: 'document.uploaded', via: 'STAFF', by: null, apiKey: null, changes: [], more: 0, facts: { files: ['a.pdf'] } },
+      { action: 'filing.native_add', via: 'APP', by: 'Ann Broker', apiKey: null, changes: [], more: 0, facts: { withWarnings: 2, sentAs: 'EMERGENCY' } },
+      { action: 'filing.updated', via: 'API', by: 'Ann Broker', apiKey: 'Warehouse', more: 3, facts: {}, changes: [{ field: 'client_id', from: 'a client that is gone', to: 'ACME' }, { field: 'importer_name', to: expect.not.stringContaining('3456789') }] },
+    ]);
+  });
+
+  it('an unknown kind or a broken id is not found', async () => {
+    const b = await broker();
+    for (const path of ['/history/user/' + b.userId, '/history/filing/nonsense', '/history/filing/' + b.userId]) expect((await b.call('GET', path)).status).toBe(404);
   });
 });

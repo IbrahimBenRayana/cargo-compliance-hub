@@ -75,6 +75,9 @@ const ISF5_FIELDS: { key: string; label: string; cbp: boolean }[] = [
   { key: 'bookingPartyCountry', label: 'Booking party country', cbp: true },
 ];
 
+/** What the form calls a field, by its key. */
+export const isfFieldLabel = (key: string): string | undefined => [...FIELDS, ...ISF5_FIELDS].find((f) => f.key === key)?.label;
+
 const text = (v: unknown) => (v == null ? '' : String(v));
 /** Equal as JSON, which is how it travels: an undefined key is the same as a missing one. */
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
