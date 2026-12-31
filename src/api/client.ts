@@ -3259,6 +3259,14 @@ export interface InbondPayloadDraft {
 }
 
 /** Row returned by GET /api/v1/inbond (list). */
+/** The next deadline (docs/specs/native-inbond.md, P2-1). `due` is the last day on time, YYYYMMDD. */
+export interface InbondDeadline {
+  kind: 'REPORT' | 'TRANSIT' | 'EXPORT' | 'ENTRY';
+  due: string;
+  /** Days left, negative once late: working days for REPORT, else calendar days. */
+  left: number;
+}
+
 export interface InbondListItem {
   id: string;
   status: InbondStatus;
@@ -3270,6 +3278,7 @@ export interface InbondListItem {
   createdAt: string;
   updatedAt: string;
   _count: { events: number };
+  deadline?: InbondDeadline | null;
 }
 
 /** RECORDED (saved only) -> SENT -> ACCEPTED | REJECTED, on CBP's verdict. */
@@ -3346,6 +3355,7 @@ export interface InbondFiling {
 /** GET /api/v1/inbond/:id */
 export interface InbondDetailResponse {
   filing: InbondFiling;
+  deadline?: InbondDeadline | null;
   /** Whether this user may send in-bonds to CBP (INBOND_NATIVE rollout switch). */
   nativeEnabled?: boolean;
 }

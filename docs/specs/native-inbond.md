@@ -233,13 +233,83 @@ AUTHORIZED, **Reopen** on CANCELLED or REJECTED, a send button on each recorded 
 conditions shown on rejection in CBP's words, and a history list. The "transport pending" notice is
 replaced by the real state. Behind the same switch; with the switch off the page stays as it is.
 
-## Phase 2 (after certification; not built now)
+## Phase 2 (for clients, after certification)
 
-Wizard gaps (hazmat, notify parties, QP33 references, volume, air flag on events); printable 7512
-marked "QP IN-BOND AUTHORIZED" (INB-8); alerts for the 2-business-day arrival and 30-day transit
-limits (19 CFR 18.1(i), 18.7); capture of written authorization to use another party's bond
-(In-Bond Process Document p.7); billing per in-bond; public API and webhooks; NS dispositions that
-should change status (holds, exams) once we have seen real ones.
+CBP finished our in-bond testing on Dec 31 2026. Phase 2 is what a client needs before filing for
+real. Order: event time fix, deadlines, printable 7512, bond permission. Then, each needing a
+decision or real CBP data first: billing per in-bond, public API and webhooks, hazmat, volume and
+the air flag on events in the wizard, and NS dispositions that should change status.
+
+### P2-0 Event date and time are New York time
+
+The certified test runs sent WP20 dates in New York time; the client route sent UTC, so an event
+on a U.S. evening carried the next day's date. One helper gives both the same clock.
+
+### P2-1 Deadlines and reminders
+
+One pure function, `inbondDeadline(filing, now)`, gives the next deadline of an in-bond, or none:
+
+| Kind | When | Last day on time | Source |
+|---|---|---|---|
+| `REPORT` | an event is recorded and CBP has not accepted it | 2 business days after it happened | 19 CFR 18.1(h), 18.1(j), 18.7(a)(3), 18.20(g), 18.25(f) |
+| `TRANSIT` | 61 or 62, authorized, not arrived | 30 calendar days after CBP first authorized it | 18.1(i)(1) |
+| `EXPORT` | 62 arrived, not exported | 15 calendar days after the last accepted arrival | 18.7(a)(2), 18.20(f) |
+| `EXPORT` | 63 authorized, not exported | 15 calendar days after CBP first authorized it | 18.25(c) |
+| `ENTRY` | 61 arrived | 15 calendar days after the last accepted arrival | 18.1(k), 18.12 |
+
+The nearest one wins. Choices, all on the early side:
+
+- The law starts the transit clock at the later of the conveyance's arrival and CBP's
+  authorization, and the 63 clock at arrival. We never learn the real arrival at the first port,
+  so we count from the authorization and say so. A correction (delete, reopen, resend) does not
+  start it again, nor does a diversion (18.5(b)).
+- A barge has 60 days. We do not know the in-bond conveyance, so we use 30 and say so.
+- A pipeline (import mode 70) has no transit limit: none is shown.
+- A business day is Monday to Friday without federal holidays (19 CFR 101.1). Days are Eastern.
+- We do not know whether the goods of an arrived 61 were entered, so `ENTRY` is told before the
+  day and on it, never after.
+
+Reminders: one notice per organization a day at most, at 7, 3, 1 and 0 calendar days left
+(`REPORT`: on every business day it is open), then each business day while late, for 30 days. Nobody
+is told about an in-bond with an action waiting for CBP. No switch: only an in-bond that CBP
+accepted, or an event on it, has a deadline.
+
+### P2-2 Printable CBP Form 7512
+
+`GET /api/v1/inbond/:id/pdf`. The in-bond's data on CBP's own form (06/25), front and back. The form
+says private printing is allowed when it "conforms to the official form in size, wording
+arrangement, and quality and color of paper", so its two pages are the background (300 dpi, from the
+file on cbp.gov) and we only add data. INB-8 asks for "QP IN-BOND AUTHORIZED" in the description
+area:
+
+- printed only when CBP's production system has the in-bond on file and no cancellation is waiting;
+- accepted by the test system: "TEST ONLY, NOT AUTHORIZED";
+- anything else: "NOT AUTHORIZED BY CBP". A cancelled in-bond has no PDF (409).
+
+A box we hold no data for stays empty, to fill in by hand; nothing is guessed. Weight is converted
+to pounds. Goods that do not fit continue on another sheet with the same header.
+
+### P2-3 Permission to use another party's bond
+
+A filer using another party's bond needs its written authorization (In-Bond Process Document p.7;
+18.1(h) for updates). An organization records it per bonded carrier: who gave it, when, until when,
+and the document. An in-bond whose bonded carrier has none shows a warning, never a block.
+
+### Phase 2 tasks
+
+- [ ] **T1 Event clock** (S): `abi-engine/inbond/eventClock.ts`, used by the scenarios and
+  `routes/inbond.ts`. Done when an event at 21:00 in New York carries that day's date.
+- [ ] **T2 Deadline rule** (S): `services/cbp/inbondDeadline.ts`. Done when each row and choice
+  above has a test.
+- [ ] **T3 Reminders** (M): migration, `inbondReminders.ts`, job, notification kind. Done when the
+  database test hears each step once.
+- [ ] **T4 Shown** (M): deadline on the detail page and the list.
+- [ ] *Checkpoint: server and frontend tests and typechecks pass.*
+- [ ] **T5 Form renderer** (M): `services/form7512.ts` and its background images. Done when every
+  authorization wording above has a test and the printed pages were looked at.
+- [ ] **T6 Route and button** (S).
+- [ ] *Checkpoint: review, then a pull request to staging.*
+- [ ] **T7 Bond permission** (M): own pull request.
 
 ## Commands
 

@@ -99,10 +99,11 @@ const GROUPS: Group[] = [
   {
     id: 'inbond',
     title: 'In-bond (7512)',
-    desc: 'CBP responses to in-bonds you send.',
+    desc: 'CBP responses to in-bonds you send, and their deadlines.',
     kinds: [
       { kind: 'inbond_accepted', label: 'Accepted by CBP', desc: 'CBP accepted an in-bond or an event you sent.' },
       { kind: 'inbond_rejected', label: 'Rejected by CBP', desc: 'CBP rejected an in-bond or an event. It needs your attention.', critical: true },
+      { kind: 'inbond_due', label: 'In-bond deadline', desc: '7, 3, 1 and 0 days before an arrival, an export or an entry is due, when an event still has to reach CBP, and on working days while late.', critical: true },
     ],
   },
   {

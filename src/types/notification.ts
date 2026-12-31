@@ -35,6 +35,7 @@ export type NotificationKind =
   | 'approval_emergency'
   // In-bond (7512)
   | 'inbond_accepted'
+  | 'inbond_due'
   | 'inbond_rejected'
   // Manifest queries
   | 'manifest_query_complete'

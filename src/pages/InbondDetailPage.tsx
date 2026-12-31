@@ -17,6 +17,7 @@ import {
 } from '@/components/icons';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
+import { DeadlineNote } from '@/components/inbond/InbondDeadline';
 import { InbondClient } from '@/components/inbond/InbondClient';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -1062,6 +1063,8 @@ export default function InbondDetailPage() {
           else askToSend(emergency);
         }}
       />
+
+      <DeadlineNote deadline={data.deadline} />
 
       {/* CBP rejection, in CBP's words */}
       {native && filing.status === 'REJECTED' && (

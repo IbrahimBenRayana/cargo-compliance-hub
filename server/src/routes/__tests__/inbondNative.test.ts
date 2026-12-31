@@ -98,6 +98,13 @@ describe('recording an event', () => {
     expect(prisma.inbondFiling.update).not.toHaveBeenCalled();
   });
 
+  it('dates it in New York time, as the certified test runs did', async () => {
+    // 21:30 on Dec 7 in New York is already Dec 8 in UTC.
+    await handler('/:id/events', 'post')({ user: staff, headers: {}, params: { id: 'b1' }, body: { ...body, occurredAt: '2026-12-08T02:30:00.000Z' } }, res(), vi.fn());
+    const wire = prisma.inbondEvent.create.mock.calls[0][0].data.wireText as string;
+    expect(wire.split('\n').find((l) => l.startsWith('20'))!.slice(2, 14)).toBe('261207213000');
+  });
+
   it('keeps today\'s local status change when native sending is off', async () => {
     envMock.INBOND_NATIVE = 'off';
     prisma.inbondFiling.update.mockResolvedValue({});
