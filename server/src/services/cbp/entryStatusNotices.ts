@@ -15,6 +15,8 @@
  */
 import { createHash } from 'node:crypto';
 import { prisma } from '../../config/database.js';
+import { env } from '../../config/env.js';
+import { asksForDocument } from '../dis/requests.js';
 import { notifyIn, notifyOrThrow, type NotifyEvent } from '../notifications.js';
 import { cancelRelease } from './releaseVerdicts.js';
 import { RELEASE_STATUS_GUIDANCE } from './conditions.js';
@@ -27,6 +29,9 @@ const REQUEST_REJECTED = new Set(['86', '87']);
 const PROBLEM = new Set(['71', '74', '75', '76', '79', '80', '81', '82', '89']);
 
 const hash = (words: string[]) => createHash('sha256').update(JSON.stringify(words)).digest('hex').slice(0, 16);
+
+/** To where a request for a document is answered, once that is possible (docs/specs/dis.md). */
+const linkTo = (docId: string, application: string, code: string) => `/abi-documents/${docId}${env.DIS_NATIVE !== 'off' && asksForDocument(application, code) ? '#documents' : ''}`;
 
 /**
  * Tells the entry's people what CBP did to its summary (UC), once, and the
@@ -51,7 +56,7 @@ export async function applySummaryStatusNotice(opts: {
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title: n.title,
     message: `${text}${doc.mbolNumber ? ` Bill ${doc.mbolNumber}.` : ''}${on ? ` Dated ${formatCbpDate(on)}.` : ''}`,
-    linkUrl: `/abi-documents/${doc.id}`,
+    linkUrl: linkTo(doc.id, 'UC', n.code),
     metadata: { entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
     abiDocumentId: doc.id,
     dedupeKey,
@@ -85,7 +90,7 @@ export async function applyEntryStatusNotice(opts: { docId: string; summary: Res
     audience: { orgId: doc.orgId, roles: ['OPERATOR', 'ADMIN', 'OWNER'] },
     title,
     message,
-    linkUrl: `/abi-documents/${doc.id}`,
+    linkUrl: linkTo(doc.id, 'SO', n.code),
     metadata: { entryNumber: ref, entryType: doc.entryType, mbolNumber: doc.mbolNumber, cbpCode: n.code, cbpNarrative: n.narrative },
     abiDocumentId: doc.id,
     dedupeKey: `so_${doc.id}_${n.code}_${n.date}${n.time}_${wording(n)}`,

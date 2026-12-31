@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { FilingDocument } from '@/types/documents';
-import type { EntryDocumentsToCbp, SentDocument } from '@/types/documentsToCbp';
+import type { CbpRequest, EntryDocumentsToCbp, SentDocument } from '@/types/documentsToCbp';
 import { Proposed } from '@/components/approvals/Proposed';
 import { FilingDocuments } from '../FilingDocuments';
 
@@ -22,11 +22,11 @@ const doc = (over: Partial<FilingDocument> = {}): FilingDocument => ({
   id: 'd1', fileName: 'invoice.pdf', fileType: 'application/pdf', fileSizeBytes: 2048, documentType: 'commercial_invoice', createdAt: '2026-12-03T17:00:00Z', uploadedBy: null, on: { kind: 'abi_document', id: 'e1' }, replaced: null, ...over,
 });
 const was = (over: Partial<SentDocument> = {}): SentDocument => ({
-  id: 's1', documentId: 'd1', action: 'ADD', label: 'PACKING_LIST', labelName: 'Packing list', agencies: [], request: 'UNSOLICITED', fileName: 'PACKING_LIST-1.pdf', state: 'WAITING', sendStatus: 'SENT', cbpTexts: [], answered: false, createdAt: '2026-12-04T17:00:00Z', by: 'Ann', canReplace: false, ...over,
+  id: 's1', documentId: 'd1', action: 'ADD', label: 'PACKING_LIST', labelName: 'Packing list', agencies: [], request: 'UNSOLICITED', fileName: 'PACKING_LIST-1.pdf', state: 'WAITING', sendStatus: 'SENT', cbpTexts: [], answered: false, createdAt: '2026-12-04T17:00:00Z', by: 'Ann', canReplace: false, correction: null, ...over,
 });
 const about = (over: Partial<EntryDocumentsToCbp> = {}): EntryDocumentsToCbp => ({
   labels: [{ label: 'COMMERCIAL_INVOICE', name: 'Commercial invoice', agency: null }, { label: 'PACKING_LIST', name: 'Packing list', agency: null }, { label: 'APH_SUPPORTING_DOCS', name: 'APHIS supporting document', agency: 'APHIS' }],
-  agencies: [{ code: 'NHT', name: 'NHTSA' }], cannotSend: null, closed: null, sent: [], ...over,
+  agencies: [{ code: 'NHT', name: 'NHTSA' }], cannotSend: null, closed: null, requests: [], canCorrect: false, sent: [], ...over,
 });
 beforeEach(() => {
   vi.clearAllMocks();
@@ -206,4 +206,60 @@ it('cannot be sent before what CBP will see is there', async () => {
 it('the approver reads who else gets it', () => {
   render(<Proposed of={{ document: { fileName: 'invoice.pdf', label: 'PACKING_LIST', name: 'Packing list', agencies: ['EPA', 'DEA'], agencyNames: ['EPA', 'DEA'], request: 'UNSOLICITED' } }} />);
   expect(screen.getByText(/invoice\.pdf/).textContent).toBe('Packing list: invoice.pdf. Also for: EPA, DEA.');
+});
+
+const asks = (over: Partial<CbpRequest> = {}): CbpRequest => ({ key: 'UC-2-122826-S7P1', what: 'the entry summary package', number: 'S7P1', label: 'PACKING_LIST', otherType: null, askedOn: '2026-12-28', state: 'OPEN', ...over });
+const WORDS = 'the entry summary package, Dec 28, 2026, request S7P1';
+
+it('answers a request of CBP with the document one picks, its number already there', async () => {
+  docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [doc(), doc({ id: 'd2', fileName: 'package.pdf', documentType: 'other' }), doc({ id: 'd3', fileName: 'notes.docx', fileType: 'application/msword' })] });
+  cbp.list.mockResolvedValue(about({ requests: [asks()] }));
+  show();
+  expect(await screen.findByText('Not answered yet')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: `Send a document for ${WORDS}` }));
+  const pick = within(await screen.findByRole('dialog'));
+  // Only what CBP takes.
+  expect(pick.queryByRole('option', { name: 'notes.docx' })).toBeNull();
+  fireEvent.click(pick.getByRole('button', { name: 'Continue' }));
+  expect(pick.getByRole('alert').textContent).toBe('Choose a document.');
+  fireEvent.change(pick.getByLabelText('Document'), { target: { value: 'd2' } });
+  fireEvent.click(pick.getByRole('button', { name: 'Continue' }));
+  const form = within(await screen.findByRole('dialog', { name: /Send a document to CBP/ }));
+  expect((form.getByLabelText('What it is') as HTMLSelectElement).value).toBe('PACKING_LIST');
+  expect((form.getByLabelText('Did CBP ask for it?') as HTMLSelectElement).selectedOptions[0].textContent).toBe(`Yes, for ${WORDS}`);
+  await press(form);
+  await waitFor(() => expect(cbp.send).toHaveBeenCalledWith('e1', expect.objectContaining({ documentId: 'd2', label: 'PACKING_LIST', request: { kind: 'notice', key: 'UC-2-122826-S7P1' } })));
+});
+
+it('says where each request stands, and a viewer cannot answer', async () => {
+  user.role = 'viewer';
+  cbp.list.mockResolvedValue(about({ requests: [asks({ key: 'a', state: 'WAITING' }), asks({ key: 'b', state: 'ANSWERED' }), asks({ key: 'c', number: null, otherType: 'ZZ9' })] }));
+  show();
+  expect(await screen.findByText('Document sent, waiting for CBP')).toBeTruthy();
+  expect(screen.getByText('CBP received a document for it')).toBeTruthy();
+  expect(screen.getByText(/document type ZZ9/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Send a document for/ })).toBeNull();
+});
+
+it('says what to do when there is no document to answer with', async () => {
+  docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [] });
+  cbp.list.mockResolvedValue(about({ requests: [asks()] }));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: /^Send a document for/ }));
+  expect(toast.info.mock.calls[0][0]).toContain('Add the document here first');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('goes ahead of a correction only when that is ticked, and only where there can be one', async () => {
+  cbp.list.mockResolvedValue(about({ canCorrect: true, sent: [was({ correction: 'NEXT', state: 'RECEIVED' })] }));
+  const dialog = await open();
+  expect(screen.getByText(/Your next correction of this entry tells CBP about it/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole('checkbox', { name: /It supports a correction/ }));
+  await press(dialog);
+  await waitFor(() => expect(cbp.send).toHaveBeenCalledWith('e1', expect.objectContaining({ forCorrection: true })));
+});
+
+it('offers no correction where the app cannot send one', async () => {
+  const dialog = await open();
+  expect(dialog.queryByRole('checkbox', { name: /It supports a correction/ })).toBeNull();
 });

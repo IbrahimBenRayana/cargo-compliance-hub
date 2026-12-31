@@ -48,6 +48,10 @@ export interface StatusNotice {
   time: string;
   narrative: string;
   documentType?: string;
+  /** UC only: CBP's number for its request (Action Identification Number), which a document sent for it repeats. */
+  requestNumber?: string;
+  /** UC only: a CBP officer made it. What CBP's system made can come again as a courtesy copy, with its number (ESS-23, Note 2). */
+  manual?: true;
   releaseDate?: string;
   /** What set the release date; 99 is CBP removing it. */
   releaseOrigin?: string;
@@ -172,7 +176,7 @@ function summarize(app: string, lines: string[]): ResponseSummary {
       const entryNumber = n?.entryFilerCode && n.entryNumber ? `${n.entryFilerCode}${n.entryNumber}` : undefined;
       if (!entryNumber) return { application: app, verdict: 'INFO', conditions: [], keys: {} };
       const { condition, title } = describeSummaryStatus(n, entryNumber);
-      const notice: StatusNotice = { code: condition.code, date: n.dateOfAction ?? '', time: '', narrative: condition.narrative, ...(title && { title }) };
+      const notice: StatusNotice = { code: condition.code, date: n.dateOfAction ?? '', time: '', narrative: condition.narrative, ...(title && { title }), ...(n.cbpAction?.actionIdentificationNumber?.trim() && { requestNumber: n.cbpAction.actionIdentificationNumber.trim() }), ...(n.manual && { manual: true as const }) };
       return { application: app, verdict: 'INFO', conditions: [condition], keys: { entryNumber }, notices: [notice] };
     }
     case 'QT': {

@@ -40,6 +40,7 @@ import { canStartEntryAction, entryStateOnStart, type EntryAction } from './entr
 import { heldTransmissionId } from './entryVerdicts.js';
 import { changesReleaseKey, releaseDifferences } from './releaseDifferences.js';
 import { releaseBefore, releaseFirst } from './releaseHold.js';
+import { correctionDocuments, type CorrectionDocument } from '../dis/references.js';
 import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIdentity.js';
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
@@ -54,9 +55,10 @@ import { entryPga, payloadHasPga, pgaEnabledFor, pgaSendWarnings, type PgaSendWa
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 const APPROVAL_ACTION = { ADD: 'SEND', REPLACE: 'CORRECT', DELETE: 'CANCEL' } as const;
+interface CorrectionWarning { code: 'CORRECTION_DOCUMENT_UNCONFIRMED'; message: string }
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
  *  CATAIR note ee bars only 3x and 51, so 03 certifies like 01. */
-const RELEASE_ENTRY_TYPES = new Set(['01', '03', '11']);
+export const RELEASE_ENTRY_TYPES = new Set(['01', '03', '11']);
 
 export interface EntryTransmitOutcome {
   httpStatus: number;
@@ -91,7 +93,9 @@ type BuildOutcome =
       releasedBefore: boolean;
       conversions: CurrencyConversion[];
       /** Predictions of CBP's answer (services/cbp/ctpatRules.ts), what the client's file says, agency (PGA) warnings, and differences from the release: sending needs an explicit "send anyway". */
-      warnings: Array<CbpSendWarning | ClientWarning | PgaSendWarning | ReleaseDifference>;
+      warnings: Array<CbpSendWarning | ClientWarning | PgaSendWarning | ReleaseDifference | CorrectionWarning>;
+      /** Documents sent to CBP ahead of this correction, which it names. */
+      documents: CorrectionDocument[];
     }
   | { ok: false; httpStatus: number; body: Record<string, unknown> };
 
@@ -178,7 +182,7 @@ export async function buildNativeEntry(opts: {
   if (opts.action === 'DELETE') {
     try {
       const input = entryDeleteInput(body);
-      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, releasedBefore: false, conversions: [], warnings: [] };
+      return { ok: true, doc, body, lines: buildEntrySummary(input), districtPort: input.districtPortOfEntry, filerCode: filer.filerCode, releaseRequested: false, releasedBefore: false, conversions: [], warnings: [], documents: [] };
     } catch (err) {
       if (err instanceof RecordCodecError) return { ok: false, ...entryIncomplete(err.issues) };
       throw err;
@@ -198,6 +202,7 @@ export async function buildNativeEntry(opts: {
   }
 
   const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType) && !released;
+  let documents: CorrectionDocument[] = [];
   // Foreign invoice values become USD at CBP's certified rate (audit ENG-02).
   let conversions: CurrencyConversion[] = [];
   let usdBody: AbiDocumentBody;
@@ -263,7 +268,8 @@ export async function buildNativeEntry(opts: {
       const entities = releaseEntities(body);
       if ('missing' in entities) return { ok: false, httpStatus: 422, body: { error: entities.missing, code: 'ENTRY_DATA_INCOMPLETE' } };
       input.cargoReleaseCertification = true;
-      input.certifyContact = { name, phone };
+      if (opts.action === 'REPLACE') documents = await correctionDocuments(prisma, doc.id);
+      input.certifyContact = { name, phone, ...(documents.length > 0 && { disReferences: documents.map((d) => d.reference) }) };
       input.cargoEntities = entities.header;
       input.lines?.forEach((line, i) => { line.cargoEntities = [entities.lines[i]]; });
     }
@@ -336,7 +342,10 @@ export async function buildNativeEntry(opts: {
   const differs: ReleaseDifference[] = differences.length > 0
     ? [{ code: 'DIFFERS_FROM_RELEASE', message: `This summary differs from the release CBP accepted: ${differences.join(', ')}. Check that the summary is right.` }]
     : [];
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...pgaWarnings, ...aboutClient] };
+  const unconfirmed: CorrectionWarning[] = documents.some((d) => !d.confirmed)
+    ? [{ code: 'CORRECTION_DOCUMENT_UNCONFIRMED', message: 'CBP has not said yet that it has every document sent for this correction. If it refuses one, the correction names a document it does not have.' }]
+    : [];
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...pgaWarnings, ...unconfirmed, ...aboutClient], documents };
 }
 
 export async function transmitEntryNative(opts: {
@@ -385,6 +394,7 @@ export async function transmitEntryNative(opts: {
   /** From before the organization left CustomsCity. */
   let again = false;
   let release: string | null = null;
+  let otherDocuments = false;
   const details: Record<string, unknown> = {
     releaseRequested, currencyConversions: conversions,
     ...(built.warnings.length > 0 && { sentDespite: built.warnings.map((w) => w.code) }),
@@ -436,7 +446,15 @@ export async function transmitEntryNative(opts: {
         const before = await releaseBefore(doc.id, tx);
         if (!before.ok) release = before.reason;
         else if (!!before.released !== built.releasedBefore) release = 'The release of this entry just changed, so nothing was sent. Reload the page.';
-        return !release;
+        if (release) return false;
+        // As the message was put together: a document sent meanwhile has to be named too.
+        if (opts.action === 'REPLACE' && releaseRequested) {
+          const named = built.documents.map((d) => d.reference).join();
+          otherDocuments = (await correctionDocuments(tx, doc.id)).map((d) => d.reference).join() !== named;
+          if (otherDocuments) return false;
+          if (named) await tx.disSubmission.updateMany({ where: { id: { in: built.documents.map((d) => d.id) } }, data: { carriedBy: transmissionId } });
+        }
+        return true;
       },
       ...(opts.action !== 'DELETE' && { sent: { payload: doc.payload, releaseRequested, clientId: doc.clientId } }),
       prior: {
@@ -470,6 +488,7 @@ export async function transmitEntryNative(opts: {
     if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
     if (release) return releaseFirst(release);
+    if (otherDocuments) return { httpStatus: 409, body: { error: 'A document for this correction was just sent, or CBP just answered one. Nothing was sent. Reload the page.', code: 'CORRECTION_DOCUMENTS_CHANGED' } };
     const now = await prisma.abiDocument.findUnique({ where: { id: doc.id }, select: { version: true } });
     if (now && now.version !== doc.version) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
     return { httpStatus: 409, body: { error: 'This entry is already being transmitted.', code: 'ENTRY_ALREADY_PENDING' } };

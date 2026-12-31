@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { entryAnswerPoll } from '@/hooks/useAbiDocument';
 import { CheckCircle2, XCircle, Clock, Loader2, Send, AlertTriangle, Info } from '@/components/icons';
 import { TINT, type Tone } from '@/components/dashboard/tones';
@@ -80,13 +81,18 @@ function datedConditions(t: CbpTransmissionView): DatedCondition[] {
   return rows.map((r, i) => ({ ...r, i })).sort((x, y) => y.at - x.at || (x.message === y.message && !x.notice ? x.i - y.i : y.i - x.i));
 }
 
-function Condition({ row, entry, payload, brief }: {
+/** The notices a document answers (server: dis/requests.ts). */
+const WANTS_DOCUMENT: Record<string, string[]> = { 'cargo-release-status': ['84', '85', '96'], 'entry-summary-status': ['1', '2'] };
+
+function Condition({ row, entry, payload, brief, documents }: {
   row: DatedCondition;
   /** Entries explain the code in plain words; the ISF keeps CBP's explanation. */
   entry: boolean;
   payload?: ABIDocumentDraft;
   /** Explained in full at the top of the page. */
   brief: boolean;
+  /** Documents can be sent from this page. */
+  documents: boolean;
 }) {
   const { c } = row;
   const tone: Tone = c.blocking ? 'urgent' : 'info';
@@ -108,6 +114,7 @@ function Condition({ row, entry, payload, brief }: {
           </p>
           {!brief && explanation && <p className="mt-1 break-words text-[12.5px] text-foreground/75">{explanation}</p>}
           {!brief && meaning && <p className="mt-1 text-[12.5px] text-foreground">{meaning}</p>}
+          {documents && WANTS_DOCUMENT[c.source ?? '']?.includes(c.code) && <Link to={{ hash: '#documents' }} className="mt-1 inline-block text-[12.5px] font-medium underline underline-offset-2">Send documents</Link>}
           {!entry && c.audience === 'operations' && (
             <p className="mt-1 text-[12.5px] text-muted-foreground">This is about our connection, not your data. MyCargoLens has been alerted.</p>
           )}
@@ -148,6 +155,7 @@ function CbpActivityCard({
   isf = false,
   payload,
   explainedAbove = false,
+  documents = false,
 }: {
   transmissions: CbpTransmissionView[];
   pending: boolean;
@@ -162,6 +170,7 @@ function CbpActivityCard({
   payload?: ABIDocumentDraft;
   /** The page already explains the latest rejection in full. */
   explainedAbove?: boolean;
+  documents?: boolean;
 }) {
   if (transmissions.length === 0) return null;
   const noAnswer = transmissions.some((t) => t.overdue);
@@ -219,7 +228,7 @@ function CbpActivityCard({
                 {conditions.length > 0 && (
                   <ul className="mt-3 space-y-2">
                     {conditions.map((row, k) => (
-                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && !NOTICES.includes(row.c.source ?? '')} />
+                      <Condition key={k} row={row} entry={!isf} payload={i === 0 ? payload : undefined} brief={explainedAbove && i === 0 && row.c.blocking && !NOTICES.includes(row.c.source ?? '')} documents={documents} />
                     ))}
                   </ul>
                 )}
@@ -277,7 +286,7 @@ export function CbpTimeline({ filingId }: { filingId: string }) {
 const PART_TEXT: Record<string, string> = { ACCEPTED: 'accepted', REJECTED: 'rejected' };
 
 /** CBP activity for a native entry: the summary (AX) and release (SX) answers. */
-export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId: string; payload?: ABIDocumentDraft; explainedAbove?: boolean }) {
+export function EntryCbpTimeline({ entryId, payload, explainedAbove, documents }: { entryId: string; payload?: ABIDocumentDraft; explainedAbove?: boolean; documents?: boolean }) {
   const { data, isLoading } = useQuery<EntryCbpActivity>({
     // Under the entry's own key, so whatever refreshes the entry refreshes this too.
     queryKey: ['abi-documents', entryId, 'cbp'],
@@ -304,6 +313,7 @@ export function EntryCbpTimeline({ entryId, payload, explainedAbove }: { entryId
       cancelledByCbp={entry.status === 'CANCELLED' && (entry.cargoReleaseStatus === 'CANCELLED' || summaryEndedByCbp(entry))}
       payload={payload}
       explainedAbove={explainedAbove}
+      documents={documents}
       badges={
         <>
           {replacementRejected(entry) ? (

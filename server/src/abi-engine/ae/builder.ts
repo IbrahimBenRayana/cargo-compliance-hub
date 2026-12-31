@@ -19,6 +19,7 @@ import {
   INPUT_15,
   INPUT_20,
   INPUT_SE13,
+  INPUT_SE20,
   INPUT_21,
   INPUT_22,
   INPUT_23,
@@ -128,6 +129,9 @@ export interface AeParty {
   identifier: string;
 }
 
+/** The Cargo Release Reference Data Grouping repeats four times (ESF-21). */
+export const MAX_CARGO_REFERENCES = 4;
+
 /**
  * Certify-for-cargo-release contact (SE13, between the 20- and 21-Records;
  * ESF-41). Spec-mandatory when Replace + certify; CERT's SX also demands it
@@ -136,8 +140,8 @@ export interface AeParty {
 export interface AeCertifyContact {
   name: string;
   phone: string;
-  /** Emits '1': a DIS submission supports the correction request (Note 1). */
-  disIndicator?: boolean;
+  /** Our references of documents sent to DIS before this correction request: each goes in an SE20, and SE13 says there are some (ESF-41, Note 1). */
+  disReferences?: string[];
 }
 
 export interface AeCargoEntityAddressComponent {
@@ -459,6 +463,9 @@ export function buildEntrySummary(input: AeEntrySummaryInput): string[] {
   // SE13 sits between the 20- and 21-Records (ES header structure map,
   // ESF-21). Spec-mandatory when Replace + certify (ESF-41); CERT's SX
   // also wants it on an Add certify (11208 MISSING CONTACT INFO, live).
+  const disReferences = input.certifyContact?.disReferences ?? [];
+  if (disReferences.length > 0 && input.action !== 'R') fail('certifyContact.disReferences', 'documents are only named on a correction request (ESF-41)');
+  if (disReferences.length > MAX_CARGO_REFERENCES) fail('certifyContact.disReferences', `at most ${MAX_CARGO_REFERENCES} SE20 records (ES header structure map, ESF-21)`);
   if (input.certifyContact) {
     if (!input.cargoReleaseCertification) {
       fail('certifyContact', 'the SE13 contact is only transmitted when certifying for cargo release (ESF-41)');
@@ -467,7 +474,7 @@ export function buildEntrySummary(input: AeEntrySummaryInput): string[] {
       writeRecord(INPUT_SE13, {
         contactName: input.certifyContact.name,
         contactPhone: input.certifyContact.phone,
-        disIndicator: input.certifyContact.disIndicator ? '1' : undefined,
+        disIndicator: disReferences.length > 0 ? '1' : undefined,
       })
     );
   } else if (input.action === 'R' && input.cargoReleaseCertification) {
@@ -567,6 +574,8 @@ export function buildEntrySummary(input: AeEntrySummaryInput): string[] {
       lines.push(writeRecord(INPUT_36, { pscFilingExplanationText: text }));
     }
   }
+
+  for (const reference of disReferences) lines.push(writeRecord(INPUT_SE20, { referenceIdentifierQualifier: 'DIS', referenceIdentifier: reference }));
 
   // Header Level Cargo Entity Grouping (SE30 [+SE35 ×≤3][+SE36]) — the
   // last header grouping before the lines (ES header structure map,
