@@ -12,6 +12,7 @@ import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
 import type { FilingDocuments } from '@/types/documents';
+import type { EntryStatementLine, StaffStatementRow, StatementRead, StatementSummary } from '@/types/statement';
 import type { PackQuery, PackSize } from '@/types/auditPack';
 import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
@@ -1573,6 +1574,13 @@ export interface ResolveRefusal { code?: string; error?: string; messages?: { id
 export interface CbpUnreadableRow { id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: string; size: number | null; text: string | null }
 
 export const cbpTrafficApi = {
+  /** Every CBP statement here, held ones first. */
+  statements() {
+    return apiFetch<{ statements: StaffStatementRow[] }>('/api/v1/admin/cbp/statements');
+  },
+  statement(id: string) {
+    return apiFetch<{ statement: StatementRead }>(`/api/v1/admin/cbp/statements/${id}`);
+  },
   connection() {
     return apiFetch<CbpConnectionInfo>('/api/v1/admin/cbp/connection');
   },
@@ -4182,5 +4190,18 @@ export const airManifestApi = {
   },
   send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string } & SendAs & Opened) {
     return apiFetch<AirSendResult>(`/api/v1/air-manifest/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(body) });
+  },
+};
+
+/** CBP statements, read only (docs/specs/cbp-ach.md). 404 while CBP_STATEMENTS is off for this user. */
+export const statementsApi = {
+  list() {
+    return apiFetch<{ statements: StatementSummary[] }>('/api/v1/statements');
+  },
+  get(id: string) {
+    return apiFetch<{ statement: StatementRead }>(`/api/v1/statements/${id}`);
+  },
+  ofEntry(abiDocumentId: string) {
+    return apiFetch<{ lines: EntryStatementLine[] }>(`/api/v1/statements/entry/${abiDocumentId}`);
   },
 };

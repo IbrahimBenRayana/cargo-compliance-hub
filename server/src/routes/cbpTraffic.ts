@@ -17,6 +17,7 @@ import { inboundEnvironment } from '../services/cbp/inboundJob.js';
 import { UNMATCHED } from '../services/cbp/failingMessages.js';
 import { reviewMessage, reviewUnreadable } from '../services/cbp/reviewMessage.js';
 import { mayBeRejected, resolveSend } from '../services/cbp/resolveSend.js';
+import { listStatementsAsStaff, readStatementAsStaff } from '../services/cbp/statementsView.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -65,6 +66,18 @@ router.get('/transmissions', async (req: AuthRequest, res: Response): Promise<vo
     },
   });
   res.json({ transmissions: rows });
+});
+
+// GET /statements: every CBP statement here, held ones first (docs/specs/cbp-ach.md), whatever CBP_STATEMENTS says.
+router.get('/statements', async (_req: AuthRequest, res: Response): Promise<void> => {
+  res.json({ statements: await listStatementsAsStaff(inboundEnvironment()) });
+});
+
+router.get('/statements/:id', async (req: AuthRequest, res: Response): Promise<void> => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const statement = id.success ? await readStatementAsStaff(id.data) : null;
+  if (statement) res.json({ statement });
+  else res.status(404).json({ error: 'Statement not found' });
 });
 
 // GET /inbound?filter=all|unmatched|pending&take=
