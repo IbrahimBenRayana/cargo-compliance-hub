@@ -125,7 +125,7 @@ async function prepare(caller: Caller, request: CertTestRequest): Promise<Prepar
     transaction: earlier?.transaction ?? (test.needs.includes('bill')
       ? { kind: 'bill', scac: request.scac!, number: request.billNumber! }
       : { kind: 'entry', filer: number.slice(0, 3), number: number.slice(3), ...(test.needs.includes('reference') && { reference: request.reference }) }),
-    request: test.needs.includes('request') ? { kind: 'number', id: request.requestId! } : { kind: test.request ?? 'unsolicited' },
+    request: earlier?.request ?? (test.needs.includes('request') ? { kind: 'number', id: request.requestId! } : { kind: test.request ?? 'unsolicited' }),
     sender: { name: `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim() || user.email, email: user.email },
     document: { id: disDocumentId, label, fileName, extension: extensionOf(fileName) },
   };
@@ -144,14 +144,15 @@ function withLabel(built: BuiltDis, label: string, bad?: string): BuiltDis {
 }
 
 /** What it was about is on its transmission. */
-async function earlierSubmission(orgId: string, id: string): Promise<{ disDocumentId: string; label: string; fileName: string; transaction: DisMessage['transaction'] }> {
+async function earlierSubmission(orgId: string, id: string): Promise<{ disDocumentId: string; label: string; fileName: string; transaction: DisMessage['transaction']; request: DisMessage['request'] }> {
   const s = await prisma.disSubmission.findFirst({ where: { id, orgId, certTest: { not: null } } });
   const send = s && await prisma.cbpTransmission.findFirst({ where: { entityType: DIS_ENTITY, entityId: s.id, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, select: { entryNumber: true, reference: true } });
   if (!s || !send) throw new Refused(outcome(404, 'DIS_EARLIER_NOT_FOUND', 'That document was not sent from here.'));
   const [scac, number] = send.reference?.split(' ') ?? [];
   return {
     disDocumentId: s.disDocumentId, label: s.label, fileName: s.fileName,
-    transaction: send.entryNumber ? { kind: 'entry', filer: send.entryNumber.slice(0, 3), number: send.entryNumber.slice(3) } : { kind: 'bill', scac, number },
+    transaction: send.entryNumber ? { kind: 'entry', filer: send.entryNumber.slice(0, 3), number: send.entryNumber.slice(3), ...(s.reference && { reference: s.reference }) } : { kind: 'bill', scac, number },
+    request: s.requestId === 'UNSOLICITED' ? { kind: 'unsolicited' } : s.requestId === 'UNKNOWN' ? { kind: 'unknown' } : { kind: 'number', id: s.requestId },
   };
 }
 

@@ -70,10 +70,17 @@ it('lists what was sent, and says when it is switched off', async () => {
 it.each([
   ['WAITING', 'SENT', [], 'Sent, waiting for CBP'],
   ['WAITING', 'UNKNOWN', [], 'We are checking whether CBP has it. Do not send it again'],
-  ['WAITING', 'CONDITIONAL', [], 'CBP answered with neither yes nor no. Read its message'],
+  ['WAITING', 'CONDITIONAL', [], "CBP's answer is unclear, or its answers contradict each other. Read its messages"],
+  ['RECEIVED', 'CONDITIONAL', [], "CBP's answer is unclear, or its answers contradict each other. Read its messages"],
+  ['WAITING', 'QUEUED', [], 'Being sent'],
+  ['WAITING', 'NOT_RECEIVED', [], 'CBP did not get it'],
   ['WAITING', 'FAILED', [], 'CBP did not get it'],
   ['REFUSED', 'REJECTED', ['Label not known'], 'CBP refused it: Label not known'],
   ['REJECTED', 'ACCEPTED', ['Not legible'], 'CBP rejected it: Not legible'],
 ] as const)('%s and %s reads right', (state, sendStatus, cbpTexts, words) => {
-  expect(sentWords({ state, sendStatus, cbpTexts: [...cbpTexts] })).toBe(words);
+  expect(sentWords({ state, sendStatus, cbpTexts: [...cbpTexts], answers: [] })).toBe(words);
+});
+
+it('does not say that CBP did not get what it answered', () => {
+  expect(sentWords({ state: 'WAITING', sendStatus: 'NOT_RECEIVED', cbpTexts: [], answers: [{ id: 'a', receivedAt: '', rawText: '' }] })).toMatch(/do not send it again/);
 });

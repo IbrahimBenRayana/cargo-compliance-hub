@@ -3,7 +3,8 @@
  * answers"), applied to the submission they are about.
  *
  *   validation   by MessageID, which is our correlation tag: received, or refused
- *   review       by DocumentID, to the latest submission that carried it
+ *   review       by DocumentID; when several carried it (a replacement), by the
+ *                file name too, and when that does not settle it our staff read it
  *
  * They can come twice, late, or the review first. A review outranks a
  * validation, and "under review" never replaces a decision.
@@ -51,11 +52,13 @@ function verdictOf(answer: DisAnswer): { state: string; send: 'ACCEPTED' | 'REJE
 async function findSend(db: Prisma.TransactionClient, environment: string, answer: DisAnswer): Promise<CbpTransmission | null> {
   const ours = { environment, application: DIS_APPLICATION, entityType: DIS_ENTITY, status: { not: 'FAILED' } };
   if (answer.kind === 'validation') return db.cbpTransmission.findFirst({ where: { ...ours, userDataTag: answer.messageId } });
-  const carried = await db.disSubmission.findMany({ where: { disDocumentId: answer.documentId }, select: { id: true } });
-  const where = { ...ours, entityId: { in: carried.map((s) => s.id) } };
-  // One our staff found CBP did not have is only meant when there is no other.
-  return await db.cbpTransmission.findFirst({ where: { ...where, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, orderBy: { createdAt: 'desc' } })
-    ?? db.cbpTransmission.findFirst({ where, orderBy: { createdAt: 'desc' } });
+  const carried = await db.disSubmission.findMany({ where: { disDocumentId: answer.documentId }, select: { id: true, fileName: true, action: true } });
+  const sends = await db.cbpTransmission.findMany({ where: { ...ours, entityId: { in: carried.map((s) => s.id) } } });
+  if (sends.length <= 1) return sends[0] ?? null;
+  // A withdrawal has the name of the file it takes back, and nothing to review.
+  const meant = new Set(carried.filter((s) => s.action !== 'DELETE' && s.fileName === answer.fileName).map((s) => s.id));
+  const [send, ...others] = sends.filter((s) => meant.has(s.entityId!));
+  return send && others.length === 0 ? send : null;
 }
 
 export async function disHandler(row: InboundRow): Promise<InboundMatch | null> {

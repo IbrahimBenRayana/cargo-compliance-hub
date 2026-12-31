@@ -71,6 +71,8 @@ async function processDis(environment: InboundEnvironment): Promise<InboundRun['
     out.pull = await pullInbound({ transport: cbpDisTransport, environment, keysOf: disEnvelopeKeys });
   } catch (err) {
     out.error = err instanceof Error ? err.message : String(err);
+    // Until CBP opens the queues that is expected, every minute.
+    if (!out.error.includes('not configured')) logger.error({ err, environment }, '[CBP] Could not read the answers about documents (DIS)');
   }
   out.dispatch = await dispatchDis(environment);
   return out;

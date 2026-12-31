@@ -49,8 +49,8 @@ const validation = (messageId: string, status: string, documentId = 'x', documen
   + `<ns:MessageProcessingResult><ns:ProcessingStatus>${status}</ns:ProcessingStatus></ns:MessageProcessingResult></ns:MessageLevelResult>`
   + `<ns:DocumentLevelResult><ns:ProcessedDocumentHeader><ns:DocumentID>${documentId}</ns:DocumentID></ns:ProcessedDocumentHeader>`
   + `<ns:DocumentProcessingResult><ns:ProcessingStatus>${documentStatus}</ns:ProcessingStatus><ns:ProcessingLogText>${text}</ns:ProcessingLogText></ns:DocumentProcessingResult></ns:DocumentLevelResult></ns:MessageValidationResponse>`);
-const review = (documentId: string, status: string, comment = 'Seen') => envelope(
-  `<ns:DocumentReviewResponse><ns:DocumentHeader><ns:DocumentID>${documentId}</ns:DocumentID></ns:DocumentHeader>`
+const review = (documentId: string, status: string, comment = 'Seen', fileName = 'x.pdf') => envelope(
+  `<ns:DocumentReviewResponse><ns:DocumentHeader><ns:DocumentID>${documentId}</ns:DocumentID><ns:CompleteFileName>${fileName}</ns:CompleteFileName></ns:DocumentHeader>`
   + `<ns:DocumentReviewResult><ns:DocumentReviewStatus>${status}</ns:DocumentReviewStatus><ns:DocumentReviewComment>${comment}</ns:DocumentReviewComment></ns:DocumentReviewResult></ns:DocumentReviewResponse>`);
 
 /** Stored as the queue reader does, then handed out. */
@@ -108,6 +108,16 @@ describe('sending a test', () => {
     expect(of('withdraw')).toContain('<DIS:DocumentObject></DIS:DocumentObject>');
     expect(field(of('replace'), 'CompleteFileName')).not.toBe(field(first, 'CompleteFileName'));
     expect((await sentTests(caller.orgId)).length).toBe(listTests().length + 1);
+  });
+
+  it('replaces an answer to a request, with a reference, as just that', async () => {
+    const caller = await staff();
+    const { id: asked } = await send(caller, { test: 'request', entryNumber: ENTRY, requestId: 'ABC123' });
+    const { id: referred } = await send(caller, { test: 'reference', entryNumber: ENTRY, reference: 'CORR1' });
+    sent = [];
+    await send(caller, { test: 'replace', earlierId: asked });
+    await send(caller, { test: 'replace', earlierId: referred });
+    expect([field(sent[0], 'CBPRequestID'), field(sent[1], 'ReferenceNumber')]).toEqual(['ABC123', 'CORR1']);
   });
 
   it('says what is missing, and refuses a document of another company', async () => {
@@ -174,16 +184,23 @@ describe("CBP's answers", () => {
     expect((await rowOf(id)).state).toBe('ACCEPTED');
   });
 
-  it('a review is about the last document sent under that number', async () => {
+  it('a late review of the first document is not taken for one of its replacement', async () => {
     const { caller, id, documentId } = await started();
     const { id: second } = await send(caller, { test: 'replace', earlierId: id });
-    await answer(review(documentId, 'ACCEPTED'));
-    expect([(await rowOf(id)).state, (await rowOf(second)).state]).toEqual(['WAITING', 'ACCEPTED']);
+    const { id: withdrawal } = await send(caller, { test: 'withdraw', earlierId: id });
+    const states = async () => [(await rowOf(id)).state, (await rowOf(second)).state, (await rowOf(withdrawal)).state];
+    const [unclear] = await answer(review(documentId, 'ACCEPTED', 'Seen', 'other.pdf'));
+    expect(unclear).toMatchObject({ matchedEntityId: null, dispatchedAt: expect.any(Date) });
+    expect(await states()).toEqual(['WAITING', 'WAITING', 'WAITING']);
+    await answer(review(documentId, 'ACCEPTED', 'Seen', (await rowOf(id)).fileName));
+    expect(await states()).toEqual(['ACCEPTED', 'WAITING', 'WAITING']);
+    await answer(review(documentId, 'REJECTED', 'Seen', (await rowOf(second)).fileName));
+    expect(await states()).toEqual(['ACCEPTED', 'REJECTED', 'WAITING']);
   });
 
   it('what it cannot place or read is kept for our staff, and changes nothing', async () => {
     const { id, tag } = await started();
-    const messages = await answer(validation('MCL000000000000000000', 'PASSED'), 'not xml', '<!DOCTYPE a><a/>', review('other', 'ACCEPTED'));
+    const messages = await answer(validation('MCL000000000000000000', 'PASSED'), 'not xml', '<!DOCTYPE a><a/>', '<a>'.repeat(150) + '</a>'.repeat(150), review('other', 'ACCEPTED'));
     for (const m of messages) expect(m).toMatchObject({ application: 'DIS', dispatchedAt: expect.any(Date), matchedEntityType: null });
     // Of the other CBP system.
     await prisma.cbpInboundMessage.create({ data: { environment: 'CERT', mqMessageId: randomUUID().replace(/-/g, ''), rawText: validation(tag, 'PASSED'), application: 'DIS' } });

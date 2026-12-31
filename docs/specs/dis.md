@@ -142,7 +142,7 @@ CBP requires a test before production. We found no published DIS test script or 
 
 | Part | Have | New |
 |---|---|---|
-| Connection | MQ bridge with an ABI and an air channel; air already carries raw text | A `dis` channel, its limits, reading its answers |
+| Connection | MQ bridge with an ABI and an air channel; air already carries raw text | A `dis` channel with an MQ connection of its own, so that a large document holds up no filing; its limits; reading its answers |
 | Limits | Bridge: 8 MB per request, 1 MB per air message, 4 MB per answer | 20 MB for `dis` only. **CBP's channel file has to allow it too**: on a local queue manager 14 MB passed with a 100 MB channel, and was refused at once, with nothing queued, with the usual 4 MB one (question 5) |
 | Sending once | `transmitNative`: claim, record, off-site copy, no blind resend | A form of it that keeps the files out of the stored message |
 | Requests | UC and SO are read, and people are told | Keep the request number and document type where a button can use them |
@@ -183,7 +183,7 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 **Files stay out of the message log.** `cbp_transmissions.wire_text` and the off-site copy hold the message with the file replaced by its SHA-256 and size. The file is in the document store; if it is not copied off this server yet, it is copied before the send. Before a send the file is read, compared with its stored SHA-256, and refused if it differs. This way the exact message can be made again.
 
-**Answers.** Validation is matched on `MessageID`, review on `DocumentID`, both only to a submission of the same environment. An answer that matches nothing is kept and our staff are told. A review never goes back to an earlier state because messages arrive out of order.
+**Answers.** Validation is matched on `MessageID`, review on `DocumentID` and, when several messages carried it, the file name; both only to a submission of the same environment. An answer that matches nothing is kept and our staff are told. A review never goes back to an earlier state because messages arrive out of order.
 
 **Limits at first.** 10 MB per file, as uploads have now; one file per message; PDF, JPG, PNG. Excel comes with CBMA, if a customer needs it. Word, WebP, CSV and text files are refused with "Save it as PDF".
 
@@ -210,7 +210,7 @@ Each is one PR to `staging`, off by default.
 | 3 | Switch, table, sending service, dry run | The dry run shows the exact message; the message log has no file content; a changed file is refused | 1, 2 |
 | 4 | Reading answers | All states above, out of order and repeated, on a real database | 3 |
 | 5 | Certification card | The tests can be built and dry-run; sending is off until CBP is ready and Ibrahim says go | 3, 4 |
-| 6 | Sending from an entry | Broker flow works end to end against the local loopback | 4, documents on entries on staging |
+| 6 | Sending from an entry | Broker flow works end to end against the local loopback; answers are in the history of the entry; `DIS_PROD_ENABLED` is checked | 4, documents on entries on staging |
 | 7 | Answering requests, and correction or cancellation with a document | Button on UC 1 and 2, SO 84, 85, 96; the document goes before the correction | 6 |
 | 8 | Security and code review, then check on staging | No open finding; switch `staff` on staging | 7 |
 
