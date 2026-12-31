@@ -778,7 +778,9 @@ What the AI may suggest, and what it may not:
    radiation codes have no class names (FDA calls the letter "portion of device code"), so there
    both must name the same product.
 5. **Abstain:** too vague returns no suggestion and our fixed question that would decide it; when
-   nothing fits and there is nothing to ask, it says so.
+   nothing fits and there is nothing to ask, it says so. Code decides one case itself: FDA's "not
+   elsewhere classified" product never comes first for a line that says no more than its class does
+   ("CHEESE 200 CTNS"); the user gets a question. That product is for goods FDA has no entry for, not for goods nobody named.
 
 A suggestion is a product, not a finished code: the invoice rarely states FDA's packaging and process
 letters, so picking one opens the picker on those two. Devices and radiation products have one
@@ -861,9 +863,21 @@ lines the result is good to about 4 points either way.
 **This split is now spent.** Do not tune on these lines and score them again. The next attempt needs
 new held-out lines, written blind the same way, and the spot-check first.
 
+**Since that run (build `fda-suggest-4`), vague lines.** Of 12 guesses on our practice lines
+(60 earlier ones and 33 we wrote ourselves), nine were the "not elsewhere classified" product given to a
+line that only names a group. The rule above now stops those, and the prompt names the rest ("salmon product", "laser device").
+On development lines only, so not an accuracy figure: 60 of 60 earlier vague lines and 32 of 33 new ones
+get a question; 29 of 32 short but clear lines ("halloumi cheese", "lipstick 500 pcs") still get a
+suggestion, one fewer than before; first suggestions on the 278 lines of blind-1 are as good as before
+(262 right against 260).
+
+**Next release run.** Set blind-2 is ready and unopened: 319 new product lines and 60 new vague ones,
+kept out of this public repository until the run. First a broker checks 50 of its answers (Q10). One
+run, up to 1,137 AI calls.
+
 ### The two test sets
 
-- **`blindSet.json` (blind-1), carries the gate:** 278 lines (107 development, 171 held out).
+- **`blindSet.json` (blind-1), now development only:** 278 lines, 171 of them spent by the run above.
   Products drawn from FDA's list by program, each described as an invoice line by a separate
   agent that saw FDA's names but never the prompts. A person can check any answer in FDA's list.
 - **`goldenSet.json` (golden-1), Import Alerts, no longer carries the gate:** 400 lines whose answer is
@@ -871,7 +885,7 @@ new held-out lines, written blind the same way, and the spot-check first.
   Juice"; the same words with two different codes), so it scores the declarants. On its development
   lines this build scores lower than the old one (42.7% against 52.6%), because the old one chose
   only among the codes the answers came from. Its held-out product lines are still unopened; its 47
-  held-out vague lines were used in the run above.
+  held-out vague lines were used in the run above and are development now.
 
 ## Import Alert screening
 
