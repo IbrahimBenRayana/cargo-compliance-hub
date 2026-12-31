@@ -8,6 +8,7 @@ import type { Filing, Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
 import logger from '../config/logger.js';
+import { legacyRefusal } from './approvals/gate.js';
 import { earlierSendRefusal, earlierSendUnknown, othersOnBill, sameBillRefusal, typedReason, type Bill } from './cbp/sameBill.js';
 import { tellStaff } from './cbp/failingMessages.js';
 import { CHANGED_WHILE_SENDING } from './editRecord.js';
@@ -20,11 +21,13 @@ type Refusal = { httpStatus: number; body: Record<string, unknown> };
 
 /** Null when the ISF is ours to send. `also` is written together with the claim. */
 export async function claimIsf(
-  filing: Filing, by: { userId: string; bills?: Bill[]; duplicateReason?: unknown; /** Not a change or a cancellation of what CBP has. */ asNew?: boolean }, also?: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  filing: Filing, by: { userId: string; bills?: Bill[]; duplicateReason?: unknown; /** Not a change or a cancellation of what CBP has. */ asNew?: boolean; /** A draft that is only thrown away here. */ nothingSent?: boolean }, also?: (tx: Prisma.TransactionClient) => Promise<unknown>,
 ): Promise<Refusal | null> {
   if (filing.pendingAction) return { httpStatus: 409, body: BEING_SENT };
   const reason = typedReason(by.duplicateReason);
   return prisma.$transaction(async (tx) => {
+    const unapproved = by.nothingSent ? null : await legacyRefusal(tx, filing.orgId, 'filing');
+    if (unapproved) return unapproved;
     const others = await othersOnBill(tx, 'filing', filing, by.bills ?? []);
     // The other of two clicks, while this one waited for the lock.
     if ((await tx.filing.findUnique({ where: { id: filing.id }, select: { pendingAction: true } }))?.pendingAction) return { httpStatus: 409, body: BEING_SENT };

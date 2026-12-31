@@ -33,6 +33,8 @@ import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
 import logger from '../config/logger.js';
 import { cutoffOf, listQuerySchema, listWhere, withListFacts } from '../services/filings/listQuery.js';
+import { NOTHING_TO_ASK } from '../services/approvals/gate.js';
+import { sendAsOf } from './sendAs.js';
 
 const router = Router();
 
@@ -500,6 +502,7 @@ router.post('/:id/submit', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolle
     duplicateReason: req.body?.duplicateReason,
     acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     opened: req.body,
+    sendAs: sendAsOf(req),
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -572,8 +575,13 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       return;
     }
     const edits = Object.keys(parsedUpdates.data).length > 0 ? parsedUpdates.data : undefined;
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings), checkedVersion: filing.version });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'REPLACE', edits, duplicateReason: req.body?.duplicateReason, acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings), checkedVersion: filing.version, sendAs: sendAsOf(req) });
     res.status(out.httpStatus).json(out.body);
+    return;
+  }
+
+  if (sendAsOf(req).ask) {
+    res.status(NOTHING_TO_ASK.httpStatus).json(NOTHING_TO_ASK.body);
     return;
   }
 
@@ -711,8 +719,13 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
   // only becomes 'cancelled' once CBP accepts the delete. A draft that never
   // reached CBP is simply discarded below.
   if (filing.cbpState === 'ON_FILE' && ((await loadOrgCbpConfig(req.user!.orgId))?.gateway ?? 'NATIVE') === 'NATIVE') {
-    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'DELETE' });
+    const out = await transmitIsfNative({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, action: 'DELETE', sendAs: sendAsOf(req) });
     res.status(out.httpStatus).json(out.body);
+    return;
+  }
+
+  if (sendAsOf(req).ask) {
+    res.status(NOTHING_TO_ASK.httpStatus).json(NOTHING_TO_ASK.body);
     return;
   }
 
@@ -725,7 +738,7 @@ router.post('/:id/cancel', filingMutationLimiter, requireVerifiedEmail, requireM
   }
 
   // Taken first, so it cannot be cancelled here while it is being sent.
-  const refused = await claimIsf(filing, { userId: req.user!.id });
+  const refused = await claimIsf(filing, { userId: req.user!.id, nothingSent: !filing.ccFilingId });
   if (refused) {
     res.status(refused.httpStatus).json(refused.body);
     return;
@@ -1418,6 +1431,8 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
       sameBill?: { matches: unknown; total: unknown; earlier?: boolean };
       /** What the client's file says against it: the screen asks whether to send anyway. */
       warnings?: unknown;
+      /** The refusal by name, such as APPROVAL_NEEDED: the screen then asks for approval. */
+      code?: string;
     }> = [];
 
     // Each filing goes through the same service as the single Submit button
@@ -1427,7 +1442,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
     for (const filing of filings) {
       const bol = filing.houseBol || filing.masterBol || filing.id.slice(0, 8);
       try {
-        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor } });
+        const outcome = await submitFilingToCBP({ filingId: filing.id, orgId: req.user!.orgId, userId: req.user!.id, requestMeta: meta, opened: { version: shown.data.versions[filing.id], editor: shown.data.editor }, sendAs: sendAsOf(req, 'BULK') });
         const body = outcome.body as {
           filing?: { status?: string }; error?: string; code?: string; matches?: unknown; total?: unknown; warnings?: unknown;
           issues?: Array<{ field: string; message: string }>;
@@ -1438,7 +1453,7 @@ router.post('/bulk-submit', filingMutationLimiter, ccApiLimiter, requireVerified
         const ok = outcome.httpStatus < 300 && status === 'submitted';
         results.push(ok
           ? { filingId: filing.id, bol, success: true, newStatus: 'submitted' }
-          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'EARLIER_SEND_UNKNOWN' && { sameBill: { matches: body.matches, total: body.total, earlier: true } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), newStatus: status });
+          : { filingId: filing.id, bol, success: false, error: body?.error ?? (status ? `CBP gateway returned ${status}` : `HTTP ${outcome.httpStatus}`), ...(issues?.length && { issues }), ...(body?.code === 'SAME_BILL_LIVE' && { sameBill: { matches: body.matches, total: body.total } }), ...(body?.code === 'EARLIER_SEND_UNKNOWN' && { sameBill: { matches: body.matches, total: body.total, earlier: true } }), ...(body?.code === 'CBP_WARNINGS_UNACKNOWLEDGED' && { warnings: body.warnings }), ...(body?.code && { code: body.code }), newStatus: status });
         // A missing card stops the batch: every remaining filing would fail the same way.
         if (outcome.httpStatus === 402) break;
 

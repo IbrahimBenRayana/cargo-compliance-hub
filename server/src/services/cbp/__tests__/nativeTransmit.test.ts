@@ -21,7 +21,7 @@ import { CbpEnvironmentMismatchError } from '../guardedTransport.js';
 
 const base = {
   orgId: 'o1', environment: 'CERT' as const, application: 'SF', action: 'A',
-  entityType: 'filing', entityId: 'f1', filerCode: 'S7P',
+  entityType: 'filing', entityId: 'f1', filerCode: 'S7P', noClaim: 'certification' as const,
   buildWire: (tag: string) => ['A1303S7P', `B  1303S7PSF${' '.repeat(47)}${tag}`, 'Z1303S7P'],
 };
 

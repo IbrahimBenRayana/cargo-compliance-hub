@@ -6,5 +6,5 @@ import { onWarningsQuestion, type WarningsQuestion } from '@/lib/sendWarnings';
 export function SendWarningsDialog() {
   const [question, setQuestion] = useState<WarningsQuestion | null>(null);
   useEffect(() => onWarningsQuestion(setQuestion), []);
-  return <SendAnywayDialog warnings={question?.warnings ?? null} about={question?.about} onCancel={() => question?.answer(false)} onSendAnyway={() => question?.answer(true)} />;
+  return <SendAnywayDialog warnings={question?.warnings ?? null} about={question?.about} asking={question?.asking} onCancel={() => question?.answer(false)} onSendAnyway={() => question?.answer(true)} />;
 }

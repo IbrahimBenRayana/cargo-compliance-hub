@@ -16,6 +16,7 @@ import { checkEntryFiler, loadOrgCbpConfig } from './cbp/filerIdentity.js';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import { prisma } from '../config/database.js';
+import { legacyRefusal, NOTHING_TO_ASK, type SendAs } from './approvals/gate.js';
 import { abiGateway } from './abi/gateway.js';
 import {
   prefillFromFiling,
@@ -198,6 +199,8 @@ export async function sendAbiDocumentToCBP(params: {
   duplicateReason?: unknown;
   /** The request: which version the screen showed (editRecord.ts). */
   opened?: unknown;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }): Promise<AbiWriteOutcome> {
   const { docId, orgId, userId, requestMeta = {} } = params;
 
@@ -212,6 +215,7 @@ export async function sendAbiDocumentToCBP(params: {
   const nativeResend = isNativeResendable(doc);
   // Idempotency — already transmitted / in-flight → return current state.
   if (!nativeResend && (doc.status === 'SENDING' || doc.status === 'SENT' || doc.status === 'ACCEPTED' || doc.status === 'REJECTED')) {
+    if (params.sendAs?.ask) return NOTHING_TO_ASK;
     return { httpStatus: 200, body: { data: doc, note: `Already in status ${doc.status}` } };
   }
   if (doc.status !== 'DRAFT' && !nativeResend) {
@@ -266,13 +270,15 @@ export async function sendAbiDocumentToCBP(params: {
     // What was checked above is this version; after an edit it is checked again.
     const { count } = await prisma.abiDocument.updateMany({ where: { id: doc.id, version: doc.version }, data: denorm });
     if (count === 0) return { httpStatus: 409, body: CHANGED_WHILE_SENDING };
-    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, checkedVersion: doc.version });
+    const native = await transmitEntryNative({ docId: doc.id, orgId, userId, action: 'ADD', acknowledgeWarnings: params.acknowledgeWarnings, requireUsAttestation: params.requireUsAttestation, apiKeyId: params.apiKeyId, duplicateReason: params.duplicateReason, checkedVersion: doc.version, sendAs: params.sendAs });
     if (native.httpStatus >= 300) return { httpStatus: native.httpStatus, body: native.body };
     emitWebhook(orgId, 'entry.sent', { abiDocumentId: doc.id, entryNumber: doc.entryNumber, entryType: doc.entryType, mbolNumber: doc.mbolNumber });
     // CBP has it: failing to read our copy back must not look like a failed send.
     const updated = await prisma.abiDocument.findUnique({ where: { id: doc.id } }).catch(() => ({ ...doc, status: 'SENT' }));
     return { httpStatus: 200, body: { data: updated, native: native.body } };
   }
+
+  if (params.sendAs?.ask) return NOTHING_TO_ASK;
 
   // CustomsCity has no fields for ch.99 numbers, trade program claims or
   // AD/CVD cases, so they would silently not reach CBP (audit MHT-06).
@@ -289,7 +295,9 @@ export async function sendAbiDocumentToCBP(params: {
   const bills = entryBills(doc.payload);
   let log = { id: '' };
   let held: string | null = null;
-  const { others, again, count } = await prisma.$transaction(async (tx) => {
+  const { others, again, count, unapproved } = await prisma.$transaction(async (tx) => {
+    const unapproved = await legacyRefusal(tx, orgId, 'abi_document');
+    if (unapproved) return { others: [], again: false, count: 0, unapproved };
     const others = await othersOnBill(tx, 'abi_document', doc, bills);
     const again = await earlierSendUnknown(tx, 'abi_document', doc.id);
     if ((others.length > 0 || again) && !reason) return { others, again, count: 0 };
@@ -305,6 +313,7 @@ export async function sendAbiDocumentToCBP(params: {
     if (count > 0 && (others.length > 0 || again)) await keepReason(tx, 'abi_document', doc, userId, reason!, others, again);
     return { others, again, count };
   });
+  if (unapproved) return unapproved;
   if (again && !reason) return earlierSendRefusal('entry', others);
   if (others.length > 0 && !reason) return sameBillRefusal('entry', others);
   if (held) return releaseFirst(held);

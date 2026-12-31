@@ -12,6 +12,8 @@ const { prisma } = vi.hoisted(() => {
     organization: { findUnique: vi.fn(), create: vi.fn() },
     user: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     passwordSetupToken: { updateMany: vi.fn(), count: vi.fn() },
+    filingApprover: { findMany: async () => [] },
+    $queryRaw: async () => [{ scope: 'OFF', emergencySend: false }],
     $transaction: vi.fn(),
   };
   p.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(p));

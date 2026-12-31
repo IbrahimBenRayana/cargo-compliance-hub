@@ -198,6 +198,38 @@ describe('what was sent since the backup', () => {
     expect(await isfNow(isf.id)).toMatchObject({ pendingAction: 'ADD' });
   });
 
+  it('comes back with its approval, used: also one given after the backup', async () => {
+    const { org, user, filerCode } = await makeOrg();
+    await prisma.organization.update({ where: { id: org.id }, data: { approvalScope: 'ENTRIES' } });
+    await prisma.user.update({ where: { id: user.id }, data: { mfaEnabled: true } });
+    const { id: approverId } = await prisma.filingApprover.create({ data: { orgId: org.id, userId: user.id, isLicenceHolder: true } });
+    const make = () => makeEntry(org.id, user.id, filerCode);
+    const [before, after] = [await make(), await make()];
+    const send = (entry: { id: string }, by: 'API' | 'APP') => transmitEntryNative({ docId: entry.id, orgId: org.id, userId: user.id, action: 'ADD', acknowledgeWarnings: true, sendAs: { by } });
+    const approve = async (entry: { id: string }) => {
+      expect(await send(entry, 'API')).toMatchObject({ httpStatus: 409, body: { code: 'APPROVAL_NEEDED' } });
+      await prisma.filingApproval.updateMany({ where: { entityId: entry.id, status: 'REQUESTED' }, data: { status: 'APPROVED', approverId, decidedById: user.id, decidedByName: 'Lee Holder', decidedAt: new Date() } });
+    };
+    await approve(before);
+    const stale = await make();
+    await approve(stale);
+    await backUp();
+    // Replaced after the backup: it must not come back to life.
+    await prisma.filingApproval.updateMany({ where: { entityId: stale.id }, data: { status: 'CANCELLED' } });
+    await approve(stale);
+    await approve(after);
+    for (const entry of [before, after, stale]) expect(await send(entry, 'APP')).toMatchObject({ httpStatus: 202 });
+    const approvals = () => prisma.filingApproval.findMany({ where: { orgId: org.id }, orderBy: { id: 'asc' } });
+    const was = await approvals();
+    expect(was.map((a) => a.status)).toSatisfy((all: string[]) => all.filter((s) => s === 'USED').length === 3 && all.filter((s) => s === 'CANCELLED').length === 1);
+    await loseServerAndRestore();
+    expect((await approvals()).map((a) => a.status)).toEqual(['APPROVED', 'APPROVED']);
+    await settle();
+    const when = expect.any(Date);
+    expect(await approvals()).toEqual(was.map((a) => (a.status === 'CANCELLED' ? { ...a, updatedAt: when, endedWhy: expect.stringContaining('when a backup was restored') } : a)));
+    for (const entry of [before, after]) expect((await sendsOf(entry.id))[0].approvalId).toBe(was.find((a) => a.entityId === entry.id)!.id);
+  });
+
   it('includes in-bonds and air waybills', async () => {
     const { org, user } = await makeOrg();
     await backUp();

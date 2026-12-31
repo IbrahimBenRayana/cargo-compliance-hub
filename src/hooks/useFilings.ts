@@ -1,5 +1,6 @@
 import { optimisticSave } from '@/lib/optimisticSave';
-import { openedAs, saveRecord, shownAs } from '@/lib/openRecord';
+import { openedAs, saveRecord, shownAs, type Opened } from '@/lib/openRecord';
+import type { SendAs } from '@/types/approval';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { filingsApi, FilingListParams, notificationsApi, templatesApi, settingsApi, integrationsApi, bulkApi, organizationApi, documentsApi, exportApi } from '../api/client';
@@ -189,7 +190,7 @@ export function useSubmitFiling() {
   const queryClient = useQueryClient();
   return useMutation({
     /** The record as this screen shows it: the server refuses to send a version nobody here has seen. */
-    mutationFn: (filing: string | { id: string; version?: number }) => filingsApi.submit(idOf(filing), typeof filing === 'string' ? {} : shownAs(filing)),
+    mutationFn: (filing: string | { id: string; version?: number; sendAs?: SendAs }) => (typeof filing === 'string' ? filingsApi.submit(filing) : filingsApi.submit(filing.id, shownAs(filing), filing.sendAs)),
     // onSettled (not onSuccess) — a 422 rejection still mutates the filing
     // server-side (status flips to "rejected", rejectionReason updated),
     // so the cache must refresh even when the mutation throws. Without this,
@@ -199,6 +200,7 @@ export function useSubmitFiling() {
       queryClient.invalidateQueries({ queryKey: ['filings'] });
       queryClient.invalidateQueries({ queryKey: ['filing', idOf(filing)] });
       queryClient.invalidateQueries({ queryKey: ['filingStats'] });
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
     },
   });
 }
@@ -239,13 +241,15 @@ export function useCheckAllFilingStatuses() {
 export function useAmendFiling() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data?: any }) => filingsApi.amend(id, { ...data, ...openedAs(id) }),
+    /** `opened`: the version the edits are against, when it is not the one in the form. */
+    mutationFn: ({ id, data, opened, sendAs }: { id: string; data?: any; opened?: Opened; sendAs?: SendAs }) => filingsApi.amend(id, { ...data, ...(opened ?? openedAs(id)) }, sendAs),
     // onSettled — amendment failures still update server-side status / rejection
     // reason, so the UI needs the fresh record either way.
     onSettled: (_data, _err, variables) => {
       queryClient.invalidateQueries({ queryKey: ['filings'] });
       queryClient.invalidateQueries({ queryKey: ['filing', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['filingStats'] });
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
     },
   });
 }
@@ -253,11 +257,12 @@ export function useAmendFiling() {
 export function useCancelFiling() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, reason }: { id: string; reason?: string }) => filingsApi.cancel(id, reason),
+    mutationFn: ({ id, reason, sendAs }: { id: string; reason?: string; sendAs?: SendAs }) => filingsApi.cancel(id, reason, sendAs),
     onSettled: (_data, _err, variables) => {
       queryClient.invalidateQueries({ queryKey: ['filings'] });
       queryClient.invalidateQueries({ queryKey: ['filing', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['filingStats'] });
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
     },
   });
 }
@@ -554,8 +559,9 @@ export function useClassifyHTS() {
 export function useBulkSubmit() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (filings: Array<{ id: string; version?: number }>) => bulkApi.submit(filings),
+    mutationFn: ({ filings, askWhereNeeded }: { filings: Array<{ id: string; version?: number }>; askWhereNeeded?: boolean }) => bulkApi.submit(filings, askWhereNeeded),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
       queryClient.invalidateQueries({ queryKey: ['filings'] });
       queryClient.invalidateQueries({ queryKey: ['filingStats'] });
     },

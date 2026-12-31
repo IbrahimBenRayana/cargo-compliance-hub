@@ -17,6 +17,7 @@ import { Prisma } from '@prisma/client';
 import { earlierSendRefusal, earlierSendUnknown, isfBills, newBills, othersOnBill, sameBillRefusal, typedReason, type Bill, type SameBill } from './sameBill.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
+import { approvedReason, REASON_NEEDED, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { mapFilingToIsfInput, type PlatformIsfFiling } from '../../abi-engine/isf/fromFiling.js';
 import { buildIsf } from '../../abi-engine/isf/builder.js';
@@ -38,6 +39,7 @@ function transmissionDate(): string {
 }
 
 const ACTION_CODE: Record<IsfAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
+const APPROVAL_ACTION = { ADD: 'SEND', REPLACE: 'CORRECT', DELETE: 'CANCEL' } as const;
 
 export interface IsfTransmitOutcome {
   httpStatus: number;
@@ -52,7 +54,7 @@ export async function transmitIsfNative(opts: {
   /** REPLACE only: the fields to change. */
   edits?: IsfEdits;
   /** Codes of the warnings it is sent with (kept in the audit log). */
-  sentDespite?: string[];
+  sentDespite?: Array<{ code: string; message: string }>;
   /** The API key that asked for it, when it was not a person in the app. */
   apiKeyId?: string;
   /** Why a second ISF for a bill is right (services/cbp/sameBill.ts). */
@@ -61,6 +63,8 @@ export async function transmitIsfNative(opts: {
   acknowledgeWarnings?: Acknowledged;
   /** The version the caller checked: only that one goes. */
   checkedVersion?: number;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }): Promise<IsfTransmitOutcome> {
   // A production server not connected to CBP must say so, never pretend.
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
@@ -87,10 +91,11 @@ export async function transmitIsfNative(opts: {
   }
 
   let transactionLines: string[];
+  let toSend: typeof filing;
   let bills: Bill[] = [];
   let warnings: ClientWarning[] = [];
   try {
-    const toSend = opts.edits ? { ...filing, ...isfEditsToRow(opts.edits, filing) } : filing;
+    toSend = opts.edits ? { ...filing, ...isfEditsToRow(opts.edits, filing) } : filing;
     if (opts.action === 'ADD') bills = isfBills(filing);
     if (opts.action === 'REPLACE') bills = newBills(isfBills(toSend as typeof filing), isfBills(filing));
     const input = mapFilingToIsfInput(toSend as unknown as PlatformIsfFiling, {
@@ -118,8 +123,9 @@ export async function transmitIsfNative(opts: {
 
   const sender = requireCbpSender();
   const started = isfStateOnStart(filing, opts.action);
-  const reason = typedReason(opts.duplicateReason);
-  const sentDespite = [...(opts.sentDespite ?? []), ...warnings.map((w) => w.code)];
+  const typed = typedReason(opts.duplicateReason);
+  let reason = typed;
+  const sentDespite = [...(opts.sentDespite ?? []), ...warnings].map((w) => w.code);
   const details: Record<string, unknown> = {
     ...(opts.edits && { changedFields: Object.keys(opts.edits) }),
     ...(sentDespite.length > 0 && { sentDespite }),
@@ -149,6 +155,8 @@ export async function transmitIsfNative(opts: {
       take: async (tx, transmissionId) => {
         others = await othersOnBill(tx, 'filing', filing, bills);
         again = opts.action === 'ADD' && await earlierSendUnknown(tx, 'filing', filing.id);
+        // Asking again, it is typed again.
+        if (!opts.sendAs?.ask) reason ??= await approvedReason(tx, { orgId: opts.orgId, kind: 'filing', recordId: filing.id, action: APPROVAL_ACTION[opts.action] }, others, again);
         if ((others.length > 0 || again) && !reason) return false;
         if (others.length > 0 || again) details.sameBill = { reason, others: others.map((o) => o.id), ...(again && { earlierSendUnknown: true }) };
         const claimed = await tx.filing.updateMany({
@@ -174,9 +182,17 @@ export async function transmitIsfNative(opts: {
         dropPendingChanges: Boolean(opts.edits),
       },
       audit: { userId: opts.userId, action: `filing.native_${opts.action.toLowerCase()}`, details },
+      approval: () => ({
+        kind: 'filing', recordId: filing.id, action: APPROVAL_ACTION[opts.action], lines: transactionLines, port: sender.siteCode, clientId: toSend.clientId,
+        // CBP's version and the changes to it, side by side.
+        content: { filing, ...(opts.edits && { edits: opts.edits }) }, warnings: [...(opts.sentDespite ?? []), ...warnings], sameBill: others, earlierSendUnknown: again, duplicateReason: reason || null, reasonFromApproval: !!reason && !typed,
+        userId: opts.userId, sendAs: opts.sendAs,
+      }),
     },
   });
 
+  if (result.refusal?.body.code === REASON_NEEDED) return again ? earlierSendRefusal('ISF', others) : sameBillRefusal('ISF', others);
+  if (result.refusal) return result.refusal;
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('ISF', others);
     if (others.length > 0 && !reason) return sameBillRefusal('ISF', others);

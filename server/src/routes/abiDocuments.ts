@@ -66,6 +66,7 @@ import {
   LINE_IMPORT_TEMPLATE,
   MAX_IMPORT_ROWS,
 } from '../services/lineImport.js';
+import { sendAsOf } from './sendAs.js';
 
 const router = Router();
 const loadUnits = (htsNumbers: string[]) => loadHtsUnits(prisma.htsRateLine, htsNumbers);
@@ -619,6 +620,7 @@ router.post('/:id/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled,
     duplicateReason: req.body?.duplicateReason,
     opened: req.body,
     requireUsAttestation: true,
+    sendAs: sendAsOf(req),
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -643,6 +645,7 @@ router.post('/:id/release', releaseFirst, ccApiLimiter, requireVerifiedEmail, re
     acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     duplicateReason: req.body?.duplicateReason,
     opened: req.body,
+    sendAs: sendAsOf(req),
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });
@@ -673,6 +676,7 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
     acknowledgeWarnings: acknowledged(req.body?.acknowledgeWarnings),
     duplicateReason: req.body?.duplicateReason,
     requireUsAttestation: true,
+    sendAs: sendAsOf(req),
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });

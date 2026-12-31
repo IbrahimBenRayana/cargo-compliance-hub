@@ -256,6 +256,14 @@ paths:
         it with `acknowledgeWarnings: true` to send anyway. If your company chose
         to stop such filings, the call returns 422 STOPPED_BY_CLIENT_FILE instead,
         and acknowledging does not help.
+
+        If your company approves filings before they go to CBP, this call never
+        approves one. Without an approval it returns 409 APPROVAL_NEEDED, sends
+        nothing and puts the filing in the approval queue of the app; repeat the
+        call once it is approved. The same happens when what you send is no longer
+        what was approved. APPROVAL_SENT_BACK carries the note of the approver:
+        change the filing first. NO_LICENCE_HOLDER means that nobody is left who
+        can approve: contact us.
       parameters:
         - name: id
           in: path
@@ -270,6 +278,7 @@ paths:
               properties:
                 acknowledgeWarnings: { type: boolean, default: false, description: "Send despite the warnings a previous call returned with 409." }
                 duplicateReason: { type: string, minLength: 5, maxLength: 500, description: "Why a second ISF for this bill is needed, after a 409 SAME_BILL_LIVE." }
+                askApproval: { type: boolean, default: false, description: "Only ask for approval: everything is checked and nothing is sent. Answers 409 APPROVAL_REQUESTED, ALREADY_APPROVED, or APPROVAL_NOT_NEEDED when your company does not require it." }
       responses:
         "200":
           description: Submitted (or transmitted-and-rejected — see filing.status)
@@ -291,6 +300,7 @@ paths:
                         message: { type: string }
                         severity: { type: string, enum: [warning] }
         "402": { description: No active plan (code subscription_required) }
+        "409": { description: "Nothing was sent; `code` says why, as described above." }
         "422": { description: CBP validation errors }
   /entries:
     post:
@@ -394,6 +404,14 @@ paths:
         nothing. Find out first; repeat it with a `duplicateReason` that says what
         you found to send it anyway.
 
+        If your company approves filings before they go to CBP, this call never
+        approves one. Without an approval it returns 409 APPROVAL_NEEDED, sends
+        nothing and puts the filing in the approval queue of the app; repeat the
+        call once it is approved. The same happens when what you send is no longer
+        what was approved. APPROVAL_SENT_BACK carries the note of the approver:
+        change the filing first. NO_LICENCE_HOLDER means that nobody is left who
+        can approve: contact us.
+
 
         What CBP needs that a send now checks. Each of these returns 422
         ENTRY_DATA_INCOMPLETE and sends nothing:
@@ -435,6 +453,7 @@ paths:
               properties:
                 acknowledgeWarnings: { type: boolean, default: false, description: "Send despite the warnings a previous call returned with 409." }
                 duplicateReason: { type: string, minLength: 5, maxLength: 500, description: "Why a second entry for this bill is needed, after a 409 SAME_BILL_LIVE." }
+                askApproval: { type: boolean, default: false, description: "Only ask for approval: everything is checked and nothing is sent. Answers 409 APPROVAL_REQUESTED, ALREADY_APPROVED, or APPROVAL_NOT_NEEDED when your company does not require it." }
       responses:
         "200":
           description: Transmitted (or already in a terminal/in-flight status)
@@ -445,7 +464,7 @@ paths:
                 properties: { data: { $ref: "#/components/schemas/Entry" } }
         "400": { description: Invalid state }
         "403": { description: Missing scope or ABI Entry not in plan }
-        "409": { description: "CBP_WARNINGS_UNACKNOWLEDGED: `warnings` lists each `code` and `message`. Nothing was sent." }
+        "409": { description: "Nothing was sent; `code` says why, as described above. With CBP_WARNINGS_UNACKNOWLEDGED, `warnings` lists each `code` and `message`." }
         "422": { description: "ENTRY_DATA_INCOMPLETE: `issues` lists each `field` and `message` (for example `ior.usImporterOfRecord`); `error` is the message itself when there is only one." }
         "502": { description: CBP transmission error (rolled back to DRAFT) }
 # ── Coming next release ──────────────────────────────────────────────

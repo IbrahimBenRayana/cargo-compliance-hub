@@ -17,6 +17,8 @@
  */
 import { Prisma, type AirHouseWaybill } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import { isStale, STALE_SEND } from '../editRecord.js';
+import { NOTHING_TO_ASK, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import {
   AirAmsValidationError,
@@ -46,6 +48,10 @@ export interface AirCaller {
   orgId: string;
   userId: string;
   isPlatformAdmin: boolean;
+  /** What the screen shows (editRecord.ts). */
+  opened?: unknown;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }
 
 /** The house data the app stores in AirHouseWaybill.payload. */
@@ -148,6 +154,8 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
 
   const bill = await prisma.airHouseWaybill.findFirst({ where: { id: caller.waybillId, orgId: caller.orgId } });
   if (!bill) return { httpStatus: 404, body: { error: 'House air waybill not found.' } };
+  // Only these two carry what a person entered.
+  if ((action === 'FRI' || action === 'FRC') && isStale(caller.opened, bill)) return { httpStatus: 409, body: STALE_SEND };
 
   const state: HouseState = {
     status: bill.status as HouseStatus,
@@ -174,6 +182,9 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
     };
   }
 
+  // A question to CBP, not a filing.
+  if (action === 'FSQ' && caller.sendAs?.ask) return NOTHING_TO_ASK;
+
   const built = buildForAction(bill, action, opts);
   if (isOutcome(built)) return built;
 
@@ -195,8 +206,8 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
     reference: `${bill.mawbPrefix}-${bill.mawbSerial}-${bill.hawbNumber}`.slice(0, 35),
     // CAMIR-Air has no field CBP echoes back; the tag stays our row key only.
     buildWire: () => wire.split(CRLF),
-    claim: next
-      ? {
+    ...(next
+      ? { claim: {
           take: async (tx, transmissionId) => {
             const claimed = await tx.airHouseWaybill.updateMany({
               where: {
@@ -232,9 +243,17 @@ export async function transmitAirHouse(caller: AirCaller, action: HouseAction, o
             ...(opts.amendment && { amendmentCode: opts.amendment.code }),
             ...(built.warnings.length > 0 && { sentDespite: built.warnings.map(({ field, cbpError }) => ({ field, cbpError })) }),
           } },
-        }
-      : undefined,
+          approval: () => ({
+            kind: 'air_house_waybill', recordId: bill.id, action: action === 'FRI' ? 'SEND' : action === 'FRC' ? 'CORRECT' : 'CANCEL',
+            lines: built.lines, port: cfg.airAmsOriginator, clientId: null,
+            content: { waybill: `${bill.mawbPrefix}-${bill.mawbSerial}-${bill.hawbNumber}`, payload: bill.payload, carrierDetail: bill.carrierDetail, ...(opts.amendment && { amendment: opts.amendment }) },
+            warnings: built.warnings.map(({ field, message }) => ({ code: field, message })), sameBill: [], earlierSendUnknown: false, duplicateReason: null,
+            userId: caller.userId, sendAs: caller.sendAs,
+          }),
+        } }
+      : { noClaim: 'query' as const }),
   });
+  if (result.refusal) return result.refusal;
 
   if (result.status === 'NOT_CLAIMED') {
     return { httpStatus: 409, body: { error: 'This bill changed while sending; reload and try again.', code: 'AIR_AMS_CONFLICT' } };

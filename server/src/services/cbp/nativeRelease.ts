@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type AbiDocument, type CargoRelease } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import { approvedReason, REASON_NEEDED, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { buildCargoRelease } from '../../abi-engine/cargoRelease/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
@@ -162,6 +163,8 @@ export async function transmitReleaseNative(opts: {
   duplicateReason?: unknown;
   /** The version the caller checked: only that one goes. */
   checkedVersion?: number;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }): Promise<EntryTransmitOutcome> {
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };
@@ -177,7 +180,8 @@ export async function transmitReleaseNative(opts: {
   const processingPort = filerCode === SIGMA_FILER_CODE ? sender.siteCode : districtPort;
   const entryNumber = String((doc.payload as { entryNumber?: unknown }).entryNumber).replace(/-/g, '').toUpperCase();
   const id = seen?.id ?? randomUUID();
-  const reason = typedReason(opts.duplicateReason);
+  const typed = typedReason(opts.duplicateReason);
+  let reason = typed;
   let others: SameBill[] = [];
   let again = false;
   const details: Record<string, unknown> = {
@@ -199,6 +203,8 @@ export async function transmitReleaseNative(opts: {
       take: async (tx, transmissionId) => {
         others = await othersOnBill(tx, 'abi_document', doc, entryBills(doc.payload));
         again = await earlierSendUnknown(tx, 'abi_document', doc.id);
+        // Asking again, it is typed again.
+        if (!opts.sendAs?.ask) reason ??= await approvedReason(tx, { orgId: opts.orgId, kind: 'abi_document', recordId: doc.id, action: 'RELEASE' }, others, again);
         if ((others.length > 0 || again) && !reason) return false;
         if (others.length > 0 || again) details.sameBill = { reason, others: others.map((o) => o.id), ...(again && { earlierSendUnknown: true }) };
         await tx.$queryRaw`SELECT id FROM abi_documents WHERE id = ${doc.id}::uuid FOR UPDATE`;
@@ -220,9 +226,16 @@ export async function transmitReleaseNative(opts: {
         givenUpAt: seen?.givenUpAt?.toISOString() ?? null,
       },
       audit: { userId: opts.userId, action: 'release.native_add', details },
+      approval: () => ({
+        kind: 'abi_document', recordId: doc.id, action: 'RELEASE', lines, port: processingPort, clientId: doc.clientId,
+        content: { payload: doc.payload, currencyConversions: conversions }, warnings: built.warnings, sameBill: others, earlierSendUnknown: again, duplicateReason: reason || null, reasonFromApproval: !!reason && !typed,
+        userId: opts.userId, sendAs: opts.sendAs,
+      }),
     },
   });
 
+  if (result.refusal?.body.code === REASON_NEEDED) return again ? earlierSendRefusal('entry', others) : sameBillRefusal('entry', others);
+  if (result.refusal) return result.refusal;
   if (result.status === 'NOT_CLAIMED') {
     if (again && !reason) return earlierSendRefusal('entry', others);
     if (others.length > 0 && !reason) return sameBillRefusal('entry', others);

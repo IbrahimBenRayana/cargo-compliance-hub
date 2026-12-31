@@ -69,13 +69,27 @@ export async function writeRecord(db: Prisma.TransactionClient, rows: RecordRow[
     for (const [column, other] of Object.entries(OPTIONAL_LINKS[table] ?? {})) {
       if (values[column] && (await readRow(db, other, String(values[column]))).length === 0) values[column] = null;
     }
-    const known = await db.$queryRaw<Array<{ name: string }>>`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table}`;
-    // Names from the database itself, not from the copy.
-    const columns = known.filter(({ name }) => name in values).map(({ name }) => `"${name}"`);
-    await db.$executeRaw`
-      INSERT INTO ${Prisma.raw(table)} (${Prisma.raw(columns.join(', '))})
-      SELECT ${Prisma.raw(columns.join(', '))} FROM jsonb_populate_record(NULL::${Prisma.raw(table)}, ${JSON.stringify(values)}::jsonb)
-      ON CONFLICT (id) DO UPDATE SET ${Prisma.raw(columns.map((c) => `${c} = EXCLUDED.${c}`).join(', '))}`;
+    await putRow(db, table, values);
   }
   return gaveUp.map((r) => r.id);
+}
+
+async function putRow(db: Prisma.TransactionClient, table: string, values: RecordRow['row']): Promise<void> {
+  const known = await db.$queryRaw<Array<{ name: string }>>`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table}`;
+  // Names from the database itself, not from the copy.
+  const columns = known.filter(({ name }) => name in values).map(({ name }) => `"${name}"`);
+  await db.$executeRaw`
+    INSERT INTO ${Prisma.raw(table)} (${Prisma.raw(columns.join(', '))})
+    SELECT ${Prisma.raw(columns.join(', '))} FROM jsonb_populate_record(NULL::${Prisma.raw(table)}, ${JSON.stringify(values)}::jsonb)
+    ON CONFLICT (id) DO UPDATE SET ${Prisma.raw(columns.map((c) => `${c} = EXCLUDED.${c}`).join(', '))}`;
+}
+
+/** The approval that let a send go (docs/specs/filing-approval.md): it goes with the message, off this server and back. */
+export const readApproval = async (id: string): Promise<RecordRow['row']> => (await readRow(prisma, 'filing_approvals', id))[0].row;
+/** As used, whatever this database says: its message may have reached CBP. */
+export async function putBackApproval(db: Prisma.TransactionClient, row: RecordRow['row']): Promise<void> {
+  // One that was still open at the backup was used or replaced since.
+  await db.$executeRaw`UPDATE filing_approvals SET status = 'CANCELLED', ended_why = 'Found still open when a backup was restored, after another approval was used.', updated_at = now() WHERE entity_type = ${row.entity_type as string}
+    AND entity_id = ${row.entity_id as string}::uuid AND action = ${row.action as string} AND id <> ${row.id}::uuid AND status IN ('REQUESTED', 'APPROVED')`;
+  await putRow(db, 'filing_approvals', { ...row, status: 'USED' });
 }

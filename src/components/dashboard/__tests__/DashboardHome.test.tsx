@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useAuthStore } from '@/hooks/useAuth';
+import type { User } from '@/types/auth';
 import type { DashboardResponse } from '@/types/dashboard';
 import DashboardHome from '../DashboardHome';
 import { action, dashboard, NOW } from './fixture';
@@ -9,8 +11,9 @@ import { action, dashboard, NOW } from './fixture';
 const api = vi.hoisted(() => ({ get: vi.fn(), actions: vi.fn() }));
 const auth = vi.hoisted(() => ({ role: 'operator' }));
 const plan = vi.hoisted(() => ({ entries: true, subscription: undefined as unknown }));
-vi.mock('@/api/client', () => ({ dashboardApi: api }));
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role } }) }));
+const approvals = vi.hoisted(() => ({ team: vi.fn(), queue: vi.fn() }));
+vi.mock('@/api/client', () => ({ dashboardApi: api, approvalsApi: approvals }));
+vi.mock('@/hooks/useAuth', async (orig) => ({ ...(await orig<object>()), useCurrentUser: () => ({ data: { role: auth.role } }) }));
 vi.mock('@/hooks/useBilling', () => ({
   useCapabilities: () => ({ can: () => plan.entries }),
   useSubscription: () => ({ data: plan.subscription }),
@@ -40,6 +43,51 @@ beforeEach(() => {
 });
 
 const row = (name: string | RegExp) => screen.findByRole('link', { name });
+
+describe('the approvals line', () => {
+  const row = (over: object) => ({ id: Math.random().toString(), kind: 'REQUESTED', status: 'REQUESTED', requestedById: 'clerk', ...over });
+  const as = (id: string, mayApprove: boolean, rows: object[], more = false) => {
+    useAuthStore.setState({ user: { id, features: { approvals: true } } as unknown as User });
+    approvals.team.mockResolvedValue({ scope: 'ALL', approvers: [], me: { mayApprove } });
+    approvals.queue.mockResolvedValue({ data: rows, more });
+  };
+  const line = () => screen.findByRole('region', { name: 'Approvals' });
+  afterEach(() => { useAuthStore.setState({ user: null }); });
+
+  it('tells an approver what waits, and what went without them', async () => {
+    as('lee', true, [row({}), row({}), row({ kind: 'EMERGENCY', status: 'USED' }), row({ kind: 'EMERGENCY', status: 'USED', requestedById: 'lee' }), row({ status: 'APPROVED' })]);
+    show();
+    expect(await line()).toHaveTextContent('1 filing sent without approval has to be reviewed. 2 filings wait for approval.');
+    expect(within(await line()).getByRole('link')).toHaveAttribute('href', '/approvals');
+  });
+
+  it('tells who prepares what came back, and nothing about the others', async () => {
+    as('clerk', false, [row({}), row({ status: 'APPROVED' }), row({ status: 'RETURNED' }), row({ status: 'RETURNED', requestedById: 'other' })]);
+    show();
+    expect(await line()).toHaveTextContent(/^1 of your filings is approved and can be sent. 1 of your filings was sent back\.Open approvals$/);
+  });
+
+  it('does not promise that what no longer counts can be sent', async () => {
+    as('clerk', false, [row({ status: 'APPROVED', problem: 'CHANGED' })]);
+    show();
+    expect(await line()).toHaveTextContent('1 of your filings needs approval again.');
+    expect(await line()).not.toHaveTextContent('can be sent');
+  });
+
+  it('is not there when nothing waits, or without the feature', async () => {
+    as('clerk', false, [row({})]);
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Today' });
+    await waitFor(() => expect(approvals.queue).toHaveBeenCalled());
+    expect(screen.queryByRole('region', { name: 'Approvals' })).toBeNull();
+    cleanup();
+    approvals.queue.mockClear();
+    useAuthStore.setState({ user: { id: 'clerk' } as unknown as User });
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Today' });
+    expect(approvals.queue).not.toHaveBeenCalled();
+  });
+});
 
 describe('DashboardHome', () => {
   it('labels the table columns', async () => {

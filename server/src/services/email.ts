@@ -860,11 +860,11 @@ function renderGeneric(n: RenderableNotification): RenderedEmail {
 
   const body = `
     ${banner}
-    <h2 style="margin:0 0 16px; font-size:20px; color:#14213D;">${n.title}</h2>
-    ${n.message ? `<p style="margin:0 0 16px; font-size:15px; line-height:1.6; color:#475569;">${n.message}</p>` : ''}
+    <h2 style="margin:0 0 16px; font-size:20px; color:#14213D;">${escapeHtml(n.title)}</h2>
+    ${n.message ? `<p style="margin:0 0 16px; font-size:15px; line-height:1.6; color:#475569;">${escapeHtml(n.message)}</p>` : ''}
     ${n.linkUrl ? buttonHtml('Open in MyCargoLens', dashboardUrl) : ''}
   `;
-  return { subject, html: wrapTemplate(body, n.message || n.title) };
+  return { subject, html: wrapTemplate(body, escapeHtml(n.message || n.title)) };
 }
 
 /** Dispatcher — maps known kinds to their bespoke renderers; falls back to generic. */
@@ -881,7 +881,7 @@ export function renderNotificationEmail(n: RenderableNotification): RenderedEmai
     case 'filing_cancelled':
     case 'filing_amended': {
       const what = n.type === 'filing_cancelled' ? 'ISF filing cancelled' : 'ISF amendment submitted';
-      return { ...renderGeneric({ ...n, message: n.message && escapeHtml(n.message) }), subject: `${what}: ${meta(n, 'bolNumber') ?? 'unknown'}` };
+      return { ...renderGeneric(n), subject: `${what}: ${meta(n, 'bolNumber') ?? 'unknown'}` };
     }
     default:
       return renderGeneric(n);

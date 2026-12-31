@@ -22,6 +22,7 @@ import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { endMembership, lockTeam, nameHolderAsStaff, TeamRefusal } from '../services/approvals/team.js';
 import { issuePasswordSetupToken } from '../services/passwordSetup.js';
 import { sendAccountSetupEmail } from '../services/email.js';
 import { TIERS, tierById } from '../config/plans.js';
@@ -213,11 +214,15 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
     ...(d.notes !== undefined && { notes: d.notes }),
     updatedById: req.user!.id,
   };
-  const config = await prisma.orgCbpConfig.upsert({
-    where: { orgId },
-    create: { orgId, ...data },
-    update: data,
+  const config = await prisma.$transaction(async (tx) => {
+    // The legacy route cannot carry approvals; turning them on takes the same lock.
+    if (d.gateway === 'CC' && (await lockTeam(tx, orgId)).scope !== 'OFF') return null;
+    return tx.orgCbpConfig.upsert({ where: { orgId }, create: { orgId, ...data }, update: data });
   });
+  if (!config) {
+    res.status(409).json({ error: 'This organization approves filings before they go to CBP, which the legacy route cannot do. Its licence holder has to turn approvals off first.', code: 'APPROVALS_ON' });
+    return;
+  }
   writeAuditLog({
     orgId,
     userId: req.user!.id,
@@ -229,6 +234,21 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
     ...getRequestMeta(req),
   });
   res.json({ cbp: config });
+});
+
+// POST /api/v1/admin/organizations/:id/licence-holder — names one when an
+// organization with approvals on has none left, so nobody there can.
+const staffReason = z.string().trim().min(5).max(200);
+router.post('/organizations/:id/licence-holder', async (req: AuthRequest, res: Response): Promise<void> => {
+  const { reason, ...to } = z.object({ userId: z.string().uuid(), licenceNumber: z.string().trim().min(1).max(20), reason: staffReason }).strict().parse(req.body);
+  try {
+    await nameHolderAsStaff(z.string().uuid().parse(req.params.id), { userId: req.user!.id, ...getRequestMeta(req) }, to, reason);
+  } catch (err) {
+    if (!(err instanceof TeamRefusal)) throw err;
+    res.status(err.httpStatus).json({ error: err.message, code: err.code });
+    return;
+  }
+  res.json({ success: true });
 });
 
 // Entry number blocks for a client, under the same rules as Settings.
@@ -613,6 +633,7 @@ const USER_ACTIVITY_COUNTS = {
   abiDocuments: true,
   apiKeys: true,
   trackedShipments: true,
+  approverRights: true,
 } as const;
 
 // GET /api/v1/admin/users?email= — find which org holds an email.
@@ -655,7 +676,8 @@ router.get('/users', async (req: AuthRequest, res: Response): Promise<void> => {
 // when a hard delete is blocked by filing activity).
 router.patch('/users/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const userId = String(req.params.id);
-  const body = z.object({ isActive: z.boolean() }).parse(req.body);
+  // The reason is needed to take out the only licence holder of an organization with approvals on.
+  const body = z.object({ isActive: z.boolean(), reason: staffReason.optional() }).parse(req.body);
   const target = await prisma.user.findUnique({ where: { id: userId } });
   if (!target) {
     res.status(404).json({ error: 'User not found' });
@@ -665,10 +687,21 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response): Promise<void
     res.status(400).json({ error: 'You cannot deactivate your own account.' });
     return;
   }
-  await prisma.user.update({
-    where: { id: userId },
-    data: { isActive: body.isActive, ...(body.isActive ? {} : { refreshToken: null }) },
-  });
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (!body.isActive) {
+        await endMembership(tx, target.orgId, userId, { userId: req.user!.id, ...getRequestMeta(req) }, body.reason ?? 'Deactivated by MyCargoLens', { lastHolder: !!body.reason });
+      }
+      await tx.user.update({
+        where: { id: userId, orgId: target.orgId },
+        data: { isActive: body.isActive, ...(body.isActive ? {} : { refreshToken: null }) },
+      });
+    });
+  } catch (err) {
+    if (!(err instanceof TeamRefusal)) throw err;
+    res.status(err.httpStatus).json({ error: `${err.message} To deactivate them anyway, give a reason.`, code: err.code });
+    return;
+  }
   await writeAuditLog({
     orgId: target.orgId, userId: req.user!.id,
     action: body.isActive ? 'admin.user_activated' : 'admin.user_deactivated',

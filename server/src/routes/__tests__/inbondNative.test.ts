@@ -45,7 +45,7 @@ describe('send, cancel and event send', () => {
     cbp.transmitInbondAdd.mockResolvedValue({ httpStatus: 202, body: { outcome: 'SENT' } });
     const r = res();
     await handler('/:id/transmit', 'post')({ user: staff, headers: {}, params: { id: 'b1' } }, r, vi.fn());
-    expect(cbp.transmitInbondAdd).toHaveBeenCalledWith({ filingId: 'b1', orgId: 'o1', userId: 'u1', isPlatformAdmin: true });
+    expect(cbp.transmitInbondAdd).toHaveBeenCalledWith({ filingId: 'b1', orgId: 'o1', userId: 'u1', isPlatformAdmin: true, sendAs: { by: 'APP' } });
     expect(r.statusCode).toBe(202);
     expect(r.json).toHaveBeenCalledWith({ outcome: 'SENT' });
   });

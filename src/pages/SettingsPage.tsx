@@ -7,7 +7,8 @@ import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BillingSettings } from '@/components/billing/BillingSettings';
 import { TINT, type Tone } from '@/components/dashboard/tones';
-import { Activity, Bell, Building2, CreditCard, Key, Loader2, User, type IconType } from '@/components/icons';
+import { Activity, Bell, Building2, CreditCard, Key, Loader2, User, UserCheck, type IconType } from '@/components/icons';
+import { ApprovalSettings } from '@/components/settings/ApprovalSettings';
 import { CbpIdentityCard } from '@/components/settings/CbpIdentityCard';
 import { ChangePasswordCard } from '@/components/settings/ChangePasswordCard';
 import { EntryNumberBlocksCard } from '@/components/settings/EntryNumberBlocksCard';
@@ -18,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useCurrentUser } from '@/hooks/useAuth';
 import { useAuditLog, useOrganization, useProfile, useUpdateOrganization, useUpdateProfile } from '@/hooks/useFilings';
 import { cn } from '@/lib/utils';
 import { auditWords } from '@/lib/auditWords';
@@ -58,13 +60,14 @@ function actionTone(action: string): Tone {
   return 'calm';
 }
 
-type SettingsTab = 'profile' | 'organization' | 'billing' | 'api' | 'notifications' | 'activity';
+type SettingsTab = 'profile' | 'organization' | 'billing' | 'api' | 'approvals' | 'notifications' | 'activity';
 
-const tabs: { id: SettingsTab; label: string; desc: string; icon: IconType }[] = [
+const allTabs: { id: SettingsTab; label: string; desc: string; icon: IconType }[] = [
   { id: 'profile', label: 'Profile', desc: 'Your name, password and sign-in', icon: User },
   { id: 'organization', label: 'Organization', desc: 'Company and importer details', icon: Building2 },
   { id: 'billing', label: 'Billing', desc: 'Plan, card and charges', icon: CreditCard },
   { id: 'api', label: 'CBP identity', desc: 'Filer code and service center', icon: Key },
+  { id: 'approvals', label: 'Approvals', desc: 'Who approves filings before CBP', icon: UserCheck },
   { id: 'notifications', label: 'Notifications', desc: 'What reaches you, and how', icon: Bell },
   { id: 'activity', label: 'Audit log', desc: 'Recent activity', icon: Activity },
 ];
@@ -73,6 +76,8 @@ export default function SettingsPage() {
   const { data: profile, isLoading: profileLoading } = useProfile();
   const { data: org, isLoading: orgLoading } = useOrganization();
   const { data: auditData, isLoading: auditLoading } = useAuditLog({ limit: 30 });
+  const { data: user } = useCurrentUser();
+  const tabs = allTabs.filter((t) => t.id !== 'approvals' || user?.features?.approvals);
   const updateProfile = useUpdateProfile();
   const updateOrganization = useUpdateOrganization();
 
@@ -268,6 +273,8 @@ export default function SettingsPage() {
           {activeTab === 'billing' && <BillingSettings />}
 
           {activeTab === 'api' && <CbpIdentityCard canEdit={canEdit} />}
+
+          {activeTab === 'approvals' && <ApprovalSettings />}
 
           {activeTab === 'notifications' && (
             <Panel title="Notifications" description="Choose what reaches you in the app and by email. Everything is on to start with.">

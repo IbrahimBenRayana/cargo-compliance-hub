@@ -20,7 +20,7 @@ vi.mock('@/api/client', () => {
     bulkApi: {}, exportApi: {}, organizationApi: {}, billingApi: { subscription: async () => ({}) },
   };
 });
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'operator' } }) }));
+vi.mock('@/hooks/useAuth', async (orig) => ({ ...(await orig<object>()), useCurrentUser: () => ({ data: { role: 'operator' } }) }));
 vi.mock('@/components/PlanLimitModal', () => ({ PlanLimitModal: () => null }));
 vi.mock('@/components/shipment-detail/usePortName', () => ({ usePortName: () => null, isUsPort: () => false }));
 

@@ -12,6 +12,7 @@ import { randomBytes } from 'crypto';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { endMembership, mayBecome, TeamRefusal } from '../services/approvals/team.js';
 import { sendInvitationEmail } from '../services/email.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
@@ -20,6 +21,12 @@ import { CTPAT_STATUSES } from '../services/cbp/ctpatRules.js';
 
 const router = Router();
 router.use(authMiddleware);
+
+function refused(err: unknown, res: Response): boolean {
+  if (!(err instanceof TeamRefusal)) return false;
+  res.status(err.httpStatus).json({ error: err.message, code: err.code });
+  return true;
+}
 
 // Valid roles in order of privilege
 const ROLES = ['viewer', 'operator', 'admin', 'owner'] as const;
@@ -94,9 +101,9 @@ router.patch('/members/:id/role', requireRole('owner', 'admin'), async (req: Aut
       return;
     }
 
-    await prisma.user.updateMany({
-      where: { id, orgId: req.user!.orgId },
-      data: { role },
+    await prisma.$transaction(async (tx) => {
+      await mayBecome(tx, req.user!.orgId, { userId: req.user!.id, ...getRequestMeta(req as never) }, id, role);
+      await tx.user.updateMany({ where: { id, orgId: req.user!.orgId }, data: { role } });
     });
     const updated = await prisma.user.findFirst({
       where: { id, orgId: req.user!.orgId },
@@ -115,6 +122,7 @@ router.patch('/members/:id/role', requireRole('owner', 'admin'), async (req: Aut
       ...meta,
     });
   } catch (err: any) {
+    if (refused(err, res)) return;
     logger.error({ err: err.message }, '[Org] Error changing role:');
     res.status(500).json({ error: 'Failed to change role' });
   }
@@ -145,14 +153,13 @@ router.delete('/members/:id', requireRole('owner', 'admin'), async (req: AuthReq
     }
 
     // Deactivate instead of hard delete (preserve filing attribution)
-    await prisma.user.update({
-      where: { id },
-      data: { isActive: false, refreshToken: null },
-    });
-    // Their API keys could still file to CBP; revoke them with the account.
-    await prisma.apiKey.updateMany({
-      where: { createdById: id, orgId: req.user!.orgId, revokedAt: null },
-      data: { revokedAt: new Date() },
+    await prisma.$transaction(async (tx) => {
+      const orgId = req.user!.orgId;
+      await endMembership(tx, orgId, id, { userId: req.user!.id, ...getRequestMeta(req) }, 'Removed from the team', { lastHolder: false });
+      const { count } = await tx.user.updateMany({ where: { id, orgId }, data: { isActive: false, refreshToken: null } });
+      if (count === 0) throw new TeamRefusal(404, 'NOT_FOUND', 'Member not found');
+      // Their API keys could still file to CBP; revoke them with the account.
+      await tx.apiKey.updateMany({ where: { createdById: id, orgId, revokedAt: null }, data: { revokedAt: new Date() } });
     });
 
     res.json({ message: 'Member removed', memberId: id });
@@ -165,6 +172,7 @@ router.delete('/members/:id', requireRole('owner', 'admin'), async (req: AuthReq
       ...meta,
     });
   } catch (err: any) {
+    if (refused(err, res)) return;
     logger.error({ err: err.message }, '[Org] Error removing member:');
     res.status(500).json({ error: 'Failed to remove member' });
   }
@@ -394,16 +402,21 @@ router.post('/accept-invite', async (req: AuthRequest, res: Response): Promise<v
     }
 
     // Transfer user to the new org
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: req.user!.id },
+    await prisma.$transaction(async (tx) => {
+      await endMembership(tx, req.user!.orgId, req.user!.id, { userId: req.user!.id, ...getRequestMeta(req) }, 'Joined another organization', { lastHolder: true });
+      const { count } = await tx.user.updateMany({
+        where: { id: req.user!.id, orgId: req.user!.orgId },
         data: { orgId: invitation.orgId, role: invitation.role },
-      }),
-      prisma.orgInvitation.update({
+      });
+      // A second click finds the person already there.
+      if (count === 0 && await tx.user.count({ where: { id: req.user!.id, orgId: invitation.orgId } }) === 0) {
+        throw new TeamRefusal(409, 'ACCOUNT_CHANGED', 'Your account changed meanwhile. Reload the page and try again.');
+      }
+      await tx.orgInvitation.update({
         where: { id: invitation.id },
         data: { status: 'accepted', acceptedAt: new Date() },
-      }),
-    ]);
+      });
+    });
 
     res.json({
       message: `You've joined ${invitation.organization.name}`,
@@ -419,6 +432,7 @@ router.post('/accept-invite', async (req: AuthRequest, res: Response): Promise<v
       ...meta,
     });
   } catch (err: any) {
+    if (refused(err, res)) return;
     logger.error({ err: err.message }, '[Org] Error accepting invitation:');
     res.status(500).json({ error: 'Failed to accept invitation' });
   }

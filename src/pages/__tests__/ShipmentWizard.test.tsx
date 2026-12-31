@@ -1,16 +1,19 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useAuthStore } from '@/hooks/useAuth';
+import type { User } from '@/types/auth';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const m = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), amend: vi.fn(), create: vi.fn(), toastError: vi.fn() }));
+const m = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), amend: vi.fn(), create: vi.fn(), toastError: vi.fn(), team: vi.fn(), history: vi.fn() }));
 vi.mock('@/api/client', () => ({
   filingsApi: { get: m.get, update: m.update, amend: m.amend, create: m.create },
+  approvalsApi: { team: m.team, history: m.history },
   organizationApi: { cbpIdentity: vi.fn().mockResolvedValue({ cbp: { filerCode: null, isfFilerModeDefault: 'SIGMA', sigmaFilerCode: 'S7P', environment: 'CERT' } }) },
   billingApi: { subscription: vi.fn().mockResolvedValue({ noCharge: true }) },
   extractionsApi: {},
 }));
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'operator' } }) }));
+vi.mock('@/hooks/useAuth', async (orig) => ({ ...(await orig<object>()), useCurrentUser: () => ({ data: { role: 'operator' } }) }));
 vi.mock('@/components/wizard/SameBillNotice', () => ({ SameBillNotice: () => null }));
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: m.toastError, message: vi.fn() }) }));
 
@@ -251,7 +254,7 @@ describe('amending an ISF CBP accepted', () => {
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
     expect(await screen.findByText('Shipment page')).toBeInTheDocument();
-    expect(m.amend).toHaveBeenCalledWith('f1', { seller: party('New Seller Co') });
+    expect(m.amend).toHaveBeenCalledWith('f1', { seller: party('New Seller Co') }, {});
     expect(m.update).not.toHaveBeenCalled();
   });
 
@@ -265,7 +268,7 @@ describe('amending an ISF CBP accepted', () => {
     expect(within(dialog).getByText('Master bill').parentElement).toHaveTextContent('Was MAEU123456789Now MAEU999999999');
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Send to CBP' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
-    await waitFor(() => expect(m.amend).toHaveBeenCalledWith('f1', { masterBol: 'MAEU999999999', houseBol: '' }));
+    await waitFor(() => expect(m.amend).toHaveBeenCalledWith('f1', { masterBol: 'MAEU999999999', houseBol: '' }, {}));
   });
 
   it('says so and sends nothing when nothing changed', async () => {
@@ -295,6 +298,44 @@ describe('amending an ISF CBP accepted', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send to CBP' }));
     expect(await screen.findByText(/the bill number is too long/)).toBeInTheDocument();
     expect(screen.getByText('New Seller Co')).toBeInTheDocument();
+  });
+
+  describe('with approval before sending', () => {
+    const request = (over: object) => ({ id: 'r1', entityType: 'filing', entityId: 'f1', action: 'CORRECT', kind: 'REQUESTED', status: 'REQUESTED', requestedByName: 'Cleo Clerk', warnings: [], problem: null, ...over });
+    beforeEach(() => {
+      useAuthStore.setState({ user: { id: 'u1', features: { approvals: true } } as unknown as User });
+      m.team.mockResolvedValue({ scope: 'ALL', emergencySend: false, approvers: [], me: { mayApprove: false } });
+    });
+    afterEach(() => { useAuthStore.setState({ user: null }); });
+    const review = async () => {
+      for (let i = 0; i < 3; i++) fireEvent.click(await button('Next'));
+      fireEvent.click(await button('Review amendment'));
+      return screen.findByRole('alertdialog');
+    };
+
+    it('puts the changes sent back on the form, and asks again', async () => {
+      m.amend.mockRejectedValue(Object.assign(new Error('x'), { body: { code: 'APPROVAL_REQUESTED' } }));
+      m.history.mockResolvedValue({ data: [request({ status: 'RETURNED', decidedByName: 'Lee Holder', note: 'Check the city.', proposed: { edits: { seller: party('Asked Seller Co') } } })] });
+      show(stored(), '?amend=1&step=2');
+      expect(await screen.findByText(/Lee Holder sent the last changes back: Check the city\./)).toBeInTheDocument();
+      fireEvent.click(await button('Use those changes'));
+      await screen.findByDisplayValue('Asked Seller Co');
+      const dialog = await review();
+      const ask = await within(dialog).findByRole('button', { name: 'Ask for approval' });
+      await waitFor(() => expect(ask).toBeEnabled());
+      fireEvent.click(ask);
+      expect(await screen.findByText('Shipment page')).toBeInTheDocument();
+      expect(m.amend).toHaveBeenCalledWith('f1', { seller: party('Asked Seller Co') }, { askApproval: true });
+    });
+
+    it.each([['the same changes are approved', 'New Seller Co', 'Send to CBP'], ['other changes are approved', 'Other Seller Co', 'Ask for approval']])('when %s, the button follows', async (_why, approved, label) => {
+      // Stored copies have their keys in another order.
+      const { name, ...rest } = party(approved);
+      m.history.mockResolvedValue({ data: [request({ status: 'APPROVED', proposed: { edits: { seller: { ...rest, name } } } })] });
+      show(stored(), '?amend=1&step=2');
+      fireEvent.change(await screen.findByDisplayValue('Old Seller Co'), { target: { value: 'New Seller Co' } });
+      expect(await within(await review()).findByRole('button', { name: label })).toBeInTheDocument();
+    });
   });
 
   it('can put the changes CBP rejected back on the form', async () => {

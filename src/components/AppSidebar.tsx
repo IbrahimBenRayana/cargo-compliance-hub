@@ -1,4 +1,4 @@
-import { Building2, LayoutDashboard, Ship, Shield, ShieldCheck, Plug, Settings, FileText, ChevronRight, Users, Search, FileCheck, Calculator, MessagesSquare } from '@/components/icons';
+import { Building2, LayoutDashboard, Ship, Shield, ShieldCheck, Plug, Settings, FileText, ChevronRight, Users, Search, FileCheck, Calculator, MessagesSquare, UserCheck } from '@/components/icons';
 import { LogoMark } from '@/components/LogoMark';
 import { NavLink } from '@/components/NavLink';
 import { useLocation } from 'react-router-dom';
@@ -43,7 +43,7 @@ interface NavItem {
   /** When set, the item is hidden unless the org's plan includes this capability. */
   requiredCapability?: Capability;
   /** When set, the item shows only while the server has this rollout on for the user. */
-  feature?: 'clientFiles';
+  feature?: 'clientFiles' | 'approvals';
   /** When true, the item is only shown to platform admins (MyCargoLens staff). */
   platformAdminOnly?: boolean;
 }
@@ -66,6 +66,7 @@ const navSections: NavSection[] = [
       { title: 'Shipments',       url: '/shipments',     icon: Ship },
       { title: 'Entry Documents', url: '/abi-documents', icon: FileCheck, requiredCapability: CAPABILITIES.ABI_ENTRY },
       { title: 'Clients',         url: '/clients',       icon: Building2, feature: 'clientFiles' },
+      { title: 'Approvals',       url: '/approvals',     icon: UserCheck, feature: 'approvals' },
     ],
   },
   {

@@ -179,7 +179,7 @@ describe('send', () => {
     const r = res();
     await handler('/:id/send', 'post')({ user: staff, headers: {}, params: { id: 'w1' }, body: { action: 'FRC', amendment: { code: '03' } } }, r);
     expect(cbp.transmitAirHouse).toHaveBeenCalledWith(
-      { waybillId: 'w1', orgId: 'o1', userId: 'u1', isPlatformAdmin: true },
+      { waybillId: 'w1', orgId: 'o1', userId: 'u1', isPlatformAdmin: true, opened: { action: 'FRC', amendment: { code: '03' } }, sendAs: { by: 'APP' } },
       'FRC',
       { amendment: { code: '03' }, fsqCode: undefined },
     );

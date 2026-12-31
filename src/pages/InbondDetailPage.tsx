@@ -69,6 +69,10 @@ import {
 import { InbondStatusPill, InbondTypeBadge } from '@/pages/InbondListPage';
 import { WirePreview } from '@/components/inbond/WirePreview';
 import { InbondCbpMessages } from '@/components/inbond/InbondCbpMessages';
+import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { BeforeSend } from '@/components/approvals/BeforeSend';
+import { ASKING } from '@/components/approvals/words';
+import { lastWords, useApprovalHistory, useSendApproval, type SendApproval } from '@/hooks/useApprovals';
 import { inbondSendErrorMessage, inbondSendIssues } from '@/components/inbond/inbondSendErrors';
 
 /** Statuses in which the payload may change (server: INBOND_EDITABLE_STATUSES). */
@@ -132,6 +136,8 @@ interface EventSendProps {
   sending: boolean;
   /** Why the send button is disabled, if it is. */
   disabledReason: string | null;
+  /** Asked for or approved: the approval on the page has the buttons. */
+  settled: Set<string>;
 }
 
 function EventRow({
@@ -191,7 +197,7 @@ function EventRow({
               {event.status}
             </span>
           )}
-          {send && (event.status === 'RECORDED' || event.status === 'REJECTED') && (
+          {send && (event.status === 'RECORDED' || event.status === 'REJECTED') && !send.settled.has(event.id) && (
             <Button
               size="sm"
               variant="outline"
@@ -638,6 +644,32 @@ function HistoryList({ history }: { history: InbondHistoryEntry[] }) {
 
 // ─── Page ───────────────────────────────────────────────────
 
+function SendQuestion({ open, event, approval, pending, onOpenChange, onConfirm }: {
+  open: boolean; event: InbondEvent | null; approval: SendApproval; pending: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{approval.asking ? 'Ask for approval?' : event ? 'Send this event to CBP?' : 'Send this in-bond to CBP?'}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {event && `${eventLabel(event.action)}, ${format(new Date(event.occurredAt), 'MMM d, yyyy HH:mm')}. `}
+            {approval.asking ? ASKING : `${event ? 'The event' : 'The in-bond'} goes to CBP. The status changes when CBP answers.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <BeforeSend approval={approval} disabled={pending} />
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={(e) => { e.preventDefault(); onConfirm(); }} disabled={pending || approval.loading || !approval.ready || (approval.state === 'waiting' && !approval.asEmergency)}>
+            {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+            {approval.label('Send to CBP')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function DetailSkeleton() {
   return (
     <div className="space-y-6 max-w-[1200px] mx-auto">
@@ -667,6 +699,13 @@ export default function InbondDetailPage() {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showEventDialog, setShowEventDialog] = useState(false);
   const [wireOpen, setWireOpen] = useState(false);
+  // With approvals on, a send and an event are confirmed first; the question says who approves.
+  const [question, setQuestion] = useState<'SEND' | 'EVENT' | null>(null);
+  const [askedEvent, setAskedEvent] = useState<InbondEvent | null>(null);
+  const sendApproval = useSendApproval('inbond_filing', id, 'SEND');
+  const cancelApproval = useSendApproval('inbond_filing', id, 'CANCEL');
+  const eventApproval = useSendApproval('inbond_event', askedEvent?.id, 'EVENT');
+  const { data: approvals } = useApprovalHistory(id);
   const [buildIssues, setBuildIssues] = useState<InbondIssue[] | null>(null);
 
   if (isLoading) return <DetailSkeleton />;
@@ -730,21 +769,28 @@ export default function InbondDetailPage() {
   const handleTransmit = async () => {
     setBuildIssues(null);
     try {
-      const result = await transmitMut.mutateAsync(filing.id);
+      const result = await transmitMut.mutateAsync({ id: filing.id, version: filing.version, sendAs: sendApproval.sendAs });
       sentToast(result, 'Sent to CBP. Waiting for CBP\'s answer.');
     } catch (err) {
+      const about = sendApproval.answered(err);
+      if (about === 'again') { setQuestion('SEND'); return; }
+      if (about) { setQuestion(null); return; }
       const issues = inbondSendIssues(err);
       if (issues) setBuildIssues(issues);
       toast.error(inbondSendErrorMessage(err, 'Could not send the in-bond to CBP'));
     }
+    setQuestion(null);
   };
 
   const handleCancelAtCbp = async () => {
     try {
-      const result = await cancelMut.mutateAsync(filing.id);
+      const result = await cancelMut.mutateAsync({ id: filing.id, sendAs: cancelApproval.sendAs });
       setShowCancelConfirm(false);
       sentToast(result, 'Cancellation sent to CBP. Waiting for CBP\'s answer.');
     } catch (err) {
+      const about = cancelApproval.answered(err);
+      if (about === 'done') setShowCancelConfirm(false);
+      if (about) return;
       toast.error(inbondSendErrorMessage(err, 'Could not send the cancellation to CBP'));
     }
   };
@@ -758,11 +804,27 @@ export default function InbondDetailPage() {
     }
   };
 
+  const askToSend = (emergency = false) => {
+    if (!sendApproval.needed) { void handleTransmit(); return; }
+    sendApproval.start(emergency);
+    setQuestion('SEND');
+  };
+  const askToSendEvent = (event: InbondEvent, emergency = false) => {
+    setAskedEvent(event);
+    if (!eventApproval.needed) { void handleSendEvent(event); return; }
+    eventApproval.start(emergency);
+    setQuestion('EVENT');
+  };
+  const settledEvents = new Set(lastWords(approvals ?? []).filter((r) => r.action === 'EVENT' && !r.problem && (r.status === 'REQUESTED' || r.status === 'APPROVED')).map((r) => r.entityId));
+
   const handleSendEvent = async (event: InbondEvent) => {
     try {
-      const result = await eventSendMut.mutateAsync({ id: filing.id, eventId: event.id });
+      const result = await eventSendMut.mutateAsync({ id: filing.id, eventId: event.id, ...(eventApproval.needed && { sendAs: eventApproval.sendAs }) });
       sentToast(result, 'Event sent to CBP. Waiting for CBP\'s answer.');
     } catch (err) {
+      const about = eventApproval.answered(err);
+      if (about === 'again') { setQuestion('EVENT'); return; }
+      if (about) { setQuestion(null); return; }
       const issues = inbondSendIssues(err);
       toast.error(
         issues && issues.length > 0
@@ -770,6 +832,7 @@ export default function InbondDetailPage() {
           : inbondSendErrorMessage(err, 'Could not send the event to CBP'),
       );
     }
+    setQuestion(null);
   };
 
   const handleBuild = async () => {
@@ -871,11 +934,11 @@ export default function InbondDetailPage() {
               Reopen
             </Button>
           )}
-          {canCancelAtCbp && (
+          {canCancelAtCbp && !cancelApproval.settled && (
             <Button
               variant="outline"
               className="gap-1.5 text-destructive hover:text-destructive"
-              onClick={() => setShowCancelConfirm(true)}
+              onClick={() => { cancelApproval.start(); setShowCancelConfirm(true); }}
               disabled={busy}
             >
               <Ban className="h-4 w-4" />
@@ -902,8 +965,8 @@ export default function InbondDetailPage() {
               </Button>
             </>
           )}
-          {canSend && (
-            <Button className="gap-1.5" onClick={handleTransmit} disabled={busy}>
+          {canSend && !sendApproval.settled && (
+            <Button className="gap-1.5" onClick={() => askToSend()} disabled={busy || sendApproval.loading}>
               {transmitMut.isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -912,7 +975,7 @@ export default function InbondDetailPage() {
               ) : (
                 <>
                   <Send className="h-4 w-4" />
-                  Send to CBP
+                  {sendApproval.state === 'ask' ? 'Ask for approval' : 'Send to CBP'}
                 </>
               )}
             </Button>
@@ -983,6 +1046,20 @@ export default function InbondDetailPage() {
           </span>
         </div>
       )}
+
+      <ApprovalPanel
+        recordId={filing.id}
+        version={filing.version}
+        canSend={(action, eventId) => native && !busy && (action === 'CANCEL' ? canCancelAtCbp
+          : action === 'EVENT' ? !eventSendBlocked && events.some((e) => e.id === eventId && (e.status === 'RECORDED' || e.status === 'REJECTED'))
+          : canSend)}
+        onSend={(action, emergency, eventId) => {
+          const event = events.find((e) => e.id === eventId);
+          if (action === 'CANCEL') { cancelApproval.start(); setShowCancelConfirm(true); }
+          else if (event) askToSendEvent(event, emergency);
+          else askToSend(emergency);
+        }}
+      />
 
       {/* CBP rejection, in CBP's words */}
       {native && filing.status === 'REJECTED' && (
@@ -1195,7 +1272,8 @@ export default function InbondDetailPage() {
                   send={
                     native
                       ? {
-                          onSend: handleSendEvent,
+                          onSend: askToSendEvent,
+                          settled: settledEvents,
                           sending:
                             eventSendMut.isPending && eventSendMut.variables?.eventId === event.id,
                           disabledReason:
@@ -1250,6 +1328,16 @@ export default function InbondDetailPage() {
         native={native}
       />
 
+      {/* Only with approvals on: ask, approve or send without one */}
+      <SendQuestion
+        open={question !== null}
+        event={question === 'EVENT' ? askedEvent : null}
+        approval={question === 'EVENT' ? eventApproval : sendApproval}
+        pending={transmitMut.isPending || eventSendMut.isPending}
+        onOpenChange={(open) => { if (!open) setQuestion(null); }}
+        onConfirm={() => { if (question === 'EVENT' && askedEvent) void handleSendEvent(askedEvent); else void handleTransmit(); }}
+      />
+
       {/* Cancel at CBP confirmation */}
       {canCancelAtCbp && (
         <AlertDialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
@@ -1270,6 +1358,7 @@ export default function InbondDetailPage() {
                 </div>
               </AlertDialogDescription>
             </AlertDialogHeader>
+            <BeforeSend approval={cancelApproval} disabled={cancelMut.isPending} />
             <AlertDialogFooter>
               <AlertDialogCancel disabled={cancelMut.isPending}>Keep it</AlertDialogCancel>
               <AlertDialogAction
@@ -1277,7 +1366,7 @@ export default function InbondDetailPage() {
                   e.preventDefault();
                   handleCancelAtCbp();
                 }}
-                disabled={cancelMut.isPending}
+                disabled={cancelMut.isPending || cancelApproval.loading || cancelApproval.state === 'waiting'}
                 className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
                 {cancelMut.isPending ? (
@@ -1286,7 +1375,7 @@ export default function InbondDetailPage() {
                     Sending…
                   </>
                 ) : (
-                  'Cancel at CBP'
+                  cancelApproval.label('Cancel at CBP')
                 )}
               </AlertDialogAction>
             </AlertDialogFooter>

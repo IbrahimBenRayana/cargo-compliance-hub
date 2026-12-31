@@ -9,6 +9,8 @@ import { askSameBill, withSameBillReason, type SameBillMatch } from '@/lib/sameB
 import { askWarnings, withWarningsSeen, type SendWarning } from '@/lib/sendWarnings';
 import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashboard';
 import type { HtsClassifyResult } from '@/types/htsClassify';
+import { needsApproval } from '@/lib/approvalCodes';
+import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
 import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
@@ -518,27 +520,27 @@ export const filingsApi = {
     return apiFetch<MessageResponse>(`/api/v1/filings/${id}`, { method: 'DELETE' });
   },
 
-  submit(id: string, opened: Opened = {}) {
+  submit(id: string, opened: Opened = {}, sendAs: SendAs = {}) {
     return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{
       filing: Filing;
       ccFilingId: string | null;
       sendResponse?: { success?: boolean; 'Documents sent'?: number } & Record<string, unknown>;
       /** Present when the org files through the native engine. */
       native?: { transmissionId: string; outcome: 'SENT' | 'UNKNOWN'; filerCode: string; status: string; pendingAction: string | null };
-    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...seen, ...(duplicateReason && { duplicateReason }) }) })));
+    }>(`/api/v1/filings/${id}/submit`, { method: 'POST', ...bodyOf({ ...opened, ...sendAs, ...seen, ...(duplicateReason && { duplicateReason }) }) }), !!sendAs.askApproval), undefined, undefined, !!sendAs.askApproval);
   },
 
-  amend(id: string, data?: Partial<Filing> & Record<string, unknown>) {
+  amend(id: string, data?: Partial<Filing> & Record<string, unknown>, sendAs: SendAs = {}) {
     return withWarningsSeen((seen) => withSameBillReason('isf', (duplicateReason) => apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/amend`, {
       method: 'POST',
-      ...bodyOf({ ...data, ...seen, ...(duplicateReason && { duplicateReason }) }),
-    })));
+      ...bodyOf({ ...data, ...sendAs, ...seen, ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval), undefined, undefined, !!sendAs.askApproval);
   },
 
-  cancel(id: string, reason?: string) {
+  cancel(id: string, reason?: string, sendAs: SendAs = {}) {
     return apiFetch<{ filing: Filing }>(`/api/v1/filings/${id}/cancel`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, ...sendAs }),
     });
   },
 
@@ -898,41 +900,63 @@ export interface EntryNumberBlock {
 
 // ─── Bulk Operations API ──────────────────────────────────
 export const bulkApi = {
-  /** As the list shows them: one that was changed since is not sent. */
-  async submit(filings: Array<{ id: string; version?: number }>) {
+  /**
+   * As the list shows them: one that was changed since is not sent. With
+   * `askWhereNeeded`, approval is asked for those that need one; `asked` counts them.
+   */
+  async submit(filings: Array<{ id: string; version?: number }>, askWhereNeeded = false) {
     const opened = new Map(filings.map((f) => [f.id, shownAs(f)]));
-    const answer = await apiFetch<{
+    const all = (some: typeof filings, sendAs: SendAs) => apiFetch<{
       submitted: number; failed: number; skipped: number;
       results: Array<{
-        filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string;
+        filingId: string; bol: string; success: boolean; error?: string; issues?: Array<{ field: string; message: string }>; newStatus?: string; code?: string;
+        /** Approval was asked for; nothing went out. */
+        asked?: boolean;
         sameBill?: { matches: SameBillMatch[]; total: number; earlier?: boolean }; warnings?: SendWarning[];
       }>;
       skippedIds: string[];
     }>('/api/v1/filings/bulk-submit', {
       method: 'POST',
       body: JSON.stringify({
-        filingIds: filings.map((f) => f.id),
-        versions: Object.fromEntries(filings.flatMap((f) => (f.version === undefined ? [] : [[f.id, f.version]]))),
+        ...sendAs,
+        filingIds: some.map((f) => f.id),
+        versions: Object.fromEntries(some.flatMap((f) => (f.version === undefined ? [] : [[f.id, f.version]]))),
         editor: shownAs({ version: 0 }).editor,
       }),
     });
+    const answer = await all(filings, {});
+    const asking = new Set(askWhereNeeded ? answer.results?.filter((r) => needsApproval(r.code)).map((r) => r.filingId) : []);
+    if (asking.size > 0) {
+      try {
+        const more = new Map((await all(filings.filter((f) => asking.has(f.id)), { askApproval: true })).results.map((r) => [r.filingId, r]));
+        answer.results = answer.results.map((r) => more.get(r.filingId) ?? r);
+      } catch {
+        // The others were sent: these stay listed as needing approval.
+      }
+    }
     for (const r of answer.results ?? []) {
-      const send = (more: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...more }) });
-      const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill);
+      // `several`: still one of many, so it never counts as an approver's own approval.
+      const post = (body: object) => apiFetch(`/api/v1/filings/${r.filingId}/submit`, { method: 'POST', body: JSON.stringify({ ...opened.get(r.filingId), ...body, several: true }) });
+      // The question said that approval is asked for, so nothing goes out on that answer, also not what is approved already.
+      const send = (more: object) => post(askWhereNeeded ? { ...more, askApproval: true } : more);
+      const duplicateReason = r.sameBill && await askSameBill('isf', r.sameBill, askWhereNeeded);
       const about = `Bill ${r.bol}`;
-      const seen = !!r.warnings && await askWarnings(r.warnings, about);
+      const seen = !!r.warnings && await askWarnings(r.warnings, about, askWhereNeeded);
       if (!duplicateReason && !seen) continue;
       try {
         // The bill is only looked at once the warnings are out of the way.
-        await (seen ? withWarningsSeen((yes) => withSameBillReason('isf', (reason) => send({ ...yes, ...(reason && { duplicateReason: reason }) })), about, r.warnings) : send({ duplicateReason }));
+        await (seen ? withWarningsSeen((yes) => withSameBillReason('isf', (reason) => send({ ...yes, ...(reason && { duplicateReason: reason }) }), askWhereNeeded), about, r.warnings, askWhereNeeded) : send({ duplicateReason }));
         Object.assign(r, { success: true, error: undefined, newStatus: 'submitted' });
         answer.submitted += 1;
         answer.failed -= 1;
       } catch (err) {
-        r.error = (err as { body?: { error?: string } }).body?.error ?? (err as Error).message;
+        const body = (err as { body?: { error?: string; code?: string } }).body;
+        Object.assign(r, { error: body?.error ?? (err as Error).message, code: body?.code });
       }
     }
-    return answer;
+    for (const r of answer.results ?? []) if (r.code === 'APPROVAL_REQUESTED') r.asked = true;
+    const asked = (answer.results ?? []).filter((r) => r.asked).length;
+    return { ...answer, asked, failed: answer.failed - asked };
   },
 
   delete(filingIds: string[]) {
@@ -2860,6 +2884,27 @@ export interface EntryPgaStatus {
   lines: PgaLineTimeline[];
 }
 
+export const approvalsApi = {
+  team() {
+    return apiFetch<ApprovalTeam>('/api/v1/approvals/team');
+  },
+  change(c: ApproversChange) {
+    if (c.what === 'remove') return apiFetch<ApprovalTeam>(`/api/v1/approvals/approvers/${c.id}`, { method: 'DELETE' });
+    return apiFetch<ApprovalTeam>(`/api/v1/approvals/${c.what === 'settings' ? 'settings' : 'approvers'}`, { method: c.what === 'settings' ? 'PATCH' : 'POST', ...bodyOf(c.body) });
+  },
+  queue() {
+    return apiFetch<{ data: QueuedApproval[]; more: boolean }>('/api/v1/approvals/queue');
+  },
+  /** By the id of the filing. */
+  history(recordId: string) {
+    return apiFetch<{ data: ApprovalPast[] }>(`/api/v1/approvals/history/${recordId}`);
+  },
+  /** `opened`: what the page shows, so that nobody approves what they have not seen. */
+  decide(id: string, what: 'approve' | 'send-back' | 'withdraw' | 'review', note?: string, opened: Opened = {}) {
+    return apiFetch<unknown>(`/api/v1/approvals/requests/${id}/${what}`, { method: 'POST', ...bodyOf({ ...(what === 'approve' && opened), ...(note && { note }) }) });
+  },
+};
+
 export const abiDocumentsApi = {
   /** FDA (and other agency) statuses CBP passed on for this entry, per line. */
   pgaStatus(id: string) {
@@ -2882,11 +2927,11 @@ export const abiDocumentsApi = {
   },
 
   /** The cargo release alone; the summary stays with us. UNKNOWN: we could not confirm that CBP got it. */
-  sendRelease(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
+  sendRelease(id: string, acknowledgeWarnings?: string[], opened: Opened = {}, sendAs: SendAs = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/release`, {
       method: 'POST',
-      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
-    }));
+      ...bodyOf({ ...opened, ...sendAs, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval);
   },
 
   /** File the entry together with its release after all, once CBP rejected the release. */
@@ -2905,11 +2950,11 @@ export const abiDocumentsApi = {
   },
 
   /** Replace or delete the entry summary CBP holds (native entries). */
-  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings?: string[], opened: Opened = {}) {
+  cbpAction(id: string, action: 'REPLACE' | 'DELETE', acknowledgeWarnings?: string[], opened: Opened = {}, sendAs: SendAs = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<{ transmissionId: string; outcome: string }>(`/api/v1/abi-documents/${id}/cbp-action`, {
       method: 'POST',
-      body: JSON.stringify({ action, ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
-    }));
+      body: JSON.stringify({ action, ...opened, ...sendAs, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval);
   },
 
   list(params?: AbiDocumentListParams) {
@@ -2961,11 +3006,11 @@ export const abiDocumentsApi = {
     return apiFetch<void>(`/api/v1/abi-documents/${id}`, { method: 'DELETE' });
   },
 
-  send(id: string, acknowledgeWarnings?: string[], opened: Opened = {}) {
+  send(id: string, acknowledgeWarnings?: string[], opened: Opened = {}, sendAs: SendAs = {}) {
     return withSameBillReason('entry', (duplicateReason) => apiFetch<AbiDocumentEnvelope>(`/api/v1/abi-documents/${id}/send`, {
       method: 'POST',
-      ...bodyOf({ ...opened, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
-    }));
+      ...bodyOf({ ...opened, ...sendAs, ...(acknowledgeWarnings && { acknowledgeWarnings }), ...(duplicateReason && { duplicateReason }) }),
+    }), !!sendAs.askApproval);
   },
 
   poll(id: string) {
@@ -3375,13 +3420,13 @@ export const inbondApi = {
   },
 
   /** Send the in-bond add to CBP. Errors: 403 INBOND_NATIVE_OFF, 409, 422 issues, 502, 503. */
-  transmit(id: string) {
-    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST' });
+  transmit(id: string, opened: Opened = {}, sendAs: SendAs = {}) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/transmit`, { method: 'POST', ...bodyOf({ ...opened, ...sendAs }) });
   },
 
   /** Send a CBP delete; the filing becomes CANCELLED only when CBP accepts. */
-  cancel(id: string) {
-    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/cancel`, { method: 'POST' });
+  cancel(id: string, sendAs: SendAs = {}) {
+    return apiFetch<InbondTransmitResult>(`/api/v1/inbond/${id}/cancel`, { method: 'POST', ...bodyOf(sendAs) });
   },
 
   /** CANCELLED or REJECTED back to DRAFT under the same in-bond number. */
@@ -3390,10 +3435,10 @@ export const inbondApi = {
   },
 
   /** Send one recorded (or rejected) event to CBP. */
-  transmitEvent(id: string, eventId: string) {
+  transmitEvent(id: string, eventId: string, sendAs: SendAs = {}) {
     return apiFetch<InbondTransmitResult>(
       `/api/v1/inbond/${id}/events/${eventId}/transmit`,
-      { method: 'POST' },
+      { method: 'POST', ...bodyOf(sendAs) },
     );
   },
 };
@@ -4074,7 +4119,7 @@ export const airManifestApi = {
   remove(id: string) {
     return apiFetch<{ deleted: true }>(`/api/v1/air-manifest/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
-  send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string }) {
+  send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string } & SendAs & Opened) {
     return apiFetch<AirSendResult>(`/api/v1/air-manifest/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(body) });
   },
 };

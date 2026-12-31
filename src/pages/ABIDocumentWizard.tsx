@@ -87,6 +87,9 @@ import Step3Consignee from '@/components/abi-wizard/Step3Consignee';
 import Step4Manifest from '@/components/abi-wizard/Step4Manifest';
 import Step5Invoices from '@/components/abi-wizard/Step5Invoices';
 import Step6Review, { validateAbiDraft } from '@/components/abi-wizard/Step6Review';
+import { BeforeSend } from '@/components/approvals/BeforeSend';
+import { ASKING } from '@/components/approvals/words';
+import { useSendApproval } from '@/hooks/useApprovals';
 import { saveErrorText, sendErrorText } from '@/components/abi-wizard/saveError';
 import { STEP_VALIDATORS } from '@/components/abi-wizard/validators';
 import { isEntryEditable, isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
@@ -202,6 +205,7 @@ export default function ABIDocumentWizard() {
   const afterRelease = !!release && releaseOnFile(release) && !replacing;
   // Nothing to send while CBP has the release, or once it cancelled it.
   const cannotSend = !!release && (release.status === 'SENT' || release.status === 'CANCELLED' || (releaseOnly && !canReleaseFirst));
+  const approval = useSendApproval('abi_document', docId, releaseOnly ? 'RELEASE' : replacing ? 'CORRECT' : 'SEND');
   const filingRef = useRef(filing);
   filingRef.current = filing;
   const chooseFiling = (v: Filing) => setSearchParams((prev) => {
@@ -324,6 +328,7 @@ export default function ABIDocumentWizard() {
 
   const handleTransmit = async (acknowledgeWarnings?: string[]) => {
     if (!docId) return;
+    let reopen = false;
     // CBP builds from the saved entry: every edit must be on the server
     // before the send starts (audit FPR-01).
     try {
@@ -333,21 +338,27 @@ export default function ABIDocumentWizard() {
       setTransmitOpen(false);
       return;
     }
+    const { sendAs } = approval;
     try {
       if (releaseOnly) {
-        const { outcome } = await sendReleaseMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings });
+        const { outcome } = await sendReleaseMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings, sendAs });
         tellReleaseSent(outcome);
       } else if (replacing) {
         setReplacePending(true);
-        await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings, openedAs(docId));
+        await abiDocumentsApi.cbpAction(docId, 'REPLACE', acknowledgeWarnings, openedAs(docId), sendAs);
         queryClient.invalidateQueries({ queryKey: ['abi-documents'] });
+        queryClient.invalidateQueries({ queryKey: ['approvals'] });
         toast.success('Replacement sent to CBP.');
       } else {
-        await sendMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings });
+        await sendMut.mutateAsync({ id: docId, version: openedAs(docId).version, acknowledgeWarnings, sendAs });
         toast.success('Filing transmitted to CBP. Tracking status…');
       }
       navigate(`/abi-documents/${docId}`);
     } catch (err: any) {
+      const about = approval.answered(err);
+      if (about === 'done') navigate(`/abi-documents/${docId}`);
+      reopen = about === 'again';
+      if (about) return;
       const warnings = warningsFrom(err);
       if (warnings) {
         setSendWarnings(warnings);
@@ -356,7 +367,7 @@ export default function ABIDocumentWizard() {
       toast.error(sendErrorText(err));
     } finally {
       setReplacePending(false);
-      setTransmitOpen(false);
+      setTransmitOpen(reopen);
     }
   };
 
@@ -382,6 +393,8 @@ export default function ABIDocumentWizard() {
       } catch (err) {
         toast.error(`${saveErrorText(err)} The review may not show your latest changes.`);
       }
+      // A change just saved can have undone an approval.
+      void queryClient.invalidateQueries({ queryKey: ['approvals'] });
     }
     setStep(next);
   };
@@ -521,12 +534,14 @@ export default function ABIDocumentWizard() {
                     : release?.status === 'CANCELLED' ? 'CBP cancelled the release. File a new entry.'
                     : 'Open the entry to file the release and summary together.'}
                 </p>
+              ) : approval.state === 'waiting' && !approval.mayEmergency ? (
+                <p className="max-w-sm text-[13px] text-muted-foreground">Waiting for approval. If you change it, you have to ask again.</p>
               ) : (
-              <AlertDialog open={transmitOpen} onOpenChange={setTransmitOpen}>
+              <AlertDialog open={transmitOpen} onOpenChange={(open) => { if (open) approval.start(); setTransmitOpen(open); }}>
                 <AlertDialogTrigger asChild>
                   <Button
                    
-                    disabled={(!releaseOnly && !validation.valid) || !docId || sendReleaseMut.isPending || sendMut.isPending || replacePending || autosave.isSaving}
+                    disabled={(!releaseOnly && !validation.valid) || !docId || sendReleaseMut.isPending || sendMut.isPending || replacePending || autosave.isSaving || approval.loading}
                     className="min-w-[200px]"
                   >
                     {sendReleaseMut.isPending || sendMut.isPending || replacePending ? (
@@ -536,7 +551,7 @@ export default function ABIDocumentWizard() {
                     ) : (
                       <>
                         <Send className="icon-send h-4 w-4 mr-2" />
-                        {releaseOnly ? (release ? 'Send release again to CBP' : 'Send release to CBP') : afterRelease ? 'Send summary to CBP' : replacing ? 'Send replacement to CBP' : resending ? 'Send again to CBP' : 'Transmit to CBP'}
+                        {approval.state === 'ask' ? 'Ask for approval' : approval.state === 'waiting' ? 'Send without approval' : approval.state === 'approve' ? 'Approve and send' : releaseOnly ? (release ? 'Send release again to CBP' : 'Send release to CBP') : afterRelease ? 'Send summary to CBP' : replacing ? 'Send replacement to CBP' : resending ? 'Send again to CBP' : 'Transmit to CBP'}
                       </>
                     )}
                   </Button>
@@ -545,10 +560,10 @@ export default function ABIDocumentWizard() {
                   <AlertDialogHeader>
                     <AlertDialogTitle className="flex items-center gap-2">
                       <CheckCircle2 className="h-5 w-5 text-primary" />
-                      {releaseOnly ? 'Send the release to CBP?' : replacing ? 'Send a replacement to CBP?' : afterRelease ? 'Send the entry summary to CBP?' : 'Transmit Entry Summary to CBP?'}
+                      {approval.asking ? 'Ask for approval?' : releaseOnly ? 'Send the release to CBP?' : replacing ? 'Send a replacement to CBP?' : afterRelease ? 'Send the entry summary to CBP?' : 'Transmit Entry Summary to CBP?'}
                     </AlertDialogTitle>
                     <AlertDialogDescription>
-                      {releaseOnly ? RELEASE_GOES : (<>
+                      {approval.asking ? ASKING : releaseOnly ? RELEASE_GOES : (<>
                       This filing will be submitted to U.S. Customs and Border Protection.
                       {estimatedTotalCents !== null && (
                         <>
@@ -571,10 +586,11 @@ export default function ABIDocumentWizard() {
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <EntrySendFacts entryNumber={draft.entryNumber} importer={draft.ior?.name} />
+                  <BeforeSend approval={approval} />
                   <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => handleTransmit()}>
-                      Transmit now
+                    <AlertDialogAction onClick={() => handleTransmit()} disabled={approval.loading || !approval.ready}>
+                      {approval.label('Transmit now')}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -582,6 +598,7 @@ export default function ABIDocumentWizard() {
               )}
               <SendAnywayDialog
                 warnings={sendWarnings}
+                asking={approval.asking}
                 onCancel={() => setSendWarnings(null)}
                 onSendAnyway={() => {
                   setSendWarnings(null);

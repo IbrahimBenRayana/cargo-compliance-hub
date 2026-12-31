@@ -19,8 +19,9 @@
  *      SENT wait for CBP
  */
 import type { InbondEvent, InbondFiling, Prisma } from '@prisma/client';
-import { CHANGED_WHILE_SENDING } from '../editRecord.js';
+import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
+import type { SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { buildInbond, type InbondAddInput, type InbondBill, type InbondInput } from '../../abi-engine/inbond/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
@@ -49,6 +50,8 @@ interface Caller {
   orgId: string;
   userId: string;
   isPlatformAdmin: boolean;
+  /** How it is sent, for the broker's approvals (services/approvals/gate.ts). */
+  sendAs?: SendAs;
 }
 
 const MAX_NOTIFY_PARTIES = 4; // QP32 carries 1-4 SNP codes (INB-29)
@@ -142,6 +145,7 @@ interface Send {
   userId: string;
   /** Claim fields only an add changes. */
   claimData?: Prisma.InbondFilingUpdateManyMutationInput;
+  sendAs?: SendAs;
   /** The event being sent, claimed together with its in-bond. */
   event?: InbondEvent;
 }
@@ -200,9 +204,16 @@ async function claimAndSend(c: Send): Promise<InbondTransmitOutcome> {
           : null,
       },
       audit: { userId: c.userId, action: `inbond.native_${c.action.toLowerCase()}`, details: { inbondNumber: filing.inbondNumber, ...(event && { filingId: filing.id, eventAction: c.actionCode }) } },
+      approval: () => ({
+        kind: event ? 'inbond_event' : 'inbond_filing', recordId: event?.id ?? filing.id, action: c.action === 'ADD' ? 'SEND' : c.action === 'DELETE' ? 'CANCEL' : 'EVENT',
+        lines: c.transactionLines, port: sender.siteCode, clientId: filing.clientId,
+        content: { payload: filing.payload, ...(event && { event: { action: event.action, payload: event.payload, occurredAt: event.occurredAt } }) },
+        warnings: [], sameBill: [], earlierSendUnknown: false, duplicateReason: null, userId: c.userId, sendAs: c.sendAs,
+      }),
     },
   });
 
+  if (result.refusal) return result.refusal;
   if (result.status === 'NOT_CLAIMED') {
     const now = await prisma.inbondFiling.findUnique({ where: { id: filing.id }, select: { version: true } });
     return now && now.version !== filing.version ? { httpStatus: 409, body: CHANGED_WHILE_SENDING } : ALREADY_PENDING;
@@ -232,12 +243,13 @@ const ALREADY_PENDING: InbondTransmitOutcome = {
   body: { error: 'This in-bond is already being transmitted.', code: 'INBOND_ALREADY_PENDING' },
 };
 
-export async function transmitInbondAdd(caller: Caller): Promise<InbondTransmitOutcome> {
+export async function transmitInbondAdd(caller: Caller & { /** What the screen shows (editRecord.ts). */ opened?: unknown }): Promise<InbondTransmitOutcome> {
   const refused = switchRefusal(caller.isPlatformAdmin);
   if (refused) return refused;
 
   const filing = await prisma.inbondFiling.findFirst({ where: { id: caller.filingId, orgId: caller.orgId } });
   if (!filing) return { httpStatus: 404, body: { error: 'In-bond filing not found' } };
+  if (isStale(caller.opened, filing)) return { httpStatus: 409, body: STALE_SEND };
   const allowed = canStartInbondAdd(filing);
   if (!allowed.ok) return { httpStatus: 409, body: { error: allowed.reason, code: 'INBOND_ACTION_NOT_ALLOWED' } };
 
@@ -255,7 +267,7 @@ export async function transmitInbondAdd(caller: Caller): Promise<InbondTransmitO
   const started = inbondStateOnStart(filing, 'ADD');
   return claimAndSend({
     filing, action: 'ADD', started, application: 'QP', actionCode: 'A', filerCode,
-    transactionLines: built.lines, userId: caller.userId,
+    transactionLines: built.lines, userId: caller.userId, sendAs: caller.sendAs,
     claimData: { filerCode, submittedAt: new Date(), rejectionReason: null, rejectedAt: null },
   });
 }
@@ -278,7 +290,7 @@ export async function transmitInbondDelete(caller: Caller): Promise<InbondTransm
   const started = inbondStateOnStart(filing, 'DELETE');
   return claimAndSend({
     filing, action: 'DELETE', started, application: 'QP', actionCode: 'D', filerCode: filing.filerCode,
-    transactionLines: built.lines, userId: caller.userId,
+    transactionLines: built.lines, userId: caller.userId, sendAs: caller.sendAs,
   });
 }
 
@@ -307,6 +319,6 @@ export async function transmitInbondEvent(caller: Caller & { eventId: string }):
     filing, action: 'EVENT', started, application: 'WP', actionCode: event.action, filerCode: filing.filerCode,
     // The event's wire was built and validated by the engine when it was recorded.
     transactionLines: event.wireText.split('\n'),
-    userId: caller.userId, event,
+    userId: caller.userId, sendAs: caller.sendAs, event,
   });
 }

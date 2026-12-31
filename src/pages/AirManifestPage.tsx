@@ -4,6 +4,7 @@
  * anyone outside the rollout, so this page is only reachable from /admin.
  */
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
@@ -19,12 +20,15 @@ import { HouseAwbForm, emptyHouseAwb } from '@/components/air-manifest/HouseAwbF
 import { AirStatusPill, HouseAwbDetail } from '@/components/air-manifest/HouseAwbDetail';
 import { awbLabel } from '@/components/air-manifest/airStatus';
 
-type Panel = { kind: 'new' } | { kind: 'bill'; bill: AirHouseListItem } | null;
+type Panel = { kind: 'new' } | { kind: 'bill'; bill: Pick<AirHouseListItem, 'id'> & Partial<AirHouseListItem> } | null;
 
 export default function AirManifestPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
-  const [panel, setPanel] = useState<Panel>(null);
+  const [params] = useSearchParams();
+  // The approval queue and its notices open one bill.
+  const linked = params.get('bill');
+  const [panel, setPanel] = useState<Panel>(linked ? { kind: 'bill', bill: { id: linked } } : null);
   const { data, isLoading, error } = useQuery({
     queryKey: ['air-manifest', 'list', search],
     queryFn: () => airManifestApi.list({ search: search.trim() || undefined }),
@@ -39,6 +43,7 @@ export default function AirManifestPage() {
       toast.error(err.body?.issues?.[0] ? `${err.body.issues[0].field}: ${err.body.issues[0].message}` : err.body?.error ?? err.message),
   });
   const bills = data?.data ?? [];
+  const shown = panel?.kind === 'bill' ? bills.find((b) => b.id === panel.bill.id) ?? (panel.bill.hawbNumber ? panel.bill as AirHouseListItem : undefined) : undefined;
 
   return (
     <div className="mx-auto flex max-w-[1360px] flex-col gap-5 pb-24 sm:pb-12">
@@ -119,7 +124,7 @@ export default function AirManifestPage() {
         <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
           <SheetHeader>
             <SheetTitle className="font-mono">
-              {panel?.kind === 'bill' ? `${awbLabel(panel.bill)} · ${panel.bill.hawbNumber}` : 'New house AWB'}
+              {panel?.kind !== 'bill' ? 'New house AWB' : shown?.hawbNumber ? `${awbLabel(shown)} · ${shown.hawbNumber}` : 'House AWB'}
             </SheetTitle>
             <SheetDescription>
               {panel?.kind === 'bill' ? 'House air waybill' : 'Saved as a draft. Nothing reaches CBP until you send it.'}

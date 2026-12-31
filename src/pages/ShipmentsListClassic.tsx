@@ -4,6 +4,7 @@ import { useFilings, useSubmitFiling, useTemplates, useApplyTemplate, useBulkSub
 import { StatusBadge } from '@/components/StatusBadge';
 import { PlanLimitModal } from '@/components/PlanLimitModal';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
+import { useSendApproval } from '@/hooks/useApprovals';
 import { refOf, tooManyToSend } from '@/components/shipments/status';
 import { fieldLines, missingFields, unsentLines } from '@/lib/sendErrors';
 import { CAPABILITIES, type Capability } from '@/lib/planMeta';
@@ -134,19 +135,23 @@ export default function ShipmentsList() {
   // Nothing goes to CBP before the confirmation is answered.
   const [toConfirm, setToConfirm] = useState<Filing[]>([]);
   const [asking, setAsking] = useState(false);
-  const askToSend = (toSend: Filing[]) => { setToConfirm(toSend); setAsking(true); };
+  const approval = useSendApproval('filing', toConfirm.length === 1 ? toConfirm[0].id : undefined, 'SEND');
+  const askToSend = (toSend: Filing[]) => { setToConfirm(toSend); approval.start(); setAsking(true); };
   const sendConfirmed = async () => {
-    if (toConfirm.length === 1) await handleSubmitFiling(toConfirm[0]);
-    else await handleBulkSubmit(toConfirm);
+    if (toConfirm.length !== 1) await handleBulkSubmit(toConfirm);
+    else if (!(await handleSubmitFiling(toConfirm[0]))) return;
     setAsking(false);
   };
 
-  const handleSubmitFiling = async (filing: Filing) => {
+  /** False when the question has to stay open: it now asks for approval. */
+  const handleSubmitFiling = async (filing: Filing): Promise<boolean> => {
     setSubmittingId(filing.id);
     try {
-      await submitFiling.mutateAsync(filing);
+      await submitFiling.mutateAsync({ ...filing, sendAs: approval.sendAs });
       toast.success('Filing submitted to CBP successfully!');
     } catch (err: any) {
+      const about = approval.answered(err);
+      if (about) return about === 'done';
       const body = err.body || err;
       if (body?.code === 'subscription_required') {
         setUpgradePrompt({});
@@ -160,6 +165,7 @@ export default function ShipmentsList() {
     } finally {
       setSubmittingId(null);
     }
+    return true;
   };
 
   const toggleSelect = (id: string) => {
@@ -180,11 +186,12 @@ export default function ShipmentsList() {
 
   const handleBulkSubmit = async (toSend: Filing[]) => {
     try {
-      const result = await bulkSubmit.mutateAsync(toSend);
+      const result = await bulkSubmit.mutateAsync({ filings: toSend, askWhereNeeded: approval.asking });
       setSelectedIds(new Set());
       if (result.submitted > 0) {
         toast.success(`${result.submitted} filing(s) submitted successfully`);
       }
+      if (result.asked > 0) toast.success(`Approval asked for ${result.asked}. Not sent to CBP yet.`);
       if (result.failed > 0) toast.error(`${result.failed} not sent:\n${unsentLines(result.results)}`, { duration: 12000, className: 'whitespace-pre-line' });
     } catch (err: any) {
       toast.error(err?.body?.error || 'The drafts were not sent.');
@@ -328,6 +335,7 @@ export default function ShipmentsList() {
         actionLabel={toConfirm.length === 1 ? 'Send this ISF to CBP' : `Send ${toConfirm.length} ISFs to CBP`}
         onConfirm={sendConfirmed}
         pending={submittingId !== null || bulkSubmit.isPending}
+        approval={approval}
       />
       {/* Header */}
       <header className="space-y-4 animate-fade-in-up motion-reduce:animate-none" style={{ animationDelay: '0ms' }}>

@@ -54,6 +54,11 @@ const typeConfig: Record<string, { icon: React.ElementType; color: string; bg: s
   entry_cbp_notice: { icon: AlertCircle,   color: 'text-amber-600',   bg: 'bg-amber-500/10'   },
   summary_due:      { icon: Clock,         color: 'text-amber-500',   bg: 'bg-amber-500/10'   },
   pga_status:       { icon: PauseCircle,   color: 'text-amber-500',   bg: 'bg-amber-500/10'   },
+  // Approval before sending
+  approval_needed:    { icon: Clock,        color: 'text-amber-500',   bg: 'bg-amber-500/10'   },
+  approval_given:     { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
+  approval_returned:  { icon: XCircle,      color: 'text-amber-500',   bg: 'bg-amber-500/10'   },
+  approval_emergency: { icon: XCircle,      color: 'text-red-500',     bg: 'bg-red-500/10'     },
   // In-bond (7512)
   inbond_accepted:  { icon: CheckCircle2,  color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
   inbond_rejected:  { icon: XCircle,       color: 'text-red-500',     bg: 'bg-red-500/10'     },

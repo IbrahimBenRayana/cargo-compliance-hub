@@ -64,6 +64,11 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   // Manifest queries
   manifest_query_complete: 'info',
   manifest_query_failed:   'warning',
+  // Approvals (docs/specs/filing-approval.md)
+  approval_needed:    'warning',
+  approval_given:     'info',
+  approval_returned:  'warning',
+  approval_emergency: 'critical',
   // Clients
   poa_expiring: 'warning',
   // Billing

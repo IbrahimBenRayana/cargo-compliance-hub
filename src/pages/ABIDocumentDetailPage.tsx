@@ -43,6 +43,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { EntryAgencyStatus } from '@/components/entries/AgencyStatus';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
+import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { BeforeSend } from '@/components/approvals/BeforeSend';
+import { ASKING } from '@/components/approvals/words';
+import { useSendApproval } from '@/hooks/useApprovals';
 import { BAND, FILL } from '@/components/dashboard/tones';
 import { answeredPayload, standingError, type EntryStepId, shownStatus } from '@/components/entries/cbpErrors';
 import { EntryMoney } from '@/components/entries/EntryMoney';
@@ -265,6 +269,9 @@ function EntryDetail({ id }: { id: string | undefined }) {
   const [reopening, setReopening] = useState(false);
   const queryClient = useQueryClient();
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const summaryApproval = useSendApproval('abi_document', id, 'SEND');
+  const releaseApproval = useSendApproval('abi_document', id, 'RELEASE');
+  const changeApproval = useSendApproval('abi_document', id, cbpAction === 'REPLACE' ? 'CORRECT' : 'CANCEL');
 
   if (isLoading) return <DetailSkeleton />;
 
@@ -296,14 +303,15 @@ function EntryDetail({ id }: { id: string | undefined }) {
   const handleTransmit = async (asked?: Asked) => {
     const version = asked ? asked.version : doc.version;
     const now = asked?.filing ?? sending;
+    const { sendAs, answered } = now === 'release' ? releaseApproval : summaryApproval;
     try {
       if (now === 'release') {
-        const { outcome } = await sendRelease.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings) });
+        const { outcome } = await sendRelease.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings), sendAs });
         tellReleaseSent(outcome);
         setShowTransmitConfirm(false);
         return;
       }
-      const result = await sendDoc.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings) });
+      const result = await sendDoc.mutateAsync({ id: doc.id, version, acknowledgeWarnings: asked && seenCodes(asked.warnings), sendAs });
       if (result.note) {
         toast.info(result.note);
       } else {
@@ -315,6 +323,11 @@ function EntryDetail({ id }: { id: string | undefined }) {
       if (warnings) {
         setShowTransmitConfirm(false);
         setSendWarnings({ warnings, version, filing: now });
+        return;
+      }
+      const about = answered(err);
+      if (about) {
+        setShowTransmitConfirm(about === 'again');
       } else if (err?.status === 429) {
         toast.error('Please wait a moment before trying again');
       } else {
@@ -405,6 +418,16 @@ function EntryDetail({ id }: { id: string | undefined }) {
   // Once the feature is off, a rejected release can still be filed together, but not sent on its own.
   const sendLabel = !release ? (isDraft ? 'Transmit to CBP' : 'Send again') : release.status === 'REJECTED' ? 'Send release again' : 'Send summary';
   const isPending = sendDoc.isPending || sendRelease.isPending;
+  const approval = sending === 'release' ? releaseApproval : summaryApproval;
+  const openSend = (emergency = false) => {
+    summaryApproval.start(emergency);
+    releaseApproval.start(emergency);
+    setShowTransmitConfirm(true);
+  };
+  const openChange = (action: 'REPLACE' | 'DELETE', emergency = false) => {
+    changeApproval.start(emergency);
+    setCbpAction(action);
+  };
   // An entry CBP cancelled cannot be changed, though CBP once held it.
   const onFile = isNative && !isCancelled && isOnFileAtCbp(doc);
 
@@ -413,16 +436,20 @@ function EntryDetail({ id }: { id: string | undefined }) {
     const version = asked ? asked.version : doc.version;
     setCbpActionPending(true);
     try {
-      await abiDocumentsApi.cbpAction(doc.id, cbpAction, asked && seenCodes(asked.warnings), shownAs({ version }));
+      await abiDocumentsApi.cbpAction(doc.id, cbpAction, asked && seenCodes(asked.warnings), shownAs({ version }), changeApproval.sendAs);
       toast.success(cbpAction === 'DELETE' ? 'Deletion sent to CBP.' : 'Replacement sent to CBP.');
       setCbpAction(null);
       queryClient.invalidateQueries({ queryKey: ['abi-documents', doc.id] });
+      queryClient.invalidateQueries({ queryKey: ['approvals'] });
     } catch (err: any) {
       const warnings = warningsFrom(err);
       if (warnings) {
         setActionWarnings({ warnings, version });
         return;
       }
+      const about = changeApproval.answered(err);
+      if (about === 'done') setCbpAction(null);
+      if (about) return;
       toast.error(err?.body?.error || err?.message || 'Could not send to CBP', { description: firstIssue(err) });
     } finally {
       setCbpActionPending(false);
@@ -555,10 +582,10 @@ function EntryDetail({ id }: { id: string | undefined }) {
           {release?.canGiveUp && (
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setShowGiveUp(true)}>File together instead</Button>
           )}
-          {canSend && (sending === 'together' || canReleaseFirst) && (
-            <Button size="sm" className="gap-1.5" onClick={() => setShowTransmitConfirm(true)}>
+          {canSend && (sending === 'together' || canReleaseFirst) && !approval.settled && (
+            <Button size="sm" className="gap-1.5" onClick={() => openSend()} disabled={approval.loading}>
               <Send className="icon-send h-4 w-4" />
-              {sendLabel}
+              {approval.state === 'ask' ? 'Ask for approval' : sendLabel}
             </Button>
           )}
 
@@ -574,12 +601,12 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 Edit and replace
               </Button>
               {/* The released goods need their summary: the server refuses. */}
-              {!release && (
+              {!release && !(changeApproval.settled && cbpAction !== 'REPLACE') && (
                 <Button
                   variant="outline"
                   size="sm"
                   className="gap-1.5 text-urgent hover:text-urgent"
-                  onClick={() => setCbpAction('DELETE')}
+                  onClick={() => openChange('DELETE')}
                 >
                   <Trash2 className="h-4 w-4" />
                   Delete at CBP
@@ -644,6 +671,17 @@ function EntryDetail({ id }: { id: string | undefined }) {
           <LabeledValue label="Arrival date" value={formatYYYYMMDD(doc.arrivalDate)} />
         </dl>
       </section>
+
+      <ApprovalPanel
+        recordId={doc.id}
+        version={doc.version}
+        canSend={(action) => (action === 'CORRECT' || action === 'CANCEL' ? onFile : action === 'RELEASE' ? canSend && (sending === 'release' || mayChoose) : canSend && (sending === 'together' || mayChoose))}
+        onSend={(action, emergency) => {
+          if (action === 'CORRECT' || action === 'CANCEL') { openChange(action === 'CORRECT' ? 'REPLACE' : 'DELETE', emergency); return; }
+          setFiling(action === 'RELEASE' ? 'release' : 'together');
+          openSend(emergency);
+        }}
+      />
 
       <ReleaseAndSummary doc={doc} />
 
@@ -797,9 +835,9 @@ function EntryDetail({ id }: { id: string | undefined }) {
       <AlertDialog open={showTransmitConfirm} onOpenChange={setShowTransmitConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{sending === 'release' ? 'Send the release to CBP?' : release ? 'Send the entry summary to CBP?' : 'Transmit entry to CBP?'}</AlertDialogTitle>
+            <AlertDialogTitle>{approval.asking ? 'Ask for approval?' : sending === 'release' ? 'Send the release to CBP?' : release ? 'Send the entry summary to CBP?' : 'Transmit entry to CBP?'}</AlertDialogTitle>
             <AlertDialogDescription>
-              {sending === 'release'
+              {approval.asking ? ASKING : sending === 'release'
                 ? RELEASE_GOES
                 : release
                   ? 'CBP already has the release of this entry. You cannot change the summary until CBP answers. Once CBP accepts it, you can send a replacement.'
@@ -808,6 +846,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
           </AlertDialogHeader>
           {mayChoose && <SendChoice value={filing} onChange={setFiling} disabled={isPending} />}
           <EntrySendFacts entryNumber={doc.entryNumber} importer={doc.iorName ?? ior?.name} />
+          <BeforeSend approval={approval} disabled={isPending} />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -815,17 +854,17 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 e.preventDefault();
                 handleTransmit();
               }}
-              disabled={isPending}
+              disabled={isPending || approval.loading || !approval.ready}
             >
               {isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Transmitting…
+                  {approval.asking ? 'Asking…' : 'Transmitting…'}
                 </>
               ) : (
                 <>
                   <Send className="icon-send h-4 w-4 mr-2" />
-                  {sending === 'release' ? 'Send release' : release ? 'Send summary' : 'Transmit'}
+                  {approval.label(sending === 'release' ? 'Send release' : release ? 'Send summary' : 'Transmit')}
                 </>
               )}
             </AlertDialogAction>
@@ -835,6 +874,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
 
       <SendAnywayDialog
         warnings={sendWarnings?.warnings ?? null}
+        asking={approval.asking}
         onCancel={() => setSendWarnings(null)}
         onSendAnyway={() => {
           setSendWarnings(null);
@@ -847,7 +887,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {cbpAction === 'DELETE' ? 'Delete this entry summary at CBP?' : 'Send a replacement to CBP?'}
+              {changeApproval.asking ? `Ask for approval to ${cbpAction === 'DELETE' ? 'delete this at CBP' : 'send a replacement'}?` : cbpAction === 'DELETE' ? 'Delete this entry summary at CBP?' : 'Send a replacement to CBP?'}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {cbpAction === 'DELETE'
@@ -855,6 +895,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 : 'CBP replaces the entry summary it holds with the current version. If CBP rejects the replacement, it may also delete the version on file, so you would need to fix the entry and send it again right away.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <BeforeSend approval={changeApproval} disabled={cbpActionPending} />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={cbpActionPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -862,11 +903,11 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 e.preventDefault();
                 handleCbpAction();
               }}
-              disabled={cbpActionPending}
+              disabled={cbpActionPending || changeApproval.loading || !changeApproval.ready}
               className={cbpAction === 'DELETE' ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : undefined}
             >
               {cbpActionPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-              {cbpAction === 'DELETE' ? 'Delete at CBP' : 'Send replacement'}
+              {changeApproval.label(cbpAction === 'DELETE' ? 'Delete at CBP' : 'Send replacement')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -874,6 +915,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
 
       <SendAnywayDialog
         warnings={actionWarnings?.warnings ?? null}
+        asking={changeApproval.asking}
         onCancel={() => {
           setActionWarnings(null);
           setCbpAction(null);

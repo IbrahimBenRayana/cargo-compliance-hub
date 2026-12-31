@@ -5,12 +5,14 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({
-  prisma: {
+const { prisma } = vi.hoisted(() => {
+  const p = {
     organization: { findUnique: vi.fn() },
     orgCbpConfig: { findFirst: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
-  },
-}));
+    $transaction: (work: (tx: unknown) => unknown) => work(p),
+  };
+  return { prisma: p };
+});
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getRequestMeta: () => ({}) }));
 

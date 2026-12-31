@@ -177,6 +177,9 @@ const envSchema = z.object({
   // A cargo release first, its summary later (docs/specs/release-first.md):
   // off = not offered, staff = platform admins, all = everyone.
   RELEASE_FIRST: z.enum(['off', 'staff', 'all']).default('off'),
+  // Approval before sending (docs/specs/filing-approval.md): who can turn it on.
+  // Not a way to switch it off for an organization that uses it.
+  APPROVALS: z.enum(['off', 'staff', 'all']).default('off'),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,

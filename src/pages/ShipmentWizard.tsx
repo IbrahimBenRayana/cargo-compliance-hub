@@ -48,6 +48,7 @@ import { SCHEDULE_K_PORTS } from '@/data/schedule-k-ports';
 import { HTSAutocomplete } from '@/components/HTSAutocomplete';
 import { useQuery } from '@tanstack/react-query';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
+import { lastWords, useApprovalHistory, useSendApproval } from '@/hooks/useApprovals';
 import { canAmend } from '@/components/shipments/status';
 import { SameBillNotice } from '@/components/wizard/SameBillNotice';
 import { extractionsApi, organizationApi } from '@/api/client';
@@ -644,6 +645,10 @@ export default function ShipmentWizard() {
   const [amendment, setAmendment] = useState<IsfAmendment | null>(null);
   const [amendOpen, setAmendOpen] = useState(false);
   const [rejectedUsed, setRejectedUsed] = useState(false);
+  const approval = useSendApproval('filing', amending ? id : undefined, 'CORRECT', amendment?.edits);
+  // A correction asked for or sent back is on the request, not on the ISF.
+  const { data: asked } = useApprovalHistory(amending ? id : undefined);
+  const proposal = lastWords(asked ?? []).find((r) => r.action === 'CORRECT' && r.proposed?.edits);
   const [savedRecentlyAt, setSavedRecentlyAt] = useState<number | null>(null);
 
   // Filing→Filing prefill chain. If `?fromFiling=<id>` is set on a NEW
@@ -1255,6 +1260,7 @@ export default function ShipmentWizard() {
     } else {
       setSubmitError(null);
       setAmendment(next);
+      approval.start();
       setAmendOpen(true);
     }
   };
@@ -1262,10 +1268,13 @@ export default function ShipmentWizard() {
   const sendAmendment = async () => {
     if (!id || !amendment) return;
     try {
-      await amendFiling.mutateAsync({ id, data: amendment.edits });
+      await amendFiling.mutateAsync({ id, data: amendment.edits, sendAs: approval.sendAs });
       toast.success("Amendment sent to CBP. It takes effect when CBP accepts it.");
       navigate(`/shipments/${id}`);
     } catch (err: any) {
+      const about = approval.answered(err);
+      if (about === 'done') navigate(`/shipments/${id}`);
+      if (about) return;
       const body = err?.body;
       const issues = Array.isArray(body?.issues) ? body.issues.map((i: { field: string; message: string }) => `${i.field}: ${i.message}`)
         : Object.entries((body?.details?.fieldErrors ?? {}) as Record<string, string[]>).map(([field, msgs]) => `${field}: ${msgs.join('; ')}`);
@@ -2642,7 +2651,24 @@ export default function ShipmentWizard() {
         </div>
       </header>
 
-      {amending && existing?.rejectedChanges && !rejectedUsed && (
+      {proposal && !rejectedUsed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-info-tint p-4">
+          <p className="min-w-0 flex-1 basis-64 break-words text-[13px]">
+            This form shows the version CBP holds. {proposal.status === 'RETURNED'
+              ? `${proposal.decidedByName ?? 'An approver'} sent the last changes back: ${proposal.note}`
+              : `The changes ${proposal.requestedByName} asked approval for are not on it. Asking again with other changes replaces that request.`}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            setForm(formFromFiling({ ...baseRef.current!, ...proposal.proposed!.edits } as Filing));
+            setErrors({});
+            setRejectedUsed(true);
+          }}>
+            Use those changes
+          </Button>
+        </div>
+      )}
+
+      {amending && existing?.rejectedChanges && !rejectedUsed && !proposal && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-info-tint p-4">
           <p className="min-w-0 flex-1 basis-64 text-[13px]">
             This form shows the version CBP holds. CBP rejected the last changes sent; you can put them back on the form and correct them.
@@ -2799,6 +2825,7 @@ export default function ShipmentWizard() {
           onConfirm={sendAmendment}
           pending={amendFiling.isPending}
           changes={amendment.changes}
+          approval={approval}
         />
       )}
     </div>

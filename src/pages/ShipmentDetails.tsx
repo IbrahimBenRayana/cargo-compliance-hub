@@ -2,8 +2,14 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { CbpTimeline } from '@/components/CbpTimeline';
 import { IsfRejectedChangesBanner } from '@/components/IsfRejectedChangesBanner';
 import { TransmitConfirmDialog } from '@/components/TransmitConfirmDialog';
+import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { BeforeSend } from '@/components/approvals/BeforeSend';
+import { ASKING } from '@/components/approvals/words';
+import { useSendApproval, type SendApproval } from '@/hooks/useApprovals';
+import { proposedChanges } from '@/lib/isfAmendment';
+import { shownAs } from '@/lib/openRecord';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useFiling, useSubmitFiling, useCancelFiling, useValidateFiling, useCheckFilingStatus, useDuplicateFiling, useSaveFilingAsTemplate, useExportPdf } from '@/hooks/useFilings';
+import { useFiling, useSubmitFiling, useAmendFiling, useCancelFiling, useValidateFiling, useCheckFilingStatus, useDuplicateFiling, useSaveFilingAsTemplate, useExportPdf } from '@/hooks/useFilings';
 import { useAbiDocumentsList } from '@/hooks/useAbiDocument';
 import { useManifestQueries } from '@/hooks/useManifestQuery';
 import { Filing } from '@/types/shipment';
@@ -26,7 +32,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -62,7 +68,7 @@ interface StepState {
   details?: any;
 }
 
-function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete: () => void }) {
+function SubmissionPipeline({ filing, approval, onComplete }: { filing: Filing; approval: SendApproval; onComplete: () => void }) {
   const validateFiling = useValidateFiling();
   const submitFiling = useSubmitFiling();
 
@@ -124,17 +130,20 @@ function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete
     // Validated: confirm who files it and where before anything is sent.
     setCurrentStep(null);
     setIsRunning(false);
+    approval.start();
     setConfirmOpen(true);
   };
 
   const transmit = async () => {
-    setConfirmOpen(false);
+    // It stays open while it may still have to ask for approval instead.
+    if (!approval.needed) setConfirmOpen(false);
     setIsRunning(true);
     setCurrentStep('send_cc');
     updateStep('send_cc', { status: 'running', message: 'Preparing CBP filing document...' });
 
     try {
-      const result = await submitFiling.mutateAsync(filing);
+      const result = await submitFiling.mutateAsync({ ...filing, sendAs: approval.sendAs });
+      setConfirmOpen(false);
 
       // Native: our engine transmitted it; CBP's answer arrives in the CBP activity card.
       if (result.native) {
@@ -170,6 +179,14 @@ function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete
       toast.success('Filing submitted to CBP successfully!');
       onComplete();
     } catch (err: any) {
+      const about = approval.answered(err);
+      setConfirmOpen(about === 'again');
+      if (about) {
+        updateStep('send_cc', { status: 'idle', message: undefined });
+        setCurrentStep(null);
+        setIsRunning(false);
+        return;
+      }
       const body = err.body || err;
 
       // Plan gated (HTTP 402 subscription_required / 403 feature_not_in_plan) —
@@ -248,6 +265,7 @@ function SubmissionPipeline({ filing, onComplete }: { filing: Filing; onComplete
       actionLabel="Send this ISF to CBP"
       onConfirm={transmit}
       pending={submitFiling.isPending}
+      approval={approval}
     />
     <Card className="rounded-xl border-border/70 shadow-card">
       <CardHeader className="pb-3">
@@ -582,6 +600,12 @@ export default function ShipmentDetails() {
   const now = useNow();
   const cancelFiling = useCancelFiling();
   const submitFiling = useSubmitFiling();
+  const amendFiling = useAmendFiling();
+  const sendApproval = useSendApproval('filing', id, 'SEND');
+  const correctApproval = useSendApproval('filing', id, 'CORRECT');
+  const cancelApproval = useSendApproval('filing', id, 'CANCEL');
+  const [correctOpen, setCorrectOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const duplicateFiling = useDuplicateFiling();
   const saveAsTemplate = useSaveFilingAsTemplate();
   const { can } = useCapabilities();
@@ -649,12 +673,36 @@ export default function ShipmentDetails() {
   }
 
 
-  const handleResubmit = async () => {
-    setResubmitConfirmOpen(false);
+  const askToSend = (emergency = false) => { sendApproval.start(emergency); setResubmitConfirmOpen(true); };
+  const askToCancel = () => { cancelApproval.start(); setCancelOpen(true); };
+  // Only a deletion at CBP needs approval; a draft is just discarded.
+  const deletesAtCbp = filing.cbpState === 'ON_FILE';
+  const cancellable = filing.status === 'draft' || filing.status === 'submitted' || filing.status === 'accepted';
+  /** What waits for approval: these edits are on the request, not on the shipment. */
+  const proposed = correctApproval.live?.proposed;
+
+  const handleCorrect = async () => {
     try {
-      await submitFiling.mutateAsync(filing);
-      toast.success('Filing resubmitted successfully!');
+      await amendFiling.mutateAsync({ id: filing.id, data: proposed?.edits, opened: shownAs(filing), sendAs: correctApproval.sendAs });
+      toast.success('Amendment sent to CBP. It takes effect when CBP accepts it.');
     } catch (err: any) {
+      const about = correctApproval.answered(err);
+      if (about === 'again') return;
+      if (!about) toast.error(err.body?.error || 'The amendment was not sent.');
+    }
+    setCorrectOpen(false);
+  };
+
+  const handleResubmit = async () => {
+    if (!sendApproval.needed) setResubmitConfirmOpen(false);
+    try {
+      await submitFiling.mutateAsync({ ...filing, sendAs: sendApproval.sendAs });
+      setResubmitConfirmOpen(false);
+      toast.success(filing.status === 'rejected' ? 'Filing resubmitted successfully!' : 'Sent to CBP');
+    } catch (err: any) {
+      const about = sendApproval.answered(err);
+      setResubmitConfirmOpen(about === 'again');
+      if (about) return;
       const body = err.body || err;
       if (body?.code === 'subscription_required') {
         setUpgradePrompt({});
@@ -677,12 +725,15 @@ export default function ShipmentDetails() {
 
   const handleCancel = async () => {
     try {
-      await cancelFiling.mutateAsync({ id: filing.id, reason: cancelReason || undefined });
+      await cancelFiling.mutateAsync({ id: filing.id, reason: cancelReason || undefined, sendAs: deletesAtCbp ? cancelApproval.sendAs : undefined });
       setCancelReason('');
-      toast.success('Filing cancelled');
+      toast.success(deletesAtCbp ? 'Cancellation sent to CBP. It is cancelled when CBP accepts it.' : 'Filing cancelled');
     } catch (err: any) {
-      toast.error(err.body?.error || 'Cancellation failed');
+      const about = cancelApproval.answered(err);
+      if (about === 'again') return;
+      if (!about) toast.error(err.body?.error || 'Cancellation failed');
     }
+    setCancelOpen(false);
   };
 
   const handleDuplicate = async () => {
@@ -805,10 +856,10 @@ export default function ShipmentDetails() {
               <Link to={`/shipments/${filing.id}/edit`}><Pencil className="h-4 w-4" /> Edit</Link>
             </Button>
           )}
-          {filing.status === 'rejected' && (
-            <Button size="sm" onClick={() => setResubmitConfirmOpen(true)} disabled={submitFiling.isPending} className="gap-1.5">
+          {filing.status === 'rejected' && !sendApproval.settled && (
+            <Button size="sm" onClick={() => askToSend()} disabled={submitFiling.isPending || sendApproval.loading} className="gap-1.5">
               {submitFiling.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-              Resubmit
+              {sendApproval.state === 'ask' ? 'Ask for approval' : 'Resubmit'}
             </Button>
           )}
           {canAmend(filing) && (
@@ -856,12 +907,12 @@ export default function ShipmentDetails() {
                 <ArrowDownToLine className="h-4 w-4 mr-2" />
                 {exportPdf.isPending ? 'Generating PDF...' : 'Download PDF Report'}
               </DropdownMenuItem>
-              {(filing.status === 'draft' || filing.status === 'submitted' || filing.status === 'accepted') && (
+              {cancellable && !(deletesAtCbp && cancelApproval.settled) && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     className="text-destructive focus:text-destructive"
-                    onClick={() => document.getElementById('cancel-dialog-trigger')?.click()}
+                    onClick={askToCancel}
                   >
                     <Ban className="h-4 w-4 mr-2" />
                     Cancel Filing
@@ -871,17 +922,15 @@ export default function ShipmentDetails() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Hidden Cancel AlertDialog trigger */}
-          {(filing.status === 'draft' || filing.status === 'submitted' || filing.status === 'accepted') && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <button id="cancel-dialog-trigger" className="hidden" />
-              </AlertDialogTrigger>
+          {cancellable && (
+            <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Cancel this filing?</AlertDialogTitle>
+                  <AlertDialogTitle>{deletesAtCbp && cancelApproval.asking ? 'Ask for approval to cancel it?' : 'Cancel this filing?'}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will send a cancellation request to CBP. This action cannot be undone.
+                    {filing.status === 'draft' ? 'CBP does not have this filing, so nothing is sent. This action cannot be undone.'
+                      : cancelApproval.asking ? ASKING
+                      : 'This will send a cancellation request to CBP. This action cannot be undone.'}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <Textarea
@@ -890,10 +939,11 @@ export default function ShipmentDetails() {
                   onChange={(e) => setCancelReason(e.target.value)}
                   className="mt-2"
                 />
+                {deletesAtCbp && <BeforeSend approval={cancelApproval} disabled={cancelFiling.isPending} />}
                 <AlertDialogFooter>
                   <AlertDialogCancel>Keep Filing</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleCancel} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                    Confirm Cancellation
+                  <AlertDialogAction onClick={(e) => { e.preventDefault(); void handleCancel(); }} disabled={cancelFiling.isPending || (deletesAtCbp && (cancelApproval.loading || cancelApproval.state === 'waiting'))} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                    {deletesAtCbp ? cancelApproval.label('Confirm Cancellation') : 'Confirm Cancellation'}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
@@ -947,7 +997,18 @@ export default function ShipmentDetails() {
       <div className={cn('grid items-start gap-5', hasRail && 'lg:grid-cols-[minmax(0,1fr)_320px]')}>
         <div className="flex min-w-0 flex-col gap-5">
           {/* The work first: send a draft, fix a rejection, read CBP's answers. */}
-          {filing.status === 'draft' && <SubmissionPipeline filing={filing} onComplete={() => refetch()} />}
+          <ApprovalPanel
+            recordId={filing.id}
+            version={filing.version}
+            canSend={(action) => (action === 'CORRECT' ? canAmend(filing) : action === 'CANCEL' ? cancellable && deletesAtCbp && !filing.pendingAction : filing.status === 'draft' || filing.status === 'rejected')}
+            onSend={(action, emergency) => {
+              if (action === 'CORRECT') { correctApproval.start(emergency); setCorrectOpen(true); }
+              else if (action === 'CANCEL') askToCancel();
+              else askToSend(emergency);
+            }}
+          />
+          {/* Asked for or approved: the buttons are on the approval above. */}
+          {filing.status === 'draft' && !sendApproval.settled && <SubmissionPipeline filing={filing} approval={sendApproval} onComplete={() => refetch()} />}
 
           {filing.status === 'rejected' && filing.rejectionReason && (
             <RejectionDetailsCard
@@ -969,10 +1030,12 @@ export default function ShipmentDetails() {
                   <Button variant="outline" size="sm" className="gap-1.5" asChild>
                     <Link to={`/shipments/${filing.id}/edit`}><Pencil className="h-3.5 w-3.5" /> Edit & Fix</Link>
                   </Button>
-                  <Button size="sm" className="gap-1.5" onClick={() => setResubmitConfirmOpen(true)} disabled={submitFiling.isPending}>
-                    {submitFiling.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                    Resubmit
-                  </Button>
+                  {!sendApproval.settled && (
+                    <Button size="sm" className="gap-1.5" onClick={() => askToSend()} disabled={submitFiling.isPending || sendApproval.loading}>
+                      {submitFiling.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                      {sendApproval.state === 'ask' ? 'Ask for approval' : 'Resubmit'}
+                    </Button>
+                  )}
                 </>
               }
             />
@@ -1003,10 +1066,23 @@ export default function ShipmentDetails() {
         open={resubmitConfirmOpen}
         onOpenChange={setResubmitConfirmOpen}
         filings={[filing]}
-        actionLabel="Resubmit this ISF to CBP"
+        actionLabel={filing.status === 'rejected' ? 'Resubmit this ISF to CBP' : 'Send this ISF to CBP'}
         onConfirm={handleResubmit}
         pending={submitFiling.isPending}
+        approval={sendApproval}
       />
+      {proposed?.edits && (
+        <TransmitConfirmDialog
+          open={correctOpen}
+          onOpenChange={setCorrectOpen}
+          filings={[filing]}
+          actionLabel="Send this amendment to CBP"
+          onConfirm={handleCorrect}
+          pending={amendFiling.isPending}
+          changes={proposedChanges(proposed.held ?? {}, proposed.edits)}
+          approval={correctApproval}
+        />
+      )}
 
       {/* AI Coach drawer: explains a rejection, or pre-flights a filing before it is sent. */}
       <RejectionCoachDrawer

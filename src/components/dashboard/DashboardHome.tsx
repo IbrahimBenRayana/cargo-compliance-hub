@@ -17,6 +17,7 @@ import { CAPABILITIES } from '@/lib/planMeta';
 import { cn } from '@/lib/utils';
 import type { DashboardResponse } from '@/types/dashboard';
 import { ActivityChart } from './ActivityChart';
+import { ApprovalLine } from './ApprovalLine';
 import { AttentionTable } from './AttentionTable';
 import { BlockerBand } from './BlockerBand';
 import { DashboardSkeleton } from './DashboardSkeleton';
@@ -159,6 +160,7 @@ export default function DashboardHome() {
         <CelebrationModal planId={searchParams.get('welcome')} onClose={closeWelcome} />
         {header}
         <BlockerBand blockers={data.blockers} />
+        <ApprovalLine />
         <StatStrip data={data} now={now} />
 
         <div className={SPLIT}>
