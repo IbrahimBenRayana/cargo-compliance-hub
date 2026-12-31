@@ -3,7 +3,8 @@ import type { ABIDocumentDraft } from '@/api/client';
 import { Card, CardContent } from '@/components/ui/card';
 import { formatHtsCode } from '@/lib/htsFormat';
 import { FdaChip } from './FdaChip';
-import { errorsIn, linesOf } from './lineData';
+import { errorsIn, linesOf, whole } from './lineData';
+import { PastRefusalsReview } from './PastRefusals';
 import { useFda } from './useFda';
 
 export function FdaReview({ draft }: { draft: ABIDocumentDraft }) {
@@ -40,6 +41,7 @@ export function FdaReview({ draft }: { draft: ABIDocumentDraft }) {
             );
           })}
         </ul>
+        <PastRefusalsReview firms={lines.flatMap((l) => l.declarations.flatMap((d) => whole(d).data?.parties ?? []))} />
         <p className="text-xs text-muted-foreground">Ready means our checks found nothing missing. FDA decides after CBP passes the entry on.</p>
       </CardContent>
     </Card>

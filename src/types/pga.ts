@@ -80,6 +80,23 @@ export interface PgaDraftIssue {
   message: string;
 }
 
+/** A firm on a line, as FDA's past refusals are asked for. */
+export interface FirmToCheck { name: string; country: string; fei?: string; partyId?: string }
+/** What FDA refused of a firm in the refusals we hold. */
+export interface FirmPastRefusals {
+  /** FDA's own number for it, or only its name in its country. */
+  match: 'number' | 'name';
+  shipments: number;
+  latest: string;
+  products: string[];
+  knownAs: { fei: string; name: string; city: string | null }[];
+  /** All the numbers FDA has under the name; `knownAs` has the first few. */
+  feis: string[];
+  /** The user said it is another firm. */
+  dismissed: boolean;
+}
+export interface PastRefusalsAnswer { since: string | null; upTo: string | null; firms: (FirmPastRefusals | null)[] }
+
 type Nullable<T> = { [K in keyof T]: T[K] | null };
 
 /** What is saved of a firm. */

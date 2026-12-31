@@ -40,6 +40,8 @@ export const CRON = {
   CBP_NO_ANSWER: '* * * * *',
   /** Daily at 12:00 UTC, morning in the U.S.: powers of attorney that end soon. */
   POWER_REMINDERS: '0 12 * * *',
+  /** Sundays at 06:30 UTC: FDA's import refusals, which FDA publishes weekly. */
+  FDA_REFUSALS: '30 6 * * 0',
   HISTORY_SEAL: '*/10 * * * *',
   HISTORY_CHECK: '20 5 * * *',
   /** Some of the stored files each night, so that all are read again within a month. */

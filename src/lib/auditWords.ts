@@ -130,6 +130,7 @@ const WORDS: Record<string, string> = {
 const RECORDS: Record<string, string> = { power_of_attorney: 'Power of attorney', importer_check: 'Importer check', bond: 'Customs bond', supplier: 'Supplier', pga_party: 'Agency contact', pga_product: 'Agency product' };
 const DONE: Record<string, string> = {
   added: 'added', updated: 'changed', removed: 'removed', revoked: 'marked as revoked', file_added: 'file added', file_removed: 'file removed', file_downloaded: 'file downloaded',
+  not_same_firm: 'not the firm FDA refused', not_same_firm_undone: 'may be the firm FDA refused after all',
   number_corrected: 'importer number corrected', number_removed: 'importer number taken off',
 };
 

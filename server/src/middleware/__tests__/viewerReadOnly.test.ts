@@ -37,6 +37,7 @@ describe('viewer role is read-only', () => {
     ['DELETE', '/api/v1/filings/f1'],
     ['POST', '/api/v1/billing/setup-intent'],
     ['POST', '/api/v1/pga/parties'],
+    ['POST', '/api/v1/pga/parties/x/not-same'],
   ])('refuses %s %s', async (method, url) => {
     const { status, next } = await call('viewer', method, url);
     expect(status).toHaveBeenCalledWith(403);
@@ -52,6 +53,7 @@ describe('viewer role is read-only', () => {
     ['POST', '/api/v1/chat/messages'],
     ['POST', '/api/v1/pga/parties/search'],
     ['POST', '/api/v1/pga/products/search'],
+    ['POST', '/api/v1/pga/fda/refusals'],
   ])('allows %s %s', async (method, url) => {
     const { next } = await call('viewer', method, url);
     expect(next).toHaveBeenCalledOnce();

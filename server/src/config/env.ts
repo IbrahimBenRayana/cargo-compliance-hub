@@ -153,6 +153,10 @@ const envSchema = z.object({
   // FDA authorization and Ibrahim says go.
   FDA_PGA: z.enum(['off', 'staff', 'all']).default('off'),
   FDA_PGA_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // FDA's Data Dashboard API (OII Unified Logon): past import refusals, read
+  // once a week. Empty = not read, and no refusals are shown.
+  FDA_DASHBOARD_USER: z.string().default(''),
+  FDA_DASHBOARD_KEY:  z.string().default(''),
   // Document extraction (docs/specs/document-extraction.md): prefill an ISF from
   // shipping documents. off = the routes answer 404 and the wizard is unchanged,
   // staff = platform admins, all = everyone. Rolling back is setting this to off.

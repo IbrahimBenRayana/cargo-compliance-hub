@@ -15,7 +15,7 @@ const ELSEWHERE: Record<string, string[]> = {
     'cbpTraffic POST /inbound/:id/review', 'cbpTraffic POST /unreadable/:id/review', 'cbpTraffic POST /transmissions/:id/resolve',
     'clients POST /from-filings', 'clients PUT /send-rules', 'clients POST /', 'clients PUT /:id', 'clients POST /:id/archive', 'clients POST /:id/restore',
     'clients PUT ${all}/:${param}', 'clients DELETE ${all}/:${param}', 'clients POST ${all}/:${param}/files', 'clients DELETE ${all}/:${param}/files/:fileId', 'clients POST /:id/powers/:powerId/revoke',
-    'pgaBook PUT ${path}/:${param}', 'pgaBook DELETE ${path}/:${param}',
+    'pgaBook PUT ${path}/:${param}', 'pgaBook DELETE ${path}/:${param}', 'pgaBook POST /parties/:partyId/not-same', 'pgaBook DELETE /parties/:partyId/not-same',
   ],
   'recorded after the fact: signing in works also when the history does not': [
     'auth POST /login', 'auth POST /verify-email/confirm', 'auth POST /forgot-password', 'mfa POST /verify', 'mfa POST /enable', 'mfa POST /recovery-codes',
@@ -33,7 +33,7 @@ const ELSEWHERE: Record<string, string[]> = {
   'only looks, checks or calculates': [
     'abiDocuments POST /validate-entry-number', 'abiDocuments POST /:id/estimate-duty', 'abiDocuments POST /:id/preflight', 'abiDocuments POST /:id/release/preflight',
     'clients POST /search', 'clients POST /suggest-mid', 'compliance POST /rejection-coach', 'compliance POST /draft-review', 'compliance POST /classify-hts', 'dutyCalculation POST /', 'dutyCalculation POST /ai',
-    'filings POST /:id/validate', 'integrations POST /hts-classify', 'pgaBook POST ${path}/search', 'pgaBook POST /fda/hints', 'pgaBook POST /check', 'tracking POST /:id/refresh',
+    'filings POST /:id/validate', 'integrations POST /hts-classify', 'pgaBook POST ${path}/search', 'pgaBook POST /fda/hints', 'pgaBook POST /check', 'pgaBook POST /fda/refusals', 'tracking POST /:id/refresh',
   ],
   'a check that marks a draft as ready; the send is recorded': ['inbond POST /:id/build'],
   'a question to CBP, kept with who asked in its own table': ['manifestQuery POST /', 'manifestQuery POST /:id/poll'],
