@@ -28,7 +28,7 @@ const TITLE = {
 
 function Shown({ filingId, carrierId, permission: p, over }: { filingId: string; carrierId: string; permission?: Permission; over?: boolean }) {
   const { data: user } = useCurrentUser();
-  const [open, setOpen] = useState<{ what: 'edit' } | { what: 'remove'; file?: RecordFile } | null>(null);
+  const [open, setOpen] = useState<{ what: 'edit'; permission?: Permission } | { what: 'remove'; file?: RecordFile } | null>(null);
   const role = user?.role ?? 'viewer';
   const { canEdit, isAdmin } = can(role);
   const status = p?.status ?? 'none';
@@ -51,13 +51,14 @@ function Shown({ filingId, carrierId, permission: p, over }: { filingId: string;
         )}
         {canEdit && (
           <div className="-ml-2 mt-1 flex flex-wrap gap-1">
-            <Button type="button" variant="ghost" size="sm" className="h-8 px-2" onClick={() => setOpen({ what: 'edit' })}>{!p ? 'Add permission' : p.own ? 'Change' : 'Edit permission'}</Button>
+            <Button type="button" variant="ghost" size="sm" className="h-8 px-2" onClick={() => setOpen({ what: 'edit', permission: p })}>{!p ? 'Add permission' : p.own ? 'Change' : 'Edit permission'}</Button>
             {p && !p.own && <AddFile clientId={filingId} api={bondPermissionApi} id={p.id} about="the permission to use the bond" />}
             {p && isAdmin && <Button type="button" variant="ghost" size="sm" className="h-8 px-2" onClick={() => setOpen({ what: 'remove' })}>{p.own ? 'Remove' : 'Remove permission'}</Button>}
           </div>
         )}
       </div>
-      {open?.what === 'edit' && <PermissionDialog filingId={filingId} carrierId={carrierId} permission={p} onClose={close} />}
+      {/* What it was opened with: the page reads it again while the dialog may still be busy with the file. */}
+      {open?.what === 'edit' && <PermissionDialog filingId={filingId} carrierId={carrierId} permission={open.permission} onClose={close} />}
       {open?.what === 'remove' && p && <RemoveDialog clientId={filingId} api={bondPermissionApi} id={p.id} file={open.file} title="Remove this permission?" about="Only for one added by mistake. If it ended, enter its last day instead." onClose={close} />}
     </section>
   );
@@ -75,7 +76,7 @@ function PermissionDialog({ filingId, carrierId, permission: p, onClose }: { fil
   const text = (name: keyof typeof given) => ({ value: draft[name], onChange: (v: string) => setDraft((d) => ({ ...d, [name]: v })), error: errors[name] });
   return (
     <Shell {...shell} title={p ? 'Edit permission' : 'Permission to use this bond'} about={`For every in-bond with bonded carrier ${carrierId}. For your own records: it is not sent to CBP.`} submit={p ? 'Save changes' : 'Save'}>
-      <PickField label="Whose bond is it?" required empty="Choose" className="sm:col-span-2" options={WHOSE} value={whose} onChange={(v) => setDraft((d) => ({ ...d, whose: v || 'other' }))} />
+      <PickField label="Whose bond is it?" required empty="Choose" className="sm:col-span-2" options={WHOSE} value={whose} onChange={(v) => { setDraft((d) => ({ ...d, whose: v || 'other' })); setFile(undefined); }} />
       {!own && (
         <>
           <TextField label="Given by" required className="sm:col-span-2" hint="The person and the company that signed it." {...text('givenBy')} />

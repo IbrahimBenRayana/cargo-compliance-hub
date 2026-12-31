@@ -21,18 +21,19 @@ const LINKED = 'bond_permission';
 const MAX_FILES = 20;
 const NOT_FOUND: Answer = { httpStatus: 404, body: { error: 'Permission not found' } };
 
-export const permissionSchema = z.object({
+/** With an own bond the other fields are not on the screen, so nothing in them can be wrong. */
+export const permissionSchema = z.preprocess((v) => ((v as { own?: unknown } | null)?.own === true ? { own: true } : v), z.object({
   own: z.boolean({ required_error: 'Say whose bond it is.', invalid_type_error: 'Say whose bond it is.' }),
   givenBy: text(255),
   givenOn: z.preprocess((v) => v || null, pastDay('Enter the date it was given.').nullable()),
   expiresOn: z.preprocess((v) => v || null, day('Enter a date.').nullable()),
-}).transform((p) => (p.own ? { own: true, givenBy: null, givenOn: null, expiresOn: null } : p)).superRefine((p, ctx) => {
+}).superRefine((p, ctx) => {
   if (p.own) return;
   if (!p.givenBy) ctx.addIssue({ code: 'custom', path: ['givenBy'], message: 'Enter who gave it.' });
   if (!p.givenOn) ctx.addIssue({ code: 'custom', path: ['givenOn'], message: 'Enter the date it was given.' });
   if (p.givenOn && p.givenOn.getUTCFullYear() < 1950) ctx.addIssue({ code: 'custom', path: ['givenOn'], message: 'Check the year.' });
   if (p.givenOn && p.expiresOn && p.expiresOn < p.givenOn) ctx.addIssue({ code: 'custom', path: ['expiresOn'], message: 'This is before it was given.' });
-});
+}));
 export type PermissionInput = z.output<typeof permissionSchema>;
 
 /** 12-3456789 and 123456789 are the same carrier. */
@@ -63,12 +64,27 @@ export async function permissionFor(orgId: string, payload: unknown) {
   return p ? view(prisma, p) : { status: 'none', files: [] };
 }
 
-/** On the in-bond where it was done. The carrier's number may be a Social Security number: only its last four. */
-const log = (db: Db, by: HistoryActor, filingId: string, action: string, p: InbondBondPermission, details: Prisma.InputJsonObject = {}) =>
-  record(db, by, { action: `inbond.${action}`, entityType: 'inbond_filing', entityId: filingId, details: { permissionId: p.id, carrier: `•${p.carrierKey.slice(-4)}`, ...details } });
+/**
+ * On the in-bond where it was done. The carrier's number may be a Social
+ * Security number: only its last four, also where somebody typed it.
+ */
+function log(db: Db, by: HistoryActor, filingId: string, action: string, { id, carrierKey: key }: InbondBondPermission, more: Prisma.InputJsonObject = {}) {
+  const short = `•${key.slice(-4)}`;
+  const typed = new RegExp([...key].join('[-. ]?'), 'gi');
+  const details = JSON.parse(JSON.stringify(more).replace(typed, short)) as Prisma.InputJsonObject;
+  return record(db, by, { action: `inbond.${action}`, entityType: 'inbond_filing', entityId: filingId, details: { permissionId: id, carrier: short, ...details } });
+}
 
-/** `carrierId`: the bonded carrier the screen showed. `version` 0: it showed no permission. */
-export async function savePermission(by: HistoryActor, filingId: string, opened: { version: number; editor?: string; carrierId: string }, input: PermissionInput): Promise<Answer> {
+/** What the screen showed. `carrierId`: the bonded carrier. `permissionId`: nothing when it showed no permission. */
+interface Opened { version: number; editor?: string; carrierId: string; permissionId?: string }
+
+/** Whether the screen shows the one there is now. Without an id it adds one: that it is there already is only fine when this tab added it and the answer got lost. */
+function shows(opened: Opened, now: InbondBondPermission | null): boolean {
+  if (!opened.permissionId) return !now || (!!opened.editor && opened.editor === now.lastEditor);
+  return opened.permissionId === now?.id && !isStale(opened, now);
+}
+
+export async function savePermission(by: HistoryActor, filingId: string, opened: Opened, input: PermissionInput): Promise<Answer> {
   return prisma.$transaction(async (db): Promise<Answer> => {
     const filing = await db.inbondFiling.findFirst({ where: { id: filingId, orgId: by.orgId }, select: { payload: true } });
     if (!filing) return { httpStatus: 404, body: { error: 'In-bond filing not found' } };
@@ -76,12 +92,14 @@ export async function savePermission(by: HistoryActor, filingId: string, opened:
     if (!key || key !== carrierKey(opened.carrierId)) return { httpStatus: 409, body: STALE };
     // Two people who add the first one at once: the second sees it.
     await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${LINKED}:${by.orgId}:${key}`}, 0))`;
+    // One that is being removed: wait, and see that it is gone.
+    await db.$queryRaw`SELECT 1 FROM inbond_bond_permissions WHERE org_id = ${by.orgId}::uuid AND carrier_key = ${key} AND deleted_at IS NULL FOR UPDATE`;
     const before = await live(db, by.orgId, key);
-    if (before ? isStale(opened, before) : opened.version !== 0) return { httpStatus: 409, body: STALE };
-    const lastEditor = opened.editor ?? null;
+    if (!shows(opened, before)) return { httpStatus: 409, body: STALE };
+    const entered = { own: input.own, givenBy: input.givenBy, givenOn: input.givenOn, expiresOn: input.expiresOn, lastEditor: opened.editor ?? null };
     const p = before
-      ? await db.inbondBondPermission.update({ where: { id: before.id }, data: { ...input, lastEditor, version: { increment: 1 } } })
-      : await db.inbondBondPermission.create({ data: { ...input, lastEditor, orgId: by.orgId, carrierKey: key, createdById: by.userId } });
+      ? await db.inbondBondPermission.update({ where: { id: before.id }, data: { ...entered, version: { increment: 1 } } })
+      : await db.inbondBondPermission.create({ data: { ...entered, orgId: by.orgId, carrierKey: key, createdById: by.userId } });
     const facts = (x: InbondBondPermission) => ({ own: x.own, givenBy: x.givenBy, givenOn: x.givenOn && asDay(x.givenOn), expiresOn: x.expiresOn && asDay(x.expiresOn) });
     await log(db, by, filingId, 'permission_saved', p, { ...facts(p), ...(before && { was: facts(before) }) });
     return answer(db, 200, p);

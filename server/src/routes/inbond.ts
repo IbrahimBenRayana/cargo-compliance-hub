@@ -210,7 +210,7 @@ for (const name of ['permissionId', 'fileId']) {
 }
 const send = (res: Response, { httpStatus, body }: Answer) => { res.status(httpStatus).json(body); };
 const permissionAt = (req: AuthRequest) => [String(req.params.id), String(req.params.permissionId)] as const;
-const permissionBody = z.object({ version: z.number().int(), editor: z.string().uuid().optional(), carrierId: z.string().max(40), permission: permissionSchema });
+const permissionBody = z.object({ version: z.number().int(), editor: z.string().uuid().optional(), carrierId: z.string().max(40), permissionId: z.string().uuid().optional(), permission: permissionSchema });
 
 router.put('/:id/permission', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = permissionBody.safeParse(req.body ?? {});

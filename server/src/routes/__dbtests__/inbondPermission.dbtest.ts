@@ -37,7 +37,9 @@ async function company(role = 'owner') {
   const call = (method: string, p: string, body?: unknown, as = me.id) => api.call(as, method, `/api/v1/inbond/${p}`, body);
   const shown = async (id: string, as = me.id) => (await call('GET', id, undefined, as)).body.bondPermission;
   const save = (id: string, permission: object = GIVEN, over: object = {}) => call('PUT', `${id}/permission`, { version: 0, carrierId: '12-3456789', permission, ...over });
-  return { orgId: org.id, me, person, filing, call, shown, save };
+  /** What a screen that shows the saved one sends with a change. */
+  const on = async (id: string) => { const { id: permissionId, version } = await shown(id); return { permissionId, version }; };
+  return { orgId: org.id, me, person, filing, call, shown, save, on };
 }
 
 it('is asked for once per bonded carrier, however its number is typed', async () => {
@@ -57,8 +59,8 @@ it('ends after its last day, and is not needed for an own bond', async () => {
   const c = await company();
   const { id } = await c.filing('12-3456789');
   expect((await c.save(id, { ...GIVEN, expiresOn: day(0) })).body.permission.status).toBe('valid');
-  expect((await c.save(id, { ...GIVEN, expiresOn: day(-1) }, { version: 1 })).body.permission.status).toBe('expired');
-  expect((await c.save(id, { ...GIVEN, own: true }, { version: 2 })).body.permission).toMatchObject({ status: 'own', givenBy: null, givenOn: null, expiresOn: null });
+  expect((await c.save(id, { ...GIVEN, expiresOn: day(-1) }, await c.on(id))).body.permission.status).toBe('expired');
+  expect((await c.save(id, { ...GIVEN, own: true, givenOn: day(1) }, await c.on(id))).body.permission).toMatchObject({ status: 'own', givenBy: null, givenOn: null, expiresOn: null });
 });
 
 it.each([
@@ -77,11 +79,33 @@ it('is never saved over what somebody else saved, nor for another carrier than t
   // This tab again, after a lost answer.
   expect((await c.save(id, { ...GIVEN, givenBy: 'Ann' }, { editor })).body.permission).toMatchObject({ givenBy: 'Ann', version: 2 });
   expect((await c.save(id, GIVEN, { editor: randomUUID() })).status).toBe(409);
-  expect((await c.save(id, GIVEN, { version: 2, carrierId: '98-7654321' })).status).toBe(409);
+  expect((await c.save(id, GIVEN, { ...await c.on(id), carrierId: '98-7654321' })).status).toBe(409);
   expect(await c.shown(id)).toMatchObject({ givenBy: 'Ann', version: 2 });
   const both = await c.filing('55-5555555');
   const answers = await Promise.all([1, 2].map(() => c.save(both.id, GIVEN, { carrierId: '55-5555555', editor: randomUUID() })));
   expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+});
+
+it('is never saved over one that took the place of the one on the screen', async () => {
+  const c = await company();
+  const { id } = await c.filing('12-3456789');
+  const [mine, theirs] = [randomUUID(), randomUUID()];
+  await c.save(id, GIVEN, { editor: mine });
+  const opened = { ...await c.on(id), editor: mine };
+  await c.call('DELETE', `${id}/permission/${opened.permissionId}`);
+  await c.save(id, { ...GIVEN, givenBy: 'New Person' }, { editor: theirs });
+  expect((await c.save(id, GIVEN, opened)).status).toBe(409);
+  expect(await c.shown(id)).toMatchObject({ givenBy: 'New Person', version: 1 });
+});
+
+it('leaves the full number out of the history also when somebody types it', async () => {
+  const c = await company();
+  const { id } = await c.filing('123-45-6789');
+  const { id: permission } = (await c.save(id, { ...GIVEN, givenBy: 'Ann 123456789' }, { carrierId: '123-45-6789' })).body.permission;
+  await c.call('POST', `${id}/permission/${permission}/files`, form(PDF, '123 45 6789.pdf'));
+  const history = JSON.stringify(await prisma.auditLog.findMany({ where: { orgId: c.orgId } }));
+  expect(history).toContain('Ann •6789');
+  expect(history).not.toMatch(/123.?45.?6789/);
 });
 
 it('keeps its document, and leaves a history without the full number', async () => {

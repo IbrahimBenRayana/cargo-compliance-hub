@@ -3422,15 +3422,16 @@ export interface InbondRecordEventBody {
 
 const permissionAt = (filingId: string, rest = '') => `/api/v1/inbond/${filingId}/permission${rest}`;
 const permissionOf = async (request: Promise<unknown>) => ((await request) as { permission: BondPermission }).permission;
-const savePermission = (filingId: string, opened: Opened, { carrierId, ...permission }: BondPermissionInput) =>
+const savePermission = (filingId: string, opened: Opened & { permissionId?: string }, { carrierId, ...permission }: BondPermissionInput) =>
   permissionOf(apiFetch(permissionAt(filingId), { method: 'PUT', body: JSON.stringify({ ...opened, carrierId, permission }) }));
 /** Shaped like a record kept on a client, so the same dialogs work on it. It is read with its in-bond. */
 export const bondPermissionApi = {
   name: 'permission',
-  cacheKey: (filingId: string) => ['inbond', filingId],
-  /** Version 0: the screen showed none. */
+  /** Every in-bond with the same carrier shows it, so all of them are read again. */
+  cacheKey: () => ['inbond'],
+  /** Without an id: the screen showed none. */
   add: (filingId: string, _id: string, { editor }: Opened, input: BondPermissionInput) => savePermission(filingId, { version: 0, editor }, input),
-  update: (filingId: string, _id: string, opened: Opened, input: BondPermissionInput) => savePermission(filingId, opened, input),
+  update: (filingId: string, permissionId: string, opened: Opened, input: BondPermissionInput) => savePermission(filingId, { ...opened, permissionId }, input),
   remove: (filingId: string, id: string) => apiFetch<{ removed: true }>(permissionAt(filingId, `/${id}`), { method: 'DELETE' }),
   addFile(filingId: string, id: string, file: File) {
     const form = new FormData();

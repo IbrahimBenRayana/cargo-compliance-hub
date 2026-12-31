@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { BondPermission as Permission } from '@/api/client';
 import { BondPermission } from './BondPermission';
 
-const api = vi.hoisted(() => ({ name: 'permission', cacheKey: (id: string) => ['inbond', id], add: vi.fn(), update: vi.fn(), remove: vi.fn(), addFile: vi.fn(), file: vi.fn(), removeFile: vi.fn() }));
+const api = vi.hoisted(() => ({ name: 'permission', cacheKey: () => ['inbond'], add: vi.fn(), update: vi.fn(), remove: vi.fn(), addFile: vi.fn(), file: vi.fn(), removeFile: vi.fn() }));
 const user = vi.hoisted(() => ({ role: 'admin' }));
 vi.mock('@/api/client', () => ({ bondPermissionApi: api }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: user }) }));
@@ -59,17 +59,37 @@ it('saves a new one for the carrier on the screen, then its document', async () 
   fireEvent.click(button('Save')!);
   await waitFor(() => expect(api.addFile).toHaveBeenCalledWith('f1', 'p1', file));
   expect(api.add.mock.calls[0][3]).toEqual({ own: false, givenBy: 'Ann Owner', givenOn: '2026-03-01', expiresOn: '', carrierId: '12-3456789' });
-  expect(reread).toHaveBeenCalledWith({ queryKey: ['inbond', 'f1'] });
+  expect(reread).toHaveBeenCalledWith({ queryKey: ['inbond'] });
 });
 
-it('asks nothing more for an own bond', async () => {
+it('lets a refused file be chosen again, also once the page shows the saved details', async () => {
+  api.add.mockResolvedValue({ ...GIVEN, files: [] });
+  api.update.mockResolvedValue({ ...GIVEN, files: [] });
+  api.addFile.mockRejectedValueOnce(Object.assign(new Error(), { body: { error: 'This file is over the 10 MB limit.' } })).mockResolvedValue(GIVEN);
+  const page = (permission: React.ComponentProps<typeof BondPermission>['permission']) => <QueryClientProvider client={new QueryClient()}><BondPermission filingId="f1" carrierId="12-3456789" permission={permission} /></QueryClientProvider>;
+  const { rerender } = render(page({ status: 'none' }));
+  fireEvent.click(button('Add permission')!);
+  const pick = (name: string) => fireEvent.change(screen.getByLabelText('Signed document'), { target: { files: [new File(['%PDF'], name)] } });
+  pick('big.pdf');
+  fireEvent.click(button('Save')!);
+  expect(await screen.findByText(/over the 10 MB limit/)).toBeInTheDocument();
+  rerender(page({ ...GIVEN, files: [] }));
+  pick('small.pdf');
+  fireEvent.click(button('Save')!);
+  await waitFor(() => expect(api.addFile.mock.lastCall![2].name).toBe('small.pdf'));
+});
+
+it('asks nothing more for an own bond, and forgets what was entered', async () => {
   api.add.mockResolvedValue({ ...GIVEN, status: 'own', own: true });
   show({ status: 'none' });
   fireEvent.click(button('Add permission')!);
+  fireEvent.change(screen.getByLabelText('Signed document'), { target: { files: [new File(['%PDF'], 'letter.pdf')] } });
   type(/^Whose bond/, 'own');
   expect(screen.queryByLabelText(/^Given by/)).toBeNull();
   fireEvent.click(button('Save')!);
   await waitFor(() => expect(api.add.mock.calls[0][3]).toMatchObject({ own: true }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api.addFile).not.toHaveBeenCalled();
 });
 
 it('lets a viewer read only, and an operator not remove', () => {
