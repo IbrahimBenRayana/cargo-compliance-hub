@@ -834,6 +834,12 @@ model Document {
   /// Hidden from everyone; the file is kept.
   deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
   deletedById   String?   @map("deleted_by") @db.Uuid
+  /// Not the right one after all, on a filing that was sent: it stays readable, with the reason.
+  replacedAt     DateTime? @map("replaced_at") @db.Timestamptz()
+  replacedById   String?   @map("replaced_by") @db.Uuid
+  replacedReason String?   @map("replaced_reason") @db.VarChar(500)
+  /// When the stored file was last read and found as it was uploaded.
+  checkedAt     DateTime? @map("checked_at") @db.Timestamptz()
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 
   organization Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -844,7 +850,7 @@ model Document {
   @@map("documents")
 }
 
-/// entityType: filing | power_of_attorney | importer_check | bond | supplier.
+/// entityType: filing | abi_document | inbond_filing | air_house_waybill | power_of_attorney | importer_check | bond | supplier.
 model DocumentLink {
   documentId String   @map("document_id") @db.Uuid
   entityType String   @map("entity_type") @db.VarChar(30)

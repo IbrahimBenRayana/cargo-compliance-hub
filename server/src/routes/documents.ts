@@ -1,271 +1,134 @@
 /**
- * Filing Documents Routes
- *
- * Upload, list, download, and delete file attachments for filings.
- * Supports: BOL copies, commercial invoices, packing lists, and other docs.
- * Storage: Local filesystem (uploads/ directory). Swap to S3 later via storagePath.
+ * Documents of a filing. `/records/:kind/:id/documents` for every kind;
+ * `/documents/:id` is the older address of those on an ISF.
  */
-
-import { Router, Response, Request } from 'express';
-import multer from 'multer';
-import path from 'path';
-import fs from 'fs';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Router, type NextFunction, type Response } from 'express';
 import { fileTypeFromFile } from 'file-type';
-import { prisma } from '../config/database.js';
-import { authMiddleware, AuthRequest } from '../middleware/auth.js';
-import { actorOf, record } from '../services/history/record.js';
+import multer from 'multer';
+import { z } from 'zod';
+import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
+import { withoutSsn } from '../services/clients/clientRecords.js';
+import type { Answer } from '../services/clients/clients.js';
+import type { FilingKind } from '../services/deleteDraft.js';
+import { uploadsDir } from '../services/docExtraction/store.js';
+import { addDocuments, listDocuments, reasonSchema, removeDocument, replaceDocument, takeDocument, type StoredFile } from '../services/documents/filingDocuments.js';
+import { actorOf } from '../services/history/record.js';
+import { FILING_KINDS } from '../services/history/read.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
-import logger from '../config/logger.js';
 
-const router = Router();
-router.use(authMiddleware);
+const WORD = 'application/msword';
+const EXCEL = 'application/vnd.ms-excel';
+/** What can be added, and how it ends on the disk. */
+const TYPES: Record<string, string> = {
+  'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', [WORD]: '.doc', [EXCEL]: '.xls',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx', 'text/csv': '.csv', 'text/plain': '.txt',
+};
+const WRONG_TYPE = 'Only PDF, JPEG, PNG, WebP, Word, Excel, CSV and text files can be added.';
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => { fs.mkdirSync(uploadsDir(), { recursive: true }); cb(null, uploadsDir()); },
+    // Nothing that was typed reaches a path.
+    filename: (_req, file, cb) => cb(null, `${crypto.randomBytes(16).toString('hex')}${TYPES[file.mimetype]}`),
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => (file.mimetype in TYPES ? cb(null, true) : cb(new Error(WRONG_TYPE))),
+}).array('files', 5);
 
-// ─── Upload directory ─────────────────────────────────────
-const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+/** What a file is, from its content and not from what the browser says. Null for what is not taken. */
+async function typeOf(file: Express.Multer.File): Promise<string | null> {
+  const found = (await fileTypeFromFile(file.path))?.mime;
+  // Older Word and Excel files look the same from outside.
+  if (found === 'application/x-cfb') return file.mimetype === WORD || file.mimetype === EXCEL ? file.mimetype : null;
+  if (found) return found in TYPES ? found : null;
+  // Text has no mark of its own. Windows calls a CSV file an Excel one.
+  const text = /\.csv$/i.test(file.originalname) ? 'text/csv' : file.mimetype;
+  if (text !== 'text/csv' && text !== 'text/plain') return null;
+  return (await fs.promises.readFile(file.path)).includes(0) ? null : text;
 }
 
-// ─── Multer config ────────────────────────────────────────
-const ALLOWED_MIME_TYPES = [
-  'application/pdf',
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'text/csv',
-  'text/plain',
-];
+const send = (res: Response, { httpStatus, body }: Answer) => { res.status(httpStatus).json(body); };
+const of = (req: AuthRequest) => [String(req.params.kind ?? 'filing') as FilingKind, String(req.params.id)] as const;
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+function routesAt(router: Router, all: string, one: string, download: string) {
+  router.get(all, async (req: AuthRequest, res: Response): Promise<void> => { send(res, await listDocuments(req.user!.orgId, ...of(req))); });
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, UPLOAD_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const uniqueId = crypto.randomBytes(16).toString('hex');
-    const ext = path.extname(file.originalname);
-    cb(null, `${uniqueId}${ext}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: MAX_FILE_SIZE },
-  fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error(`File type not allowed: ${file.mimetype}. Accepted: PDF, images, Word, Excel, CSV.`));
+  router.post(all, async (req: AuthRequest, res: Response): Promise<void> => {
+    // Before the files are taken in.
+    const there = await listDocuments(req.user!.orgId, ...of(req));
+    if (there.httpStatus !== 200) return send(res, there);
+    const refused = await new Promise<{ status: number; error: string } | null>((done) => {
+      upload(req, res, (err: unknown) => {
+        if (!err) return done(null);
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return done({ status: 413, error: 'A file is over the 10 MB limit.' });
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_UNEXPECTED_FILE') return done({ status: 400, error: 'Add up to 5 files at once.' });
+        return done({ status: 400, error: err instanceof Error && err.message === WRONG_TYPE ? WRONG_TYPE : 'The upload could not be read. Try again.' });
+      });
+    });
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    let kept: string[] = [];
+    try {
+      if (refused || files.length === 0) { res.status(refused?.status ?? 400).json({ error: refused?.error ?? 'Choose a file.' }); return; }
+      const checked: StoredFile[] = [];
+      for (const file of files) {
+        const type = await typeOf(file);
+        if (!type) { res.status(400).json({ error: WRONG_TYPE }); return; }
+        // The browser sends the name as UTF-8; multer reads it as Latin-1.
+        const name = Array.from(Buffer.from(file.originalname, 'latin1').toString('utf8')).slice(-255).join('') || 'file';
+        checked.push({ path: file.path, storedAs: file.filename, name, type, size: file.size });
+      }
+      const result = await addDocuments(actorOf(req), ...of(req), checked, String(req.body?.documentType ?? 'other').split(',').map((t) => t.trim()));
+      kept = result.kept;
+      send(res, result);
+    } finally {
+      await Promise.all(files.filter((f) => !kept.includes(f.filename)).map((f) => fs.promises.unlink(f.path).catch(() => undefined)));
     }
-  },
-});
+  });
 
-// ─── Helper: verify filing belongs to user's org ──────────
-async function verifyFilingAccess(filingId: string, orgId: string) {
-  return prisma.filing.findFirst({
-    where: { id: filingId, orgId },
-    select: { id: true, houseBol: true, masterBol: true },
+  router.get(download, async (req: AuthRequest, res: Response): Promise<void> => {
+    const doc = await takeDocument(actorOf(req), ...of(req), String(req.params.documentId));
+    const stored = doc && path.join(uploadsDir(), doc.storagePath);
+    if (!doc || !stored || !fs.existsSync(stored)) { res.status(404).json({ error: doc ? 'The file is missing. Our team has to look at it.' : 'Document not found' }); return; }
+    // Saved, never opened under our own address.
+    res.setHeader('Content-Disposition', contentDispositionAttachment(withoutSsn(doc.fileName)));
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    fs.createReadStream(stored).on('error', () => res.destroy()).pipe(res);
+  });
+
+  router.delete(one, async (req: AuthRequest, res: Response): Promise<void> => {
+    send(res, await removeDocument(actorOf(req), ...of(req), String(req.params.documentId)));
+  });
+
+  router.post(`${one}/replaced`, async (req: AuthRequest, res: Response): Promise<void> => {
+    const input = reasonSchema.safeParse(req.body ?? {});
+    if (!input.success) { res.status(422).json({ error: input.error.issues[0].message, code: 'INVALID' }); return; }
+    send(res, await replaceDocument(actorOf(req), ...of(req), String(req.params.documentId), input.data.reason));
   });
 }
 
-// ─── POST /api/v1/documents/:filingId — Upload file(s) ───
-router.post('/:filingId', upload.array('files', 5), async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const filingId = Array.isArray(req.params.filingId) ? req.params.filingId[0] : req.params.filingId;
-    const filing = await verifyFilingAccess(filingId, req.user!.orgId);
-    if (!filing) {
-      // Clean up uploaded files if filing not found
-      const files = req.files as Express.Multer.File[];
-      if (files) files.forEach(f => fs.unlinkSync(f.path));
-      res.status(404).json({ error: 'Filing not found' });
-      return;
-    }
-
-    const files = req.files as Express.Multer.File[];
-    if (!files || files.length === 0) {
-      res.status(400).json({ error: 'No files uploaded' });
-      return;
-    }
-
-    // Magic-byte MIME sniff — multer's fileFilter only checked the
-    // client-supplied mimetype, which is trivially spoofable. We re-read
-    // the first bytes from disk and reject if the detected type doesn't
-    // match the claimed one. Plain-text files (.txt, .csv) don't have
-    // magic bytes; for those we accept the multer-decided extension-
-    // based MIME as a best-effort.
-    const TEXT_FALLBACK_MIMES = new Set(['text/csv', 'text/plain']);
-    for (const file of files) {
-      const claimed = file.mimetype;
-      if (TEXT_FALLBACK_MIMES.has(claimed)) continue;
-
-      const detected = await fileTypeFromFile(file.path);
-      if (!detected || !ALLOWED_MIME_TYPES.includes(detected.mime)) {
-        // Cleanup all uploaded files in this batch — partial saves leave
-        // dangling rows otherwise. Then 400 with a descriptive error.
-        files.forEach(f => { try { fs.unlinkSync(f.path); } catch { /* gone */ } });
-        res.status(400).json({
-          error: `Detected file type "${detected?.mime ?? 'unknown'}" does not match declared type "${claimed}".`,
-        });
-        return;
-      }
-      // Belt-and-braces: if the sniff disagrees with the claim, use the
-      // sniffed value when storing so downstream rendering uses reality.
-      if (detected.mime !== claimed) {
-        file.mimetype = detected.mime;
-      }
-    }
-
-    // documentType comes from body (can be one string applied to all, or comma-separated per file)
-    const docTypeRaw = (req.body.documentType as string) || 'other';
-    const docTypes = docTypeRaw.split(',').map((t: string) => t.trim());
-
-    const documents = await prisma.$transaction(async (tx) => {
-      const made = [];
-      for (const [i, file] of files.entries()) {
-        made.push(await tx.filingDocument.create({
-          data: {
-            filingId,
-            uploadedById: req.user!.id,
-            fileName: file.originalname,
-            fileType: file.mimetype,
-            fileSizeBytes: file.size,
-            storagePath: file.filename, // relative to UPLOAD_DIR
-            documentType: docTypes[i] || docTypes[0] || 'other',
-          },
-        }));
-      }
-      await record(tx, actorOf(req), {
-        action: 'document.uploaded', entityType: 'filing', entityId: filingId,
-        details: { files: made.map((m) => ({ id: m.id, name: m.fileName, type: m.documentType })) },
-      });
-      return made;
+function documentsRouter() {
+  const router = Router();
+  router.use(authMiddleware);
+  for (const name of ['id', 'documentId']) {
+    router.param(name, (_req, res, next, id) => {
+      if (z.string().uuid().safeParse(id).success) return next();
+      res.status(404).json({ error: name === 'id' ? 'Filing not found' : 'Document not found' });
     });
-
-    res.status(201).json({
-      data: documents,
-      count: documents.length,
-    });
-  } catch (err: any) {
-    if (err.message?.includes('File type not allowed')) {
-      res.status(400).json({ error: err.message });
-      return;
-    }
-    logger.error({ err: err.message }, '[Documents] Upload error:');
-    res.status(500).json({ error: 'Failed to upload files' });
   }
-});
+  router.param('kind', (_req, res: Response, next: NextFunction, kind) => {
+    if ((FILING_KINDS as readonly string[]).includes(kind)) return next();
+    res.status(404).json({ error: 'Not found' });
+  });
+  return router;
+}
 
-// ─── GET /api/v1/documents/:filingId — List documents for a filing ─
-router.get('/:filingId', async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const filingId = Array.isArray(req.params.filingId) ? req.params.filingId[0] : req.params.filingId;
-    const filing = await verifyFilingAccess(filingId, req.user!.orgId);
-    if (!filing) {
-      res.status(404).json({ error: 'Filing not found' });
-      return;
-    }
+export const recordDocuments = documentsRouter();
+routesAt(recordDocuments, '/:kind/:id/documents', '/:kind/:id/documents/:documentId', '/:kind/:id/documents/:documentId/file');
 
-    const documents = await prisma.filingDocument.findMany({
-      where: { filingId, deletedAt: null },
-      include: {
-        uploadedBy: { select: { firstName: true, lastName: true, email: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    res.json({ data: documents });
-  } catch (err: any) {
-    logger.error({ err: err.message }, '[Documents] List error:');
-    res.status(500).json({ error: 'Failed to list documents' });
-  }
-});
-
-// ─── GET /api/v1/documents/:filingId/:docId/download — Download file ─
-router.get('/:filingId/:docId/download', async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const filingId = Array.isArray(req.params.filingId) ? req.params.filingId[0] : req.params.filingId;
-    const docId = Array.isArray(req.params.docId) ? req.params.docId[0] : req.params.docId;
-
-    const filing = await verifyFilingAccess(filingId, req.user!.orgId);
-    if (!filing) {
-      res.status(404).json({ error: 'Filing not found' });
-      return;
-    }
-
-    const doc = await prisma.filingDocument.findFirst({
-      where: { id: docId, filingId, deletedAt: null },
-    });
-    if (!doc) {
-      res.status(404).json({ error: 'Document not found' });
-      return;
-    }
-
-    const filePath = path.join(UPLOAD_DIR, doc.storagePath);
-    if (!fs.existsSync(filePath)) {
-      res.status(404).json({ error: 'File not found on disk' });
-      return;
-    }
-
-    // Before the first byte: a file nobody can be shown to have taken is not handed out.
-    await record(prisma, actorOf(req), { action: 'document.downloaded', entityType: 'filing', entityId: filingId, details: { id: doc.id, name: doc.fileName, type: doc.documentType } });
-
-    // Force application/octet-stream on download so the browser doesn't
-    // try to render the file inline (audit Phase 6). An attacker who
-    // managed to upload a polyglot file would otherwise get the browser
-    // to execute it under our origin. attachment + octet-stream is the
-    // safest combo — the browser saves to disk and the user opens it
-    // explicitly in whatever app handles that extension.
-    // X-Content-Type-Options: nosniff blocks IE/Edge MIME sniffing too.
-    res.setHeader('Content-Disposition', contentDispositionAttachment(doc.fileName));
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Length', doc.fileSizeBytes.toString());
-
-    const stream = fs.createReadStream(filePath);
-    stream.pipe(res);
-  } catch (err: any) {
-    logger.error({ err: err.message }, '[Documents] Download error:');
-    res.status(500).json({ error: 'Failed to download document' });
-  }
-});
-
-// ─── DELETE /api/v1/documents/:filingId/:docId — Delete document ─
-router.delete('/:filingId/:docId', async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const filingId = Array.isArray(req.params.filingId) ? req.params.filingId[0] : req.params.filingId;
-    const docId = Array.isArray(req.params.docId) ? req.params.docId[0] : req.params.docId;
-
-    const filing = await verifyFilingAccess(filingId, req.user!.orgId);
-    if (!filing) {
-      res.status(404).json({ error: 'Filing not found' });
-      return;
-    }
-
-    const doc = await prisma.filingDocument.findFirst({
-      where: { id: docId, filingId, deletedAt: null },
-    });
-    if (!doc) {
-      res.status(404).json({ error: 'Document not found' });
-      return;
-    }
-
-    // Hidden, not gone: brokers must keep their records, and it may have been part of a filing.
-    await prisma.$transaction(async (tx) => {
-      const { count } = await tx.filingDocument.updateMany({ where: { id: docId, filingId, deletedAt: null }, data: { deletedAt: new Date(), deletedById: req.user!.id } });
-      if (count > 0) await record(tx, actorOf(req), { action: 'document.deleted', entityType: 'filing', entityId: filingId, details: { id: doc.id, name: doc.fileName, type: doc.documentType } });
-    });
-
-    res.json({ message: 'Document deleted' });
-  } catch (err: any) {
-    logger.error({ err: err.message }, '[Documents] Delete error:');
-    res.status(500).json({ error: 'Failed to delete document' });
-  }
-});
-
+const router = documentsRouter();
+routesAt(router, '/:id', '/:id/:documentId', '/:id/:documentId/download');
 export default router;

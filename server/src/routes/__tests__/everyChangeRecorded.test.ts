@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { expect, it } from 'vitest';
 
 /** Not `z.record(`. */
-const RECORDS = /(?<![.\w])(record|recordDone|recordPaymentMethod|editRecord|deleteDraft|createFilingForOrg|createAbiDocumentForOrg|reopenRejectedReplace|createEntryBlockFor|nameHolderAsStaff)\(|\bauditLog\.create\(/;
+const RECORDS = /(?<![.\w])(record|recordDone|recordPaymentMethod|replaceDocument|editRecord|deleteDraft|createFilingForOrg|createAbiDocumentForOrg|reopenRejectedReplace|createEntryBlockFor|nameHolderAsStaff)\(|\bauditLog\.create\(/;
 
 const ELSEWHERE: Record<string, string[]> = {
   'the service it calls records in its own transaction': [

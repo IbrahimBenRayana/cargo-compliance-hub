@@ -33,7 +33,7 @@ A lawyer should confirm the table, and what applies to an ISF or an in-bond with
 
 **One store.** New documents of entries, in-bonds and air waybills go straight into `documents` with a link. ISF documents keep going through `filing_documents` and its mirror, so the version before still works. Reading is from `documents` for all.
 
-**One route for all kinds:** `/api/v1/records/:kind/:id/documents` for list, upload, download, remove and replace. The ISF addresses that exist stay and use the same code. What a file is comes from its content. A viewer reads the list and downloads nothing, as in client files. This changes ISF downloads, which a viewer can do today.
+**One route for all kinds:** `/api/v1/records/:kind/:id/documents` for list, upload, download, remove and replace. The ISF addresses that exist stay and use the same code. What a file is comes from its content. A viewer reads and downloads, as on an ISF today, and changes nothing.
 
 **Remove or replace.** Before the first send a document can be removed: hidden, and in the history. From the first send on (the test `deleteDraft` uses, so also a send that failed) it can only be marked as replaced. The check and the change happen under the lock of the filing, so a send at the same moment is seen.
 
@@ -43,7 +43,7 @@ A lawyer should confirm the table, and what applies to an ISF or an in-bond with
 
 ## Data
 
-`documents` gets `replaced_at`, `replaced_by`, `replaced_reason`, `replaced_by_document_id` and `checked_at`. Only adds.
+`documents` gets `replaced_at`, `replaced_by`, `replaced_reason` and `checked_at`. Only adds.
 
 ## Screens
 
