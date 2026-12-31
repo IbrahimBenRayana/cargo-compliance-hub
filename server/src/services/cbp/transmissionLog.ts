@@ -92,16 +92,19 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
   });
   const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type && r.entityId).map((r) => r.entityId!))];
   // A deleted draft leaves its transmissions behind, so a link needs the record to exist.
-  const [filings, entries, releases, events] = await Promise.all([
+  const [filings, entries, releases, events, documents] = await Promise.all([
     prisma.filing.findMany({ where: { orgId, id: { in: idsOf('filing') } }, select: { id: true, houseBol: true, masterBol: true } }),
     prisma.abiDocument.findMany({ where: { orgId, id: { in: idsOf('abi_document') } }, select: { id: true, entryNumber: true, mbolNumber: true, status: true } }),
     prisma.cargoRelease.findMany({ where: { orgId, id: { in: idsOf('cargo_release') } }, select: { id: true, abiDocumentId: true, status: true } }),
     prisma.inbondEvent.findMany({ where: { id: { in: idsOf('inbond_event') } }, select: { id: true, filingId: true } }),
+    prisma.disSubmission.findMany({ where: { orgId, id: { in: idsOf('dis_submission') } }, select: { id: true, abiDocumentId: true } }),
   ]);
   const filingOf = new Map(filings.map((f) => [f.id, f]));
   const entryOf = new Map(entries.map((e) => [e.id, e]));
   const releaseOf = new Map(releases.map((r) => [r.id, r]));
   const eventOf = new Map(events.map((e) => [e.id, e.filingId]));
+
+  const documentOf = new Map(documents.map((d) => [d.id, d.abiDocumentId]));
 
   const target = (t: (typeof rows)[number]): { reference: string | null; href: string | null } => {
     const id = t.entityId ?? '';
@@ -117,6 +120,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
       case 'cargo_release': return { reference: t.entryNumber, href: releaseOf.has(id) ? `/abi-documents/${releaseOf.get(id)!.abiDocumentId}` : null };
       case 'inbond_filing': return { reference: t.inbondNumber, href: `/inbond/${id}` };
       case 'inbond_event': return { reference: t.inbondNumber, href: eventOf.has(id) ? `/inbond/${eventOf.get(id)}` : null };
+      case 'dis_submission': return { reference: t.entryNumber, href: documentOf.get(id) ? `/abi-documents/${documentOf.get(id)}` : null };
       case 'manifest_query': return { reference: t.reference, href: '/manifest-query' };
       default: return { reference: t.awbKey ?? t.reference, href: null };
     }

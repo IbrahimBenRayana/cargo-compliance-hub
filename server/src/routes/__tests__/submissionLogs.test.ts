@@ -22,7 +22,7 @@ const { prisma, store } = vi.hoisted(() => {
     store,
     prisma: {
       submissionLog: table(() => store.logs), cbpTransmission: table(() => store.tx),
-      filing: table(() => store.filings), abiDocument: table(() => store.entries), inbondEvent: table(() => []), cargoRelease: table(() => []),
+      filing: table(() => store.filings), abiDocument: table(() => store.entries), inbondEvent: table(() => []), cargoRelease: table(() => []), disSubmission: table(() => [{ id: 'd1', orgId: 'o1', abiDocumentId: 'e1' }]),
     },
   };
 });
@@ -90,7 +90,7 @@ describe('GET /submission-logs', () => {
 
   it('shows a document sent for an entry', async () => {
     store.tx = [sent(1, { application: 'DIS', entityType: 'dis_submission', entityId: 'd1', entryNumber: 'QA100001234', priorState: { kind: 'dis_submission' } })];
-    expect((await list()).data[0].cbp).toMatchObject({ what: 'Document', reference: 'QA100001234' });
+    expect((await list()).data[0].cbp).toMatchObject({ what: 'Document', reference: 'QA100001234', href: '/abi-documents/e1' });
   });
 
   it('pages both sources as one list, newest first, nothing lost or repeated', async () => {
