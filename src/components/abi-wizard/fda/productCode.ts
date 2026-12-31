@@ -15,6 +15,11 @@ export function decodeProductCode(code: string): string | null {
   return `Industry ${code.slice(0, 2)} · class ${code[2]} · subclass ${part(code[3])} · process ${part(code[4])} · product ${code.slice(5)}`;
 }
 
+/** A product still to be given its packaging and process letters: "16A··45". */
+export function openProductCode(code: string): string {
+  return `${code.slice(0, 3)}··${code.slice(5)}`;
+}
+
 /** A code in FDA's words, from the server's copy of FDA's list. */
 export function useProductCode(code: string | undefined) {
   return useQuery({

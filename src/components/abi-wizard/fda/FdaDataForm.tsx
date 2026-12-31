@@ -29,6 +29,8 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
 }) {
   const id = useId();
   const suggest = useCurrentUser().data?.features?.fdaSuggest === true;
+  /** The suggested product whose packaging and process are being chosen; counted, so picking it again opens it again. */
+  const [suggested, setSuggested] = useState<{ code: string; pick: number }>();
   const [showBlank, setShowBlank] = useState(startsFilled);
   const form = useRef<HTMLDivElement>(null);
   // The button is gone by then, so the first field to fill in takes over.
@@ -73,8 +75,8 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
           <>
             <div className="space-y-1.5">
               <HintLabel label="FDA product code" required htmlFor={`${id}-code`} />
-              {suggest && !data.productCode && <ProductCodeSuggestions description={item.description ?? ''} program={program} processing={processing} hts={item.htsNumber} onPick={(pick) => set({ productCode: pick.code })} />}
-              <ProductCodePicker id={`${id}-code`} program={program} processing={processing} value={data.productCode} error={problem('data.productCode', data.productCode)} onChange={(productCode) => set({ productCode })} />
+              {suggest && !data.productCode && <ProductCodeSuggestions description={item.description ?? ''} program={program} processing={processing} hts={item.htsNumber} onPick={(pick) => (pick.complete ? set({ productCode: pick.code }) : setSuggested((s) => ({ code: pick.code, pick: (s?.pick ?? 0) + 1 })))} />}
+              <ProductCodePicker key={suggested?.pick} startWith={suggested?.code} id={`${id}-code`} program={program} processing={processing} value={data.productCode} error={problem('data.productCode', data.productCode)} onChange={(productCode) => set({ productCode })} />
               {messages('data.productCode', 'warning') && <p className="text-xs text-soon">{messages('data.productCode', 'warning')}</p>}
             </div>
             <TextField

@@ -3,44 +3,60 @@
  * model, which is what keeps a suggestion from being silently wrong.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { industriesFor, rankCandidates, terms } from '../retrieve.js';
+import { terms } from '../../reference/words.js';
+import { classListFor, findCandidates, industriesFor } from '../retrieve.js';
 import { intendedUseCodes, QUESTIONS, realEvidence, suggestProductCode, type Ask } from '../suggest.js';
 import { onlyRepeatsCode, programOf, readAlertDescriptions, selectRows, splitOf } from '../goldenCli.js';
 import { score, type Scored } from '../evalCli.js';
 
-const POOL = [
-  { code: '16A--04', description: 'Bass' },
-  { code: '16A--99', description: 'Fish, N.E.C.' },
-  { code: '16J--01', description: 'Shrimp & Prawns' },
-  { code: '02D--02', description: 'Rice, Plain (White or Polished) Processed (Packaged)' },
-  { code: '33L--09', description: 'Marshmallow' },
-  { code: '33L--99', description: 'Candy, Soft, N.E.C.' },
-];
-
-/** A fake model: answers by which prompt it is given. */
+/** A fake model: answers by which prompt it is given. Everything else, FDA's product list included, is real. */
 function model(replies: { understand?: unknown; rank?: unknown; second?: unknown }): Ask & ReturnType<typeof vi.fn> {
   return vi.fn(async (_u: string, system: string) => {
-    if (system.includes('Do not pick a code')) return replies.understand ?? { sufficiency: 'enough', searchWords: ['bass', 'fish', 'shrimp'] };
+    if (system.includes('Do not pick a code')) return replies.understand ?? { sufficiency: 'enough', searchWords: ['bass', 'shrimp'], likelyClasses: ['16A'] };
     if (system.includes('double-check')) return replies.second ?? { code: '' };
     return replies.rank ?? { abstain: true };
   }) as never;
 }
-const deps = (ask: Ask) => ({ userId: 'u1', ask, knownCodes: vi.fn(async () => POOL) });
+const deps = (ask: Ask) => ({ userId: 'u1', ask });
+const codes = (list: Array<{ code: string }>) => list.map((c) => c.code);
 
-describe('retrieval', () => {
+describe('candidates', () => {
   it('stems and drops packing words', () => {
     expect(terms('FROZEN SHRIMPS 20 CTNS, cherries')).toEqual(['frozen', 'shrimp', 'cherry']);
   });
 
-  it('ranks by rare shared words and adds the class N.E.C. code', () => {
-    const c = rankCandidates(POOL, ['frozen seabass bass']).map((x) => x.code);
-    expect(c[0]).toBe('16A--04');
-    expect(c).toContain('16A--99');
-    expect(c).not.toContain('02D--02');
+  it("finds a product by its own words, inside the program's industries only", () => {
+    const c = findCandidates({ queries: ['IQF shrimps'], industries: ['16'] });
+    expect(codes(c)).toContain('16J--05');
+    expect(c.every((x) => x.code.startsWith('16'))).toBe(true);
   });
 
-  it('reaches codes under a class the model named, even with no shared word', () => {
-    expect(rankCandidates(POOL, ['zzz'], { prefixes: ['33L'] }).map((x) => x.code)).toEqual(['33L--99', '33L--09']);
+  it("reaches a product through FDA's class when the line shares no word with its name", () => {
+    const line = { queries: ['Nitya Tooth Paste'], industries: industriesFor('COS') };
+    expect(codes(findCandidates(line))).not.toContain('53I--99');
+    const c = findCandidates({ ...line, classes: ['53I'] });
+    expect(codes(c)).toContain('53I--99');
+    expect(c.find((x) => x.code === '53I--99')).toMatchObject({ complete: false, product: { className: 'Oral Hygiene Prod' } });
+  });
+
+  it('gives each search phrase its own places, so one common word cannot crowd out the rest', () => {
+    const c = codes(findCandidates({ queries: ['chocolate candy', 'trevally'], industries: industriesFor('FOO') }));
+    expect(c).toContain('16A--92');
+  });
+
+  it('ignores a class outside the allowed industries, and never lists a product twice', () => {
+    const c = codes(findCandidates({ queries: ['bass', 'sea bass'], industries: ['16'], classes: ['53I', '16A'] }));
+    expect(c.some((x) => x.startsWith('53'))).toBe(false);
+    expect(new Set(c).size).toBe(c.length);
+  });
+
+  it('says when a product takes no packaging or process letters', () => {
+    expect(findCandidates({ queries: ['patient examination glove'], industries: ['80'] })[0]).toMatchObject({ complete: true });
+  });
+
+  it("lists FDA's class names by industry, and none for devices, whose letter names nothing", () => {
+    expect(classListFor(['16'])).toMatch(/^16 Fishery\/Seafood Products: .*16A Fish(;|$)/);
+    expect(classListFor(industriesFor('DEV'))).toBe('');
   });
 
   it("knows each program's industries, with or without processing", () => {
@@ -52,6 +68,7 @@ describe('retrieval', () => {
 
 describe('suggestProductCode', () => {
   const input = { description: 'FROZEN SEABASS FILLETS 10KG', program: 'FOO' };
+  const BASS = 'Bass, Salt or Brackisk Water (Stripe Bass, white Perch, Black Bass, Etc.)';
 
   it('asks a fixed question, never guesses, when the line names no product', async () => {
     const ask = model({ understand: { sufficiency: 'too_vague', questions: ['what_product', 'made_up'] } });
@@ -60,36 +77,44 @@ describe('suggestProductCode', () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
-  it('shows at most three listed codes, with words really in the line, high only when the blind pass agrees', async () => {
+  it("shows the model FDA's class names, first to choose from and then beside each candidate", async () => {
+    const ask = model({ rank: { picks: [{ code: '16A--04', evidence: ['SEABASS'] }] } });
+    await suggestProductCode(input, deps(ask));
+    const said = ask.mock.calls.map((c) => c[2] as string);
+    expect(said[0]).toMatch(/16 Fishery\/Seafood Products: .*16A Fish/);
+    expect(said[1]).toContain(`16A--04 | ${BASS}`);
+    expect(said[1]).toMatch(/16A Fish/);
+  });
+
+  it('shows at most three listed products, with words really in the line, high only when the blind pass agrees', async () => {
     const ask = model({
-      rank: { picks: [{ code: '16A--04', evidence: ['seabass', 'invented words'] }, { code: '16A--99', evidence: ['FILLETS'] }, { code: '16J--01', evidence: [] }, { code: '02D--02', evidence: [] }] },
+      rank: { picks: [{ code: '16A--04', evidence: ['seabass', 'invented words'] }, { code: '16A--99', evidence: ['FILLETS'] }, { code: '16J--05', evidence: [] }, { code: '02D--02', evidence: [] }] },
       second: { code: '16A--99' },
     });
     const r = await suggestProductCode(input, deps(ask));
     expect(r.status).toBe('suggested');
-    expect(r.chips).toEqual([
-      { code: '16A--04', description: 'Bass', evidence: ['SEABASS'], confidence: 'high' },
-      { code: '16A--99', description: 'Fish, N.E.C.', evidence: ['FILLETS'], confidence: 'check' },
-      { code: '16J--01', description: 'Shrimp & Prawns', evidence: [], confidence: 'check' },
-    ]);
+    expect(r.chips).toHaveLength(3);
+    expect(r.chips[0]).toEqual({ code: '16A--04', complete: false, description: BASS, evidence: ['SEABASS'], confidence: 'high' });
+    expect(r.chips[1]).toMatchObject({ code: '16A--99', evidence: ['FILLETS'], confidence: 'check' });
+    expect(r.chips[2]).toMatchObject({ code: '16J--05', evidence: [], confidence: 'check' });
     expect(r.candidates).toContain('16A--04');
   });
 
   it('marks the first chip Check when the blind pass picks another class', async () => {
-    const ask = model({ rank: { picks: [{ code: '16A--04', evidence: ['SEABASS'] }] }, second: { code: '16J--01' } });
+    const ask = model({ rank: { picks: [{ code: '16A--04', evidence: ['SEABASS'] }] }, second: { code: '16J--05' } });
     expect((await suggestProductCode(input, deps(ask))).chips[0].confidence).toBe('check');
   });
 
   it('drops a code the model made up or took from outside the candidates', async () => {
-    const ask = model({ rank: { picks: [{ code: '16A--77', evidence: ['SEABASS'] }, { code: '53A--01', evidence: [] }] } });
+    const ask = model({ rank: { picks: [{ code: '16A--ZZ', evidence: ['SEABASS'] }, { code: '53A--01', evidence: [] }] } });
     expect(await suggestProductCode(input, deps(ask))).toMatchObject({ status: 'no_match', chips: [] });
   });
 
   it('never offers a code outside the industries the program allows', async () => {
-    const ask = model({ rank: { picks: [{ code: '16A--04', evidence: ['SEABASS'] }] } });
-    const d = deps(ask);
-    const r = await suggestProductCode({ description: 'SEABASS LIPSTICK', program: 'COS' }, d);
-    expect(d.knownCodes).toHaveBeenCalledWith(['50', '53']);
+    const ask = model({ understand: { searchWords: ['bass', 'lipstick'], likelyClasses: ['16A'] }, rank: { picks: [{ code: '16A--04', evidence: ['SEABASS'] }] } });
+    const r = await suggestProductCode({ description: 'SEABASS LIPSTICK', program: 'COS' }, deps(ask));
+    expect(r.candidates.length).toBeGreaterThan(0);
+    expect(r.candidates.every((c) => /^5[03]/.test(c))).toBe(true);
     expect(r.chips).toEqual([]);
   });
 
@@ -161,13 +186,18 @@ describe('scoring', () => {
   const row = (code: string, chips: string[], conf: 'high' | 'check' = 'high'): Scored => ({
     row: { id: code, split: 'dev', description: '', code, program: 'FOO', source: '' },
     ms: 1,
-    r: { status: chips.length ? 'suggested' : 'needs_detail', chips: chips.map((c) => ({ code: c, description: '', evidence: [], confidence: conf })), questions: [], intendedUse: null, model: '', verifyModel: '', version: '', candidates: [code] },
+    r: { status: chips.length ? 'suggested' : 'needs_detail', chips: chips.map((c) => ({ code: c, complete: false, description: '', evidence: [], confidence: conf })), questions: [], intendedUse: null, model: '', verifyModel: '', version: '', candidates: [code] },
   });
 
   it('scores precision on shown lines only, at industry plus class', () => {
     const s = score([row('16A--04', ['16A--99']), row('16A--04', ['16J--01', '16A--04']), row('16A--04', ['53A--01']), row('16A--04', [])], []);
     expect(s).toMatchObject({ coverage: '75.0%', firstChipIndustryClassPrecision: '33.3%', exactWithinChips: '33.3%', misleadingRows: 1, industryViolations: 1 });
     expect(s.gate.noIndustryViolations).toBe(false);
+  });
+
+  it('scores the product, whatever the packaging and process letters, which the user chooses', () => {
+    const s = score([row('16EEE04', ['16E--04'])], []);
+    expect(s).toMatchObject({ firstChipIndustryClassPrecision: '100.0%', exactWithinChips: '100.0%', truthInCandidatePool: '100.0%' });
   });
 
   it('counts a code a reviewing broker also accepted as right', () => {

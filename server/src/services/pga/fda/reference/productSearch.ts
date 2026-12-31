@@ -5,7 +5,7 @@
  * products, not whole codes.
  */
 import { listedProducts, type FdaListedProduct } from '../../../../data/fda/productCodeList.js';
-import { terms } from '../suggest/retrieve.js';
+import { terms } from './words.js';
 
 interface Doc {
   product: FdaListedProduct;

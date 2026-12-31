@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { FDA_COMMODITIES } from '../../../../data/fda/commodities.js';
 import { normalizeProductCode, pageText, parseFdaDate } from '../reference/knownCodes.js';
-import { terms } from './retrieve.js';
+import { terms } from '../reference/words.js';
 
 export interface GoldenRow {
   id: string;

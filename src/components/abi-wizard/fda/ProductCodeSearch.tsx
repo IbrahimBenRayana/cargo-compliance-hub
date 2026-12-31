@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Loader2 } from '@/components/icons';
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { fdaApi } from '@/api/client';
-import { decodeProductCode, FDA_PRODUCT_CODE_BUILDER_URL, type ProductCodeOrigin } from './productCode';
+import { decodeProductCode, FDA_PRODUCT_CODE_BUILDER_URL, openProductCode, type ProductCodeOrigin } from './productCode';
 
 /** The first step of the product code picker: find the product, or a whole code already used or seen. */
 
@@ -97,7 +97,7 @@ export function ProductCodeSearch({ program, processing, onPick, onProduct }: {
           <CommandGroup heading="FDA's product list">
             {data.products.map((p) => (
               <CommandItem key={p.code} value={`product-${p.code}`} onSelect={() => (p.complete ? pick(p.code, 'listed') : !pending && onProduct(p.code))}>
-                <Row code={p.complete ? p.code : `${p.code.slice(0, 3)}··${p.code.slice(5)}`} text={p.names[0]} detail={[p.industryName, p.className].filter(Boolean).join(' · ')} />
+                <Row code={p.complete ? p.code : openProductCode(p.code)} text={p.names[0]} detail={[p.industryName, p.className].filter(Boolean).join(' · ')} />
               </CommandItem>
             ))}
           </CommandGroup>

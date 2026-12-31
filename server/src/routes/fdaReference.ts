@@ -13,7 +13,6 @@ import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { AiRateLimitedError, AiUnavailableError } from '../services/ai.js';
 import { getRequestMeta, writeAuditLog } from '../services/auditLog.js';
 import { searchProductCodes } from '../services/pga/fda/reference/knownCodeStore.js';
-import { knownCodesIn } from '../services/pga/fda/suggest/retrieve.js';
 import { suggestProductCode } from '../services/pga/fda/suggest/suggest.js';
 import { seesRollout } from '../services/rollout.js';
 
@@ -80,7 +79,7 @@ router.post('/product-code-suggestions', async (req: AuthRequest, res: Response)
     return;
   }
   try {
-    const result = await suggestProductCode(parsed.data, { userId: req.user!.id, knownCodes: (ind) => knownCodesIn(prisma, ind) });
+    const result = await suggestProductCode(parsed.data, { userId: req.user!.id });
     await writeAuditLog({
       orgId: req.user!.orgId, userId: req.user!.id, action: 'fda.suggestion.shown', entityType: 'fda_product_code',
       newValue: {

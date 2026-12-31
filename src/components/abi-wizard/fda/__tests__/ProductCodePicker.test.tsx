@@ -72,6 +72,16 @@ describe('ProductCodePicker', () => {
     expect(onChange).toHaveBeenCalledWith('53GC-01', 'known');
   });
 
+  it('starts on a suggested product\'s packaging and process, and fills nothing until they are chosen', async () => {
+    const onChange = show({ startWith: '16A--45' });
+    await screen.findByRole('button', { name: 'Use this code' });
+    await pick('Packaging', 'Metal');
+    expect(onChange).not.toHaveBeenCalled();
+    await pick('How it is processed', 'Commercially Sterile');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this code' }));
+    expect(onChange).toHaveBeenCalledWith('16AEE45', 'listed');
+  });
+
   it('asks for packaging and process after the product, by name, then makes the code', async () => {
     const onChange = open();
     fireEvent.click(await screen.findByText('Tuna'));
