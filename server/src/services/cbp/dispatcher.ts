@@ -21,16 +21,19 @@ import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
 import { SPLIT, splitAnswers } from './splitAnswers.js';
 
 /**
- * Which stored rows a run reads. ABI and ACE Air Manifest rows share the
- * table but never each other's handlers: air rows are those whose
- * application is a CAMIR-Air message identifier (FSN, FER, ...).
+ * Which stored rows a run reads. ABI, ACE Air Manifest and DIS rows share the
+ * table but never each other's handlers: air rows are those whose application
+ * is a CAMIR-Air message identifier (FSN, FER, ...), DIS rows those with DIS.
  */
-export type DispatchScope = 'abi' | 'air';
+export type DispatchScope = 'abi' | 'air' | 'dis';
+/** The application of everything to and from the Document Image System (services/dis/). */
+export const DIS_APPLICATION = 'DIS';
 /** 'AIR': an air message we could not read (airAmsVerdicts.ts). */
 const AIR_APPLICATIONS = [...STANDARD_MESSAGE_IDENTIFIERS, 'AIR'];
 export function scopeWhere(scope: DispatchScope | undefined) {
   if (scope === 'air') return { application: { in: AIR_APPLICATIONS } };
-  if (scope === 'abi') return { OR: [{ application: null }, { application: { notIn: AIR_APPLICATIONS } }] };
+  if (scope === 'dis') return { application: DIS_APPLICATION };
+  if (scope === 'abi') return { OR: [{ application: null }, { application: { notIn: [...AIR_APPLICATIONS, DIS_APPLICATION] } }] };
   return {};
 }
 

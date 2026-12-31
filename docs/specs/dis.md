@@ -143,7 +143,7 @@ CBP requires a test before production. We found no published DIS test script or 
 | Part | Have | New |
 |---|---|---|
 | Connection | MQ bridge with an ABI and an air channel; air already carries raw text | A `dis` channel, its limits, reading its answers |
-| Limits | Bridge: 8 MB per request, 1 MB per air message, 4 MB per answer. MQ itself may also have a lower limit on our side | 20 MB for `dis` only; check the MQ limit |
+| Limits | Bridge: 8 MB per request, 1 MB per air message, 4 MB per answer | 20 MB for `dis` only. **CBP's channel file has to allow it too**: on a local queue manager 14 MB passed with a 100 MB channel, and was refused at once, with nothing queued, with the usual 4 MB one (question 5) |
 | Sending once | `transmitNative`: claim, record, off-site copy, no blind resend | A form of it that keeps the files out of the stored message |
 | Requests | UC and SO are read, and people are told | Keep the request number and document type where a button can use them |
 | Release correction | The engine can write the indicator and checks for the reference | Nobody sets them yet |
@@ -179,7 +179,7 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 **Engine** (`server/src/abi-engine/dis/`): label table, builder, reader. No database, no network. The builder writes in schema order and escapes all text. The reader refuses document types and entities (XXE) and has a size limit.
 
-**`dis_submissions`** (only adds): organization, entry, document, label, agencies, action, `messageId`, `disDocumentId`, file name sent, request type and number, reference, SHA-256 and size of the file as sent, state, CBP's texts, transmission, times. `messageId` and `disDocumentId` are unique and made by us.
+**`dis_submissions`** (only adds): organization, entry, document, label, agencies, action, `disDocumentId`, file name sent, request, reference, SHA-256 and size of the file as sent, state, CBP's texts, times. One row is one message, never sent twice. Its row in `cbp_transmissions` says whether it left, and that row's correlation tag is the `MessageID`. `disDocumentId` is the row's own id; a replacement or withdrawal carries that of the document it is about (question 8).
 
 **Files stay out of the message log.** `cbp_transmissions.wire_text` and the off-site copy hold the message with the file replaced by its SHA-256 and size. The file is in the document store; if it is not copied off this server yet, it is copied before the send. Before a send the file is read, compared with its stored SHA-256, and refused if it differs. This way the exact message can be made again.
 
@@ -197,7 +197,7 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 ### Switch
 
-`DIS_NATIVE` = `off` (default), `staff`, `all`. `DIS_PROD_ENABLED` = `false` (default) refuses CBP production whatever the switch says. Certification sends always refuse production. Off is the rollback; answers to what was already sent are still read.
+`DIS_NATIVE` = `off` (default), `staff`, `all`. `DIS_PROD_ENABLED` = `false` (default) refuses CBP production whatever the switch says. Certification sends always refuse production. `DIS_CERT_SEND` = `false` (default) keeps the tests from CBP's test system too, until CBP is ready and Ibrahim says go: they can be built and looked at. Off is the rollback; answers to what was already sent are still read.
 
 ## Tasks
 
@@ -209,7 +209,7 @@ Each is one PR to `staging`, off by default.
 | 2 | Bridge: `dis` channel | A 14 MB message passes a local queue unchanged; ABI and air limits are as before | |
 | 3 | Switch, table, sending service, dry run | The dry run shows the exact message; the message log has no file content; a changed file is refused | 1, 2 |
 | 4 | Reading answers | All states above, out of order and repeated, on a real database | 3 |
-| 5 | Certification card | The 11 tests can be built and dry-run; sending is off until CBP is ready and Ibrahim says go | 3, 4 |
+| 5 | Certification card | The tests can be built and dry-run; sending is off until CBP is ready and Ibrahim says go | 3, 4 |
 | 6 | Sending from an entry | Broker flow works end to end against the local loopback | 4, documents on entries on staging |
 | 7 | Answering requests, and correction or cancellation with a document | Button on UC 1 and 2, SO 84, 85, 96; the document goes before the correction | 6 |
 | 8 | Security and code review, then check on staging | No open finding; switch `staff` on staging | 7 |
@@ -262,6 +262,7 @@ Email to DIS, drawback, export and vessel documents, CBMA and USMCA packages, FT
 5. Largest MQ message on our connection, and the character set and format CBP expects?
 6. May a type 3 request (specific documents) be answered through DIS?
 7. How should a document about an in-bond be tied to it?
+8. Which field names the document that a `REPLACE` or `DELETE` is about? The guide says that `DocumentID` and the file name are never repeated (IG 38). We repeat the `DocumentID`, and on a `DELETE` also the file name.
 
 ## Sources
 

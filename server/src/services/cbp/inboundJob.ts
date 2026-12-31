@@ -9,14 +9,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
-import { cbpTransport, cbpAirTransport, cbpTrafficConfig } from './transport.js';
+import { cbpTransport, cbpAirTransport, cbpDisTransport, cbpTrafficConfig } from './transport.js';
 import { pullInbound, type InboundEnvironment, type PullResult } from './inbound.js';
-import { dispatchPending, type DispatchResult, type InboundHandler } from './dispatcher.js';
+import { DIS_APPLICATION, dispatchPending, type DispatchResult, type InboundHandler } from './dispatcher.js';
 import { certInboundHandler } from './certAttach.js';
 import { taggedTransmissionHandler, businessKeyHandler, inbondStatusHandler } from './transmissionHandlers.js';
 import { currencyRateHandler } from './currency.js';
 import { manifestQueryHandler } from './nativeManifestQuery.js';
 import { airAmsHandler, airEnvelopeKeys } from './airAmsVerdicts.js';
+import { disEnvelopeKeys, disHandler } from '../dis/answers.js';
+import type { AnswersRead } from './unanswered.js';
 
 export function inboundEnvironment(): InboundEnvironment {
   if (cbpTrafficConfig.transport === 'mock') return 'MOCK';
@@ -40,6 +42,8 @@ export interface InboundRun {
   dispatch: DispatchResult;
   /** ACE Air Manifest queue, only while AIR_AMS_NATIVE is on (docs/specs/air-ams-native.md). */
   air?: { pull?: PullResult; dispatch?: DispatchResult; error?: string };
+  /** Document Image System queue, while DIS_NATIVE is on or once something was sent (docs/specs/dis.md). */
+  dis?: { pull?: PullResult; dispatch?: DispatchResult; error?: string };
 }
 
 /**
@@ -59,6 +63,21 @@ async function processAir(environment: InboundEnvironment): Promise<InboundRun['
   return out;
 }
 
+/** As the air queue: it can never fail the ABI run. Switched off, it still reads the answers to what was sent. */
+async function processDis(environment: InboundEnvironment): Promise<InboundRun['dis']> {
+  if (env.DIS_NATIVE === 'off' && !(await prisma.cbpTransmission.findFirst({ where: { application: DIS_APPLICATION, environment }, select: { id: true } }))) return undefined;
+  const out: NonNullable<InboundRun['dis']> = {};
+  try {
+    out.pull = await pullInbound({ transport: cbpDisTransport, environment, keysOf: disEnvelopeKeys });
+  } catch (err) {
+    out.error = err instanceof Error ? err.message : String(err);
+  }
+  out.dispatch = await dispatchDis(environment);
+  return out;
+}
+
+const dispatchDis = (environment: InboundEnvironment) => dispatchPending({ environment, handlers: [disHandler], scope: 'dis' });
+
 function dispatchAir(environment: InboundEnvironment): Promise<DispatchResult> {
   const waiting = new Set<string>();
   return dispatchPending({ environment, handlers: [(row) => airAmsHandler(row, waiting)], scope: 'air' });
@@ -68,12 +87,13 @@ function dispatchAir(environment: InboundEnvironment): Promise<DispatchResult> {
 export async function dispatchStored(environment: InboundEnvironment): Promise<void> {
   await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' });
   await dispatchAir(environment);
+  await dispatchDis(environment);
 }
 
 /** Whether everything CBP had answered was read: only then does silence mean CBP has not answered. */
-export function answersRead(run: InboundRun | null): { abi: boolean; air: boolean } {
+export function answersRead(run: InboundRun | null): AnswersRead {
   const emptied = (pull?: PullResult) => !!pull && pull.emptied && pull.unreadable === 0;
-  return { abi: emptied(run?.pull), air: emptied(run?.air?.pull) };
+  return { abi: emptied(run?.pull), air: emptied(run?.air?.pull), dis: emptied(run?.dis?.pull) };
 }
 
 let running: Promise<InboundRun> | null = null;
@@ -86,6 +106,7 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
     const handleStored = async () => ({
       dispatch: await dispatchPending({ environment, handlers: handlersFor(environment), scope: 'abi' }),
       air: await processAir(environment),
+      dis: await processDis(environment),
     });
     let pull: PullResult;
     try {
@@ -94,8 +115,8 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
       await handleStored().catch((alsoErr) => logger.error({ err: alsoErr, environment }, '[CBP] Could not handle stored messages either'));
       throw err;
     }
-    const { dispatch, air } = await handleStored();
-    return air ? { pull, dispatch, air } : { pull, dispatch };
+    const { dispatch, air, dis } = await handleStored();
+    return { pull, dispatch, ...(air && { air }), ...(dis && { dis }) };
   })().finally(() => {
     running = null;
   });
