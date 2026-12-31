@@ -8,7 +8,7 @@ vi.mock('@/api/client', () => ({ fdaApi: { suggestProductCode, recordSuggestionC
 
 import { ProductCodeSuggestions } from '../ProductCodeSuggestions';
 
-const base = { model: 'gpt-x', verifyModel: 'gpt-x', version: 'fda-suggest-2', intendedUse: null, questions: [] };
+const base = { model: 'gpt-x', verifyModel: 'gpt-x', version: 'fda-suggest-3', intendedUse: null, questions: [] };
 
 function show(result: FdaSuggestion, props: Partial<Parameters<typeof ProductCodeSuggestions>[0]> = {}) {
   suggestProductCode.mockResolvedValue(result);
@@ -29,17 +29,21 @@ beforeEach(() => {
 describe('ProductCodeSuggestions', () => {
   it('asks only when the user does, and fills nothing until a chip is picked', async () => {
     const onPick = show({ ...base, status: 'suggested', chips: [
-      { code: '16A--04', description: 'Bass', evidence: ['SEABASS'], confidence: 'high' },
-      { code: '16A--99', description: 'Fish, N.E.C.', evidence: [], confidence: 'check' },
+      { code: '16A--04', complete: false, description: 'Bass', evidence: ['SEABASS'], confidence: 'high' },
+      { code: '80F--MF', complete: true, description: 'Syringe, Piston', evidence: [], confidence: 'check' },
     ] });
     expect(suggestProductCode).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Suggest a code/ }));
     expect(await screen.findByText(/from: .SEABASS./)).toBeTruthy();
     expect(screen.getByText('Check')).toBeTruthy();
+    // The two middle letters are still to be chosen, and the chip says so.
+    expect(screen.getByText('16A··04')).toBeTruthy();
+    expect(screen.getByText('80F--MF')).toBeTruthy();
     expect(onPick).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Bass'));
-    expect(onPick).toHaveBeenCalledWith({ code: '16A--04', source: 'ai', model: 'gpt-x', version: 'fda-suggest-2', shown: ['16A--04', '16A--99'] });
-    expect(recordSuggestionChoice).toHaveBeenCalledWith({ chosen: '16A--04', shown: ['16A--04', '16A--99'], model: 'gpt-x', version: 'fda-suggest-2' });
+    expect(onPick).toHaveBeenCalledWith({ code: '16A--04', complete: false, source: 'ai', model: 'gpt-x', version: 'fda-suggest-3', shown: ['16A--04', '80F--MF'] });
+    // Not yet a code: whoever puts it on the line logs it.
+    expect(recordSuggestionChoice).not.toHaveBeenCalled();
   });
 
   it('shows our question instead of a guess', async () => {

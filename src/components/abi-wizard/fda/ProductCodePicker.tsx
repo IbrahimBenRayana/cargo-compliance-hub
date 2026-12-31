@@ -13,17 +13,19 @@ import { decodeProductCode, nameOfCode, useProductCode, type ProductCodeOrigin }
  * list, then say how it is packed and processed. This org's past codes come
  * first. A well-formed code FDA's list does not have can still be typed.
  */
-export function ProductCodePicker({ program, processing, value, onChange, error, id }: {
+export function ProductCodePicker({ program, processing, value, startWith, onChange, error, id }: {
   program?: string;
   processing?: string;
   value?: string;
+  /** Opens at once on this product's packaging and process. */
+  startWith?: string;
   onChange: (code: string, origin: ProductCodeOrigin) => void;
   error?: string;
   id?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!startWith);
   /** The product whose middle letters are being chosen; null while searching for one. */
-  const [product, setProduct] = useState<string | null>(null);
+  const [product, setProduct] = useState<string | null>(startWith ?? null);
   const now = useProductCode(value).data?.detail;
 
   const choose = (code: string, origin: ProductCodeOrigin) => {

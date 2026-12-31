@@ -73,7 +73,7 @@ function index(): Index {
   if (held) return held;
   const named = (lines: string[]) => new Map(lines.map((l) => l.split('|') as [string, string]));
   const industries = named(list.industries);
-  const classes = named(list.classes.filter((c) => !c.endsWith('|Portion of device code')));
+  const classes = named(list.classes.filter((c) => !/\|portion of device code$/i.test(c)));
   held = {
     products: new Map(list.products.map((line) => {
       const [key, ...names] = line.split('|');

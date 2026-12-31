@@ -162,8 +162,9 @@ const envSchema = z.object({
   // passes and is recorded in the spec. Own model, second-pass model and
   // daily call budget per user (one suggestion is three calls).
   FDA_SUGGEST: z.enum(['off', 'staff', 'all']).default('off'),
-  FDA_AI_MODEL:             z.string().default(''),
-  FDA_AI_VERIFY_MODEL:      z.string().default(''),
+  // The pair the evaluation was run with; the second opinion is another model on purpose.
+  FDA_AI_MODEL:             z.string().default('gpt-5.5'),
+  FDA_AI_VERIFY_MODEL:      z.string().default('gpt-4o'),
   FDA_AI_DAILY_CALLS:       z.coerce.number().int().positive().default(300),
   // Its allowance: one extraction is one set of documents read. About $0.04 of AI each.
   DOC_LIMIT_USER_DAILY:     z.coerce.number().int().positive().default(20),

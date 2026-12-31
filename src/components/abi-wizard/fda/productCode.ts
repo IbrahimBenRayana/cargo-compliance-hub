@@ -15,6 +15,11 @@ export function decodeProductCode(code: string): string | null {
   return `Industry ${code.slice(0, 2)} · class ${code[2]} · subclass ${part(code[3])} · process ${part(code[4])} · product ${code.slice(5)}`;
 }
 
+/** A product still to be given its packaging and process letters: "16A··45". */
+export function openProductCode(code: string): string {
+  return `${code.slice(0, 3)}··${code.slice(5)}`;
+}
+
 /** A code in FDA's words, from the server's copy of FDA's list. */
 export function useProductCode(code: string | undefined) {
   return useQuery({
@@ -28,4 +33,22 @@ export function useProductCode(code: string | undefined) {
 /** "Tuna · Metal · Commercially Sterile" */
 export function nameOfCode(detail: FdaProductCodeDetail): string {
   return [detail.names[0], detail.subclassName, detail.processName].filter(Boolean).join(' · ');
+}
+
+/** A suggestion the user picked, and what it was shown among. */
+export interface AiPick {
+  code: string;
+  /** False while the packaging and process letters are still to be chosen. */
+  complete: boolean;
+  source: 'ai';
+  model: string;
+  version: string;
+  shown: string[];
+}
+
+/** Logs what became of the suggestions, once a code is on the line: the one it came from, or none of them. */
+export function logSuggestionChoice({ shown, model, version }: AiPick, code: string) {
+  const product = (c: string) => c.slice(0, 3) + c.slice(5);
+  const chosen = shown.find((c) => product(c) === product(code)) ?? null;
+  void fdaApi.recordSuggestionChoice({ chosen, shown, model, version }).catch(() => undefined);
 }

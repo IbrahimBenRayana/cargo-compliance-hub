@@ -6,7 +6,6 @@ vi.mock('../../config/database.js', () => ({ prisma: {} }));
 vi.mock('../../config/env.js', () => ({ env }));
 vi.mock('../../services/pga/fda/reference/knownCodeStore.js', () => ({ searchProductCodes: search }));
 vi.mock('../../services/pga/fda/suggest/suggest.js', () => ({ suggestProductCode: suggest }));
-vi.mock('../../services/pga/fda/suggest/retrieve.js', () => ({ knownCodesIn: vi.fn() }));
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: audit, getRequestMeta: () => ({}) }));
 
 import router from '../fdaReference.js';
