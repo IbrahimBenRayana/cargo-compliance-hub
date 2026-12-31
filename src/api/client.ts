@@ -12,6 +12,7 @@ import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
 import type { FilingDocuments } from '@/types/documents';
+import type { DocumentPreview, DocumentToCbp, EntryDocumentsToCbp } from '@/types/documentsToCbp';
 import type { PackQuery, PackSize } from '@/types/auditPack';
 import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
@@ -1039,6 +1040,13 @@ export const documentsApi = {
   remove: (kind: HistoryKind, id: string, documentId: string) => apiFetch<SuccessResponse>(`${documentsAt(kind, id)}/${documentId}`, { method: 'DELETE' }),
   replaced: (kind: HistoryKind, id: string, documentId: string, reason: string) =>
     apiFetch<SuccessResponse>(`${documentsAt(kind, id)}/${documentId}/replaced`, { method: 'POST', body: JSON.stringify({ reason }) }),
+};
+
+/** Documents of an entry, to CBP (docs/specs/dis.md). */
+export const entryDocumentsApi = {
+  list: (entryId: string) => apiFetch<EntryDocumentsToCbp>(`/api/v1/dis/entries/${entryId}`),
+  preview: (entryId: string, body: DocumentToCbp) => apiFetch<DocumentPreview>(`/api/v1/dis/entries/${entryId}/preview`, { method: 'POST', body: JSON.stringify(body) }),
+  send: (entryId: string, body: DocumentToCbp & SendAs) => apiFetch<{ submissionId: string; status: 'SENT' | 'UNKNOWN' }>(`/api/v1/dis/entries/${entryId}/send`, { method: 'POST', body: JSON.stringify(body) }),
 };
 
 // ─── Document extraction (prefill an ISF from shipping documents) ──

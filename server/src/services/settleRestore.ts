@@ -13,6 +13,8 @@
  * Sending stays locked until the end, and a run that broke off can be repeated.
  */
 import { Prisma } from '@prisma/client';
+import fs from 'node:fs';
+import path from 'node:path';
 import { prisma } from '../config/database.js';
 import { keepOriginals, type InboundEnvironment } from './cbp/inbound.js';
 import { dispatchStored, inboundEnvironment } from './cbp/inboundJob.js';
@@ -21,13 +23,14 @@ import { settleAirBill } from './cbp/nativeAirAms.js';
 import { SPLIT } from './cbp/splitAnswers.js';
 import { whatOf } from './cbp/unanswered.js';
 import type { PriorState } from './cbp/unsentRollback.js';
+import { uploadsDir } from './docExtraction/store.js';
 import { billShipment, HELD_AFTER_RESTORE } from './shipmentBilling.js';
 
 interface Stamp { number: number; savedAt: string }
 type Transmission = Pick<Prisma.CbpTransmissionUncheckedCreateInput,
   'orgId' | 'environment' | 'application' | 'action' | 'entryNumber' | 'isfTransactionNumber' | 'inbondNumber' | 'reference' | 'awbKey' | 'filerCode' | 'userDataTag' | 'wireText' | 'approvalId'>
   & { id: string; entityType: string; entityId: string };
-type Sent = Stamp & { kind: 'sent'; priorState: PriorState | null; record: RecordRow[]; /** What let it go, when the broker wants approvals. */ approval?: RecordRow['row']; unhandled: string[] } & Transmission;
+type Sent = Stamp & { kind: 'sent'; priorState: PriorState | null; record: RecordRow[]; /** What let it go, when the broker wants approvals. */ approval?: RecordRow['row']; /** A document sent to CBP, in base64: the backup of the files can be older than its send. */ file?: { name: string; sha256: string; base64: string }; unhandled: string[] } & Transmission;
 type Received = Stamp & { kind: 'received'; environment: InboundEnvironment; mqMessageId: string; rawText: string; application?: string; userDataTag?: string; receivedAt: string; raw?: string };
 type Assigned = Stamp & { kind: 'entry-number'; orgId: string; blockId: string; entryNumber: string };
 export type Copy = Sent | Received | Assigned;
@@ -156,7 +159,7 @@ export async function settleRestore(copies: Copy[], say: (line: string) => void)
 const MAYBE_SENT = 'Sent, or about to be, when the server was lost. CBP may have it.';
 
 async function putBackSend(copy: Sent, say: (line: string) => void): Promise<void> {
-  const { number: _number, savedAt, kind: _kind, priorState, record, unhandled, approval, ...transmission } = copy;
+  const { number: _number, savedAt, kind: _kind, priorState, record, unhandled, approval, file: _file, ...transmission } = copy;
   const at = new Date(savedAt);
   const store = async (db: Prisma.TransactionClient, orgId = transmission.orgId) => {
     const prior = priorState?.kind === 'abi_document'
@@ -201,6 +204,7 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
  * were undone, by the app or our staff: CBP did not get them.
  */
 async function closeUndone(db: Prisma.TransactionClient, copy: Sent, prior: PriorState): Promise<void> {
+  if (prior.kind === 'dis_submission') return; // each has one message, so there was none before
   const previous = prior.lastTransmissionId;
   // The events of an in-bond take turns with it.
   const sameRecord = prior.kind === 'inbond'
@@ -284,7 +288,7 @@ async function isBack(copy: Sent, sent: Sent[]): Promise<boolean> {
   const row = copy.entityType === 'cargo_release' ? rows.at(-1) : rows[0];
   if (!row) return false;
   const pointer = row.row.last_transmission_id;
-  return !copy.priorState || sent.some((c) => c.id === pointer && c.number >= copy.number);
+  return !copy.priorState || copy.priorState.kind === 'dis_submission' || sent.some((c) => c.id === pointer && c.number >= copy.number);
 }
 
 /** Drafts for the same shipment that were never sent: one may have been deleted since the backup, and filed anew. */
@@ -327,6 +331,11 @@ async function leftToDo({ sentSince: sent, assigned }: Awaited<ReturnType<typeof
   for (const copy of sent) {
     if (copy.record.length > 0 && !(await isBack(copy, sent))) lines.push(`NOT PUT BACK: ${describe(copy)}, sent ${copy.savedAt}. Enter it by hand from copy ${copy.number}, and do not send it again before checking ACE.`);
     for (const id of await sameShipment(copy)) if (!said.has(`${mainId(copy)} ${id}`) && said.add(`${mainId(copy)} ${id}`)) lines.push(`SAME SHIPMENT: draft ${id} is for the shipment of ${describe(copy)}, which was sent. Delete the draft unless it is needed too.`);
+  }
+  for (const copy of sent) {
+    if (!copy.file) continue;
+    const document = (await prisma.disSubmission.findUnique({ where: { id: copy.entityId }, select: { document: { select: { storagePath: true } } } }))?.document;
+    if (!document || !fs.existsSync(path.join(uploadsDir(), document.storagePath))) lines.push(`FILE NOT HERE: ${copy.file.name}, sent to CBP ${copy.savedAt}. Take it from copy ${copy.number}, where it is in base64, and add it to its entry again.`);
   }
   for (const { entryNumber } of assigned) {
     const flat = entryNumber.replace(/-/g, '');

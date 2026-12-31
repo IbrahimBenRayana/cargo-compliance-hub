@@ -150,18 +150,19 @@ async function problemOf(row: Omit<FilingApproval, 'content'>): Promise<'CHANGED
 
 /** What the page itself does not show: a correction not saved yet, next to what CBP holds, the reason of an air amendment, an event. */
 function proposedIn(content: unknown) {
-  const { edits, filing, amendment, event } = content as { edits?: Record<string, unknown>; filing?: Record<string, unknown>; amendment?: { code: string }; event?: { action: string; occurredAt: string } };
+  const { edits, filing, amendment, event, document } = content as { document?: Record<string, unknown>; edits?: Record<string, unknown>; filing?: Record<string, unknown>; amendment?: { code: string }; event?: { action: string; occurredAt: string } };
   return {
     ...(edits && { edits, held: Object.fromEntries(['filingType', ...Object.keys(edits)].map((key) => [key, filing?.[key] ?? null])) }),
     ...(amendment && { amendment: amendment.code }),
+    ...(document && { document }),
     ...(event && { event: { action: event.action, occurredAt: event.occurredAt } }),
   };
 }
 
-/** What was asked for and decided on one record, newest first; for an in-bond also on its events. */
+/** What was asked for and decided on one record, newest first; for an in-bond also on its events, for an entry also on its documents. */
 export async function readHistory(orgId: string, entityId: string) {
   const events = await prisma.inbondEvent.findMany({ where: { filingId: entityId, filing: { orgId } }, select: { id: true } });
-  const rows = await prisma.filingApproval.findMany({ where: { orgId, entityId: { in: [entityId, ...events.map((e) => e.id)] } }, omit: { content: true }, orderBy: { requestedAt: 'desc' }, take: 50 });
+  const rows = await prisma.filingApproval.findMany({ where: { orgId, OR: [{ entityId: { in: [entityId, ...events.map((e) => e.id)] } }, { entityType: 'document', content: { path: ['entryId'], equals: entityId } }] }, omit: { content: true }, orderBy: { requestedAt: 'desc' }, take: 50 });
   const sent = await outcomes(rows);
   // Only of those somebody can still act on: the copies are large.
   const open = rows.filter((r) => ['REQUESTED', 'APPROVED', 'RETURNED'].includes(r.status) || (r.kind === 'EMERGENCY' && !r.reviewedAt));

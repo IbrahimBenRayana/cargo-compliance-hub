@@ -54,6 +54,16 @@ it('puts it on the right entry, tells its people, and leaves the entry as it is'
   expect(await prisma.cbpTransmission.findUniqueOrThrow({ where: { id: entry.tx.id } })).toMatchObject({ status: 'ACCEPTED' });
 });
 
+it.each(['SENT', 'NOT_RECEIVED'])('is about the entry, not about a document sent for it later (%s)', async (status) => {
+  const entry = await acceptedEntry();
+  const { orgId, filerCode } = entry.tx;
+  await prisma.cbpTransmission.create({ data: { orgId, environment: 'MOCK', application: 'DIS', action: 'A', entityType: 'dis_submission', entityId: randomUUID(), filerCode, entryNumber: entry.number, userDataTag: randomUUID().replaceAll('-', '').slice(0, 20), wireText: 'X', status, sendProtocol: 2 } });
+  const m = await arrives(...notice(entry.number, '3'));
+  await run();
+  expect(await row(m.id)).toMatchObject({ matchedEntityType: 'abi_document', matchedEntityId: entry.id });
+  expect(await told(entry.id)).toHaveLength(1);
+});
+
 it('tells about a copy of the same notice once, and about another one of the same day too', async () => {
   const entry = await acceptedEntry();
   for (const remarks of ['SEND THE INVOICE', 'SEND THE INVOICE', 'SEND THE PACKING LIST']) await arrives(...notice(entry.number, '3', remarks));

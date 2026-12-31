@@ -23,6 +23,7 @@ import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
 import { escapeHtml, sendMail } from '../email.js';
+import { DIS_ENTITY } from '../dis/answers.js';
 import { notifyOrThrow } from '../notifications.js';
 import { AIR_ENTITY, AIR_UNREADABLE, ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { DIS_APPLICATION, scopeWhere, type DispatchScope } from './dispatcher.js';
@@ -341,6 +342,10 @@ async function targetOf(tx: CbpTransmission): Promise<{ exists: boolean; linkUrl
     case 'inbond_event': {
       const event = await prisma.inbondEvent.findUnique({ where: { id }, select: { filingId: true } });
       return event ? { exists: true, linkUrl: `/inbond/${event.filingId}` } : { exists: false, linkUrl: '/inbond' };
+    }
+    case DIS_ENTITY: {
+      const document = await prisma.disSubmission.findUnique({ where: { id }, select: { abiDocumentId: true } });
+      return document?.abiDocumentId ? { exists: true, linkUrl: `/abi-documents/${document.abiDocumentId}`, abiDocumentId: document.abiDocumentId } : { exists: true, linkUrl: '/' };
     }
     case AIR_ENTITY:
       return { exists: !!(await prisma.airHouseWaybill.findUnique(by)), linkUrl: '/air-manifest' };

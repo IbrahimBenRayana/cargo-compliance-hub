@@ -40,6 +40,8 @@ async function ownerOf(tx: Prisma.TransactionClient, entityType: string, id: str
     case 'inbond_filing': return (await tx.inbondFiling.findUnique({ where, select }))?.orgId;
     case 'inbond_event': return (await tx.inbondEvent.findUnique({ where, select: { filing: { select } } }))?.filing.orgId;
     case 'air_house_waybill': return (await tx.airHouseWaybill.findUnique({ where, select }))?.orgId;
+    // Not a certification test.
+    case 'dis_submission': return (await tx.disSubmission.findFirst({ where: { id, certTest: null }, select }))?.orgId;
     case 'manifest_query': return (await tx.manifestQuery.findUnique({ where, select }))?.orgId;
     default: return null;
   }

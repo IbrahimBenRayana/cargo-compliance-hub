@@ -42,7 +42,7 @@ async function partsOf(orgId: string, kind: FilingKind, id: string): Promise<Arr
   const about = kind === 'filing' ? { filingId: id } : kind === 'abi_document' ? { abiDocuments: { some: { id } } } : null;
   const questions = about ? await prisma.manifestQuery.findMany({ where: { orgId, ...about }, select: { id: true } }) : [];
   const own = [{ entityType: kind as string, entityId: id }, ...questions.map((q) => ({ entityType: 'manifest_query', entityId: q.id }))];
-  if (kind === 'abi_document') return [...own, ...(await prisma.cargoRelease.findMany({ where: { abiDocumentId: id }, select: { id: true } })).map((r) => ({ entityType: 'cargo_release', entityId: r.id }))];
+  if (kind === 'abi_document') return [...own, ...(await prisma.disSubmission.findMany({ where: { abiDocumentId: id }, select: { id: true } })).map((d) => ({ entityType: 'dis_submission', entityId: d.id })), ...(await prisma.cargoRelease.findMany({ where: { abiDocumentId: id }, select: { id: true } })).map((r) => ({ entityType: 'cargo_release', entityId: r.id }))];
   if (kind === 'inbond_filing') return [...own, ...(await prisma.inbondEvent.findMany({ where: { filingId: id }, select: { id: true } })).map((e) => ({ entityType: 'inbond_event', entityId: e.id }))];
   return own;
 }

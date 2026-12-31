@@ -8,6 +8,10 @@ export const typeWords = (type: string) => DOCUMENT_TYPES[type] ?? 'Document';
 export const sizeOf = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 export const KEPT_FROM: Record<NonNullable<FilingDocuments['keepUntil']>['from'], string> = { entry: 'the entry', arrival: 'the arrival date', sent: 'the day it was sent' };
 
+export const addedOn = (at: string) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+/** What CBP takes from us (docs/specs/dis.md, "Limits at first"). */
+export const goesToCbp = (d: { fileType: string }) => ['application/pdf', 'image/jpeg', 'image/png'].includes(d.fileType);
+
 const MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_AT_ONCE = 5;
 /** Why these files cannot be added. */

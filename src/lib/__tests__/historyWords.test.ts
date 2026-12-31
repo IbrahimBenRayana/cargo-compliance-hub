@@ -37,6 +37,8 @@ describe('whatWords', () => {
   const said = (facts: object) => whatWords({ action: 'cbp.answered', facts });
   it.each([
     [{ answer: 'AX', verdict: 'ACCEPTED', answerTo: { application: 'AE', action: 'A' } }, 'CBP accepted the entry'],
+    [{ answer: 'DIS', verdict: 'RECEIVED', answerTo: { application: 'DIS', action: 'R' } }, 'CBP received the document'],
+    [{ answer: 'DIS', verdict: 'REFUSED', answerTo: { application: 'DIS', action: 'A' } }, 'CBP refused the document'],
     [{ answer: 'AX', verdict: 'ACCEPTED', answerTo: { application: 'AE', action: 'D' } }, 'CBP accepted the cancellation of the entry'],
     [{ answer: 'SX', verdict: 'REJECTED', answerTo: { application: 'AE', action: 'R' } }, 'CBP rejected the cargo release'],
     [{ answer: 'SN', verdict: 'REJECTED', answerTo: { application: 'SF', action: 'R' } }, 'CBP rejected the change to the ISF'],

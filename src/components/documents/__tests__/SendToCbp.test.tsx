@@ -1,0 +1,168 @@
+/** Documents of an entry, to CBP: what the list says about each, and the form that sends one. */
+import { beforeEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import type { FilingDocument } from '@/types/documents';
+import type { EntryDocumentsToCbp, SentDocument } from '@/types/documentsToCbp';
+import { FilingDocuments } from '../FilingDocuments';
+
+const docs = vi.hoisted(() => ({ list: vi.fn() }));
+const cbp = vi.hoisted(() => ({ list: vi.fn(), preview: vi.fn(), send: vi.fn() }));
+const approvals = vi.hoisted(() => ({ team: vi.fn(), history: vi.fn() }));
+const user = vi.hoisted(() => ({ role: 'operator', features: { documentsToCbp: true, approvals: false } }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
+vi.mock('@/api/client', () => ({ documentsApi: docs, entryDocumentsApi: cbp, approvalsApi: approvals }));
+vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: user }), useAuthStore: (pick: (s: unknown) => unknown) => pick({ user }) }));
+vi.mock('sonner', () => ({ toast }));
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+
+const doc = (over: Partial<FilingDocument> = {}): FilingDocument => ({
+  id: 'd1', fileName: 'invoice.pdf', fileType: 'application/pdf', fileSizeBytes: 2048, documentType: 'commercial_invoice', createdAt: '2026-12-03T17:00:00Z', uploadedBy: null, on: { kind: 'abi_document', id: 'e1' }, replaced: null, ...over,
+});
+const was = (over: Partial<SentDocument> = {}): SentDocument => ({
+  id: 's1', documentId: 'd1', action: 'ADD', label: 'PACKING_LIST', labelName: 'Packing list', agencies: [], request: 'UNSOLICITED', fileName: 'PACKING_LIST-1.pdf', state: 'WAITING', sendStatus: 'SENT', cbpTexts: [], answered: false, createdAt: '2026-12-04T17:00:00Z', by: 'Ann', canReplace: false, ...over,
+});
+const about = (over: Partial<EntryDocumentsToCbp> = {}): EntryDocumentsToCbp => ({
+  labels: [{ label: 'COMMERCIAL_INVOICE', name: 'Commercial invoice', agency: null }, { label: 'PACKING_LIST', name: 'Packing list', agency: null }, { label: 'APH_SUPPORTING_DOCS', name: 'APHIS supporting document', agency: 'APHIS' }],
+  agencies: [{ code: 'NHT', name: 'NHTSA' }], cannotSend: null, closed: null, sent: [], ...over,
+});
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(user, { role: 'operator', features: { documentsToCbp: true, approvals: false } });
+  docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [doc()] });
+  cbp.list.mockResolvedValue(about());
+  cbp.preview.mockResolvedValue({ fileName: 'COMMERCIAL_INVOICE-AB12.pdf', fileBytes: 2048, entryNumber: 'ABC12345678', action: 'ADD', messageBytes: 4000 });
+  cbp.send.mockResolvedValue({ submissionId: 'x', status: 'SENT' });
+});
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><FilingDocuments kind="abi_document" id="e1" /></MemoryRouter></QueryClientProvider>);
+const open = async () => { show(); fireEvent.click(await screen.findByRole('button', { name: 'Send invoice.pdf to CBP' })); return within(await screen.findByRole('dialog')); };
+const refuse = (status: number, code: string, error: string) => Object.assign(new Error(error), { status, body: { code, error } });
+
+it('is not there for who does not have it yet, and asks the server nothing', async () => {
+  user.features.documentsToCbp = false;
+  show();
+  await screen.findByText('invoice.pdf');
+  expect(screen.queryByRole('button', { name: /to CBP/ })).toBeNull();
+  expect(cbp.list).not.toHaveBeenCalled();
+});
+
+it('shows what CBP will see, and sends only on the button', async () => {
+  const dialog = await open();
+  expect((dialog.getByLabelText('What it is') as HTMLSelectElement).value).toBe('COMMERCIAL_INVOICE');
+  expect(await dialog.findByText('COMMERCIAL_INVOICE-AB12.pdf')).toBeTruthy();
+  expect(dialog.getByText('ABC12345678')).toBeTruthy();
+  expect(cbp.send).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(cbp.send).toHaveBeenCalledExactlyOnceWith('e1', { submissionId: expect.any(String), documentId: 'd1', label: 'COMMERCIAL_INVOICE', agencies: [], request: { kind: 'unsolicited' } });
+  // What went is what was shown.
+  expect(cbp.send.mock.calls[0][1].submissionId).toBe(cbp.preview.mock.calls.at(-1)![1].submissionId);
+});
+
+it('wants the request number and what it is before anything is sent', async () => {
+  docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [doc({ documentType: 'other' })] });
+  const dialog = await open();
+  fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  expect(dialog.getByRole('alert').textContent).toBe('Choose what the document is.');
+  fireEvent.change(dialog.getByLabelText('What it is'), { target: { value: 'PACKING_LIST' } });
+  fireEvent.change(dialog.getByLabelText('Did CBP ask for it?'), { target: { value: 'number' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  expect(dialog.getByRole('alert').textContent).toBe("Enter CBP's request number.");
+  expect(cbp.send).not.toHaveBeenCalled();
+  fireEvent.change(dialog.getByLabelText('Request number'), { target: { value: 'AIR123' } });
+  await waitFor(() => expect(cbp.preview).toHaveBeenLastCalledWith('e1', expect.objectContaining({ request: { kind: 'number', id: 'AIR123' } })));
+  fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  await waitFor(() => expect(cbp.send).toHaveBeenCalled());
+});
+
+it('says why CBP would not take it, and then it cannot be sent', async () => {
+  cbp.preview.mockRejectedValue(refuse(409, 'DIS_ALREADY_SENT', 'This file was already sent to CBP as the same document.'));
+  const dialog = await open();
+  expect(await dialog.findByText('This file was already sent to CBP as the same document.')).toBeTruthy();
+  expect((dialog.getByRole('button', { name: 'Send to CBP' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('can be prepared, not sent, while sending is not open', async () => {
+  cbp.list.mockResolvedValue(about({ closed: 'Sending documents to CBP is not open yet.' }));
+  const dialog = await open();
+  expect(await dialog.findByText('COMMERCIAL_INVOICE-AB12.pdf')).toBeTruthy();
+  expect(dialog.getByText('Sending documents to CBP is not open yet.')).toBeTruthy();
+  expect((dialog.getByRole('button', { name: 'Send to CBP' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('trying again is a new message only when the first never left', async () => {
+  cbp.send.mockRejectedValueOnce(new Error('network')).mockRejectedValueOnce(refuse(502, 'DIS_NOT_SENT', 'It could not be sent.'));
+  const dialog = await open();
+  const go = () => fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  go();
+  expect(await dialog.findByText(/We did not hear whether it was sent/)).toBeTruthy();
+  go();
+  expect(await dialog.findByText('It could not be sent.')).toBeTruthy();
+  go();
+  await waitFor(() => expect(cbp.send).toHaveBeenCalledTimes(3));
+  const [a, b, c] = cbp.send.mock.calls.map(([, body]) => body.submissionId);
+  expect(b).toBe(a);
+  expect(c).not.toBe(b);
+});
+
+it('a replacement is the same kind of document as the one it takes the place of', async () => {
+  cbp.list.mockResolvedValue(about({ sent: [was({ documentId: 'gone', state: 'REJECTED', canReplace: true })] }));
+  const dialog = await open();
+  fireEvent.change(dialog.getByLabelText('In place of'), { target: { value: 's1' } });
+  expect(dialog.queryByLabelText('What it is')).toBeNull();
+  fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  await waitFor(() => expect(cbp.send).toHaveBeenCalledWith('e1', expect.objectContaining({ label: 'PACKING_LIST', replaces: 's1' })));
+});
+
+it.each([
+  [{}, 'Sent, waiting for CBP.'], [{ sendStatus: 'UNKNOWN' }, 'We are checking whether CBP has it. Do not send it again.'], [{ state: 'RECEIVED', sendStatus: 'ACCEPTED' }, 'CBP received it. This is not an approval.'],
+  [{ state: 'REFUSED', sendStatus: 'REJECTED', cbpTexts: ['Entry not found'] }, 'CBP refused it: Entry not found.'], [{ state: 'REJECTED', sendStatus: 'ACCEPTED', cbpTexts: ['Not readable'] }, 'CBP rejected it: Not readable. Send a better copy.'],
+] as Array<[Partial<SentDocument>, string]>)('the list says what became of it: %j', async (over, words) => {
+  cbp.list.mockResolvedValue(about({ sent: [was(over)] }));
+  show();
+  expect((await screen.findByText(/^To CBP as packing list/)).parentElement!.textContent).toBe(`To CBP as packing list, Dec 4, 2026: ${words}`);
+});
+
+it('nothing to send for an entry CBP does not have, a file it does not take, or a viewer', async () => {
+  cbp.list.mockResolvedValue(about({ cannotSend: 'CBP does not have this entry yet.' }));
+  const first = show();
+  expect(await screen.findByText('CBP does not have this entry yet.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /to CBP/ })).toBeNull();
+  first.unmount();
+  cbp.list.mockResolvedValue(about());
+  docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [doc({ fileType: 'text/csv' })] });
+  const second = show();
+  await screen.findByText('invoice.pdf');
+  await waitFor(() => expect(cbp.list).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('button', { name: /to CBP/ })).toBeNull();
+  second.unmount();
+  user.role = 'viewer';
+  docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [doc()] });
+  show();
+  await screen.findByText('invoice.pdf');
+  expect(screen.queryByRole('button', { name: /to CBP/ })).toBeNull();
+});
+
+it('asks for approval when the company wants it, also while sending is not open', async () => {
+  user.features.approvals = true;
+  approvals.team.mockResolvedValue({ scope: 'ENTRIES', emergencySend: false, legacyRoute: false, approvers: [{ name: 'Lee Holder' }], me: { mayApprove: false } });
+  approvals.history.mockResolvedValue({ data: [] });
+  cbp.send.mockRejectedValue(refuse(409, 'APPROVAL_REQUESTED', 'Approval was asked for.'));
+  const dialog = await open();
+  expect(await dialog.findByText(/Lee Holder can approve it/)).toBeTruthy();
+  fireEvent.click(await dialog.findByRole('button', { name: 'Ask for approval' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(cbp.send).toHaveBeenCalledWith('e1', expect.objectContaining({ askApproval: true }));
+});
+
+it('opens with what was approved', async () => {
+  user.features.approvals = true;
+  approvals.team.mockResolvedValue({ scope: 'ENTRIES', emergencySend: false, legacyRoute: false, approvers: [], me: { mayApprove: false } });
+  approvals.history.mockResolvedValue({ data: [{ id: 'a1', entityType: 'document', entityId: 'd1', action: 'SEND', kind: 'REQUESTED', status: 'APPROVED', problem: null, warnings: [], proposed: { document: { fileName: 'invoice.pdf', label: 'PACKING_LIST', name: 'Packing list', agencies: ['NHT'], request: 'AIR9' } } }] });
+  const dialog = await open();
+  expect((await dialog.findByLabelText('What it is') as HTMLSelectElement).value).toBe('PACKING_LIST');
+  expect((dialog.getByLabelText('Request number') as HTMLInputElement).value).toBe('AIR9');
+  fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
+  await waitFor(() => expect(cbp.send).toHaveBeenCalledWith('e1', { submissionId: expect.any(String), documentId: 'd1', label: 'PACKING_LIST', agencies: ['NHT'], request: { kind: 'number', id: 'AIR9' } }));
+});

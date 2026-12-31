@@ -11,7 +11,7 @@ import { useAuthStore } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import type { ApprovalAction, ApprovalPast } from '@/types/approval';
 import { Proposed } from './Proposed';
-import { ACTION } from './words';
+import { askedFor } from './words';
 
 const by = (r: ApprovalPast) => `${r.decidedByName ?? 'An approver'}${r.decidedAt ? `, ${stamp(r.decidedAt)}` : ''}`;
 
@@ -55,7 +55,7 @@ export function ApprovalPanel({ recordId, version, onSend, canSend }: {
         <details className="group border-t border-border/70 px-5 py-3 first-of-type:border-t-0" open={shown.length === 0 && rest.length === 1}>
           <summary className="cursor-pointer text-[13px] font-medium">{shown.length > 0 ? 'Earlier' : 'History'} ({rest.length})</summary>
           <ul className="mt-2 space-y-1.5 text-[13px]">
-            {rest.map((r) => <li key={r.id} className="break-words"><span className="font-medium">{ACTION[r.action].name}.</span> {past(r)}</li>)}
+            {rest.map((r) => <li key={r.id} className="break-words"><span className="font-medium">{askedFor(r).name}.</span> {past(r)}</li>)}
           </ul>
         </details>
       )}
@@ -85,14 +85,14 @@ function Current({ row: r, version, mayApprove, emergencySend, onSend, canSend }
   const text = emergency
     ? `${r.requestedByName} sent it ${stamp(r.requestedAt)}: ${r.note}${r.outcome === 'FAILED' ? ' The message never left.' : ''}`
     : r.problem === 'APPROVER_GONE' ? `${r.decidedByName} approved it, but their right to approve ended or changed since, or their two-step sign-in is off. Ask for approval again.`
-    : r.status === 'APPROVED' ? `By ${by(r)}.${r.problem ? '' : ' It can go to CBP as long as nothing in it changes.'}`
+    : r.status === 'APPROVED' ? `By ${by(r)}.${r.problem ? '' : r.entityType === 'document' ? ' Send it from the documents of this entry.' : ' It can go to CBP as long as nothing in it changes.'}`
     : r.status === 'RETURNED' ? `By ${by(r)}: ${r.note}`
-    : `${r.requestedByName} asked for approval ${ACTION[r.action].to}, ${stamp(r.requestedAt)}.`;
+    : `${r.requestedByName} asked for approval ${askedFor(r).to}, ${stamp(r.requestedAt)}.`;
 
   return (
     <div className="border-t border-border/70 first-of-type:border-t-0">
       <div className={cn('px-5 py-4', BAND[tone])}>
-        <p className="text-[14px] font-semibold">{title}{r.action !== 'SEND' && <span className="font-normal"> ({ACTION[r.action].name.toLowerCase()})</span>}</p>
+        <p className="text-[14px] font-semibold">{title}{askedFor(r).name !== 'Send' && <span className="font-normal"> ({askedFor(r).name.toLowerCase()})</span>}</p>
         <p className="mt-0.5 break-words text-[13px]">{text}</p>
         {r.proposed && <Proposed of={r.proposed} />}
         {r.warnings.length > 0 && !r.problem && r.status !== 'RETURNED' && (

@@ -32,8 +32,8 @@ const MOST_BYTES = 1024 ** 3;
 /** Of what was sent, or was tried to be: when that was first. */
 const firstSent = (orgId: string) => Prisma.sql`
   SELECT kind, id, min(at) AS at FROM (
-    SELECT CASE t.entity_type WHEN 'cargo_release' THEN 'abi_document' WHEN 'inbond_event' THEN 'inbond_filing' ELSE t.entity_type END AS kind, coalesce(r.abi_document_id, e.filing_id, t.entity_id) AS id, coalesce(t.send_started_at, t.sent_at, t.created_at) AS at
-    FROM cbp_transmissions AS t LEFT JOIN cargo_releases AS r ON t.entity_type = 'cargo_release' AND r.id = t.entity_id LEFT JOIN inbond_events AS e ON t.entity_type = 'inbond_event' AND e.id = t.entity_id
+    SELECT CASE t.entity_type WHEN 'cargo_release' THEN 'abi_document' WHEN 'dis_submission' THEN 'abi_document' WHEN 'inbond_event' THEN 'inbond_filing' ELSE t.entity_type END AS kind, coalesce(r.abi_document_id, d.abi_document_id, e.filing_id, t.entity_id) AS id, coalesce(t.send_started_at, t.sent_at, t.created_at) AS at
+    FROM cbp_transmissions AS t LEFT JOIN cargo_releases AS r ON t.entity_type = 'cargo_release' AND r.id = t.entity_id LEFT JOIN inbond_events AS e ON t.entity_type = 'inbond_event' AND e.id = t.entity_id LEFT JOIN dis_submissions AS d ON t.entity_type = 'dis_submission' AND d.id = t.entity_id
     WHERE t.org_id = ${orgId}::uuid
     UNION ALL SELECT 'filing', id, submitted_at FROM filings WHERE org_id = ${orgId}::uuid AND submitted_at IS NOT NULL
     UNION ALL SELECT 'abi_document', id, sent_at FROM abi_documents WHERE org_id = ${orgId}::uuid AND sent_at IS NOT NULL

@@ -6,12 +6,15 @@ import { proposedChanges } from '@/lib/isfAmendment';
 import type { ApprovalPast } from '@/types/approval';
 
 export function Proposed({ of }: { of: NonNullable<ApprovalPast['proposed']> }) {
-  const { edits, held, amendment, event } = of;
+  const { edits, held, amendment, event, document } = of;
   const changes = edits ? proposedChanges(held ?? {}, edits) : [];
   const about = event && INBOND_EVENT_ACTION_MAP[event.action];
   return (
     <div className="mt-2 space-y-1.5 text-[13px]">
       {about && <p><span className="font-medium">{about.label}{about.scope ? `, ${about.scope}` : ''}.</span> Occurred {stamp(event.occurredAt)}.</p>}
+      {document && (
+        <p className="break-words"><span className="font-medium">{document.name}:</span> {document.fileName}{document.replaces ? ', in place of one CBP has' : ''}.{document.request === 'UNSOLICITED' ? '' : document.request === 'UNKNOWN' ? ' CBP asked for it.' : ` CBP asked for it: ${document.request}.`}</p>
+      )}
       {amendment && <p><span className="font-medium">Reason for CBP:</span> {AMENDMENT_OPTIONS.find((o) => o.code === amendment)?.label ?? amendment}</p>}
       {changes.length > 0 && (
         <section aria-label="Proposed changes">

@@ -43,6 +43,7 @@ export async function listDocuments(orgId: string, kind: FilingKind, id: string)
     where: { orgId, deletedAt: null, links: { some: { OR: places } } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     include: { uploadedBy: PERSON, links: { where: { OR: places } } },
   });
+  const atCbp = await sentToCbp(prisma, documents.map((d) => d.id));
   return {
     httpStatus: 200,
     body: {
@@ -53,6 +54,8 @@ export async function listDocuments(orgId: string, kind: FilingKind, id: string)
         return {
           id: d.id, fileName: withoutSsn(d.fileName), fileType: d.fileType, fileSizeBytes: d.fileSizeBytes, documentType: d.documentType, createdAt: d.createdAt, uploadedBy: d.uploadedBy,
           on: own ? { kind, id } : { kind: 'filing', id: isf },
+          /** Sent to CBP itself, so it stays also when its filing was not sent. */
+          atCbp: atCbp.has(d.id),
           replaced: d.replacedAt && { at: d.replacedAt, reason: masked(d.replacedReason) },
         };
       }),
@@ -103,6 +106,14 @@ export async function takeDocument(by: HistoryActor, kind: FilingKind, id: strin
   return doc;
 }
 
+/** Which of them were in a message that left, or may have (docs/specs/dis.md). */
+async function sentToCbp(db: Db, documentIds: string[]): Promise<Set<string | null>> {
+  const sent = await db.disSubmission.findMany({ where: { documentId: { in: documentIds } }, select: { id: true, documentId: true } });
+  const left = await db.cbpTransmission.findMany({ where: { entityType: 'dis_submission', entityId: { in: sent.map((s) => s.id) }, status: { notIn: ['FAILED', 'NOT_RECEIVED'] } }, select: { entityId: true } });
+  const ids = new Set(left.map((t) => t.entityId));
+  return new Set(sent.filter((s) => ids.has(s.id)).map((s) => s.documentId));
+}
+
 /** Out of sight, not erased. */
 export async function removeDocument(by: HistoryActor, kind: FilingKind, id: string, documentId: string): Promise<Answer> {
   return prisma.$transaction(async (db) => {
@@ -110,6 +121,9 @@ export async function removeDocument(by: HistoryActor, kind: FilingKind, id: str
     const doc = held && await live(db, by.orgId, kind, id, documentId);
     if (!held || !doc) return NO_DOCUMENT;
     if (held.sent) return { httpStatus: 409, body: { error: 'This filing was sent to CBP, so its documents are kept. Mark this one as replaced instead.', code: 'WAS_SENT' } };
+    // An entry can have sent a paper of its ISF. A send takes this row too, so it is either done or waits.
+    await db.$queryRaw`SELECT id FROM documents WHERE id = ${documentId}::uuid FOR UPDATE`;
+    if ((await sentToCbp(db, [documentId])).size > 0) return { httpStatus: 409, body: { error: 'This document was sent to CBP, so it is kept. Mark it as replaced instead.', code: 'WAS_SENT' } };
     const gone = { deletedAt: new Date(), deletedById: by.userId };
     if (kind === 'filing') await db.filingDocument.update({ where: { id: documentId }, data: gone });
     else await db.document.update({ where: { id: documentId }, data: gone });

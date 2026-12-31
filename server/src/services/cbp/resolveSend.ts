@@ -249,6 +249,7 @@ async function recordExists(db: Prisma.TransactionClient, prior: PriorState, ent
       const held = heldSend(release);
       return !!release && (!held || held === sendId);
     }
+    case 'dis_submission': return !!(await db.disSubmission.findUnique({ where: { id: entityId }, select: { id: true } }));
     case 'abi_document': return !!(await db.abiDocument.findUnique({ where: { id: entityId }, select: { id: true } }));
   }
 }

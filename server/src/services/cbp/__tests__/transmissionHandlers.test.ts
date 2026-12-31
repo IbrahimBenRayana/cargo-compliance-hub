@@ -99,7 +99,7 @@ describe('businessKeyHandler', () => {
     prisma.cbpTransmission.findFirst.mockResolvedValue(null);
     await businessKeyHandler(row(null, 'SX'));
     const looked = prisma.cbpTransmission.findFirst.mock.calls.map(([q]) => q.where);
-    expect(looked).toContainEqual({ entryNumber: 'ABC12345676', environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } });
+    expect(looked).toContainEqual({ entryNumber: 'ABC12345676', application: { notIn: ['DIS'] }, environment: 'PROD', status: { notIn: ['FAILED', 'NOT_RECEIVED'] } });
     expect(looked.every((w) => w.status === 'NOT_RECEIVED' || w.status.notIn.includes('FAILED'))).toBe(true);
   });
 

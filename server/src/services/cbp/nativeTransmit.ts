@@ -63,6 +63,8 @@ interface Message {
    * with a file in it gives two: `stored`, without the file, is what we keep.
    */
   buildWire: (userDataTag: string) => string[] | { sent: string[]; stored: string[] };
+  /** That file: the nightly backup may not have it yet, so it goes into the off-site copy. */
+  file?: { name: string; sha256: string; bytes: Buffer };
 }
 
 export type NativeTransmitInput = Message & (
@@ -198,7 +200,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
 
   try {
     // With the record as it is now: after a restore it can be put back, also one made after the backup.
-    await copyOffsite('sent', async () => ({ ...row, ...(approval && { approvalId: approval.id, approval: await readApproval(approval.id) }), priorState: claim?.prior ?? null, unhandled: await unhandled(input.environment), record: await readRecord(input.entityType, input.entityId) }));
+    await copyOffsite('sent', async () => ({ ...row, ...(approval && { approvalId: approval.id, approval: await readApproval(approval.id) }), priorState: claim?.prior ?? null, ...(input.file && { file: { name: input.file.name, sha256: input.file.sha256, base64: input.file.bytes.toString('base64') } }), unhandled: await unhandled(input.environment), record: await readRecord(input.entityType, input.entityId) }));
   } catch (err) {
     if (!(err instanceof OffsiteCopyError)) throw err;
     const message = err.forCustomer('Nothing was sent to CBP');

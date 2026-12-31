@@ -9,7 +9,7 @@ const ELSEWHERE: Record<string, string[]> = {
   'the service it calls records in its own transaction': [
     'abiDocuments POST /:id/send', 'abiDocuments POST /:id/release', 'abiDocuments POST /:id/release/give-up', 'abiDocuments POST /:id/cbp-action',
     'airManifest POST /:id/send', 'filings POST /:id/submit', 'filings POST /bulk-submit', 'inbond POST /:id/transmit', 'inbond POST /:id/cancel', 'inbond POST /:id/events/:eventId/transmit',
-    'publicApi POST /shipments/:id/submit', 'publicApi POST /entries/:id/send',
+    'disEntry POST /:entryId/send', 'publicApi POST /shipments/:id/submit', 'publicApi POST /entries/:id/send',
     'approvals PATCH /settings', 'approvals POST /approvers', 'approvals DELETE /approvers/:id', 'approvals POST /requests/:id/approve',
     'approvals POST /requests/:id/send-back', 'approvals POST /requests/:id/withdraw', 'approvals POST /requests/:id/review',
     'cbpTraffic POST /inbound/:id/review', 'cbpTraffic POST /unreadable/:id/review', 'cbpTraffic POST /transmissions/:id/resolve',
@@ -32,7 +32,7 @@ const ELSEWHERE: Record<string, string[]> = {
   ],
   'only looks, checks or calculates': [
     'abiDocuments POST /validate-entry-number', 'abiDocuments POST /:id/estimate-duty', 'abiDocuments POST /:id/preflight', 'abiDocuments POST /:id/release/preflight',
-    'clients POST /search', 'clients POST /suggest-mid', 'compliance POST /rejection-coach', 'compliance POST /draft-review', 'compliance POST /classify-hts', 'dutyCalculation POST /', 'dutyCalculation POST /ai',
+    'clients POST /search', 'clients POST /suggest-mid', 'compliance POST /rejection-coach', 'compliance POST /draft-review', 'compliance POST /classify-hts', 'disEntry POST /:entryId/preview', 'dutyCalculation POST /', 'dutyCalculation POST /ai',
     'filings POST /:id/validate', 'integrations POST /hts-classify', 'pgaBook POST ${path}/search', 'pgaBook POST /fda/hints', 'pgaBook POST /check', 'pgaBook POST /fda/refusals', 'tracking POST /:id/refresh',
   ],
   'a check that marks a draft as ready; the send is recorded': ['inbond POST /:id/build'],

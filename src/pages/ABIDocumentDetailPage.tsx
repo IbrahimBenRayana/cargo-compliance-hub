@@ -677,7 +677,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
       <ApprovalPanel
         recordId={doc.id}
         version={doc.version}
-        canSend={(action) => (action === 'CORRECT' || action === 'CANCEL' ? onFile : action === 'RELEASE' ? canSend && (sending === 'release' || mayChoose) : canSend && (sending === 'together' || mayChoose))}
+        canSend={(action, entityId) => entityId === doc.id && (action === 'CORRECT' || action === 'CANCEL' ? onFile : action === 'RELEASE' ? canSend && (sending === 'release' || mayChoose) : canSend && (sending === 'together' || mayChoose))}
         onSend={(action, emergency) => {
           if (action === 'CORRECT' || action === 'CANCEL') { openChange(action === 'CORRECT' ? 'REPLACE' : 'DELETE', emergency); return; }
           setFiling(action === 'RELEASE' ? 'release' : 'together');

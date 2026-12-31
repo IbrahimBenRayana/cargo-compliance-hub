@@ -57,6 +57,8 @@ const WORDS: Record<string, string> = {
   'approvals.returned': 'Sent back by an approver',
   'approvals.withdrawn': 'Approval request withdrawn',
   'approvals.emergency_reviewed': 'Send without approval reviewed',
+  'dis.native_add': 'Send of a document to CBP started',
+  'dis.native_replace': 'Send of a replacement document to CBP started',
   'document.uploaded': 'Document uploaded',
   'document.downloaded': 'Document downloaded',
   'document.deleted': 'Document removed',

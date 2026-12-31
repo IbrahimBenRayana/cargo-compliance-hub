@@ -4,6 +4,7 @@
  * (its envelope identifies our connection), and so do our own transport
  * errors; every query is scoped to the org.
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { NO_ANSWER_MINUTES, answeredAfterAll, isOverdue } from './unanswered.js';
 import type { ResponseSummary } from './responses.js';
@@ -13,8 +14,10 @@ const CUSTOMER_ENTITIES = ['filing', 'abi_document', 'cargo_release', 'inbond_fi
 
 export const transmissionLogWhere = (orgId: string, filingId?: string) => ({
   orgId,
-  entityType: filingId ? 'filing' : { in: CUSTOMER_ENTITIES },
-  ...(filingId && { entityId: filingId }),
+  ...(filingId ? { entityType: 'filing', entityId: filingId } : {
+    // A document to CBP is a customer's when it was sent for an entry; a certification test claimed none.
+    OR: [{ entityType: { in: CUSTOMER_ENTITIES } }, { entityType: 'dis_submission', priorState: { not: Prisma.AnyNull } }],
+  }),
 });
 
 export interface CbpLogAnswer {
@@ -41,7 +44,7 @@ export interface CbpLogRow {
   answers: CbpLogAnswer[];
 }
 
-const SUBJECT: Record<string, string> = { SF: 'ISF', AE: 'Entry summary', HP: 'Cargo release', SE: 'Cargo release', QP: 'In-bond', WP: 'In-bond arrival or export', CQ: 'Manifest query' };
+const SUBJECT: Record<string, string> = { SF: 'ISF', AE: 'Entry summary', HP: 'Cargo release', SE: 'Cargo release', QP: 'In-bond', WP: 'In-bond arrival or export', CQ: 'Manifest query', DIS: 'Document' };
 const ACTION: Record<string, string> = { A: 'add', R: 'replace', D: 'delete' };
 
 function whatOf(t: { application: string; action: string | null; entityType: string | null }): string {

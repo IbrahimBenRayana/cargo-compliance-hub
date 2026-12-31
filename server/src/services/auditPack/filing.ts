@@ -146,7 +146,7 @@ export async function addFiling(zip: ZipOut, orgId: string, kind: FilingKind, id
     if (pdf) await zip.add(`${folder}/entry-summary.pdf`, pdf);
   }
 
-  const approvals = await prisma.filingApproval.findMany({ where: { orgId, entityType: kind, entityId: id }, omit: { content: true }, orderBy: { requestedAt: 'asc' } });
+  const approvals = await prisma.filingApproval.findMany({ where: { orgId, OR: [{ entityType: kind, entityId: id }, ...(kind === 'abi_document' ? [{ entityType: 'document', content: { path: ['entryId'], equals: id } }] : [])] }, omit: { content: true }, orderBy: { requestedAt: 'asc' } });
   const history: HistoryLine[] = [];
   let whole = true;
   for (let n = 1, last = 1; n <= last; n += 1) {
