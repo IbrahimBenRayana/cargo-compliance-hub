@@ -7,6 +7,8 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
 import { env } from '../config/env.js';
+import { FDA_PRODUCT_CODE_PATTERN } from '../data/fda/productCode.js';
+import { describeProductCode, PRODUCT_LIST_READ_AT } from '../data/fda/productCodeList.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { AiRateLimitedError, AiUnavailableError } from '../services/ai.js';
 import { getRequestMeta, writeAuditLog } from '../services/auditLog.js';
@@ -34,6 +36,16 @@ router.get('/product-codes', async (req: AuthRequest, res: Response): Promise<vo
   }
   const result = await searchProductCodes(prisma, { orgId: req.user!.orgId, ...parsed.data });
   res.set('Cache-Control', 'private, no-store').json(result);
+});
+
+// ── GET /product-codes/:code — one code in FDA's words, and what its two middle letters may be ──
+router.get('/product-codes/:code', (req: AuthRequest, res: Response): void => {
+  const code = String(req.params.code).toUpperCase();
+  if (!FDA_PRODUCT_CODE_PATTERN.test(code)) {
+    res.status(400).json({ error: 'Not an FDA product code' });
+    return;
+  }
+  res.set('Cache-Control', 'private, max-age=3600').json({ code, readAt: PRODUCT_LIST_READ_AT, detail: describeProductCode(code) });
 });
 
 // ── AI suggestions: staff only until the held-out gate passes (spec, "AI suggestions") ──

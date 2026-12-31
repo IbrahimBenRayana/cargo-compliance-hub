@@ -14,7 +14,7 @@ const importer = { name: 'IMPORTER', address1: '1 MAIN ST', city: 'LOS ANGELES',
 /** A cosmetic line that passes every FDA check. */
 function fdaData(over: Partial<FdaLineData> = {}): FdaLineData {
   return {
-    productCode: '53A--01',
+    productCode: '53GK-05',
     intendedUseCode: '980.000',
     commonName: 'LIPSTICK',
     countryOfProduction: 'CN',

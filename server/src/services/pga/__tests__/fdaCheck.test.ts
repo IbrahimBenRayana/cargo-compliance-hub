@@ -36,12 +36,12 @@ const nonFoodParties = (extra: FdaPartyRef[] = []): FdaPartyRef[] => [
 
 const BASES: Record<string, () => Base> = {
   COS: () => {
-    const data: FdaLineData = { productCode: '53A--01', intendedUseCode: '980.000', commonName: 'LIPSTICK', countryOfProduction: 'GB', parties: nonFoodParties() };
+    const data: FdaLineData = { productCode: '53GK-05', intendedUseCode: '980.000', commonName: 'LIPSTICK', countryOfProduction: 'GB', parties: nonFoodParties() };
     return { data, decl: { agency: 'FDA', program: 'COS', data } };
   },
   DEV: () => {
     const data: FdaLineData = {
-      productCode: '74D--01',
+      productCode: '74D--PS',
       intendedUseCode: '140.000',
       commonName: 'CATHETER',
       countryOfProduction: 'GB',
@@ -50,7 +50,7 @@ const BASES: Record<string, () => Base> = {
     return { data, decl: { agency: 'FDA', program: 'DEV', processing: 'NED', data } };
   },
   RAD: () => {
-    const data: FdaLineData = { productCode: '95R--01', intendedUseCode: '980.000', commonName: 'LASER POINTER', countryOfProduction: 'GB', parties: nonFoodParties() };
+    const data: FdaLineData = { productCode: '95R--ES', intendedUseCode: '980.000', commonName: 'LASER POINTER', countryOfProduction: 'GB', parties: nonFoodParties() };
     return { data, decl: { agency: 'FDA', program: 'RAD', processing: 'REP', data } };
   },
   CCW: () => {
@@ -144,6 +144,13 @@ describe('CERT errors are caught before transmission', () => {
 });
 
 describe('product code (SG Table 9-7, Table 4-1)', () => {
+  it("warns when FDA's own list does not have the code, and says which part is wrong", () => {
+    const said = (code: string) => run(BASES.COS(), (d) => (d.productCode = code)).map((i) => [i.severity, i.code, i.message]);
+    expect(said('53GK-05')).toEqual([]);
+    expect(said('53G--05')).toEqual([['warning', 'FDA_PRODUCT_NOT_LISTED', expect.stringContaining('characters 4 and 5')]]);
+    expect(said('53GK-00')).toEqual([['warning', 'FDA_PRODUCT_NOT_LISTED', expect.stringContaining('no product code 53GK-00')]]);
+  });
+
   it.each(['33LGT0', '33LGT071', '3XLGT07', '33L1T07', '33lgt07'])('rejects the structure of %s', (code) => {
     expect(codes(run(BASES.COS(), (d) => (d.productCode = code)))).toContain('FDA_PRODUCT_CODE');
   });
@@ -293,7 +300,7 @@ describe('Prior Notice (spec R-8)', () => {
     expect(codes(issues)).toEqual([]);
     expect(warnings(issues)).toEqual(['FDA_PN_NOT_NEEDED']);
   });
-  it.each([['33LGF07', true], ['40CGT07', true], ['40PGT07', true], ['40AGT07', false], ['33LGT07', false]])('lot numbers for %s: needed %s (SG Table 9-24 Note 1)', (productCode, needed) => {
+  it.each([['33LGF07', true], ['40CGT07', true], ['40PGT07', true], ['40AGT01', false], ['33LGT07', false]])('lot numbers for %s: needed %s (SG Table 9-24 Note 1)', (productCode, needed) => {
     const canned = [{ code: 'FCE', value: '12345' }, { code: 'SID', value: '20260101001' }, { code: 'VOL', value: '12 OZ' }];
     const line = (lotNumbers?: string[]) => codes(run(BASES.FOO_PN(), (d) => { d.productCode = productCode; d.lotNumbers = lotNumbers; if (productCode === '33LGF07') d.affirmations!.push(...canned); }));
     expect(line()).toEqual(needed ? ['FDA_LOTS'] : []);
@@ -358,7 +365,7 @@ describe('line facts', () => {
     expect(codes(run(BASES.COS(), undefined, { ...ctx, arrival: undefined }))).toEqual(['FDA_ARRIVAL']);
   });
   it('reports malformed JSON data once', () => {
-    const issues = checkFda({ agency: 'FDA', program: 'COS', data: { productCode: '53A--01', countryOfProduction: 'GB', parties: [{ role: 'MF' }] } }, ctx, 'pga[0]');
+    const issues = checkFda({ agency: 'FDA', program: 'COS', data: { productCode: '53GK-05', countryOfProduction: 'GB', parties: [{ role: 'MF' }] } }, ctx, 'pga[0]');
     expect(codes(issues)).toEqual(['FDA_DATA_INVALID']);
   });
 });

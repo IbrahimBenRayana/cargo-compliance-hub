@@ -16,6 +16,7 @@ import {
   type FdaProductCodeParts,
   type FdaScenarioRules,
 } from '../../../data/fda/index.js';
+import { describeProductCode, PRODUCT_LIST_READ_AT } from '../../../data/fda/productCodeList.js';
 import type { PgaDeclaration, PgaEntryContext, PgaIssue } from '../types.js';
 import { checkCanned, checkFoodUnits, misformed, MOT, NATURAL_STATE_MAKERS, tripOf } from './food.js';
 import type { FdaAffirmationData, FdaLineData, FdaPartyRef } from './types.js';
@@ -157,7 +158,7 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
     return issues;
   }
 
-  const product = checkProductCode(data, decl, scenario, at, error);
+  const product = checkProductCode(data, decl, scenario, at, error, warn);
   checkIntendedUse(data, decl, scenario, at, error, warn);
   checkPriorNotice(data, decl, scenario, ctx, at, product?.industry, error, warn);
   checkRoles(data, decl, scenario, at, error);
@@ -190,7 +191,7 @@ export function checkFda(decl: PgaDeclaration, ctx: PgaEntryContext, path: strin
 
 type Report = (code: string, at: string, message: string, cbpCode?: string) => void;
 
-function checkProductCode(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenarioRules, at: string, error: Report) {
+function checkProductCode(data: FdaLineData, decl: PgaDeclaration, scenario: FdaScenarioRules, at: string, error: Report, warn: Report) {
   if (!str(data.productCode)) {
     error('FDA_PRODUCT_CODE', `${at}.productCode`, 'Choose the FDA product code (PG02).');
     return undefined;
@@ -203,6 +204,11 @@ function checkProductCode(data: FdaLineData, decl: PgaDeclaration, scenario: Fda
   const industries = allowedIndustryCodes(scenario.program, decl.processing) ?? [];
   if (!industries.includes(parts.industry)) {
     error('FDA_PRODUCT_INDUSTRY', `${at}.productCode`, `Industry ${parts.industry} does not belong to FDA program ${scenario.program}${decl.processing ? `/${decl.processing}` : ''} (SG Table 4-1).`);
+  } else {
+    // Warnings: FDA may have changed its list since we read it.
+    const listed = describeProductCode(data.productCode);
+    if (!listed) warn('FDA_PRODUCT_NOT_LISTED', `${at}.productCode`, `FDA's list has no product code ${data.productCode} (read ${PRODUCT_LIST_READ_AT}). Search for the product to choose its code.`);
+    else if (!listed.listed) warn('FDA_PRODUCT_NOT_LISTED', `${at}.productCode`, `FDA lists this product (${listed.names[0]}), but not with "${data.productCode.slice(3, 5)}" as characters 4 and 5 (read ${PRODUCT_LIST_READ_AT}). Open the product code to choose them.`);
   }
   return parts;
 }

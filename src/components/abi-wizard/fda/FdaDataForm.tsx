@@ -75,6 +75,7 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
               <HintLabel label="FDA product code" required htmlFor={`${id}-code`} />
               {suggest && !data.productCode && <ProductCodeSuggestions description={item.description ?? ''} program={program} processing={processing} hts={item.htsNumber} onPick={(pick) => set({ productCode: pick.code })} />}
               <ProductCodePicker id={`${id}-code`} program={program} processing={processing} value={data.productCode} error={problem('data.productCode', data.productCode)} onChange={(productCode) => set({ productCode })} />
+              {messages('data.productCode', 'warning') && <p className="text-xs text-soon">{messages('data.productCode', 'warning')}</p>}
             </div>
             <TextField
               label="Common name" required value={data.commonName ?? ''} maxLength={57} hint="What the product is usually called, such as lipstick or coffee maker."

@@ -10,7 +10,7 @@ const importer = { name: 'Importer LLC', address1: '100 Market St', city: 'Los A
 const lipstick = (over: object = {}): PgaDeclaration => ({
   agency: 'FDA', program: 'COS',
   data: {
-    productCode: '53A--01', intendedUseCode: '980.000', commonName: 'Lipstick', countryOfProduction: 'GB', arrivalTime: '0900',
+    productCode: '53GK-05', intendedUseCode: '980.000', commonName: 'Lipstick', countryOfProduction: 'GB', arrivalTime: '0900',
     parties: [{ role: 'MF', party: maker }, { role: 'DEQ', party: maker }, { role: 'FD1', party: importer, contact: { name: 'A Person', phone: '2135550100', email: 'a@example.test' } }, { role: 'DP', party: importer }],
     ...over,
   },
@@ -52,7 +52,7 @@ describe('checkDraftPga', () => {
   });
 
   it('leaves the table references out of what it says', () => {
-    const said = checkDraftPga(entry([[blank], [{ ...blank, program: 'FOO', processing: 'PRO', data: { productCode: '37KGT05', countryOfProduction: 'KR', parties: [{ role: 'MF', party: { name: 'X', country: 'CA' } }] } }], [lipstick({ intendedUseCode: '1' })]])).map((i) => i.message);
+    const said = checkDraftPga(entry([[blank], [{ ...blank, program: 'FOO', processing: 'PRO', data: { productCode: '37KGT15', countryOfProduction: 'KR', parties: [{ role: 'MF', party: { name: 'X', country: 'CA' } }] } }], [lipstick({ intendedUseCode: '1' })]])).map((i) => i.message);
     expect(said.length).toBeGreaterThan(15);
     expect(said.filter((m) => /\bSG\b|PG\d\d|CFR|\bAoC\b|\(\)| \./.test(m))).toEqual([]);
   });

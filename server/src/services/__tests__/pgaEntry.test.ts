@@ -21,7 +21,7 @@ const COSMETIC: PgaDeclaration = {
   agency: 'FDA',
   program: 'COS',
   data: {
-    productCode: '53A--01',
+    productCode: '53GK-05',
     intendedUseCode: '980.000',
     commonName: 'LIPSTICK',
     countryOfProduction: 'CN',

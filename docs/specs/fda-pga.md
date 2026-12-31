@@ -568,11 +568,13 @@ an FDA flag or the user opens it ("Add FDA data").
    disclaimer draws PU9.
 3. **What it is.** Program and processing (food: natural state, processed, feed, additives, dietary
    supplement, food contact; cosmetic; radiation-emitting; device: non-radiation or radiation), then
-   the product code: a search over the codes we know (see Reference data: FDA publishes no code
-   file), the user's own past codes first, with the suggestion chips from "AI suggestions" above it,
-   and a "Build it in FDA's Product Code Builder" link that opens FDA's tool in a new tab. A typed
-   code is accepted if its structure is valid and its industry fits the program (SG Table 4-1),
-   even when it is not in our list; it is then marked "not yet seen" rather than refused.
+   the product code, in two steps: search FDA's own product list by name (see Reference data), the
+   user's own past codes first, then choose the two middle letters by FDA's names for them
+   (packaging and process for food, material for tableware, form for cosmetics). The suggestion
+   chips from "AI suggestions" sit above it, and a link opens FDA's Product Code Builder in a new
+   tab. A typed code is accepted if its structure is valid and its industry fits the program (SG
+   Table 4-1), even when FDA's list does not have it; it is then marked "not in FDA's list" and
+   warned about rather than refused, since FDA may have added it after we read the list.
 4. **Intended use.** A pick list filtered to the codes SG allows for that program and processing
    (SG per-program IUC tables, Appendix E), required or optional per SG (for example mandatory for
    cosmetics since v2.5.12, optional for FOO except CCW).
@@ -610,7 +612,8 @@ Errors (each cites its SG table or the CERT code it prevents):
   apply only when the flag came from CBP's data; on a hint they are warnings.
 - Program, processing and product code industry inconsistent with SG Table 4-1; product code not
   exactly 7 characters or not structured as SG Table 5-6 (industry numeric, subclass and process
-  indicator a letter or `-`). A code absent from our known-code list is a warning, not an error.
+  indicator a letter or `-`). A code FDA's list does not have is a warning, not an error,
+  and says whether the product or only its two middle letters are unknown.
 - Intended use code not in the allowed list for the program and processing, or missing where
   mandatory.
 - Mandatory entity role missing, a role sent twice on one PGA line, or a role not allowed (FPDL,
@@ -702,7 +705,7 @@ gates G1-G7 of `docs/specs/document-extraction.md`:
 | Program, processing, industry ranges, entity roles, PG01-PG60 rules per program | SG v2.6 tables | transcribed into typed constants with table references, like `recordDefs.ts` | on each SG release (FDA lists the change log; a CI-free monthly check by a staff job that compares the published version string) |
 | Intended use codes | CBP Appendix R + SG Appendix E and per-program IUC tables | transcribed | with SG and Appendix R releases |
 | AoC codes, syntax, scope | FDA AoC page + SG per-program AoC tables | transcribed; per-program required logic in code | with SG releases |
-| FDA product codes (7 chars) | **FDA's Product Code Builder API** (CSMS 17-000156, March 2017; docs at accessdata.fda.gov/scripts/ora/pcb/apidocs; base `https://www.accessdata.fda.gov/rest/pcbapi/v1`). It returns each industry's classes, subclasses and process indicators with their names (`/industryclass/{id}`, `/industrysubclass/{id}`, `/industrypic/{id}`), its products (`/industryproduct/{id}`, `/productcodeindustry/{id}`), product name search (`/product/name`) and a single-code check (`/productcode/{code}`). Requests carry `Authorization-User` and `Authorization-Key` headers; keys are requested through FDA's OII Unified Logon or by email to OIIWebApplicationTechTeam@fda.hhs.gov, which also gives help. Until the key is granted: FDA's import refusal data (Data Dashboard CSV and API, weekly) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages into `FdaReferenceProductCode` with sources and first and last seen dates, plus codes from our users' accepted filings (`--filings`, code only, no customer text). Once the key is granted, a `--pcb` source loads every industry's full code list and the level names (to build) | weekly, server-side only (the API refuses browser calls) |
+| FDA product codes (7 chars) | **FDA's Product Code Builder API** (CSMS 17-000156, March 2017; docs at accessdata.fda.gov/scripts/ora/pcb/apidocs; base `https://www.accessdata.fda.gov/rest/pcbapi/v1`). It returns each industry's classes, subclasses and process indicators with their names (`/industryclass/{id}`, `/industrysubclass/{id}`, `/industrypic/{id}`), its products (`/industryproduct/{id}`, `/productcodeindustry/{id}`), product name search (`/product/name`) and a single-code check (`/productcode/{code}`). Requests carry `Authorization-User` and `Authorization-Key` headers; keys are requested through FDA's OII Unified Logon or by email to OIIWebApplicationTechTeam@fda.hhs.gov, which also gives help. Until the key is granted: FDA's import refusal data (Data Dashboard CSV and API, weekly) and Import Alert product lines | `npm run fda:load-reference` reads the dashboard's refusals CSV and saved Import Alert pages into `FdaReferenceProductCode` with sources and first and last seen dates, plus codes from our users' accepted filings (`--filings`, code only, no customer text). **The API's key was granted Dec 30 2026.** `npm run fda:refresh-product-list` reads every level into `server/src/data/fda/productCodeList.generated.json`: FDA's 3,041,333 codes are exactly 19,101 products times the subclasses and process indicators each industry allows (classes 52B, 52D, 52E and 52Y take one of each), so the file holds those, and the command writes nothing unless they give back exactly the codes FDA lists. A person runs it and the change is reviewed; no server holds the key. Import Alerts write `--` for "any packaging or process": FDA takes no such food code on an entry, so the picker leaves those out | weekly, server-side only (the API refuses browser calls) |
 | PGA flags per HTS-10 | CBP, via ABI HTS query (WL) and the HTS file update (VL) | see Flags | see Flags |
 | Import Alerts | FDA (see Import Alert screening) | scheduled fetch | daily |
 | FEI existence and firm name | FDA FEI Portal API (key requested from FDA by email; no published terms) | lookup on save of a party, cached; format check only until we hold a key (Q9) | per lookup, cache 30 days |
@@ -833,8 +836,8 @@ confirmation lists how many FDA fields came from a suggestion.
   counts those, and reports how many rows were adjudicated.
 - **Class names are the gap.** FDA's industry names (88, from the Product Code Builder's list)
   are now in `server/src/data/fda/industries.ts`. The builder holds class and subclass names
-  too: FDA answered F1 on Dec 21 2026 that the builder has an API with every level's name. The
-  release run waits for the key, a `--pcb` load, and the suggestions using class names.
+  too, and since Dec 30 2026 we hold them all (see Reference data). The release run waits for the
+  suggestions to use class names, and for them to rank products rather than Import Alert codes.
 
 ## Import Alert screening
 
@@ -1054,6 +1057,6 @@ Every question for Ibrahim below is settled at its recommended default:
 
 | # | Question | Default until answered |
 |---|---|---|
-| F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use, with the name of each level: industry, class, subclass, process indicator and product? | **Answered Dec 21 2026: yes, the PCB API** (see Reference data). Until its key is granted: refusal and Import Alert data plus structure checks. |
+| F1 | Does FDA publish the import product codes behind the Product Code Builder as a file or API that software vendors may use, with the name of each level: industry, class, subclass, process indicator and product? | **Answered Dec 21 2026: yes, the PCB API** (see Reference data). Its key was granted Dec 30 2026 and the full list is loaded. |
 | F2 | For the FEI Portal API: may a software vendor use it to check FEIs its users enter, and with what limits? | ACE Support does not handle it (Dec 21 2026). The FEI Portal team's mailbox answered only with its FEI-number auto-reply. FDA's FEI API docs route key requests to OIIWebApplicationTechTeam@fda.hhs.gov (email address for the user name, name, organization); asked there with the PCB key request. Format check only until answered and a key is granted (Q9). |
 | F3 | The IOM (2026, 6.1.6.1) says a non-food FDA product on an FD3 line can be disclaimed from Prior Notice with AoC `PND`, but PND is not on FDA's AoC list of Oct 14 2026 and the SG deleted it from the food chapters. Is PND still accepted? | **Answered Dec 21 2026: no, not valid since 2015.** Never send PND; file the product's own program data. |

@@ -2721,8 +2721,24 @@ export interface FdaProductCodeSearch {
   industries: string[] | null;
   usedBefore: Array<FdaProductCodeHit & { lastUsedAt: string }>;
   known: FdaProductCodeHit[];
-  /** The query itself, when it is a whole 7-character code. */
-  typed?: { code: string; valid: boolean; industryFits: boolean; known: boolean };
+  /** Products in FDA's own list. The code has "--" for the two middle letters still to choose, unless `complete`. */
+  products: Array<{ code: string; complete: boolean; names: string[]; className: string; industryName: string }>;
+  /** The query itself, when it is a whole 7-character code; `listed` when FDA's list has it. */
+  typed?: { code: string; valid: boolean; industryFits: boolean; listed: boolean; description: string | null };
+}
+
+/** One product code in FDA's words, and what its two middle letters may be. */
+export interface FdaProductCodeDetail {
+  listed: boolean;
+  names: string[];
+  className: string;
+  industryName: string;
+  subclassName: string | null;
+  processName: string | null;
+  subclassLabel: string;
+  processLabel: string;
+  subclasses: Array<{ code: string; name: string }>;
+  processes: Array<{ code: string; name: string }>;
 }
 
 /** One AI product code suggestion: the code, FDA's wording, and the user's words it was read from. */
@@ -2753,7 +2769,11 @@ export const fdaApi = {
   recordSuggestionChoice(body: { chosen: string | null; shown: string[]; model: string; version: string }) {
     return apiFetch<{ ok: true }>('/api/v1/fda/product-code-suggestions/choice', { method: 'POST', body: JSON.stringify(body) });
   },
-  /** Known FDA product codes for the picker, this org's own past codes first. */
+  /** One code in FDA's words; `detail` is null when FDA's list has no such product. */
+  productCode(code: string) {
+    return apiFetch<{ code: string; readAt: string; detail: FdaProductCodeDetail | null }>(`/api/v1/fda/product-codes/${encodeURIComponent(code)}`);
+  },
+  /** FDA product codes for the picker: this org's own past codes, then FDA's product list. */
   productCodes(params: { q?: string; program?: string; processing?: string }) {
     const qs = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]));
     return apiFetch<FdaProductCodeSearch>(`/api/v1/fda/product-codes?${qs}`);

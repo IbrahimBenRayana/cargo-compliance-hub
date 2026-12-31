@@ -40,7 +40,7 @@ export const productSchema = z.object({
   }
 
   const parts = parseFdaProductCode(p.productCode);
-  if (!parts) wrong(['productCode'], 'An FDA product code has 7 characters, such as 37KGT05.');
+  if (!parts) wrong(['productCode'], 'An FDA product code has 7 characters, such as 16AEE45.');
   else if (!allowedIndustryCodes(p.program, p.processing ?? undefined)?.includes(parts.industry)) wrong(['productCode'], `Industry ${parts.industry} does not belong to this FDA program.`);
 
   const uses = scenarios.flatMap((s) => s.intendedUse).filter((r) => r.processing.length === 0 || r.processing.includes(p.processing ?? '')).flatMap((r) => r.codes.map((c) => c.code));
