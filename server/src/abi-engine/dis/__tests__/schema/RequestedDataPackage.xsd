@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns="http://cbp.dhs.gov/DIS" xmlns:TradeData="http://cbp.dhs.gov/TradeData" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://cbp.dhs.gov/DIS" elementFormDefault="qualified" attributeFormDefault="unqualified">
+	<xs:include schemaLocation="CommonData.xsd"/>
+	<xs:include schemaLocation="DataRequestPackage.xsd"/>
+	<xs:complexType name="RequestedDataPackage">
+		<xs:sequence>
+			<xs:element name="DataRequestPackage" type="DataRequestPackage">
+			</xs:element>
+			<xs:element name="RequestedData" type="RequestedData">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="RequestedData">
+		<xs:sequence>
+			<xs:element name="RequestedDataRecord" maxOccurs="unbounded"/>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="RequestedDataRecord">
+		<xs:sequence>
+			<xs:element name="DocumentID" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentLabel" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentName" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentType" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentTrackingID" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentSentDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentValidationStatus" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentReviewStatus" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentRejectReason" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+</xs:schema>

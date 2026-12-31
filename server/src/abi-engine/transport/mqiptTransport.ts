@@ -25,8 +25,10 @@ const MQCC_FAILED = 2;
  * stays unconfirmed: for 2009 (connection broken) IBM says the call may have
  * completed. Sources: ibm.com/docs/en/ibm-mq/9.4.x, "RC2051" and "RC2053",
  * and the MQPUT usage notes ("diagnosed synchronously") for 2030 and 2031.
+ * "2010 (07DA)" for 2010: the client refuses a message larger than its channel allows.
  */
 const PUT_NOT_TAKEN = new Set([
+  2010, // MQRC_DATA_LENGTH_ERROR
   2030, // MQRC_MSG_TOO_BIG_FOR_Q
   2031, // MQRC_MSG_TOO_BIG_FOR_Q_MGR
   2051, // MQRC_PUT_INHIBITED
@@ -48,18 +50,24 @@ export interface MqiptConfig {
   /** Shared secret sent as X-Bridge-Token when set. */
   token?: string;
   /**
-   * Business queue pair on the bridge: abi (default) or air, the ACE Air
-   * Manifest pair (docs/specs/air-ams-native.md). Air messages go as raw
-   * text: the lines given to send() are joined with CRLF, byte for byte.
+   * Business queue pair on the bridge: abi (default), air, the ACE Air
+   * Manifest pair (docs/specs/air-ams-native.md), or dis, the Document Image
+   * System pair (docs/specs/dis.md). Air and DIS messages go as raw text:
+   * the lines given to send() are joined with CRLF, byte for byte.
    */
-  channel?: 'abi' | 'air';
+  channel?: BridgeChannel;
 }
+
+export type BridgeChannel = 'abi' | 'air' | 'dis';
+
+/** A DIS message can be 14 MB. Shorter than the 2 minutes after which a send counts as stuck. */
+const DIS_SEND_TIMEOUT_MS = 90_000;
 
 export class MqiptTransport implements AbiTransport {
   readonly kind = 'mqipt' as const;
   private readonly bridgeUrl: string;
   private readonly token?: string;
-  readonly channel: 'abi' | 'air';
+  readonly channel: BridgeChannel;
 
   constructor(config: MqiptConfig) {
     if (!config.bridgeUrl) {
@@ -74,8 +82,8 @@ export class MqiptTransport implements AbiTransport {
   }
 
   /** Channel field for request bodies; omitted for abi so older bridges are unaffected. */
-  private get channelBody(): { channel?: 'air' } {
-    return this.channel === 'air' ? { channel: 'air' } : {};
+  private get channelBody(): { channel?: BridgeChannel } {
+    return this.channel === 'abi' ? {} : { channel: this.channel };
   }
 
   private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
@@ -102,16 +110,19 @@ export class MqiptTransport implements AbiTransport {
     const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
       const detail = typeof payload.error === 'string' ? payload.error : `mq-bridge ${path} failed with HTTP ${res.status}`;
-      throw new Error(path === '/send' && neverLeft(payload) ? `${BRIDGE_REFUSED}: ${detail}` : detail);
+      throw new Error(path.startsWith('/send') && neverLeft(payload) ? `${BRIDGE_REFUSED}: ${detail}` : detail);
     }
     return payload as T;
   }
 
   async send(lines: string[], opts?: { correlationId?: string }): Promise<SendReceipt> {
-    const body = this.channel === 'air'
-      ? { channel: 'air', text: lines.join('\r\n'), correlationId: opts?.correlationId }
-      : { lines, correlationId: opts?.correlationId };
-    const result = await this.call<{ messageId: string }>('POST', '/send', body);
+    const body = this.channel === 'abi'
+      ? { lines, correlationId: opts?.correlationId }
+      : { channel: this.channel, text: lines.join('\r\n'), correlationId: opts?.correlationId };
+    // Also in the address for DIS: the bridge has to know that it is large before it reads it.
+    const result = this.channel === 'dis'
+      ? await this.call<{ messageId: string }>('POST', '/send?channel=dis', body, DIS_SEND_TIMEOUT_MS)
+      : await this.call<{ messageId: string }>('POST', '/send', body);
     return { messageId: result.messageId };
   }
 
@@ -139,7 +150,7 @@ export class MqiptTransport implements AbiTransport {
 
   async healthcheck(): Promise<TransportHealth> {
     try {
-      return await this.call<TransportHealth>('GET', this.channel === 'air' ? '/health?channel=air' : '/health');
+      return await this.call<TransportHealth>('GET', this.channel === 'abi' ? '/health' : `/health?channel=${this.channel}`);
     } catch (err) {
       return { ok: false, detail: (err as Error).message };
     }
