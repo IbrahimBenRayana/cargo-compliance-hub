@@ -12,7 +12,8 @@
  *      industry with words really in the description; the second pass must agree on
  *      industry and class, or the chips say "Check".
  *      A pick is a product: its packaging and process letters are the user's to choose.
- *   5. Abstain: a vague description gets a question, never a guess.
+ *   5. Abstain: a vague description gets a question, never a guess. By code too: "not elsewhere
+ *      classified" never comes first for a line that only names the group.
  */
 import { z } from 'zod';
 import logger from '../../../../config/logger.js';
@@ -20,7 +21,7 @@ import { FDA_INDUSTRY_NAMES, FDA_SCENARIOS } from '../../../../data/fda/index.js
 import { productCodeName } from '../../../../data/fda/productCodeList.js';
 import type { IntendedUseEntry } from '../../../../data/fda/types.js';
 import { askJson as defaultAsk, suggestModel, suggestVerifyModel, SUGGEST_VERSION } from './llm.js';
-import { classListFor, findCandidates, groupOf, industriesFor, listByClass } from './retrieve.js';
+import { classListFor, findCandidates, groupOf, industriesFor, listByClass, saysOnlyTheGroup } from './retrieve.js';
 
 /** The questions a suggestion may ask instead of guessing. Our wording, picked by code. */
 export const QUESTIONS = {
@@ -32,10 +33,12 @@ export const QUESTIONS = {
   material: 'What is it made of: glass, ceramic, plastic, steel or another material?',
   cosmetic_type: 'What kind of cosmetic is it, for example lipstick, shampoo or face cream?',
   device_type: 'What kind of device is it, and what is it used for?',
-  rad_type: 'What kind of electronic product is it, for example a laser, LED lamp or microwave oven?',
+  rad_type: 'What kind of electronic product is it, and what is it used for?',
   fda_area: 'Is it a food, a cosmetic, a medical device or a radiation-emitting product?',
 } as const;
 export type QuestionCode = keyof typeof QUESTIONS;
+/** What to ask when a line only names a group of goods. */
+const KIND_QUESTION: Record<string, QuestionCode> = { FOO: 'species', COS: 'cosmetic_type', DEV: 'device_type', RAD: 'rad_type' };
 const QUESTION_CODES = Object.keys(QUESTIONS) as QuestionCode[];
 
 export interface SuggestInput {
@@ -118,7 +121,8 @@ Do not pick a code. Read the line and return one JSON object only:
   spelling mistakes for what they mean.
 - "sufficiency": "too_vague" only when the line does not name the product itself, only a broad group
   (e.g. "food products", "samples", "spare parts", "cosmetics", "frozen items", "seafood", "dried fish",
-  "sauce", "kitchenware", "food containers", "fragrance", "medical supplies"). A named product ("seabass", "basmati rice", "lipstick") is "enough" even when its state or packing is not
+  "sauce", "kitchenware", "food containers", "fragrance", "medical supplies"), or names what the goods have to do with but not what they are ("salmon product",
+  "laser device"). A named product ("seabass", "basmati rice", "lipstick") is "enough" even when its state or packing is not
   stated: whether that matters depends on FDA's codes, which the next step sees.
 - "questions": when too vague, up to 2 codes from this list, most decisive first:
   ${QUESTION_CODES.join(', ')}. Empty when enough.
@@ -231,6 +235,7 @@ export async function suggestProductCode(
     .filter((p, i, all) => byCode.has(p.code) && industries.includes(p.code.slice(0, 2)) && all.findIndex((q) => q.code === p.code) === i)
     .slice(0, 3);
   if (picks.length === 0) return { ...base, status: 'no_match', chips: [], questions: [] };
+  if (saysOnlyTheGroup(input.description, picks[0].code)) return { ...needsDetail([KIND_QUESTION[input.program] ?? 'what_product']), candidates: base.candidates };
 
   // ... then a blind second pass, which never sees the first answer.
   let agreed = false;
