@@ -1,6 +1,6 @@
 # Spec: sending documents to CBP (DIS), native
 
-Status: draft, waits for approval. Nothing is built. Not certified by CBP: no product or marketing copy may say that we send documents to CBP until it is.
+Status: approved December 31, 2026; being built, off by default. Not certified by CBP: no product or marketing copy may say that we send documents to CBP until it is.
 
 ## Objective
 
@@ -69,7 +69,7 @@ Every document carries a label from Appendix A (IG 52 to 90). The ones a broker 
 | APHIS certificates, supporting papers, permits | `APH_CERT_STAT_DOCS`, `APH_SUPPORTING_DOCS`, `APH_PERMIT_APP_DOCS` | APH01 to APH03 |
 | Other | `OTHER` | CBP03 |
 
-The table in the engine is made from Appendix A and leaves out what is removed, "for CEEs use only", "internal government use only" or "not for trade use". The schema notes add that only documents announced in the Federal Register may be sent, so each label we offer is checked against those notices too. The broker always confirms the label. APHIS warns when it does not match the document named in the entry's agency data.
+The table in the engine has the 40 labels an import entry needs, word for word from Appendix A. It leaves out what is removed, "for CEEs use only", "internal government use only" or "not for trade use", and what this version does not send (drawback, vessel, export, CBMA). The Federal Register notice (80 FR 62082) names the guide's list as the complete list of what may be sent. The broker always confirms the label. APHIS warns when it does not match the document named in the entry's agency data.
 
 ### When a document may be sent
 
@@ -247,11 +247,11 @@ Code follows its neighbours: engine as `abi-engine/airAms`, console as `services
 
 Email to DIS, drawback, export and vessel documents, CBMA and USMCA packages, FTZ, in-bond, ISF bond documents, documents through our public API.
 
-## Decisions for Ibrahim
+## Decisions (Ibrahim, December 31, 2026)
 
-1. First version for entries only, the rest later. Recommended: yes.
-2. Approval before sending also covers documents, where a company has it on. Recommended: yes.
-3. 10 MB per file at first. Recommended: yes.
+1. First version for entries only, the rest later.
+2. Approval before sending also covers documents, where a company has it on.
+3. 10 MB per file at first.
 
 ## Questions for CBP
 

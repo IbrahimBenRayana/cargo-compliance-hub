@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns="http://cbp.dhs.gov/DIS" xmlns:TradeData="http://cbp.dhs.gov/TradeData" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://cbp.dhs.gov/DIS" elementFormDefault="qualified" attributeFormDefault="unqualified">
+	<xs:include schemaLocation="DocumentSubmissionPackage.xsd"/>
+	<xs:include schemaLocation="DocumentWithdrawal.xsd"/>
+	<xs:include schemaLocation="MessageValidationResponse.xsd"/>
+	<xs:include schemaLocation="DocumentReviewResponse.xsd"/>
+	<xs:include schemaLocation="DataRequestPackage.xsd"/>
+	<xs:include schemaLocation="RequestedDataPackage.xsd"/>
+	<xs:element name="MessageEnvelope">
+		<xs:complexType>
+			<xs:sequence>
+				<xs:element name="MessageHeader" type="MessageHeader"/>
+				<xs:element name="MessageBody" type="MessageBody"/>
+			</xs:sequence>
+		</xs:complexType>
+	</xs:element>
+	<xs:complexType name="MessageHeader">
+		<xs:sequence>
+			<xs:element name="MessageID" type="xs:string" nillable="false">
+			</xs:element>
+			<xs:element name="MessageType" type="xs:string" nillable="false">
+			</xs:element>
+			<xs:element name="SentDateTime" type="xs:dateTime">
+			</xs:element>
+			<xs:element name="TransmitterID" type="xs:string">
+			</xs:element>
+			<xs:element name="TransmitterSiteCode" type="xs:string">
+			</xs:element>
+			<xs:element name="PreparerID" type="xs:string">
+			</xs:element>
+			<xs:element name="PreparerSiteCode" type="xs:string">
+			</xs:element>
+			<xs:element name="Comment" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="MessageBody">
+		<xs:choice>
+			<xs:element name="DocumentSubmissionPackage" type="DocumentSubmissionPackage">
+			</xs:element>
+			<xs:element name="DocumentWithdrawal" type="DocumentWithdrawal">
+			</xs:element>
+			<xs:element name="DataRequestPackage" type="DataRequestPackage">
+			</xs:element>
+			<xs:element name="RequestedDataPackage" type="RequestedDataPackage">
+			</xs:element>
+			<xs:element name="MessageValidationResponse" type="MessageValidationResponse">
+			</xs:element>
+			<xs:element name="DocumentReviewResponse" type="DocumentReviewResponse">
+			</xs:element>
+		</xs:choice>
+	</xs:complexType>
+</xs:schema>

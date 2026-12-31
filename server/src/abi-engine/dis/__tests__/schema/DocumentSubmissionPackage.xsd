@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns="http://cbp.dhs.gov/DIS" xmlns:DIS="http://cbp.dhs.gov/DIS" xmlns:TradeData="http://cbp.dhs.gov/TradeData" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://cbp.dhs.gov/DIS" elementFormDefault="qualified" attributeFormDefault="unqualified">
+	<xs:include schemaLocation="CommonData.xsd"/>
+	<xs:complexType name="DocumentSubmissionPackage">
+		<xs:sequence>
+			<xs:element name="SubmittedToPortCode" type="SubmittedToPortCode" minOccurs="0">
+			</xs:element>
+			<xs:element name="ActionCode" type="xs:string">
+			</xs:element>
+			<xs:element name="TradeTransaction" type="TradeTransaction" minOccurs="0">
+			</xs:element>
+			<xs:element name="CBPRequest" type="CBPRequest" minOccurs="0">
+			</xs:element>
+			<xs:element name="SenderPOCInfo" type="SenderPOCInfo" maxOccurs="unbounded">
+			</xs:element>
+			<xs:element name="DocumentData" type="DocumentData" maxOccurs="unbounded">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+</xs:schema>
