@@ -1,6 +1,6 @@
 # Spec: the audit pack
 
-Status: ready to build. Builds on `activity-history.md` and `filing-documents.md`.
+Status: tasks 1 to 3 built and task 4 measured; the review is open. Builds on `activity-history.md` and `filing-documents.md`.
 
 ## Objective
 
@@ -33,19 +33,19 @@ The client's pages: numbers, powers of attorney, bonds, suppliers and importer c
 
 ## Design
 
-**Made while it downloads.** Nothing is stored on the server, so there is no copy to protect or to clean up. Files go in one after the other, so a large pack does not need more memory than a small one. When something fails halfway, the connection is cut: the browser reports a failed download instead of saving half a pack.
+**Made while it downloads.** Nothing is stored on the server, so there is no copy to protect or to clean up. Files go in one after the other, so a large pack does not need more memory than a small one. When something fails halfway, the connection is cut. A proxy in between can make that look finished to the browser, so our screen saves a pack only when it ends with the closing record of a zip.
 
-**Limits.** Up to 500 filings and 1 GB of documents. The screen first says how much it is; over the limit it asks for a shorter period. One pack at a time for each company.
+**Limits.** Up to 500 filings and 1 GB of documents. For a client or a period, the screen first says how much it is; over the limit it asks for a shorter period. One pack at a time for each company.
 
 **Whose messages.** Only messages tied to a send of the filing, or matched to it. A CBP message with answers for several filings is stored cut into one row for each; only those rows are taken, never the whole message.
 
-**The password.** Characters 9 to 14 of the first record (A) of a message hold our connection password. They are replaced by `*` before anything else is done with the text.
+**The password.** Characters 9 to 14 of the first record (A) of a message hold our connection password. The last record (Z) has the same place. Both are replaced by `*` before anything else is done with the text, and so is the password we use now wherever else it stands.
 
 **Names of files** in the pack are ours, made of letters, digits and dashes; the name a file was uploaded with is on the page. All text on the pages is escaped.
 
 **Who.** Owners and admins. The pack holds importer numbers in full, as CBP needs them, and those can be Social Security numbers. The screen says so.
 
-**A period** is by the day the filing was first sent, in Washington. Drafts that never left are not in it. A pack of one filing can be made of a draft too.
+**A period** is by the day the filing was first sent, in Washington. Drafts that never left are not in it. A client and a period can be combined. A pack of one filing can be made of a draft too.
 
 **The words** of the history are those of the screen. The server has its own copy of the two files, and a test fails when they differ.
 
@@ -56,7 +56,7 @@ The client's pages: numbers, powers of attorney, bonds, suppliers and importer c
 1. The pack of one filing: messages, documents, page, checksums, history. Tests: another company, an operator, the password, a message with several answers, a missing and a changed file, odd file names, HTML in a name.
 2. A client and a period, with the count beforehand and the limits.
 3. The buttons: on each filing, on the client, and for a period in Settings, Activity.
-4. Measure a pack of 50 entries; review; then ask before staging.
+4. Measure a pack of 50 entries; review; then ask before staging. Measured on Dec 31 2026 with made-up data: 50 entries with their ISFs and 100 documents, 95 MB, under 4 seconds on a Mac; all 200 messages equal to the stored text apart from the password, all checksums right, 344 MB of memory at the highest.
 
 ## Boundaries
 
