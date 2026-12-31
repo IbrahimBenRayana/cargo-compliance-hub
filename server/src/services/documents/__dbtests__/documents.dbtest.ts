@@ -57,7 +57,7 @@ it('the documents that were there before the change are copied', async () => {
   try {
     // Undo the migration and run it again over what is there, without keeping any of it.
     await db.query('BEGIN');
-    await db.query('DROP TRIGGER filing_documents_mirror ON filing_documents; DROP FUNCTION mirror_filing_document; DROP TABLE document_links; DROP TABLE documents');
+    await db.query('DROP TABLE dis_submissions; DROP TRIGGER filing_documents_mirror ON filing_documents; DROP FUNCTION mirror_filing_document; DROP TABLE document_links; DROP TABLE documents');
     await db.query(fs.readFileSync('prisma/migrations/zy_documents/migration.sql', 'utf8'));
     const count = async (table: string) => Number((await db.query(`SELECT count(*) FROM ${table}`)).rows[0].count);
     expect(await count('documents')).toBe(await count('filing_documents'));

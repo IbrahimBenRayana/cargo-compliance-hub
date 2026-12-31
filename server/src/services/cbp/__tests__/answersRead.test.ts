@@ -8,7 +8,7 @@ const run = (over: Partial<InboundRun>) => ({ pull: pull(), dispatch: {}, ...ove
 
 describe('answersRead', () => {
   it('is true for a queue that was emptied', () => {
-    expect(answersRead(run({ pull: pull({ received: 3 }), air: { pull: pull() } }))).toEqual({ abi: true, air: true });
+    expect(answersRead(run({ pull: pull({ received: 3 }), air: { pull: pull() }, dis: { pull: pull() } }))).toEqual({ abi: true, air: true, dis: true });
   });
 
   it.each([
@@ -19,7 +19,7 @@ describe('answersRead', () => {
     expect(answersRead(result).abi).toBe(false);
   });
 
-  it('is false for air alone when only that queue failed', () => {
-    expect(answersRead(run({ air: { error: 'queues not configured' } }))).toEqual({ abi: true, air: false });
+  it('is false for the queue that failed, or was not read, alone', () => {
+    expect(answersRead(run({ air: { error: 'queues not configured' } }))).toEqual({ abi: true, air: false, dis: false });
   });
 });

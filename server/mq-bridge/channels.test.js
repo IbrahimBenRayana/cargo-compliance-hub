@@ -19,7 +19,7 @@ test('without air queues: abi only, air answers 503, no problems', () => {
 test('with both air queues: a raw second pair', () => {
   const ch = resolveChannels({ ...ABI, MQ_AIR_SEND_QUEUE: 'AIR.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT' });
   assert.deepEqual(ch.problems, []);
-  assert.deepEqual(pickChannel(ch, 'air').channel, { name: 'air', send: 'AIR.IN', receive: 'AIR.OUT', raw: true });
+  assert.deepEqual(pickChannel(ch, 'air').channel, { name: 'air', send: 'AIR.IN', receive: 'AIR.OUT', raw: true, maxText: 1024 * 1024 });
   assert.equal(pickChannel(ch, 'abi').channel.raw, false);
 });
 
@@ -35,6 +35,18 @@ test('a bridge can serve air alone, when CBP gives air its own connection', () =
   assert.equal(pickChannel(ch, 'air').channel.send, 'AIR.IN');
   assert.equal(pickChannel(ch, undefined).status, 503);
   assert.equal(pickChannel(ch, 'abi').code, 'CHANNEL_NOT_CONFIGURED');
+});
+
+test('DIS queues are a third raw pair, with room for a file', () => {
+  const DIS = { MQ_DIS_SEND_QUEUE: 'DIS.IN', MQ_DIS_RECEIVE_QUEUE: 'DIS.OUT' };
+  assert.equal(pickChannel(resolveChannels(ABI), 'dis').code, 'CHANNEL_NOT_CONFIGURED');
+  const ch = resolveChannels({ ...ABI, ...DIS });
+  assert.deepEqual(ch.problems, []);
+  assert.deepEqual(pickChannel(ch, 'dis').channel, { name: 'dis', send: 'DIS.IN', receive: 'DIS.OUT', raw: true, maxText: 20 * 1024 * 1024 });
+  assert.deepEqual(resolveChannels(DIS).problems, []);
+  assert.equal(resolveChannels({ ...ABI, MQ_DIS_SEND_QUEUE: 'DIS.IN' }).problems.length, 1);
+  assert.equal(resolveChannels({ ...ABI, ...DIS, MQ_DIS_RECEIVE_QUEUE: 'ABI.OUT' }).problems.length, 1);
+  assert.equal(resolveChannels({ ...DIS, MQ_AIR_SEND_QUEUE: 'DIS.IN', MQ_AIR_RECEIVE_QUEUE: 'AIR.OUT' }).problems.length, 1);
 });
 
 test('no queues at all, or half of the ABI pair, refuses to start', () => {

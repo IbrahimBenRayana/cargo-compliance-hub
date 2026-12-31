@@ -1,0 +1,353 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns="http://cbp.dhs.gov/DIS" xmlns:DIS="http://cbp.dhs.gov/DIS" xmlns:TradeData="http://cbp.dhs.gov/TradeData" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://cbp.dhs.gov/DIS" elementFormDefault="qualified" attributeFormDefault="unqualified">
+	<xs:complexType name="DocumentData">
+		<xs:sequence>
+			<xs:element name="DocumentHeader" type="DocumentHeader">
+			</xs:element>
+			<xs:element name="GovtAgencyList" type="GovtAgencyList" minOccurs="0">
+			</xs:element>
+			<xs:element name="Comment" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="OptionalData" type="OptionalData" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentObject" type="xs:string">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="DocumentHeader">
+		<xs:sequence>
+			<xs:element name="DocumentID" type="xs:string">
+			</xs:element>
+			<xs:element name="DocumentLabel" type="xs:string">
+			</xs:element>
+			<xs:element name="CompleteFileName" type="xs:string">
+			</xs:element>
+			<xs:element name="FileExtensionType" type="xs:string">
+			</xs:element>
+			<xs:element name="DocumentDescription" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocumentSentDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="DocPreviouslySubmitted" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="GovtAgencyList">
+		<xs:sequence>
+			<xs:element name="GovtAgency" type="xs:string" maxOccurs="50">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:simpleType name="SubmittedToPortCode">
+		<xs:restriction base="xs:string"/>
+	</xs:simpleType>
+	<xs:complexType name="TradeTransaction">
+		<xs:sequence>
+			<xs:element name="TransactionCategory" type="xs:string">
+			</xs:element>
+			<xs:element name="Entry" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="EntryNumber" type="xs:string"/>
+						<xs:element name="Filer" type="xs:string"/>
+						<xs:element name="EntryLineNumber" type="xs:string" minOccurs="0"/>
+						<xs:element name="ReferenceNumber" type="xs:string" minOccurs="0"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+			<xs:element name="EntrySummary" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="EntryNumber" type="xs:string"/>
+						<xs:element name="Filer" type="xs:string"/>
+						<xs:element name="EntryLineNumber" type="xs:string" minOccurs="0"/>
+						<xs:element name="ReferenceNumber" type="xs:string" minOccurs="0"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+			<xs:element name="Bill" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="SCAC" type="xs:string"/>
+						<xs:element name="BillNumber" type="xs:string"/>
+						<xs:element name="HouseBillNumber" type="xs:string" minOccurs="0"/>
+						<xs:element name="ReferenceNumber" type="xs:string" minOccurs="0"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+			<xs:element name="ISFNumber" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="Filer" type="xs:string"/>
+						<xs:element name="ISFNumber" type="xs:string"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+			<xs:element name="ITN" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="ITN" type="xs:string"/>
+						<xs:element name="ReferenceNumber" type="xs:string" minOccurs="0"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+			<xs:element name="XTN" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="XTN" type="xs:string"/>
+						<xs:element name="ReferenceNumber" type="xs:string" minOccurs="0"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+			<xs:element name="FTZAdmissionNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="ACEActionID" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="OtherTransaction" minOccurs="0" maxOccurs="unbounded">
+				<xs:complexType>
+					<xs:sequence>
+						<xs:element name="TransactionName" type="xs:string"/>
+						<xs:element name="TransactionNumber" type="xs:string"/>
+					</xs:sequence>
+				</xs:complexType>
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="OptionalData">
+		<xs:sequence>
+			<xs:element name="InvoiceData" type="InvoiceData" minOccurs="0">
+			</xs:element>
+			<xs:element name="BondData" type="BondData" minOccurs="0">
+			</xs:element>
+			<xs:element name="PackingListData" type="PackingListData" minOccurs="0">
+			</xs:element>
+			<xs:element name="CertificateData" type="CertificateData" minOccurs="0">
+			</xs:element>
+			<xs:element name="PermitData" type="PermitData" minOccurs="0">
+			</xs:element>
+			<xs:element name="ToxicSubstancesData" type="ToxicSubstancesData" minOccurs="0">
+			</xs:element>
+			<xs:element name="CommodityList" type="CommodityList" minOccurs="0">
+			</xs:element>
+			<xs:element name="VesselData" type="CommodityList" minOccurs="0">
+			</xs:element>
+			<xs:element name="AdditionalData" type="AdditionalData" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="CommodityList">
+		<xs:sequence>
+			<xs:element name="CommodityData" type="CommodityData" maxOccurs="unbounded"/>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="BondData">
+		<xs:sequence>
+			<xs:element name="BondName" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="BondNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="BondType" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="SuretyCode" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="AgentIDNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="Filer" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="BondAmount" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="InvoiceData">
+		<xs:sequence>
+			<xs:element name="InvoiceNbr" type="xs:string">
+			</xs:element>
+			<xs:element name="InvoiceType" type="xs:string">
+			</xs:element>
+			<xs:element name="InvoiceLineItemData" type="InvoiceLineItemData" minOccurs="0" maxOccurs="unbounded">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="PackingListData">
+		<xs:sequence>
+			<xs:element name="PackingListNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="InvoiceNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="PurchaseOrderNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="CommodityData">
+		<xs:sequence>
+			<xs:element name="EntryLineNumber" type="xs:int" minOccurs="0">
+			</xs:element>
+			<xs:element name="HTSNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="CommodityDescription" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="CountryOfOrigin" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="ContainerNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="ArrivalDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="PortOfLading" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="PortOfUnlading" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="PortOfEntry" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="PPQSignature" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="SealNumbers" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="TradeParties" type="TradeParties" minOccurs="0">
+			</xs:element>
+			<xs:element name="FilerReferenceNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="VehicleAndEngineData" type="VehicleAndEngineData" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="ToxicSubstancesData">
+		<xs:sequence>
+			<xs:element name="CASNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="EPARegistrationNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="EPAProducerEstNbr" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="InvoiceLineItemList">
+		<xs:sequence>
+			<xs:element name="InvoiceLineItemData" type="InvoiceLineItemData" maxOccurs="unbounded"/>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="CertificateData">
+		<xs:sequence>
+			<xs:element name="CertificateNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="CertificateType" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="Statement" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="ExpirationDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="ImporterOfRecord" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="InspectionLocation" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="PermitData">
+		<xs:sequence>
+			<xs:element name="PermitNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="PermitType" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="ApprovalNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="Statement" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="StartDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="EndDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="ImporterOfRecord" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="CBPRequest">
+		<xs:sequence>
+			<xs:element name="CBPRequestID" type="xs:string">
+			</xs:element>
+			<xs:element name="CBPRequestType" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="CBPRequestDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="InvoiceLineItemData">
+		<xs:sequence>
+			<xs:element name="InvoiceLineNbr" type="xs:string">
+			</xs:element>
+			<xs:element name="CommodityData" type="CommodityData">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="VehicleAndEngineData">
+		<xs:sequence>
+			<xs:element name="VIN" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="VehicleManufacturer" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="VehicleModel" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="VehicleSerialNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="VehicleManufactureDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+			<xs:element name="EngineManufacturer" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="EngineModel" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="EngineSerialNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="EngineManufactureDate" type="xs:dateTime" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="VesselData">
+		<xs:sequence>
+			<xs:element name="SCAC" type="xs:string">
+			</xs:element>
+			<xs:element name="GrossTonnage" type="xs:string">
+			</xs:element>
+			<xs:element name="NetTonnage" type="xs:string">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="AdditionalData">
+		<xs:sequence>
+			<xs:element name="NameValuePair" type="NameValuePair" maxOccurs="unbounded">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="NameValuePair">
+		<xs:sequence>
+			<xs:element name="Name" type="xs:string">
+			</xs:element>
+			<xs:element name="Value" type="xs:string">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="TradeParties">
+		<xs:sequence>
+			<xs:element name="TradeParty" type="TradePartyInfo" minOccurs="0" maxOccurs="unbounded"/>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="TradePartyInfo">
+		<xs:sequence>
+			<xs:element name="TradePartyID" type="xs:string">
+			</xs:element>
+			<xs:element name="TradePartyType" type="xs:string">
+			</xs:element>
+			<xs:element name="TradePartyName" type="xs:string" minOccurs="0">
+			</xs:element>
+			<xs:element name="TradePartyAddress" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+	<xs:complexType name="SenderPOCInfo">
+		<xs:sequence>
+			<xs:element name="SenderPOCName" type="xs:string">
+			</xs:element>
+			<xs:element name="SenderPOCEmail" type="xs:string">
+			</xs:element>
+			<xs:element name="SenderPOCPhoneNumber" type="xs:string" minOccurs="0">
+			</xs:element>
+		</xs:sequence>
+	</xs:complexType>
+</xs:schema>

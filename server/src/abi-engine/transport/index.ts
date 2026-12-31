@@ -7,7 +7,7 @@
  */
 import type { AbiTransport } from './contract.js';
 import { MockTransport } from './mockTransport.js';
-import { MqiptTransport } from './mqiptTransport.js';
+import { MqiptTransport, type BridgeChannel } from './mqiptTransport.js';
 
 export type { AbiTransport, BrowsedMessage, SendReceipt, TransportHealth } from './contract.js';
 export { MockTransport } from './mockTransport.js';
@@ -23,7 +23,7 @@ export interface TransportEnv {
   MQIPT_BRIDGE_TOKEN?: string;
 }
 
-export function createTransport(env: TransportEnv, channel: 'abi' | 'air' = 'abi'): AbiTransport {
+export function createTransport(env: TransportEnv, channel: BridgeChannel = 'abi'): AbiTransport {
   const kind = (env.ABI_TRANSPORT ?? 'mock').toLowerCase();
   if (kind === 'mqipt') {
     return new MqiptTransport({

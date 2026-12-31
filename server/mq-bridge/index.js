@@ -79,18 +79,18 @@ if (!(CONFIG.recordDelimiter in DELIMITERS)) {
   console.error(`mq-bridge: MQ_RECORD_DELIMITER must be lf|crlf|none, got '${CONFIG.recordDelimiter}'`);
   process.exit(1);
 }
-const { server, session } = createBridge({ mq, config: CONFIG, channels: CHANNELS });
+const { server, close } = createBridge({ mq, config: CONFIG, channels: CHANNELS });
 
 server.listen(CONFIG.port, () => {
   console.log(
-    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CHANNELS.abi?.send ?? 'off'} receive=${CHANNELS.abi?.receive ?? 'off'} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'}`
+    `mq-bridge listening on :${CONFIG.port} — env=${CONFIG.environment} qmgr=${CONFIG.qmgr} chltab=${process.env.MQCHLTAB} send=${CHANNELS.abi?.send ?? 'off'} receive=${CHANNELS.abi?.receive ?? 'off'} delimiter=${CONFIG.recordDelimiter} air=${CHANNELS.air ? 'on' : 'off'} dis=${CHANNELS.dis ? 'on' : 'off'}`
   );
 });
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     server.close(() => {
-      session.reset().finally(() => process.exit(0));
+      close().finally(() => process.exit(0));
     });
   });
 }

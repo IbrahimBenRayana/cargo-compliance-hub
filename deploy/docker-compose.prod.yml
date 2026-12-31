@@ -117,6 +117,11 @@ services:
       # production stays off until CBP certifies us for Air AMS.
       AIR_AMS_NATIVE: ${AIR_AMS_NATIVE:-off}
       AIR_AMS_PROD_ENABLED: ${AIR_AMS_PROD_ENABLED:-false}
+      # Documents to CBP (docs/specs/dis.md): off | staff | all. Production and
+      # test sends each stay off until CBP is ready and Ibrahim says go.
+      DIS_NATIVE: ${DIS_NATIVE:-off}
+      DIS_PROD_ENABLED: ${DIS_PROD_ENABLED:-false}
+      DIS_CERT_SEND: ${DIS_CERT_SEND:-false}
       # FDA data on entries (docs/specs/fda-pga.md): off | staff | all; production
       # stays off until the CBP client rep confirms FDA authorization.
       FDA_PGA: ${FDA_PGA:-off}
@@ -285,6 +290,9 @@ services:
       # set both in the VPS .env once CBP assigns them; empty keeps air off.
       MQ_AIR_SEND_QUEUE:    ${MQ_AIR_SEND_QUEUE:-}
       MQ_AIR_RECEIVE_QUEUE: ${MQ_AIR_RECEIVE_QUEUE:-}
+      # Document Image System queue pair (docs/specs/dis.md). The same: both or neither, no default.
+      MQ_DIS_SEND_QUEUE:    ${MQ_DIS_SEND_QUEUE:-}
+      MQ_DIS_RECEIVE_QUEUE: ${MQ_DIS_RECEIVE_QUEUE:-}
       # CERT-proven framing: 80-byte records with no delimiter.
       MQ_RECORD_DELIMITER: ${MQ_RECORD_DELIMITER:-none}
       # CMS keystore path WITHOUT the .kdb extension (GSKit convention).

@@ -13,6 +13,10 @@ const BROWSE_TURN_MS = 90000;
 /** Bytes of unreadable messages sent along with one pull. */
 const MAX_UNREADABLE_BYTES = 8 * 1024 * 1024;
 
+/** Largest request. A DIS message has a file in it, so its sends may be larger. */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_DIS_BODY_BYTES = 24 * 1024 * 1024;
+
 const DELIMITERS = { lf: '\n', crlf: '\r\n', none: '' };
 
 /** mq is the ibmmq module, or a stand-in for tests. */
@@ -32,16 +36,21 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
 
   const DELIMITER = DELIMITERS[CONFIG.recordDelimiter];
   const session = new MqSession(mq, CONFIG);
+  /** DIS has a connection of its own: calls on one connection wait for each other, and a 14 MB send takes long enough to make a filing time out. */
+  const disSession = new MqSession(mq, CONFIG);
 
   /** Run an MQ operation; on failure reset the session so the next call reconnects. */
-  async function withSession(fn) {
+  async function using(s, fn) {
     try {
-      return await fn(session);
+      return await fn(s);
     } catch (err) {
-      await session.reset();
+      await s.reset();
       throw err;
     }
   }
+  const withSession = (fn) => using(session, fn);
+  /** A read blocks this whole process while a send on the same connection runs, so with DIS they take turns. */
+  const withChannel = (ch, fn) => (ch.name === 'dis' ? oneAtATime('dis connection', () => using(disSession, fn)) : withSession(fn));
 
   /** Two pulls of one queue share its browse position, so they take turns. A pull that hangs holds up the next only for a while. */
   const turns = new Map();
@@ -84,13 +93,13 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     res.end(payload);
   };
 
-  const readBody = (req) =>
+  const readBody = (req, limit) =>
     new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
       req.on('data', (c) => {
         size += c.length;
-        if (size > 8 * 1024 * 1024) {
+        if (size > limit) {
           reject(badRequest('request body too large'));
           req.destroy();
           return;
@@ -112,7 +121,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     'GET /health': async (_body, query) => {
       const ch = channelOf(query.get('channel'));
       try {
-        await withSession(async (s) => {
+        await withChannel(ch, async (s) => {
           await s.open(ch.send, false);
           await s.open(ch.receive, true);
         });
@@ -131,11 +140,11 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     'POST /send': async (body) => {
       const ch = channelOf(body.channel);
       if (ch.raw) {
-        // Air: the complete Type-B message, sent byte for byte.
-        if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > 1024 * 1024) {
-          return refused(400, 'text must be the complete air message (non-empty string)');
+        // Air: the complete Type-B message. DIS: the complete XML. Sent byte for byte.
+        if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > ch.maxText) {
+          return refused(400, `text must be the complete ${ch.name} message (non-empty string, up to ${ch.maxText} characters)`);
         }
-        const messageId = await withSession((s) => s.put(ch.send, body.text, body.correlationId));
+        const messageId = await withChannel(ch, (s) => s.put(ch.send, body.text, body.correlationId));
         return { status: 200, body: { messageId } };
       }
       if (!Array.isArray(body.lines) || body.lines.length === 0 || !body.lines.every((l) => typeof l === 'string')) {
@@ -179,7 +188,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
         : { msgId: m.msgId, lines: messageToLines(m.text), raw: m.raw });
       const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 0, 0), 60000);
       const max = Math.min(Math.max(Number(body.max) || 25, 1), 100);
-      const found = await oneAtATime(ch.receive, () => withSession(async (s) => {
+      const found = await oneAtATime(ch.receive, () => withChannel(ch, async (s) => {
         const out = { readable: [], unreadable: [], emptied: true };
         const deadline = Date.now() + timeoutMs;
         let first = await s.browseOne(ch.receive, true);
@@ -215,7 +224,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
       if (ids.length === 0 || ids.length > 100 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f]{48}$/.test(id))) {
         return refused(400, 'msgIds must be 1-100 hex MQ message ids (48 chars)');
       }
-      const result = await withSession(async (s) => {
+      const result = await withChannel(ch, async (s) => {
         const acked = [];
         const missing = [];
         for (const id of ids) ((await s.ackById(ch.receive, id)) ? acked : missing).push(id);
@@ -253,7 +262,10 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     const handler = handlers[route];
     if (!handler) return json(res, 404, refused(404, `no route ${route}`).body);
     try {
-      const body = req.method === 'POST' ? await readBody(req) : {};
+      // Named in the address too, because the limit has to be known before the body is read.
+      const large = route === 'POST /send' && url.searchParams.get('channel') === 'dis';
+      const body = req.method === 'POST' ? await readBody(req, large ? MAX_DIS_BODY_BYTES : MAX_BODY_BYTES) : {};
+      if (large && body.channel !== 'dis') throw badRequest('the channel in the address and in the body differ');
       const result = await handler(body, url.searchParams);
       json(res, result.status, result.body);
     } catch (err) {
@@ -264,7 +276,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     }
   });
 
-  return { server, session };
+  return { server, close: () => Promise.all([session.reset(), disSession.reset()]) };
 }
 
 module.exports = { createBridge, DELIMITERS };

@@ -25,7 +25,7 @@ import logger from '../../config/logger.js';
 import { escapeHtml, sendMail } from '../email.js';
 import { notifyOrThrow } from '../notifications.js';
 import { AIR_ENTITY, AIR_UNREADABLE, ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
-import { scopeWhere } from './dispatcher.js';
+import { DIS_APPLICATION, scopeWhere, type DispatchScope } from './dispatcher.js';
 import { isChange } from './latestSend.js';
 import { SEND_INTERRUPTED } from './stuckSends.js';
 
@@ -35,7 +35,7 @@ const PAGE = 200;
 const UNPLACED_HOURS = 2;
 
 /** What CBP answers each send with. */
-export const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], SE: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'] };
+export const ANSWERED_BY: Record<string, string[]> = { SF: ['SN'], AE: ['AX'], HP: ['SX'], SE: ['SX'], QP: ['QT'], WP: ['WT'], CQ: ['C1'], FSQ: ['FSC', 'FER'], [DIS_APPLICATION]: [DIS_APPLICATION] };
 
 /** The notices that could be about a send whose CBP number we never learned. */
 const NOTICES: Record<string, string[]> = { SF: ['SA'], QP: ['NS'], WP: ['NS'] };
@@ -45,7 +45,7 @@ export function couldBeAbout(tx: CbpTransmission): (application: string | null) 
   const numbered = tx.entryNumber ?? tx.isfTransactionNumber ?? tx.inbondNumber ?? tx.awbKey;
   const kinds = [...(ANSWERED_BY[tx.application] ?? []), ...(isAir(tx) ? ['FER', AIR_UNREADABLE] : []), ...(numbered ? [] : NOTICES[tx.application] ?? [])];
   // Without an application it is too garbled to say; in the air queue that is AIR_UNREADABLE.
-  return (application) => (application ? kinds.includes(application.trim()) : !isAir(tx));
+  return (application) => (application ? kinds.includes(application.trim()) : queueOf(tx) === 'abi');
 }
 
 const AIR_MESSAGES: string[] = [...STANDARD_MESSAGE_IDENTIFIERS];
@@ -64,7 +64,8 @@ const forStaffOnly = (reason: Reason): reason is StaffOnly => reason === 'LATE' 
 /** Good news for the customer: staff hear it only when customers do not. */
 const CAN_SEND_AGAIN: Reason[] = ['NOT_SENT', 'NOT_RECEIVED'];
 interface Alert { reason: Reason; tx: CbpTransmission }
-interface AnswersRead { abi: boolean; air: boolean }
+/** Which queues were read to their end. One that is not named was not. */
+export type AnswersRead = { abi: boolean; air: boolean; dis?: boolean };
 
 export async function flagUnansweredTransmissions(read: AnswersRead, now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - NO_ANSWER_MINUTES * 60_000);
@@ -171,16 +172,17 @@ export const answeredAfterAll = (t: { status: string; lastError: string | null; 
 export const UNSOLICITED = ['SO', 'SA', 'NS', 'UC', 'FSN', 'FSI'];
 
 export const isAir = (tx: { application: string }): boolean => AIR_MESSAGES.includes(tx.application);
+/** Where the answer to a send arrives. */
+export const queueOf = (tx: { application: string }): DispatchScope => (isAir(tx) ? 'air' : tx.application === DIS_APPLICATION ? 'dis' : 'abi');
 
 async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): Promise<Silence> {
   if (reason === 'NOT_SENT' || forStaffOnly(reason)) return 'SILENT';
   if (reason === 'NOT_RECEIVED') return (await mayHaveAnswered(tx, read, now)) ? 'UNREAD' : 'SILENT';
   if (await holdsAnswer({ tx, reason })) return 'UNAPPLIED';
   if (reason === 'UNKNOWN') return 'SILENT'; // told at once
-  const air = isAir(tx);
-  if (!(air ? read.air : read.abi)) return 'UNREAD';
+  if (!read[queueOf(tx)]) return 'UNREAD';
   if (now.getTime() - tx.createdAt.getTime() > UNPLACED_HOURS * 3_600_000) return 'SILENT';
-  return (await holdsUnplaced(tx, reason, air)) ? 'UNREAD' : 'SILENT';
+  return (await holdsUnplaced(tx, reason)) ? 'UNREAD' : 'SILENT';
 }
 
 /**
@@ -188,13 +190,12 @@ async function silenceOf({ tx, reason }: Alert, read: AnswersRead, now: Date): P
  * Also when staff reviewed that message: what they found may be that it is the answer.
  */
 async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date): Promise<boolean> {
-  const air = isAir(tx);
-  if (!(air ? read.air : read.abi)) return true;
+  if (!read[queueOf(tx)]) return true;
   if (now.getTime() - tx.updatedAt.getTime() > UNPLACED_HOURS * 3_600_000) return false;
   const rows = await prisma.cbpInboundMessage.findMany({
     where: {
       environment: tx.environment,
-      AND: [scopeWhere(air ? 'air' : 'abi'), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }],
+      AND: [scopeWhere(queueOf(tx)), { OR: [{ userDataTag: null }, { userDataTag: tx.userDataTag }] }],
       // Those from before were read by our staff when they decided, which is when this row last changed.
       OR: [{ dispatchedAt: null, receivedAt: { gte: tx.createdAt } }, { matchedEntityType: null, receivedAt: { gte: tx.updatedAt } }],
     },
@@ -205,7 +206,7 @@ async function mayHaveAnswered(tx: CbpTransmission, read: AnswersRead, now: Date
 }
 
 /** An answer of the right kind that is not applied to anything, or one too garbled to say what it is (such as the refusal of a whole batch). */
-async function holdsUnplaced(tx: CbpTransmission, reason: Reason, air: boolean): Promise<boolean> {
+async function holdsUnplaced(tx: CbpTransmission, reason: Reason): Promise<boolean> {
   const kinds = reason === 'RELEASE' ? ['SX', 'SO'] : ANSWERED_BY[tx.application] ?? [];
   const rows = await prisma.cbpInboundMessage.findMany({
     where: {
@@ -213,7 +214,7 @@ async function holdsUnplaced(tx: CbpTransmission, reason: Reason, air: boolean):
       receivedAt: { gte: tx.createdAt },
       matchedEntityType: null,
       reviewedAt: null, // staff know what it is about
-      OR: [{ application: { in: air ? [...kinds, AIR_UNREADABLE] : kinds } }, ...(air ? [] : [{ application: null }])],
+      OR: [{ application: { in: isAir(tx) ? [...kinds, AIR_UNREADABLE] : kinds } }, ...(queueOf(tx) === 'abi' ? [{ application: null }] : [])],
     },
     select: { userDataTag: true },
   });
@@ -265,7 +266,7 @@ async function stillTrue({ tx, reason }: Alert, cutoff: Date): Promise<boolean> 
 
 const WHAT: Record<string, string> = {
   SF: 'ISF', AE: 'entry', HP: 'cargo release', SE: 'cargo release', QP: 'in-bond', WP: 'in-bond event',
-  FRI: 'air waybill', FRC: 'air waybill change', FRX: 'air waybill cancellation', FSQ: 'air waybill status query', CQ: 'bill lookup',
+  FRI: 'air waybill', FRC: 'air waybill change', FRX: 'air waybill cancellation', FSQ: 'air waybill status query', CQ: 'bill lookup', [DIS_APPLICATION]: 'document',
 };
 
 /** What was sent, and whether it was about something CBP already holds. */

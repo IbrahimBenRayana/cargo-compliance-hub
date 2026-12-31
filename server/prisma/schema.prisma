@@ -49,6 +49,7 @@ model Organization {
   manifestQueries   ManifestQuery[]
   abiDocuments      AbiDocument[]
   cargoReleases     CargoRelease[]
+  disSubmissions    DisSubmission[]
   trackedShipments  TrackedShipment[]
   apiKeys           ApiKey[]
   htsClassifications HtsClassification[]
@@ -153,6 +154,7 @@ model User {
   invitations             OrgInvitation[]          @relation("InvitationCreator")
   uploadedDocs            FilingDocument[]         @relation("DocumentUploader")
   storedDocuments         Document[]               @relation("StoredDocumentUploader")
+  disSubmissions          DisSubmission[]
   clientsCreated          Client[]
   clientPowersCreated     ClientPowerOfAttorney[]
   clientChecksCreated     ClientImporterCheck[]
@@ -845,6 +847,7 @@ model Document {
   organization Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
   uploadedBy   User?          @relation("StoredDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   links        DocumentLink[]
+  disSubmissions DisSubmission[]
 
   @@index([orgId, createdAt])
   @@map("documents")
@@ -1394,6 +1397,7 @@ model AbiDocument {
   notifications  Notification[]
   shipmentCharge ShipmentCharge?
   cargoRelease   CargoRelease?
+  disSubmissions DisSubmission[]
   pgaStatusEvents PgaStatusEvent[]
 
   @@index([orgId, status])
@@ -1442,6 +1446,53 @@ model CargoRelease {
   @@index([entryNumber])
   @@index([orgId, summaryDue])
   @@map("cargo_releases")
+}
+
+/// One document sent once to CBP's Document Image System (docs/specs/dis.md).
+/// Its cbp_transmissions row (entity_type dis_submission) says whether it left,
+/// and that row's user_data_tag is the MessageID CBP repeats.
+model DisSubmission {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId         String   @map("org_id") @db.Uuid
+  abiDocumentId String?  @map("abi_document_id") @db.Uuid
+  documentId    String?  @map("document_id") @db.Uuid
+  /// DocumentID in the message. Its own id, or that of the submission it replaces or withdraws.
+  disDocumentId String   @map("dis_document_id") @db.VarChar(50)
+  /// ADD | REPLACE | DELETE
+  action        String   @db.VarChar(7)
+  label         String   @db.VarChar(100)
+  /// Agencies named besides the one that owns the document.
+  agencies      String[] @default([])
+  fileName      String   @map("file_name") @db.VarChar(200)
+  /// The file as sent. Null for a withdrawal.
+  fileSha256    String?  @map("file_sha256") @db.VarChar(64)
+  fileBytes     Int?     @map("file_bytes")
+  /// CBPRequestID: CBP's number, UNSOLICITED or UNKNOWN.
+  requestId     String   @map("request_id") @db.VarChar(30)
+  reference     String?  @db.VarChar(50)
+  /// The certification test it was sent for (services/dis/cert.ts).
+  certTest      String?  @map("cert_test") @db.VarChar(30)
+
+  /// What CBP said: WAITING | RECEIVED | REFUSED | UNDER_REVIEW | ACCEPTED | REJECTED. RECEIVED is no approval.
+  state       String    @default("WAITING") @db.VarChar(12)
+  cbpTexts    String[]  @default([]) @map("cbp_texts")
+  validatedAt DateTime? @map("validated_at") @db.Timestamptz()
+  reviewedAt  DateTime? @map("reviewed_at") @db.Timestamptz()
+
+  createdById String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  abiDocument  AbiDocument? @relation(fields: [abiDocumentId], references: [id], onDelete: SetNull)
+  document     Document?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([orgId, createdAt])
+  @@index([abiDocumentId])
+  @@index([documentId])
+  @@index([disDocumentId])
+  @@map("dis_submissions")
 }
 
 // ─── Container Tracking (Terminal 49) ─────────────────────
