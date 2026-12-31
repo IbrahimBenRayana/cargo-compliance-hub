@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeAirBill, makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
 import { env } from '../../config/env.js';
 import { prisma } from '../../config/database.js';
+import { clientOwner, sealPun } from '../../services/cbp/payer.js';
 import { uploadsDir } from '../../services/docExtraction/store.js';
 import auditPacks from '../auditPacks.js';
 
@@ -375,6 +376,16 @@ describe('many at once', () => {
     expect(files['index.html'].toString()).toContain(mine.houseBol!);
     expect(files['index.html'].toString()).not.toContain(theirs.houseBol!);
     expect(await size(b, `?client=${client.id}&first=2026-04-01&last=2026-04-30`)).toMatchObject({ filings: 0, problem: null });
+  });
+
+  it('of a client: its payer unit number as ••••17, never the number or its sealed form', async () => {
+    const { b, client } = await withClient();
+    await prisma.client.update({ where: { id: client.id }, data: sealPun(clientOwner(client.id), '904417') });
+    const sealed = (await prisma.client.findUniqueOrThrow({ where: { id: client.id } })).payerUnitNumberEnc!;
+    const page = (await read(await many(b, `/?client=${client.id}`)))['client/index.html'].toString();
+    expect(page).toContain('••••17');
+    expect(page).not.toContain('904417');
+    expect(page).not.toContain(sealed.split(':')[2]);
   });
 
   it('refuses another company’s client, a period without an end, and what is no day', async () => {

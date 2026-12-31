@@ -1307,6 +1307,17 @@ export interface OrgCbpIdentity {
   environment: 'NONE' | 'CERT' | 'PROD';
   /** The org's own CTPAT status as a filer (self-attested). */
   ctpatStatus: CtpatStatus;
+  /** How the org pays its own statements; only while CBP_STATEMENTS shows them. */
+  statements?: OrgStatementPayer;
+}
+
+export interface OrgStatementPayer {
+  achMethod: 'DEBIT' | 'CREDIT' | 'NONE' | null;
+  pmsEnrolled: boolean | null;
+  statementBranch: string | null;
+  achRefundSetUp: boolean | null;
+  /** ••••12. Sent back as it came, it is kept; empty clears it. */
+  payerUnitNumber: string | null;
 }
 
 export interface AdminPriceOverrides {
@@ -2160,6 +2171,10 @@ export const organizationApi = {
       method: 'PATCH',
       body: JSON.stringify({ ctpatStatus }),
     });
+  },
+
+  setStatementPayer(change: Partial<OrgStatementPayer>) {
+    return apiFetch<{ statements: OrgStatementPayer }>('/api/v1/organization/cbp/statements', { method: 'PATCH', body: JSON.stringify(change) });
   },
 
   setIsfFilerDefault(isfFilerModeDefault: 'SIGMA' | 'CLIENT') {

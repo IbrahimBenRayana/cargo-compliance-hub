@@ -20,6 +20,8 @@ import logger from '../config/logger.js';
 import { env } from '../config/env.js';
 import { loadOrgCbpConfig, resolveIsfFiler, SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
 import { CTPAT_STATUSES } from '../services/cbp/ctpatRules.js';
+import { orgDetailsSchema, orgStatementDetails, setOrgStatementDetails } from '../services/cbp/payer.js';
+import { seesRollout } from '../services/rollout.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -434,8 +436,26 @@ router.get('/cbp', async (req: AuthRequest, res: Response): Promise<void> => {
       sigmaFilerCode: SIGMA_FILER_CODE,
       environment: env.CBP_ENVIRONMENT,
       ctpatStatus: (await prisma.organization.findUnique({ where: { id: req.user!.orgId }, select: { ctpatStatus: true } }))?.ctpatStatus ?? 'UNKNOWN',
+      // Who pays the org's own statements (docs/specs/cbp-ach.md), while CBP_STATEMENTS shows them.
+      ...(seesRollout(env.CBP_STATEMENTS, !!req.user!.isPlatformAdmin) && { statements: await orgStatementDetails(req.user!.orgId) }),
     },
   });
+});
+
+// PATCH /api/v1/organization/cbp/statements: owners and admins say how the org pays its own
+// statements (types 2 and 6) and set its payer unit number. Not there while CBP_STATEMENTS is off.
+router.patch('/cbp/statements', requireRole('owner', 'admin'), async (req: AuthRequest, res: Response): Promise<void> => {
+  if (!seesRollout(env.CBP_STATEMENTS, !!req.user!.isPlatformAdmin)) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  const parsed = orgDetailsSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => ({ field: i.path.join('.') || (i.code === 'unrecognized_keys' ? i.keys.join(', ') : ''), message: i.message }));
+    res.status(422).json({ error: issues[0].message, code: 'INVALID', issues });
+    return;
+  }
+  res.json({ statements: await setOrgStatementDetails(actorOf(req), req.user!.orgId, req.user!.id, parsed.data) });
 });
 
 // PATCH /api/v1/organization/cbp/ctpat — owners/admins state the org's own

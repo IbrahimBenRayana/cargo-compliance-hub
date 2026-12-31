@@ -25,8 +25,11 @@ const VERSION = 'v1';
 
 let cachedKey: Buffer | null = null;
 
-/** Resolve (and memoize) the 32-byte encryption key. */
-function getKey(): Buffer {
+/**
+ * Resolve (and memoize) the 32-byte encryption key. Other sealed fields
+ * derive their own key from it (services/cbp/payer.ts), never use it as is.
+ */
+export function getKey(): Buffer {
   if (cachedKey) return cachedKey;
 
   if (env.MFA_ENC_KEY) {

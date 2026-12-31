@@ -11,13 +11,14 @@ const powers = vi.hoisted(() => ({ name: 'powers', list: vi.fn() }));
 const bonds = vi.hoisted(() => ({ name: 'bonds', list: vi.fn() }));
 const suppliers = vi.hoisted(() => ({ name: 'suppliers', list: vi.fn(), seen: vi.fn() }));
 const checks = vi.hoisted(() => ({ name: 'checks', list: vi.fn() }));
-const auth = vi.hoisted(() => ({ role: 'operator', on: true }));
+const auth = vi.hoisted(() => ({ role: 'operator', on: true, statements: false }));
 vi.mock('@/api/client', () => ({ clientsApi: api, powersApi: powers, importerChecksApi: checks, bondsApi: bonds, suppliersApi: suppliers }));
-vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: auth.on } } }) }));
+vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: auth.on, cbpStatements: auth.statements } } }) }));
 
 const CLIENT: Client = {
   id: 'c1', version: 3, name: 'Acme Imports', legalForm: 'LLC', archivedAt: null, notes: null, address1: '1 Main St', address2: null, city: 'Austin', state: 'TX', postalCode: '78701', country: 'US',
-  nonResident: false, residentAgent: null, paymentType: '7', payerUnitNumber: '123456', form5106OnFile: true, form5106Date: '2026-03-01',
+  nonResident: false, residentAgent: null, paymentType: '7', payerUnitNumber: '••••56', form5106OnFile: true, form5106Date: '2026-03-01',
+  achMethod: 'DEBIT', pmsEnrolled: true, statementBranch: 'A1', achRefundSetUp: null, brokerPaysStatements: false,
   numbers: [{ id: 'n1', number: '12-3456789', numberType: 'EI', nameOnFile: 'ACME', isMain: true }, { id: 'n2', number: '260101-12345', numberType: 'ANI', nameOnFile: null, isMain: false }],
   contacts: [{ id: 'k1', name: 'Ann', role: null, email: 'ann@example.test', phone: null }],
 };
@@ -47,7 +48,7 @@ const value = (label: string | RegExp, nth = 0) => (screen.getAllByLabelText(lab
 
 beforeEach(() => {
   vi.clearAllMocks();
-  Object.assign(auth, { role: 'operator', on: true });
+  Object.assign(auth, { role: 'operator', on: true, statements: false });
   api.search.mockResolvedValue(page([row()]));
   api.get.mockResolvedValue({ client: CLIENT });
   powers.list.mockResolvedValue([]);
@@ -202,6 +203,59 @@ describe('adding a client', () => {
     expect(screen.getAllByLabelText('Email')[1]).toHaveAccessibleDescription('This is not an email address.');
     expect(screen.getByLabelText(/^Name \(required\)/)).toHaveAccessibleDescription('Enter the name.');
     expect(value('Email', 1)).toBe('nope');
+  });
+});
+
+describe('the payer unit number and how statements are paid', () => {
+  it('an operator sees the number as ••••56, cannot change it, and the save sends it back as it came', async () => {
+    api.update.mockResolvedValue({ client: { ...CLIENT, version: 4, city: 'Boston' } });
+    show('/clients/c1');
+    await waitFor(() => expect(value('Payer unit number')).toBe('••••56'));
+    expect(screen.getByLabelText('Payer unit number')).toBeDisabled();
+    expect(screen.getByLabelText('Payer unit number')).toHaveAccessibleDescription('Only an owner or admin changes it.');
+    type('City', 'Boston');
+    press('Save changes');
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(api.update.mock.calls[0][2].payerUnitNumber).toBe('••••56');
+  });
+
+  it('an admin types a new one to change it', async () => {
+    auth.role = 'admin';
+    api.update.mockResolvedValue({ client: { ...CLIENT, version: 4, payerUnitNumber: '••••17' } });
+    show('/clients/c1');
+    await waitFor(() => expect(value('Payer unit number')).toBe('••••56'));
+    expect(screen.getByLabelText('Payer unit number')).toHaveAccessibleDescription('Type a new one to change it.');
+    type('Payer unit number', '904417');
+    press('Save changes');
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(api.update.mock.calls[0][2].payerUnitNumber).toBe('904417');
+  });
+
+  it('while statements are off, the form neither shows nor sends how they are paid', async () => {
+    api.update.mockResolvedValue({ client: { ...CLIENT, version: 4 } });
+    show('/clients/c1');
+    await waitFor(() => expect(value('City')).toBe('Austin'));
+    expect(screen.queryByLabelText('ACH payment')).toBeNull();
+    type('City', 'Boston');
+    press('Save changes');
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    for (const k of ['achMethod', 'pmsEnrolled', 'statementBranch', 'achRefundSetUp', 'brokerPaysStatements']) expect(api.update.mock.calls[0][2]).not.toHaveProperty(k);
+  });
+
+  it('with statements on, they are shown and saved, and a wrong one is marked', async () => {
+    auth.statements = true;
+    api.update.mockRejectedValue(refuse(422, { code: 'INVALID', error: 'x', issues: [{ field: 'client.statementBranch', message: 'A statement branch has 2 letters or digits.' }] }));
+    show('/clients/c1');
+    await waitFor(() => expect(value('ACH payment')).toBe('DEBIT'));
+    expect(value('Statement branch')).toBe('A1');
+    type('ACH payment', 'CREDIT');
+    type('Statement branch', 'b2');
+    type('Refunds by ACH set up', 'yes');
+    fireEvent.click(screen.getByLabelText(/We pay this client’s statements/));
+    press('Save changes');
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(api.update.mock.calls[0][2]).toMatchObject({ achMethod: 'CREDIT', pmsEnrolled: true, statementBranch: 'B2', achRefundSetUp: true, brokerPaysStatements: true });
+    expect(await screen.findByLabelText('Statement branch')).toHaveAccessibleDescription('A statement branch has 2 letters or digits.');
   });
 });
 

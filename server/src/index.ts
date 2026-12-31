@@ -49,6 +49,7 @@ import manifestQueryRoutes from './routes/manifestQuery.js';
 import abiDocumentsRoutes from './routes/abiDocuments.js';
 import approvalRoutes from './routes/approvals.js';
 import statementRoutes from './routes/statements.js';
+import { sealPayerUnitNumbers } from './services/cbp/payer.js';
 import historyRoutes from './routes/history.js';
 import auditPackRoutes from './routes/auditPacks.js';
 import importerProfilesRoutes from './routes/importerProfiles.js';
@@ -266,6 +267,9 @@ async function main() {
 
     // Keep tier capabilities in the plans table aligned with the code.
     await syncPlansFromTiers();
+
+    // Payer unit numbers saved in the clear before they were encrypted (docs/specs/cbp-ach.md).
+    await sealPayerUnitNumbers().catch((err) => console.error('[CBP] Could not seal payer unit numbers:', (err as Error).message));
 
     const server = app.listen(env.PORT, () => {
       console.log(`🚀 MyCargoLens API running on http://localhost:${env.PORT}`);
