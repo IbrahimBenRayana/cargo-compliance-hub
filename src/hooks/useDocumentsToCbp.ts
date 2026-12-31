@@ -21,7 +21,8 @@ export function useDocumentPreview(entryId: string, input: DocumentToCbp | null)
     return () => clearTimeout(later);
   }, [wanted]);
   const { data, error } = useQuery({
-    queryKey: ['documents', 'preview', entryId, asked], queryFn: () => entryDocumentsApi.preview(entryId, JSON.parse(asked) as DocumentToCbp), enabled: asked !== 'null', retry: false, staleTime: 60_000, gcTime: 0,
+    // Not under 'documents': a send reads those again, and this one would then be told it was already sent.
+    queryKey: ['document-preview', entryId, asked], queryFn: () => entryDocumentsApi.preview(entryId, JSON.parse(asked) as DocumentToCbp), enabled: asked !== 'null', retry: false, staleTime: 60_000, gcTime: 0,
   });
   return asked === wanted ? { data, error } : { data: undefined, error: null };
 }

@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { prisma, store } = vi.hoisted(() => {
   const store = { logs: [] as any[], tx: [] as any[], filings: [] as any[], entries: [] as any[] };
+  const typed = (r: any, w: any) => !w.entityType || (w.entityType.in ? w.entityType.in.includes(r.entityType) : w.entityType === r.entityType);
   const pick = (rows: any[], { where = {}, take, skip = 0 }: any) => rows
     .filter((r) => (!where.orgId || r.orgId === where.orgId)
       && (!where.id?.in || where.id.in.includes(r.id))
-      && (!where.entityType || (where.entityType.in ? where.entityType.in.includes(r.entityType) : where.entityType === r.entityType))
+      && typed(r, where)
+      && (!where.OR || where.OR.some((w: any) => typed(r, w) && (!w.priorState || !!r.priorState)))
       && (!where.entityId || r.entityId === where.entityId)
       && (!where.filingId || r.filingId === where.filingId)
       && (!where.method?.not || r.method !== where.method.not))
@@ -82,8 +84,13 @@ describe('GET /submission-logs', () => {
   });
 
   it('leaves out certification console traffic', async () => {
-    store.tx = [sent(1, { entityType: 'cert_transmission' })];
+    store.tx = [sent(1, { entityType: 'cert_transmission' }), sent(2, { application: 'DIS', entityType: 'dis_submission', entityId: 'd1' })];
     expect((await list()).pagination.total).toBe(0);
+  });
+
+  it('shows a document sent for an entry', async () => {
+    store.tx = [sent(1, { application: 'DIS', entityType: 'dis_submission', entityId: 'd1', entryNumber: 'QA100001234', priorState: { kind: 'dis_submission' } })];
+    expect((await list()).data[0].cbp).toMatchObject({ what: 'Document', reference: 'QA100001234' });
   });
 
   it('pages both sources as one list, newest first, nothing lost or repeated', async () => {

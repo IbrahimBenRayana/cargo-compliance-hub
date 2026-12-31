@@ -56,6 +56,9 @@ it('shows what CBP will see, and sends only on the button', async () => {
   fireEvent.click(dialog.getByRole('button', { name: 'Send to CBP' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(cbp.send).toHaveBeenCalledExactlyOnceWith('e1', { submissionId: expect.any(String), documentId: 'd1', label: 'COMMERCIAL_INVOICE', agencies: [], request: { kind: 'unsolicited' } });
+  // Not checked again after it went: the answer would be that it was already sent.
+  await new Promise((r) => setTimeout(r, 400));
+  expect(cbp.preview).toHaveBeenCalledTimes(1);
   // What went is what was shown.
   expect(cbp.send.mock.calls[0][1].submissionId).toBe(cbp.preview.mock.calls.at(-1)![1].submissionId);
 });
