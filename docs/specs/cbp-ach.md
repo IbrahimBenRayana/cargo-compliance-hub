@@ -1,6 +1,6 @@
 # Spec: paying CBP by statement and ACH
 
-Status: draft, Dec 31 2026. Not approved. Nothing here is proven at CBP yet.
+Status: approved Dec 31 2026 (D1-D8 as recommended). Nothing here is proven at CBP yet.
 
 This replaces Phase 2 (PF statements) of `docs/specs/cbp-status-and-statements.md`, which stayed unbuilt (its decision D3).
 
@@ -120,7 +120,7 @@ Which PUN pays which statement (the filer answers for it, 19 CFR 24.25(b)(2); an
 - Types 3, 5, 7, 8 (by importer): the PUN of the client whose importer number matches the statement (Q3 pos 26-37; without the suffix for 5 and 8), found through `client_importer_numbers`, or the org's own when the org marks that it pays for this client.
 - Refused when the statement maps to more than one client, to none, or to a client whose method disagrees. The payer's name is shown next to the masked PUN.
 
-**Never under our own filer code.** A statement under a MyCargoLens filer code (S7P or any other of ours) would make Sigma the statement filer and the payer. Statement payment types are refused in the wizard for any entry filed under one of our filer codes, and again at send: the PT statement filer must be the customer's own filer code.
+**Never under our own filer code.** A statement under a MyCargoLens filer code (S7P or any other of ours) would make Sigma the statement filer and the payer. Statement payment types are refused in the wizard for any entry filed under one of our filer codes, and again at send: the PT statement filer must be the customer's own filer code. The one exception is our own certification testing in CERT, which CBP runs under our filer code.
 
 ### Per entry: the wizard
 
