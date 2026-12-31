@@ -21,7 +21,7 @@ import { answersRead, processInbound } from './inboundJob.js';
 import { isChange } from './latestSend.js';
 import { heldSend, repeatsRejection } from './releaseVerdicts.js';
 import { summarizeResponse } from './responses.js';
-import { UNSOLICITED, couldBeAbout, isAir } from './unanswered.js';
+import { UNSOLICITED, couldBeAbout, isAir, queueOf, type AnswersRead } from './unanswered.js';
 import { restore, type PriorState } from './unsentRollback.js';
 
 /** CBP usually answers within minutes; before this, waiting is the better answer. */
@@ -67,7 +67,7 @@ export async function resolveSend(request: ResolveRequest): Promise<ResolveResul
   }
 }
 
-async function decide(db: Prisma.TransactionClient, request: ResolveRequest, read: { abi: boolean; air: boolean } | null) {
+async function decide(db: Prisma.TransactionClient, request: ResolveRequest, read: AnswersRead | null) {
   // Answers, and a second person deciding, wait here until this is done.
   await db.$queryRaw`SELECT id FROM cbp_transmissions WHERE id = ${request.id}::uuid FOR UPDATE`;
   const tx = await db.cbpTransmission.findUnique({ where: { id: request.id } });
@@ -101,10 +101,10 @@ async function decide(db: Prisma.TransactionClient, request: ResolveRequest, rea
 }
 
 /** Returns the messages staff had to read first. */
-async function requireNoAnswer(db: Prisma.TransactionClient, tx: CbpTransmission, started: Date, reviewed: string[], read: { abi: boolean; air: boolean } | null): Promise<string[]> {
+async function requireNoAnswer(db: Prisma.TransactionClient, tx: CbpTransmission, started: Date, reviewed: string[], read: AnswersRead | null): Promise<string[]> {
   if (Date.now() - started.getTime() < RESOLVE_AFTER_MINUTES * 60_000) refuse('TOO_SOON', `Wait ${RESOLVE_AFTER_MINUTES} minutes after the send: CBP may still answer.`);
   if (tx.sendProtocol !== 2 && !tx.priorState) refuse('NOT_RESTORABLE', 'An earlier version of the app sent this and did not keep what to put back. A developer has to settle it.');
-  if (!(isAir(tx) ? read?.air : read?.abi)) refuse('QUEUE_NOT_READ', 'The CBP queue could not be read to its end just now, so an answer may be waiting there. Try again in a minute. If it stays like this, look under Unreadable on the CBP traffic page.');
+  if (!read?.[queueOf(tx)]) refuse('QUEUE_NOT_READ', 'The CBP queue could not be read to its end just now, so an answer may be waiting there. Try again in a minute. If it stays like this, look under Unreadable on the CBP traffic page.');
   const held = await heldMessages(db, tx);
   if (held.answers.length > 0) refuse('CBP_ANSWERED', 'We hold a CBP message that shows CBP has this filing, or that is not handled yet.', held.answers);
   if (held.unclear.some((m) => !reviewed.includes(m.id))) refuse('REVIEW_MESSAGES', 'These CBP messages could be about this send. Read them before you decide.', held.unclear);
@@ -166,7 +166,7 @@ async function heldMessages(db: Prisma.TransactionClient, tx: CbpTransmission): 
         { userDataTag: { in: earlierTags } },
         {
           receivedAt: { gte: tx.createdAt },
-          AND: [scopeWhere(air ? 'air' : 'abi')],
+          AND: [scopeWhere(queueOf(tx))],
           OR: [{ dispatchedAt: null }, ...texts.map((n) => ({ rawText: { contains: n } })), { matchedEntityType: null }],
         },
       ],

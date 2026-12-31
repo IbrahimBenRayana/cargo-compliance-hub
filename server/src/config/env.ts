@@ -147,6 +147,14 @@ const envSchema = z.object({
   // CBP's production environment until CBP certifies us.
   AIR_AMS_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
   AIR_AMS_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // Documents to CBP's Document Image System (docs/specs/dis.md): off = nobody
+  // (answers to what was sent are still read), staff = platform admins, all =
+  // every org. Not certified by CBP: DIS_PROD_ENABLED keeps it away from CBP's
+  // production environment, and DIS_CERT_SEND from its test system until CBP is
+  // ready for our tests and Ibrahim says go. Without it they are only built.
+  DIS_NATIVE: z.enum(['off', 'staff', 'all']).default('off'),
+  DIS_PROD_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  DIS_CERT_SEND: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // FDA data on entries (docs/specs/fda-pga.md): off = no PGA data is saved or
   // sent, staff = platform admins, all = every org. FDA_PGA_PROD_ENABLED keeps
   // it away from CBP's production environment until our client rep confirms

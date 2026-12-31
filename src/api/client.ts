@@ -4087,6 +4087,47 @@ export const airCertApi = {
   },
 };
 
+/** Certification tests for documents to CBP (DIS). Platform admins, CBP's test system only (docs/specs/dis.md). */
+export type DisCertNeed = 'entry' | 'bill' | 'request' | 'reference' | 'earlier';
+export interface DisCertTest { id: string; title: string; expected: string; needs: DisCertNeed[] }
+export interface DisCertRequest {
+  test: string;
+  entryNumber?: string;
+  scac?: string;
+  billNumber?: string;
+  requestId?: string;
+  reference?: string;
+  earlierId?: string;
+}
+export interface DisCertPreview { xml: string; fileName: string; file: { bytes: number; sha256: string } | null; messageBytes: number }
+export interface DisCertSent {
+  id: string;
+  test: string;
+  fileName: string;
+  label: string;
+  action: 'ADD' | 'REPLACE' | 'DELETE';
+  state: 'WAITING' | 'RECEIVED' | 'REFUSED' | 'UNDER_REVIEW' | 'ACCEPTED' | 'REJECTED';
+  cbpTexts: string[];
+  createdAt: string;
+  /** The entry or bill. */
+  about: string | null;
+  sendStatus: string;
+  lastError: string | null;
+  xml: string | null;
+  answers: Array<{ id: string; receivedAt: string; rawText: string }>;
+}
+export const disCertApi = {
+  list() {
+    return apiFetch<{ tests: DisCertTest[]; /** Why nothing can be sent now. */ cannotSend: string | null; sent: DisCertSent[] }>('/api/v1/dis/cert');
+  },
+  preview(body: DisCertRequest) {
+    return apiFetch<DisCertPreview>('/api/v1/dis/cert/preview', { method: 'POST', body: JSON.stringify(body) });
+  },
+  send(body: DisCertRequest) {
+    return apiFetch<{ submissionId: string; status: 'SENT' | 'UNKNOWN'; error?: string }>('/api/v1/dis/cert/send', { method: 'POST', body: JSON.stringify(body) });
+  },
+};
+
 export const airManifestApi = {
   list(params?: { search?: string; status?: AirHouseStatus }) {
     const query = new URLSearchParams();
