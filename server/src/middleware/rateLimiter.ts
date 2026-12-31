@@ -80,6 +80,16 @@ export const historyLimiter = rateLimit({
   message: { error: 'Too many requests. Please try again in a minute.', code: 'RATE_LIMIT_HISTORY' },
 });
 
+/** Each one reads all there is of a filing, or of many. */
+export const auditPackLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  keyGenerator: personOrAddress,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many audit packs. Please try again in a minute.', code: 'RATE_LIMIT_AUDIT_PACK' },
+});
+
 /** Per-IP bound for the public API, before key auth (same budget as general). */
 export const publicApiIpLimiter = rateLimit({
   windowMs: 60 * 1000,

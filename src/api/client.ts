@@ -12,6 +12,7 @@ import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
 import type { FilingDocuments } from '@/types/documents';
+import type { PackQuery, PackSize } from '@/types/auditPack';
 import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
@@ -997,7 +998,10 @@ async function apiDownload(path: string): Promise<{ blob: Blob; filename: string
     }
   }
 
-  if (!response.ok) throw new Error(`Download failed: ${response.status}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(`Download failed: ${response.status}`), { status: response.status, body });
+  }
 
   const disposition = response.headers.get('Content-Disposition') || '';
   const filenameMatch = disposition.match(/filename="(.+?)"/);
@@ -1008,6 +1012,19 @@ async function apiDownload(path: string): Promise<{ blob: Blob; filename: string
 
 // ─── Documents API ────────────────────────────────────────
 const documentsAt = (kind: HistoryKind, id: string) => `/api/v1/records/${kind}/${id}/documents`;
+const auditPacksAt = '/api/v1/audit-packs';
+export const auditPacksApi = {
+  size: (query: PackQuery) => apiFetch<PackSize>(`${auditPacksAt}/size${buildQuery({ ...query })}`),
+  /** Of one filing, or of what was sent for a client or in a period. */
+  async download(what: { kind: HistoryKind; id: string } | PackQuery) {
+    const file = await apiDownload('kind' in what ? `${auditPacksAt}/${what.kind}/${what.id}` : `${auditPacksAt}${buildQuery({ ...what })}`);
+    // One that broke off can look finished to the browser. A whole zip ends with this record.
+    const end = new Uint8Array(await file.blob.slice(-22).arrayBuffer());
+    if ([0x50, 0x4b, 0x05, 0x06].some((b, i) => end[i] !== b)) throw new Error('The download broke off');
+    return file;
+  },
+};
+
 export const documentsApi = {
   list: (kind: HistoryKind, id: string) => apiFetch<FilingDocuments>(documentsAt(kind, id)),
   /** `type`: one for each file, in the same order. */

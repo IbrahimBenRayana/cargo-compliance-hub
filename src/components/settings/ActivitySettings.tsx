@@ -2,6 +2,7 @@
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { historyApi } from '@/api/client';
+import { AuditPack } from '@/components/audit-pack/AuditPack';
 import { HistoryRow } from '@/components/history/HistoryRow';
 import { Download, Loader2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -74,9 +75,12 @@ export function ActivitySettings({ seesAll }: { seesAll: boolean }) {
           <h2 className="text-[14px] font-semibold">Activity</h2>
           <p className="max-w-[60ch] text-[13px] text-muted-foreground">{seesAll ? 'Who did what in your company, newest first.' : 'What you did, newest first. Owners and admins see everyone.'} Lines cannot be changed or removed.</p>
         </div>
+        <div className="flex flex-wrap gap-2">
+          <AuditPack of={{}} />
         <Button variant="outline" size="sm" onClick={download} disabled={saving || !data || (turned.length === 0 && data.data.length === 0)}>
           {saving ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Download aria-hidden />}Download CSV
         </Button>
+        </div>
       </div>
       <div className={cn('grid grid-cols-2 gap-3 border-t border-border/70 px-5 py-3.5', seesAll ? 'xl:grid-cols-4' : 'xl:grid-cols-3')}>
         {seesAll && (

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { documentsApi } from '@/api/client';
+import { AuditPack } from '@/components/audit-pack/AuditPack';
 import { can } from '@/components/clients/recordForm';
 import { ArrowDownToLine, Upload } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -65,7 +66,7 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
     <section aria-label="Documents" className={cn('rounded-xl border border-border/70 bg-card px-5 py-4 shadow-card', className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[15px] font-semibold">Documents</h2>
-        {data && canEdit && <Button type="button" size="sm" variant="outline" onClick={() => setOpen({ what: 'add' })}><Upload aria-hidden />Add documents</Button>}
+        {data && <div className="flex flex-wrap gap-2"><AuditPack of={{ kind, id }} />{canEdit && <Button type="button" size="sm" variant="outline" onClick={() => setOpen({ what: 'add' })}><Upload aria-hidden />Add documents</Button>}</div>}
       </div>
       {data?.keepUntil && <p className={cn('mt-0.5', NOTE)}>Keep them until at least {formatDay(data.keepUntil.on)}, five years from {KEPT_FROM[data.keepUntil.from]}.</p>}
       {isError && !data && <p role="alert" className="mt-3 text-[13px]">We could not load the documents. <button type="button" className={LINK} onClick={() => refetch()}>Try again</button></p>}
