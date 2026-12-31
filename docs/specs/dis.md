@@ -147,7 +147,7 @@ CBP requires a test before production. We found no published DIS test script or 
 | Sending once | `transmitNative`: claim, record, off-site copy, no blind resend | A form of it that keeps the files out of the stored message |
 | Requests | UC and SO are read, and people are told | Keep the request number and document type where a button can use them |
 | Release correction | The engine can write the indicator and checks for the reference | Nobody sets them yet |
-| Documents | On an ISF: 10 MB per file, content checked | Documents on entries: built, not on staging (`claude/filing-documents`). **The screens here need it first** |
+| Documents | On an ISF: 10 MB per file, content checked | Documents on entries are on staging; the screens here use them |
 | Certification console | Release, summary, ISF and air | A DIS card |
 | XML | A parser is installed (`fast-xml-parser`) | Builder and reader for DIS |
 
@@ -155,7 +155,7 @@ CBP requires a test before production. We found no published DIS test script or 
 
 ### In the app
 
-**From the documents of an entry.** Each document has "Send to CBP". It opens a short form: what the document is (our kind chosen in advance), which agency it is for, and which request it answers. Under it: the file name CBP will see, the entry number, the size. "Send" is the only button that transmits.
+**From the documents of an entry.** Each document has "Send to CBP". It opens a short form: what the document is (our kind chosen in advance), which earlier document it takes the place of, which other agencies need it, and which request it answers. Under it: the file name CBP will see, the entry number, the size. "Send" is the only button that transmits.
 
 **From a request.** The notice on the entry and in the inbox has "Send documents". It opens the same form with the request chosen. The request is marked as answered only when CBP's validation passes, and says "sent, waiting for CBP" until then.
 
@@ -181,7 +181,7 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 **`dis_submissions`** (only adds): organization, entry, document, label, agencies, action, `disDocumentId`, file name sent, request, reference, SHA-256 and size of the file as sent, state, CBP's texts, times. One row is one message, never sent twice. Its row in `cbp_transmissions` says whether it left, and that row's correlation tag is the `MessageID`. `disDocumentId` is the row's own id; a replacement or withdrawal carries that of the document it is about (question 8).
 
-**Files stay out of the message log.** `cbp_transmissions.wire_text` and the off-site copy hold the message with the file replaced by its SHA-256 and size. The file is in the document store; if it is not copied off this server yet, it is copied before the send. Before a send the file is read, compared with its stored SHA-256, and refused if it differs. This way the exact message can be made again.
+**Files stay out of the message log.** `cbp_transmissions.wire_text` holds the message with the file replaced by its SHA-256 and size. The file is in the document store. When off-site copies are on, the encrypted copy made before each send has the file beside that message; after a restore the report names a file that is not here and the copy that has it. Before a send the file is read, compared with its stored SHA-256, and refused if it differs. This way the exact message can be made again.
 
 **Answers.** Validation is matched on `MessageID`, review on `DocumentID` and, when several messages carried it, the file name; both only to a submission of the same environment. An answer that matches nothing is kept and our staff are told. A review never goes back to an earlier state because messages arrive out of order.
 
