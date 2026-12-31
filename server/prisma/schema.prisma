@@ -653,14 +653,36 @@ model AuditLog {
   newValue   Json?    @map("new_value")
   ipAddress  String?  @map("ip_address") @db.VarChar(45)
   userAgent  String?  @map("user_agent")
+  /// Set by the database, whatever is passed.
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  seq        Int      @unique @default(autoincrement())
+  /// As it was then; the user can be renamed or deleted.
+  actorName  String?  @map("actor_name") @db.VarChar(200)
+  /// APP, API, STAFF or SYSTEM.
+  via        String?  @db.VarChar(6)
+  apiKeyId   String?  @map("api_key_id") @db.Uuid
+  sealId     Int?     @map("seal_id")
 
+  // No foreign keys in the database: the ids stay when the user or company is deleted.
   organization Organization? @relation(fields: [orgId], references: [id])
   user         User?         @relation(fields: [userId], references: [id])
 
   @@index([orgId])
+  @@index([orgId, createdAt])
   @@index([entityType, entityId])
+  @@index([sealId])
   @@map("audit_logs")
+}
+
+/// Shows whether a row of audit_logs was changed, added or removed since (services/history/seals.ts).
+model AuditSeal {
+  id           Int      @id
+  previousHash String   @map("previous_hash") @db.VarChar(64)
+  hash         String   @db.VarChar(64)
+  rowCount     Int      @map("row_count")
+  sealedAt     DateTime @default(now()) @map("sealed_at") @db.Timestamptz()
+
+  @@map("audit_seals")
 }
 
 // ─── Filing Templates ──────────────────────────────────────

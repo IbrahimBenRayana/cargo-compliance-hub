@@ -27,7 +27,7 @@ Done when:
 
 **What changed, not the whole record.** `changes(before, after)` gives the fields that differ, by path, old and new. Capped in size. Importer numbers and other identity numbers are masked to the last four, bank and card data and secrets are never kept. A save that changes nothing leaves no row. Saves of one person on one draft within ten minutes are separate rows; the screen groups them.
 
-**The database refuses changes.** A trigger blocks DELETE and TRUNCATE, and any UPDATE except: the user or company reference becoming empty when that record is deleted (the copied name stays), and the seal being set once. This is the pattern of the CBP message tables.
+**The database refuses changes.** A trigger blocks DELETE and TRUNCATE, and any UPDATE except the seal being set once. It sets the time itself, refuses a person or company that does not exist, and copies the person's name. The foreign keys go: the ids stay when a user or company is deleted. This is the pattern of the CBP message tables.
 
 **Seals.** Every ten minutes a job takes the rows that have none and are older than ten minutes, and stores one seal: the SHA-256 of the seal before it and of those rows. Doing it afterwards keeps sends from waiting for each other. A daily job recomputes the seals and alerts our staff when one does not fit or a row is missing. The seals leave the server with the off-site copy, so a rewritten chain differs from the stored one. This shows that something was changed. It does not prevent it, and it does not cover the newest ten minutes.
 
