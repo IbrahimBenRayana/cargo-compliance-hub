@@ -20,6 +20,7 @@ it('messages to CBP leave through transmitNative only', () => {
     'services/cbp/nativeAirAms.ts', 'services/cbp/nativeEntry.ts', 'services/cbp/nativeInbond.ts', 'services/cbp/nativeIsf.ts',
     'services/cbp/nativeManifestQuery.ts', // a question
     'services/cbp/nativeRelease.ts', 'services/cbp/nativeTransmit.ts',
+    'services/dis/cert.ts', // test messages
   ]);
   // The certification console sends by itself: staff only, and refused in production (certConsoleGate.test.ts).
   expect(having(/transport\.send\(/i)).toEqual(['routes/certConsole.ts', 'services/cbp/nativeTransmit.ts']);

@@ -25,6 +25,7 @@ import cbpTrafficRoutes from './routes/cbpTraffic.js';
 import inbondRoutes from './routes/inbond.js';
 import airManifestRoutes from './routes/airManifest.js';
 import airManifestCertRoutes from './routes/airManifestCert.js';
+import disCertRoutes from './routes/disCert.js';
 import apiKeyRoutes from './routes/apiKeys.js';
 import webhookRoutes from './routes/webhooks.js';
 import publicApiRoutes from './routes/publicApi.js';
@@ -153,6 +154,7 @@ app.use('/api/v1/inbond', inbondRoutes);
 // Before the house router, so /cert is not read as a bill id.
 app.use('/api/v1/air-manifest/cert', airManifestCertRoutes);
 app.use('/api/v1/air-manifest', airManifestRoutes);
+app.use('/api/v1/dis/cert', disCertRoutes);
 app.use('/api/v1/api-keys', apiKeyRoutes);
 app.use('/api/v1/webhooks', webhookRoutes);
 // Public, API-key-authenticated surface for broker/3PL/ERP integrations.

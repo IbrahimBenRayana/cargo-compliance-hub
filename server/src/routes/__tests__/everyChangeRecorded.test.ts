@@ -26,7 +26,7 @@ const ELSEWHERE: Record<string, string[]> = {
     'extractions POST /', 'extractions POST /:id/decisions', 'extractions DELETE /:id', 'fdaReference POST /product-code-suggestions', 'fdaReference POST /product-code-suggestions/choice',
   ],
   'our own test console, no customer data': [
-    'airManifestCert POST /preview', 'airManifestCert POST /send', 'certConsole PUT /params', 'certConsole POST /scenarios/:id/generate', 'certConsole PATCH /transmissions/:id', 'certConsole POST /transmissions/:id/transmit',
+    'airManifestCert POST /preview', 'airManifestCert POST /send', 'disCert POST /preview', 'disCert POST /send', 'certConsole PUT /params', 'certConsole POST /scenarios/:id/generate', 'certConsole PATCH /transmissions/:id', 'certConsole POST /transmissions/:id/transmit',
     'certConsole POST /transport/receive', 'certConsole POST /transport/attach-logged', 'certConsole POST /transport/amf', 'certConsole POST /transport/amf-bulk',
     'certConsole POST /transport/hts-query', 'certConsole POST /transport/adcvd-query', 'certConsole POST /transport/verify', 'integrations POST /test', 'integrations POST /test-email',
   ],
