@@ -86,7 +86,7 @@ const FEE_LABELS: Record<string, string> = {
   '500': 'Manual Entry Surcharge',
 };
 
-function labelForFeeClass(classCode: string): string {
+export function labelForFeeClass(classCode: string): string {
   return FEE_LABELS[classCode] ?? `Fee class ${classCode}`;
 }
 
