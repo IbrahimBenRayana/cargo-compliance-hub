@@ -231,50 +231,6 @@ router.patch('/organization', requireRole('owner', 'admin'), async (req: AuthReq
   }
 });
 
-// ─── GET /api/v1/settings/audit-log — Get audit log
-router.get('/audit-log', async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const page = parseInt(req.query.page as string) || 1;
-    const limit = Math.min(parseInt(req.query.limit as string) || 50, 100);
-    const entityType = req.query.entityType as string;
-    const action = req.query.action as string;
-
-    // Everything in the company for its owners and admins; the others see what they did themselves.
-    const seesAll = req.user!.role === 'owner' || req.user!.role === 'admin';
-    const where: any = { orgId: req.user!.orgId, ...(!seesAll && { userId: req.user!.id }) };
-    if (entityType) where.entityType = entityType;
-    if (action) where.action = { contains: action, mode: 'insensitive' };
-
-    const [data, total] = await Promise.all([
-      prisma.auditLog.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
-        include: {
-          user: {
-            select: { firstName: true, lastName: true, email: true },
-          },
-        },
-      }),
-      prisma.auditLog.count({ where }),
-    ]);
-
-    res.json({
-      data,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-    });
-  } catch (err: any) {
-    logger.error({ err: err.message }, '[Settings] Error fetching audit log:');
-    res.status(500).json({ error: 'Failed to fetch audit log' });
-  }
-});
-
 // ─── Entry number blocks — the filer's pre-issued ranges ─────────────
 //
 // Reads are open to every org member (the wizard shows remaining counts);

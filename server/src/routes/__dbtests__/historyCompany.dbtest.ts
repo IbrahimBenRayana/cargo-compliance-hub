@@ -4,13 +4,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { serve } from '../../__dbtests__/http.js';
-import { makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
+import { makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
 import { prisma } from '../../config/database.js';
 import * as ssrf from '../../services/ssrfGuard.js';
 import { rememberImporter } from '../../services/importerProfiles.js';
 import admin from '../admin.js';
 import apiKeys from '../apiKeys.js';
 import documents from '../documents.js';
+import history from '../history.js';
 import organization from '../organization.js';
 import settings from '../settings.js';
 import templates from '../templates.js';
@@ -23,7 +24,7 @@ vi.mock('../../services/email.js', async (original) => ({ ...(await original<obj
 let api: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
   vi.spyOn(ssrf, 'assertPublicWebhookUrl').mockResolvedValue(undefined as never);
-  api = await serve({ '/admin': admin, '/keys': apiKeys, '/documents': documents, '/organization': organization, '/settings': settings, '/templates': templates, '/webhooks': webhooks });
+  api = await serve({ '/admin': admin, '/keys': apiKeys, '/documents': documents, '/history': history, '/organization': organization, '/settings': settings, '/templates': templates, '/webhooks': webhooks });
 });
 afterAll(async () => { await api.stop(); await prisma.$disconnect(); });
 
@@ -120,9 +121,12 @@ describe('company details', () => {
     const operator = await person(c.orgId, 'operator');
     await c.call('PATCH', '/settings/organization', { name: 'Seen By Owner' });
     await c.call('PATCH', '/settings/profile', { firstName: 'Oscar' }, operator.id);
-    const list = async (as: string) => ((await c.call('GET', '/settings/audit-log', undefined, as)).body as Json).data.map((r: Json) => r.action);
+    const list = async (as: string, query = '') => ((await c.call('GET', `/history${query}`, undefined, as)).body as Json).data.map((r: Json) => r.action);
     expect(await list(c.owner.id)).toEqual(['user.profile_updated', 'organization.updated']);
     expect(await list(operator.id)).toEqual(['user.profile_updated']);
+    // Asking for somebody else's gives their own.
+    expect(await list(operator.id, `?person=${c.owner.id}`)).toEqual(['user.profile_updated']);
+    expect(((await c.call('GET', '/history/people', undefined, operator.id)).body as Json).data).toEqual([]);
   });
 });
 
@@ -206,4 +210,73 @@ it('what our own people change is marked as ours, and our notes stay ours', asyn
   expect(rows.every((r) => r.via === 'STAFF' && r.userId === staff.id)).toBe(true);
   expect(rows[0].newValue).toMatchObject({ notesChanged: true });
   expect(JSON.stringify(rows)).not.toContain('slow payer');
+});
+
+describe('the list of the company', () => {
+  const add = (orgId: string, action: string, more: Json = {}) => prisma.auditLog.create({ data: { orgId, action, via: 'APP', ...more } as never });
+  const list = async (c: Awaited<ReturnType<typeof company>>, query: string) => (await c.call('GET', `/history?${query}`)).body as Json;
+
+  it('every action is under exactly one kind', async () => {
+    const c = await company();
+    const all = ['filing.updated', 'abi_document.created', 'release.native_add', 'inbond.updated', 'air_hawb.created', 'cbp.answered', 'approvals.approved', 'document.uploaded', 'supplier.file_added', 'supplier.added', 'client.created', 'member.left', 'user.login', 'webhook.created', 'organization.updated', 'something.new'];
+    for (const action of all) await add(c.orgId, action);
+    const under: Record<string, string[]> = {};
+    for (const topic of ['FILINGS', 'APPROVALS', 'DOCUMENTS', 'CLIENTS', 'TEAM', 'SETTINGS']) under[topic] = (await list(c, `topic=${topic}`)).data.map((l: Json) => l.action).reverse();
+    expect(under).toEqual({
+      FILINGS: all.slice(0, 6), APPROVALS: ['approvals.approved'], DOCUMENTS: ['document.uploaded', 'supplier.file_added'],
+      CLIENTS: ['supplier.added', 'client.created'], TEAM: ['member.left', 'user.login'], SETTINGS: ['webhook.created', 'organization.updated', 'something.new'],
+    });
+  });
+
+  it('by person, also one who is gone, but never what our own people did', async () => {
+    const c = await company();
+    const gone = await person(c.orgId, 'operator', { firstName: 'Gone' });
+    await add(c.orgId, 'filing.updated', { userId: gone.id });
+    await add(c.orgId, 'filing.updated', { userId: c.owner.id });
+    const staff = await person((await makeOrg()).org.id, 'owner', { firstName: 'Staff' });
+    await add(c.orgId, 'admin.org_plan_changed', { userId: staff.id, via: 'STAFF' });
+    await prisma.user.delete({ where: { id: gone.id } });
+    const people = ((await c.call('GET', '/history/people')).body as Json).data;
+    expect(people.map((p: Json) => p.name)).toEqual(expect.arrayContaining(['Gone operator', 'Olga owner']));
+    expect(JSON.stringify(people)).not.toContain('Staff');
+    expect((await list(c, `person=${gone.id}`)).data.map((l: Json) => l.by)).toEqual(['Gone operator']);
+    expect((await list(c, `person=${staff.id}`)).data).toEqual([]);
+    expect((await list(c, '')).data[0]).toMatchObject({ via: 'STAFF', by: null });
+  });
+
+  it('by day, and pages that do not shift when something happens meanwhile', async () => {
+    const c = await company();
+    for (let i = 0; i < 3; i += 1) await add(c.orgId, `filing.n${i}`);
+    const hour = 3_600_000;
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    expect((await list(c, `from=${at(-hour)}&until=${at(hour)}`)).data).toHaveLength(3);
+    expect((await list(c, `from=${at(hour)}`)).data).toEqual([]);
+    expect((await list(c, `until=${at(-hour)}`)).data).toEqual([]);
+    const first = await list(c, 'size=2');
+    await add(c.orgId, 'filing.later');
+    const second = await list(c, `size=2&page=2&newest=${first.newest}`);
+    expect([...first.data, ...second.data].map((l: Json) => l.action)).toEqual(['filing.n2', 'filing.n1', 'filing.n0']);
+    for (const bad of ['topic=NOTHING', 'person=x', 'from=yesterday', 'size=5000']) expect((await c.call('GET', `/history?${bad}`)).status).toBe(400);
+  });
+
+  it('says which filing or client it is about; nothing of another company', async () => {
+    const [c, other] = [await company(), await company()];
+    const isf = await makeIsf(c.orgId, c.owner.id, { houseBol: 'HOUSE1' });
+    const entry = await makeEntry(c.orgId, c.owner.id, 'S7P');
+    const release = await prisma.cargoRelease.create({ data: { orgId: c.orgId, abiDocumentId: entry.id, entryNumber: 'S7P1' } });
+    const inbond = await makeInbond(c.orgId, c.owner.id);
+    const event = await prisma.inbondEvent.create({ data: { filingId: inbond.id, action: '1', payload: {}, occurredAt: new Date() } });
+    const client = await prisma.client.create({ data: { orgId: c.orgId, name: 'ACME', createdById: c.owner.id } });
+    const theirs = await makeIsf(other.orgId, other.owner.id, { houseBol: 'THEIRS' });
+    await add(c.orgId, 'filing.updated', { entityType: 'filing', entityId: isf.id });
+    await add(c.orgId, 'release.native_add', { entityType: 'cargo_release', entityId: release.id });
+    await add(c.orgId, 'inbond.native_event', { entityType: 'inbond_event', entityId: event.id });
+    await add(c.orgId, 'supplier.added', { entityType: 'supplier', entityId: randomUUID(), newValue: { clientId: client.id } });
+    await add(c.orgId, 'filing.updated', { entityType: 'filing', entityId: theirs.id });
+    await add(c.orgId, 'client.updated', { entityType: 'client', entityId: randomUUID(), newValue: { clientId: 'nonsense' } });
+    expect((await list(c, '')).data.map((l: Json) => l.about ?? null).reverse()).toEqual([
+      { kind: 'filing', id: isf.id, label: 'HOUSE1' }, { kind: 'abi_document', id: entry.id, label: entry.entryNumber }, { kind: 'inbond_filing', id: inbond.id, label: inbond.inbondNumber ?? null },
+      { kind: 'client', id: client.id, label: 'ACME' }, null, null,
+    ]);
+  });
 });

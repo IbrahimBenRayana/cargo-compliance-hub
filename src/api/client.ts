@@ -11,7 +11,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
-import type { FilingHistory, HistoryKind } from '@/types/history';
+import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
 import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
@@ -777,19 +777,6 @@ export interface SettingsOrganization {
   _count: { users: number; filings: number; filingTemplates: number };
 }
 
-export interface AuditLogEntry {
-  id: string;
-  orgId: string;
-  userId: string | null;
-  action: string;
-  entityType: string;
-  entityId: string | null;
-  metadata: Record<string, unknown> | null;
-  ip: string | null;
-  userAgent: string | null;
-  createdAt: string;
-}
-
 export const settingsApi = {
   getProfile() {
     return apiFetch<SettingsProfile>('/api/v1/settings/profile');
@@ -818,17 +805,6 @@ export const settingsApi = {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
-  },
-
-  getAuditLog(params?: { page?: number; limit?: number; entityType?: string; action?: string }) {
-    const query = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([k, v]) => {
-        if (v !== undefined) query.set(k, String(v));
-      });
-    }
-    const qs = query.toString();
-    return apiFetch<PaginatedResponse<AuditLogEntry>>(`/api/v1/settings/audit-log${qs ? `?${qs}` : ''}`);
   },
 
   // ── Two-factor authentication (authed; re-auth via password) ──
@@ -2886,6 +2862,13 @@ export interface EntryPgaStatus {
 }
 
 export const historyApi = {
+  company(filter: HistoryFilter & { page: number; size?: number; newest?: number }) {
+    const query = new URLSearchParams(Object.entries(filter).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]])));
+    return apiFetch<CompanyHistory>(`/api/v1/history?${query}`);
+  },
+  people() {
+    return apiFetch<{ data: Array<{ id: string; name: string }> }>('/api/v1/history/people');
+  },
   filing(kind: HistoryKind, id: string, page: number) {
     return apiFetch<FilingHistory>(`/api/v1/history/${kind}/${id}?page=${page}`);
   },

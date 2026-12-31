@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factWords, fieldWords, valueWords, whoDid } from '../historyWords';
+import { factWords, fieldWords, historyCsv, valueWords, whoDid } from '../historyWords';
 
 describe('fieldWords', () => {
   it.each([
@@ -33,4 +33,14 @@ it('factWords says the rest in sentences', () => {
   expect(factWords({ facts: { verdict: 'REJECTED' } })).toEqual(['Rejected.']);
   expect(factWords({ facts: { sentAs: 'EMERGENCY', withWarnings: 1, note: 'Truck is waiting' } })).toEqual(['Without approval, as an emergency.', 'Sent with 1 warning on it.', '“Truck is waiting”']);
   expect(factWords({ facts: {} })).toEqual([]);
+});
+
+it('historyCsv: one row for each, nothing a spreadsheet would run', () => {
+  const csv = historyCsv([{
+    id: '1', at: '2026-12-30T10:00:00.000Z', by: '=HYPERLINK("x")', via: 'APP', apiKey: null, action: 'filing.updated', more: 2, facts: { note: 'a, b' },
+    about: { kind: 'filing', id: 'f', label: 'HOUSE1' }, changes: [{ field: 'vessel_name', from: 'OLD', to: 'NEW' }],
+  }]);
+  const [head, row] = csv.split('\r\n');
+  expect(head).toBe('\uFEFF"Time (UTC)","Who","Through","What","About","Changes","Details"');
+  expect(row).toBe('"2026-12-30T10:00:00.000Z","\'=HYPERLINK(""x"")","App","Filing changed","ISF HOUSE1","Vessel: was OLD, now NEW\nand 2 more changes","“a, b”"');
 });

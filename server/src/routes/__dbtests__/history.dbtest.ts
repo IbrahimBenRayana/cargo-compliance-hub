@@ -176,7 +176,7 @@ describe('reading it on the filing', () => {
     await add(b, 'filing', isf.id, 'document.uploaded', { files: [{ id: '1', name: 'a.pdf' }] }, { via: 'STAFF' });
     const { data } = (await read(b, 'isf', isf.id)).body as Json;
     expect(data.map(({ id: _id, at: _at, ...l }: Json) => l)).toEqual([
-      { action: 'document.uploaded', via: 'STAFF', by: null, apiKey: null, changes: [], more: 0, facts: { files: ['a.pdf'] } },
+      { action: 'document.uploaded', via: 'STAFF', by: null, apiKey: null, changes: [], more: 0, facts: { names: ['a.pdf'] } },
       { action: 'filing.native_add', via: 'APP', by: 'Ann Broker', apiKey: null, changes: [], more: 0, facts: { withWarnings: 2, sentAs: 'EMERGENCY' } },
       { action: 'filing.updated', via: 'API', by: 'Ann Broker', apiKey: 'Warehouse', more: 3, facts: {}, changes: [{ field: 'client_id', from: 'a client that is gone', to: 'ACME' }, { field: 'importer_name', to: expect.not.stringContaining('3456789') }] },
     ]);

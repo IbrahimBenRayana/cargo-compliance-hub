@@ -535,13 +535,6 @@ export function useUpdateOrganization() {
   });
 }
 
-export function useAuditLog(params?: { page?: number; limit?: number; entityType?: string; action?: string }) {
-  return useQuery({
-    queryKey: ['settings', 'auditLog', params],
-    queryFn: () => settingsApi.getAuditLog(params),
-  });
-}
-
 // ─── Integrations ─────────────────────────────────────────
 export function useTestCCConnection() {
   return useMutation({

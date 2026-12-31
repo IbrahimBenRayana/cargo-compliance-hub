@@ -1,6 +1,7 @@
 /** A line of a filing's history in words: who, what else there is to say, and each change. */
 import { INBOND_EVENT_ACTION_MAP } from '@/data/inbondEnums';
 import type { HistoryLine } from '@/types/history';
+import { auditWords } from './auditWords';
 import { formatDay } from './calendarDay';
 import { isfFieldLabel } from './isfAmendment';
 
@@ -55,9 +56,28 @@ export function factWords({ facts: f }: Pick<HistoryLine, 'facts'>): string[] {
   return [
     f.verdict && `${VERDICTS[f.verdict] ?? capital(spaced(f.verdict))}.`,
     event && `${event.label}.`,
-    f.files?.join(', '),
+    f.names?.join(', '),
     f.sentAs && LET_GO[f.sentAs],
     f.withWarnings && `Sent with ${f.withWarnings} ${f.withWarnings === 1 ? 'warning' : 'warnings'} on it.`,
     f.note && `“${f.note}”`,
   ].filter((s): s is string => !!s);
+}
+
+const ABOUT = { filing: ['ISF', '/shipments/'], abi_document: ['Entry', '/abi-documents/'], inbond_filing: ['In-bond', '/inbond/'], air_house_waybill: ['Air waybill', null], client: ['Client', '/clients/'] } as const;
+export function aboutWords(about: NonNullable<HistoryLine['about']>): { text: string; to: string | null } {
+  const [what, path] = ABOUT[about.kind];
+  return { text: `${what} ${about.label ?? 'without a number yet'}`, to: path && path + about.id };
+}
+
+const HOW = { APP: 'App', API: 'API key', STAFF: 'MyCargoLens', SYSTEM: 'Automatic' };
+/** A spreadsheet runs a cell that starts like a formula; the apostrophe makes it text. */
+const cell = (s: string) => `"${(/^\s*[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
+export function historyCsv(lines: HistoryLine[]): string {
+  const rows = lines.map((l) => [
+    l.at, whoDid(l), l.via ? HOW[l.via] : '', auditWords(l.action), l.about ? aboutWords(l.about).text : '',
+    [...l.changes.map((c) => `${fieldWords(c.field)}: ${c.from === undefined ? '' : `was ${valueWords(c.from)}, `}now ${valueWords(c.to)}`), ...(l.more > 0 ? [`and ${l.more} more changes`] : [])].join('\n'),
+    factWords(l).join(' '),
+  ]);
+  // The mark makes Excel read the accents.
+  return '\uFEFF' + [['Time (UTC)', 'Who', 'Through', 'What', 'About', 'Changes', 'Details'], ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
 }

@@ -12,8 +12,15 @@ export interface HistoryLine {
   action: string;
   changes: Array<{ field: string; from?: unknown; to?: unknown }>;
   more: number;
-  facts: { files?: string[]; note?: string; verdict?: string; event?: string; withWarnings?: number; sentAs?: string };
+  about?: { kind: HistoryKind | 'client'; id: string; label: string | null };
+  facts: { names?: string[]; note?: string; verdict?: string; event?: string; withWarnings?: number; sentAs?: string };
 }
+
+export type HistoryTopic = 'FILINGS' | 'APPROVALS' | 'DOCUMENTS' | 'CLIENTS' | 'TEAM' | 'SETTINGS';
+/** `from` and `until` are moments; `until` itself is not included. */
+export interface HistoryFilter { person?: string; topic?: HistoryTopic; from?: string; until?: string }
+/** `newest`: ask for the next pages with it, so that they do not shift. */
+export type CompanyHistory = PageOf<HistoryLine> & { newest: number | null };
 
 /** `whole`: nothing that happened to it is missing. */
 export type FilingHistory = PageOf<HistoryLine> & { whole: boolean };

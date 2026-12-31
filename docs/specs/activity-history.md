@@ -50,7 +50,7 @@ Done when:
 2. (done) `record`, `actorOf`, `changes` with masking; ISF and entry: create, edit, delete, copy, reopen, and CBP's answer.
 3. (done) In-bond, air, templates, importer profiles, documents (download too), webhooks, keys, company settings, members. The route test.
 4. (done) History on each filing: "Who did what" on the entry, ISF, in-bond and air waybill pages; the client page has its Changes.
-5. Settings, Activity: filters and download.
+5. (done) Settings, Activity: filters and download. The file is made in the browser from the same words as the list, at most 10,000 lines at once.
 6. Two independent reviews, then staging.
 
 ## Boundaries
