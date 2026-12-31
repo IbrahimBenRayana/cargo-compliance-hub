@@ -1,5 +1,5 @@
 /**
- * Every AI call FDA suggestions make: deterministic (temperature 0), JSON
+ * Every AI call FDA suggestions make: as repeatable as the model allows, JSON
  * replies, their own model settings and daily budget, like the HTS classifier.
  */
 import { complete } from '../../../ai.js';
@@ -8,7 +8,7 @@ import { env } from '../../../../config/env.js';
 export const suggestModel = (): string => env.FDA_AI_MODEL || env.AI_MODEL;
 export const suggestVerifyModel = (): string => env.FDA_AI_VERIFY_MODEL || suggestModel();
 /** Bumped whenever a prompt or a rule changes, so logged suggestions say which build made them. */
-export const SUGGEST_VERSION = 'fda-suggest-2';
+export const SUGGEST_VERSION = 'fda-suggest-3';
 
 export async function askJson(userId: string, system: string, user: string, maxTokens = 800, model = suggestModel()): Promise<unknown> {
   const text = await complete({
@@ -19,6 +19,7 @@ export async function askJson(userId: string, system: string, user: string, maxT
     temperature: 0,
     maxTokens,
     json: true,
+    reasoningEffort: 'low',
     rateBucket: { key: 'fda-suggest', limit: env.FDA_AI_DAILY_CALLS },
   });
   try {

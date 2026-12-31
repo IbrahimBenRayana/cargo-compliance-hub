@@ -4,24 +4,17 @@ import { Loader2, Sparkles } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { fdaApi, type FdaSuggestion, type FdaSuggestionChip } from '@/api/client';
 import { cn } from '@/lib/utils';
-import { decodeProductCode } from './productCode';
+import { openProductCode, type AiPick } from './productCode';
 
 /**
  * AI product code suggestions above the product code picker (FDA PGA spec,
  * "How a suggestion is shown and confirmed"). Nothing is pre-ticked: a chip
- * fills the picker only when the user picks it, and the line then records
- * source 'ai' with the model and version. Every sentence here is ours; the
+ * is a product: picking it opens the picker on its packaging and process,
+ * and only a whole code reaches the line. The log records what was picked,
+ * with the model and version. Every sentence here is ours; the
  * model supplies codes and the user's own words it read them from.
  * Staff only until the evaluation gate passes (features.fdaSuggest).
  */
-
-export interface AiPick {
-  code: string;
-  source: 'ai';
-  model: string;
-  version: string;
-  shown: string[];
-}
 
 export function ProductCodeSuggestions({
   description,
@@ -45,9 +38,7 @@ export function ProductCodeSuggestions({
 
   const pick = (chip: FdaSuggestionChip) => {
     if (!result) return;
-    const shown = result.chips.map((c) => c.code);
-    void fdaApi.recordSuggestionChoice({ chosen: chip.code, shown, model: result.model, version: result.version }).catch(() => undefined);
-    onPick({ code: chip.code, source: 'ai', model: result.model, version: result.version, shown });
+    onPick({ code: chip.code, complete: chip.complete, source: 'ai', model: result.model, version: result.version, shown: result.chips.map((c) => c.code) });
   };
 
   return (
@@ -68,11 +59,10 @@ export function ProductCodeSuggestions({
                 key={c.code}
                 type="button"
                 onClick={() => pick(c)}
-                title={decodeProductCode(c.code) ?? undefined}
                 className="flex max-w-full flex-col items-start rounded-md border px-2.5 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex items-baseline gap-2">
-                  <span className="font-mono text-xs">{c.code}</span>
+                  <span className="font-mono text-xs">{c.complete ? c.code : openProductCode(c.code)}</span>
                   {c.confidence === 'check' && <span className="text-[10px] font-medium uppercase tracking-wide text-amber-700">Check</span>}
                 </span>
                 <span className="line-clamp-1 text-[11px] text-muted-foreground">{c.description}</span>
@@ -90,7 +80,7 @@ export function ProductCodeSuggestions({
           </ul>
         </div>
       )}
-      {result?.status === 'no_match' && <p className="text-xs text-muted-foreground">No known code fits this description. Search, or build it in FDA&apos;s tool.</p>}
+      {result?.status === 'no_match' && <p className="text-xs text-muted-foreground">Nothing in FDA&apos;s list clearly fits this description. Search for the product instead.</p>}
     </div>
   );
 }

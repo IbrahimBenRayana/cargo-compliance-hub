@@ -1,6 +1,6 @@
 /** FDA's own product list: reading a code, its choices, and finding a product by words. */
 import { describe, expect, it } from 'vitest';
-import { describeProductCode, isListedProductCode, productCodeName, PRODUCT_LIST_READ_AT } from '../../../../../data/fda/productCodeList.js';
+import { describeProductCode, isListedProductCode, listedProducts, productCodeName, PRODUCT_LIST_READ_AT } from '../../../../../data/fda/productCodeList.js';
 import { searchFdaProducts } from '../productSearch.js';
 
 const find = (q: string, industries: string[] | null = null, limit = 10) =>
@@ -49,6 +49,7 @@ describe("FDA's product code list", () => {
     const single = describeProductCode(`52B--${straw.product}`)!;
     expect(single.subclasses.map((s) => s.code)).toEqual(['Y']);
     expect(single.processes.map((s) => s.code)).toEqual(['Y']);
+    expect(listedProducts().filter((p) => /portion of device/i.test(p.className))).toEqual([]);
   });
 
   it('leaves out a process FDA lists but the filing format does not take (live animals, "1")', () => {

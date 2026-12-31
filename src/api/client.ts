@@ -2742,9 +2742,10 @@ export interface FdaProductCodeDetail {
   processes: Array<{ code: string; name: string }>;
 }
 
-/** One AI product code suggestion: the code, FDA's wording, and the user's words it was read from. */
+/** One AI product suggestion: its code ("-" for the two middle letters unless `complete`), FDA's name, and the user's words it was read from. */
 export interface FdaSuggestionChip {
   code: string;
+  complete: boolean;
   description: string;
   evidence: string[];
   /** high: a blind second pass agreed on industry and class. */

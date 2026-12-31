@@ -1,0 +1,2232 @@
+{
+ "version": "blind-1",
+ "built": "2026-12-31",
+ "note": "Products drawn at random from FDA's product list, at most a few per class, each described as an invoice line by a separate agent that saw FDA's names but never this code or its prompts. The code is the product drawn, so it is known, not judged. Split by hash, 40% development, 60% held out: the held-out rows were opened in the release run of Dec 31 2026 and are spent: do not score them again. N.E.C. products are not drawn.",
+ "rows": [
+  {
+   "id": "00ceb7221a6a",
+   "split": "heldout",
+   "description": "\"Kaveri\" MATKI USAL READY TO EAT, moth beans in spicy curry sauce, 280 g",
+   "code": "24C--34",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "00ee1fd8552c",
+   "split": "dev",
+   "description": "ACHIOTE (BIXA ORELLANA) SEED FOR DYE EXTRACTION, 2.8% BIXIN, 50KG",
+   "code": "50C--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "015cf1460ce2",
+   "split": "heldout",
+   "description": "Bumbu Rendang, ready-to-use spice paste w/ salt, 100g sachet x 48",
+   "code": "28P--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "022410bc71d4",
+   "split": "heldout",
+   "description": "AUTOCLAVE INDICATOR STRIPS, STEAM 134C, COLOUR CHANGE, 250 PCS",
+   "code": "80L--RT",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "055b16db6f38",
+   "split": "dev",
+   "description": "HOI SIN SAUCE 240ML BTL, \"Golden Junk\" BRAND",
+   "code": "37J--11",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "06b7a8863b01",
+   "split": "heldout",
+   "description": "MAIDA / ALL PURPOSE FLOUR (WHEAT) UNBLEACHED 50 KG",
+   "code": "02E--15",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "06d382d8b9f4",
+   "split": "dev",
+   "description": "OAT HULLS / LENTIL CLEANINGS, PELLETED, FOR LIVESTOCK FEED, BULK",
+   "code": "71Y--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "085db95c1f9c",
+   "split": "heldout",
+   "description": "PERIMETER INTRUSION SENSOR, INFRARED LASER BEAM, 100M, IP66",
+   "code": "95R--FB",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "0a84956ea70e",
+   "split": "dev",
+   "description": "WEIZENMALZ HELL (PALE WHEAT MALT) 4 EBC, 25KG",
+   "code": "02J--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "0bb25066e3d2",
+   "split": "heldout",
+   "description": "FROZEN UNBAKED DINNER ROLLS, WHITE, 45G PCS, THAW-PROOF-BAKE, 180/CS",
+   "code": "03E--12",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "0bfce8f1b9e5",
+   "split": "dev",
+   "description": "HIMALAYAN PINK ROCK SALT, EDIBLE, COARSE 2-5MM, 25KG PP BAG",
+   "code": "28S--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "0df3ef2a2628",
+   "split": "dev",
+   "description": "Sturgeon loin cold smoked, sliced 100g, chilled, Acipenser baerii",
+   "code": "16S--40",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "0e3a509687a1",
+   "split": "dev",
+   "description": "Thyroplasty implant set, silicone, for vocal fold paralysis, sterile",
+   "code": "77M--IX",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "0fa137e8e593",
+   "split": "dev",
+   "description": "Radicchio rosso micro greens, living tray 10x20in",
+   "code": "24N--36",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "10449e9f968c",
+   "split": "dev",
+   "description": "Wireless mouse, laser sensor 1600 dpi, USB receiver, black",
+   "code": "95R--HT",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "11527ba213c3",
+   "split": "heldout",
+   "description": "VENTILATOR, EMERGENCY USE, TURBINE, PORTABLE, VC/PC MODES, MOD EV-20",
+   "code": "77Q--OT",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "117f9fda792a",
+   "split": "dev",
+   "description": "MOTORISED PEDAL EXERCISER FOR ARMS & LEGS, REHAB, W/ LCD",
+   "code": "89B--XB",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "11edec01a926",
+   "split": "dev",
+   "description": "KABUKI MAKE-UP BRUSH, SYNTHETIC HAIR, BAMBOO HANDLE, 1000 PCS",
+   "code": "53Y--02",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "12d4fe9b963f",
+   "split": "heldout",
+   "description": "SPAGHETTI TRICOLORE W/ SPINACH AND TOMATO, DURUM WHEAT, 500G X 24",
+   "code": "04A--08",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "13d099f33d20",
+   "split": "heldout",
+   "description": "NAIL VARNISH REMOVER ACETONE FREE 125ML",
+   "code": "53H--06",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "152680be4eab",
+   "split": "heldout",
+   "description": "JUNIOR DINNER BEEF & CHEESE, HIGH MEAT CONTENT, 7M+, 170G JAR",
+   "code": "40H--30",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "152fb935734c",
+   "split": "heldout",
+   "description": "LOW FAT VANILLA ICE CREAM, FRENCH STYLE, 3% MILKFAT, 4 L TUB",
+   "code": "13C--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1562b53643f8",
+   "split": "dev",
+   "description": "BEETROOT CRISPS, OVEN BAKED NOT FRIED, SEA SALT 50G",
+   "code": "07Q--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "15e1b316fa76",
+   "split": "heldout",
+   "description": "SWEET DARK COUVERTURE 48% COCOA, CALLETS, FOR ENROBING, 10KG",
+   "code": "34B--12",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "165d1fbe9cd0",
+   "split": "heldout",
+   "description": "PHAFFIA RHODOZYMA DRIED, ASTAXANTHIN 0.8%, PIGMENT FOR SALMONID FEED, 20KG",
+   "code": "50L--23",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "16f83e00edb4",
+   "split": "dev",
+   "description": "Sheep's milk infant formula, conc. liquid, dilute 1:1 w/ water, 0-12 m, 384ml",
+   "code": "40O--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1846f549d86d",
+   "split": "dev",
+   "description": "DRIED CITRUS PULP, GROUND, CATTLE FEED GRADE, 6% PROT, BULK",
+   "code": "71J--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "19d1961ce9cb",
+   "split": "dev",
+   "description": "MEALWORM TOFU BLOCK, FIRM, VAC PACK 300G",
+   "code": "42P--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1a48eeb698a3",
+   "split": "heldout",
+   "description": "SWINE MEDICATED PREMIX, TYLOSIN 10G/LB + SULFAMETHAZINE 10G/LB, 50LB",
+   "code": "69C--62",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1ac83965d1a2",
+   "split": "heldout",
+   "description": "Daily hydrating face lotion, hyaluronic + ceramide, 50ml jar",
+   "code": "53L--06",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1bef9e4ad725",
+   "split": "dev",
+   "description": "INSTANT DRINK POWDER, ARTIFICIAL APPLE FLAVOR, NO JUICE, 25G SACHETS",
+   "code": "30J--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1c4ae4f975fb",
+   "split": "heldout",
+   "description": "SWEETCORN MILK DRINK (corn juice 60%), 300ML PET",
+   "code": "24D--60",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "1de6ae37d3c8",
+   "split": "heldout",
+   "description": "LIQUID EGG YOLK, PASTEURISED, 10% SUGARED, FROZEN 10KG PAIL",
+   "code": "15B--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "210a6246255a",
+   "split": "heldout",
+   "description": "Amniotic liquid ex bovine, filtered & preserved, for skincare mfg, 5 kg can",
+   "code": "53P--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "21af3568f963",
+   "split": "heldout",
+   "description": "Infant maize porridge, iron fortified, from 6 months, 200g box \"Little Mbili\"",
+   "code": "40B--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "227cfa95471d",
+   "split": "heldout",
+   "description": "CUTICLE CREAM W/ HYDROLYZED BOVINE KERATIN, 15G TUBE",
+   "code": "53R--08",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "23677aba1551",
+   "split": "dev",
+   "description": "CALDO DE TOMATE EN POLVO, tomato stock granules, 1 kg jar",
+   "code": "38P--27",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "244923b37ace",
+   "split": "heldout",
+   "description": "AC INDUCTION MOTOR 250W 120V/60HZ, FOR WASHING MACHINE",
+   "code": "96R--DF",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "25479913bbfa",
+   "split": "heldout",
+   "description": "Stage 1 infant milk powder, whey dominant, 0-12 months, 800g tin",
+   "code": "40P--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2606a8044cb4",
+   "split": "dev",
+   "description": "MANDARIN PUREE W/ SOME PEEL, 11 BRIX, FROZEN, 1 KG TUBS FOR PASTRY",
+   "code": "20M--09",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2680ecdcc04d",
+   "split": "dev",
+   "description": "COLOUR CRT VIDEO MONITOR 19 IN., FOR MEDICAL IMAGING DISPLAY",
+   "code": "94R--AZ",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "26a2a6c2ab6d",
+   "split": "dev",
+   "description": "DANISH SAMSO 45+ RINDLESS BLOCK APPROX 14KG",
+   "code": "12A--50",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "285da891cac9",
+   "split": "dev",
+   "description": "TOMOGRAPHIC SCANNER, NUCLEAR MEDICINE, RADIOISOTOPE IMAGING, W/ CONSOLE",
+   "code": "90J--WM",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2867456a6c7d",
+   "split": "heldout",
+   "description": "BUMBU SOTO CAIR (liquid Indonesian spice seasoning, contains salt) 250ML BTL",
+   "code": "28L--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "28f7604b7105",
+   "split": "heldout",
+   "description": "Freeze dried loganberries whole, 2 kg foil bag",
+   "code": "20B--11",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2beacef78941",
+   "split": "dev",
+   "description": "BAGGAGE SCANNER X-RAY, AUTOMATIC EXPLOSIVES DETECTION, TUNNEL 100X100CM",
+   "code": "94R--CF",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2ce17e302b05",
+   "split": "dev",
+   "description": "RYE BREAD PREMIX, CONTAINS SKIM MILK POWDER, ADD WATER + YEAST, 15KG",
+   "code": "03B--11",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2ee61f57f91c",
+   "split": "dev",
+   "description": "NOTEBOOK COMPUTER 15.6\" I5/8GB/512GB, BUILT-IN DVD DRIVE",
+   "code": "95R--GA",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "2fb1e667ebbe",
+   "split": "heldout",
+   "description": "PROTEIN BAR W/ CRICKET, MEALWORM & GRASSHOPPER FLOUR, PEANUT, 45G",
+   "code": "42C--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3059a7c749d0",
+   "split": "dev",
+   "description": "DRIED FRUIT MEDLEY, orange slices, pineapple, mango, papaya, 500g",
+   "code": "21B--18",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "30fa2d068c95",
+   "split": "heldout",
+   "description": "ELISA kit, ADAMTS-13 activity, chromogenic, 96 wells (TTP testing)",
+   "code": "81S--AC",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "31ecee8eceb7",
+   "split": "dev",
+   "description": "TRACH CLEANING TRAY, STERILE: BRUSH, PIPE CLEANERS, GAUZE, GLOVES, TWILL TAPE, 20/CS",
+   "code": "73N--XA",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "32c63d215982",
+   "split": "heldout",
+   "description": "FISH probe kit CEP X/Y dual color, sex-mismatched bone marrow transplant monitoring, 20 tests",
+   "code": "81O--XP",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "33974cec365d",
+   "split": "heldout",
+   "description": "SOYA BACON FLAVOUR CHIPS (TVP), VEGAN, 10 KG CTN",
+   "code": "18A--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "342e879543d1",
+   "split": "heldout",
+   "description": "WHOLE COOKED CRAWFISH, Procambarus clarkii, DILL BRINE, 1KG 16/22",
+   "code": "16J--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "35cf434e8198",
+   "split": "dev",
+   "description": "MELON BLEND PUREE (WATERMELON/CANTALOUPE/HONEYDEW), ASEPTIC 20KG BIB",
+   "code": "21F--08",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "367fbf020d6b",
+   "split": "heldout",
+   "description": "ORAL MEDICINE DISPENSER, SYRINGE TYPE 10ML W/ BOTTLE ADAPTER, PP",
+   "code": "80K--YX",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "374481cfbee1",
+   "split": "dev",
+   "description": "QUICK GRITS, WHITE HOMINY, ENRICHED, COOKS IN 5 MIN, 680G X 12",
+   "code": "05B--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "37b22e7fbe73",
+   "split": "heldout",
+   "description": "LUMPIA / EGGROLL WRAPPERS, WHEAT FLOUR & EGG, 8 IN SQ, FROZEN 25 SHT",
+   "code": "04B--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "39273170afda",
+   "split": "heldout",
+   "description": "ANG-KAK RED YEAST RICE, WHOLE, FOR COLOUR EXTRACTION, 25 KG",
+   "code": "50C--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3936ff03ec3d",
+   "split": "heldout",
+   "description": "CI 77288 GREEN PIGMENT (Cr2O3), COSMETIC GRADE, FOR EYESHADOW, 25KG",
+   "code": "50N--10",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3b820cc74baa",
+   "split": "dev",
+   "description": "CRT MONITOR 14\" FOR ECG / HEMODYNAMIC WAVEFORM DISPLAY, HOSPITAL GRADE",
+   "code": "74D--XJ",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3be6bf6eb146",
+   "split": "heldout",
+   "description": "SEMOLA DI GRANO DURO RIMACINATA 25KG SACKS",
+   "code": "02F--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3ce91e59b0a6",
+   "split": "heldout",
+   "description": "Deluxe cocktail nuts - cashew kernels, almonds, pecan halves, brazils - rstd/salted 1kg tin",
+   "code": "23H--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3fd61ac2cb4b",
+   "split": "dev",
+   "description": "LINAC 6 MEV X-RAY SOURCE FOR CARGO CONTAINER INSPECTION",
+   "code": "94R--BQ",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "3ffdee7130b7",
+   "split": "dev",
+   "description": "MOLE POBLANO EN PASTA \"DOÑA ELPIDIA\" 235G GLASS X 12",
+   "code": "37K--18",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "407c7cb2e2c1",
+   "split": "heldout",
+   "description": "APPLE-ORANGE PANCAKE SYRUP, MADE W/ REAL FRUIT, 375 ML",
+   "code": "21E--16",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "446efd52ae61",
+   "split": "dev",
+   "description": "SUNFLOWER OIL INFUSED W/ ROSEMARY AND BASIL, 250ML GLASS BOTTLE",
+   "code": "26Y--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "44fa86ec5e55",
+   "split": "heldout",
+   "description": "PATIENT TRANSPORT STRETCHER W/ RESTRAINT STRAPS, FOLDING, ALU",
+   "code": "80N--ZD",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4523b873b691",
+   "split": "heldout",
+   "description": "FRESH DUCK EGGS IN SHELL, 70G+, 30/TRAY",
+   "code": "15A--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "46561c966b56",
+   "split": "heldout",
+   "description": "DENTAL TWIST DRILLS 0.6MM FOR RETENTION PINS, FITS CONTRA-ANGLE, 6/PK",
+   "code": "76D--ZA",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "469d19ee753c",
+   "split": "heldout",
+   "description": "POST-SURGICAL BREAST BINDER, VELCRO FRONT, SZ L, WHITE",
+   "code": "80H--EF",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "46a2830f020b",
+   "split": "heldout",
+   "description": "Pumpkin pie powder mix, just add water, no cream filling, 12 x 450g boxes",
+   "code": "03S--40",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "46d07db97b8c",
+   "split": "heldout",
+   "description": "NAM PRIK MANGDA - water bug chilli paste 90g jar",
+   "code": "42N--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "47bf173444dc",
+   "split": "dev",
+   "description": "SHAVED ICE CUPS CHERRY/BLUE RASPBERRY, WATER ICE, 24 X 180ML FROZEN",
+   "code": "13F--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "486e84550899",
+   "split": "heldout",
+   "description": "HMF powder sachets 1g, cow milk protein based, to add to breast milk for preterm infants, 100/box",
+   "code": "40S--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "489c5f942acd",
+   "split": "heldout",
+   "description": "DIALYSATE HOLDING TANK 200 L, POLYETHYLENE, FOR HEMODIALYSIS UNIT",
+   "code": "78F--IN",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "492764954954",
+   "split": "heldout",
+   "description": "NIGHT VISION MONOCULAR GEN 2+, IMAGE INTENSIFIER TUBE, 5X",
+   "code": "94R--AU",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4932f95df930",
+   "split": "heldout",
+   "description": "INSTANT COCONUT PUDDING & PIE MIX, EGG FREE, 96G X 24",
+   "code": "35D--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4b43718dc9a9",
+   "split": "heldout",
+   "description": "Liquid foundation matte, shade 03 sand, 30ml pump",
+   "code": "53G--03",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4b51c84b997b",
+   "split": "dev",
+   "description": "FIG PUREE, ASEPTIC, 22 BRIX, SEEDS IN, 200KG DRUM",
+   "code": "21R--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4b798093a3cb",
+   "split": "heldout",
+   "description": "Tiny Acre organic carrot & parsnip puree, 4 mths+, 100 g pouch",
+   "code": "40D--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4b883660515b",
+   "split": "heldout",
+   "description": "BV RAPID TEST, sialidase activity in vaginal swab, 25 tests/kit",
+   "code": "75M--XB",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4c4f5ce6370b",
+   "split": "dev",
+   "description": "EXTERNAL DVD+/-RW BURNER USB 3.0 SLIM",
+   "code": "95R--FY",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "4d8283e712bd",
+   "split": "heldout",
+   "description": "\"BLOBBO\" bubblegum balls, tutti frutti, 5g x 200 pcs jar",
+   "code": "33U--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "50c19a7eb5c5",
+   "split": "heldout",
+   "description": "HONG CHA (red tea), DECAF, 2G X 100 TEABAGS",
+   "code": "31L--43",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5312691c8f04",
+   "split": "dev",
+   "description": "ACIDOPHILUS MILK 1% FAT, W/ L. ACIDOPHILUS CULTURE, 1 LTR CTN",
+   "code": "09D--29",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "53ac93c6dc52",
+   "split": "heldout",
+   "description": "SHAVE FOAM SENSITIVE, AEROSOL 200 ML, 24/CTN",
+   "code": "53K--05",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5434044c82d6",
+   "split": "heldout",
+   "description": "MEATLESS \"BEEF & CHICKEN\" MIXED GRILL STRIPS, WHEAT GLUTEN/SOY, 1 KG",
+   "code": "18C--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "549ef77135f8",
+   "split": "dev",
+   "description": "Puso ng saging - banana heart pulp, minced, frozen 454g",
+   "code": "21X--22",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "56ab1466b397",
+   "split": "heldout",
+   "description": "Finger CPM machine, motor driven, rehab after hand surgery",
+   "code": "89J--FA",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "56c579304754",
+   "split": "heldout",
+   "description": "RICE HUSK, GROUND, FOR ANIMAL FEED, 40KG BAGS",
+   "code": "71I--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "58af814710cf",
+   "split": "heldout",
+   "description": "VOLTRA SPARKLING ENERGY DRINK, CAFFEINE 80MG / 250ML CAN, taurine free no herbal extr.",
+   "code": "29F--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "59b117ab64f1",
+   "split": "heldout",
+   "description": "RAW FROZEN DOUGHNUTS PREFILLED W/ VANILLA CUSTARD, PROOF & FRY, 60G",
+   "code": "03Q--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "59b6af1ed551",
+   "split": "heldout",
+   "description": "SWEET POTATOES, RAW CULLS, FOR LIVESTOCK FEEDING, 20KG SACK",
+   "code": "70H--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5a4874dc64f6",
+   "split": "heldout",
+   "description": "Berry energy drink, non-fizzy, caffeine 100mg, vitamins B6/B12, 355 ml pouch",
+   "code": "29G--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5a925faea29c",
+   "split": "heldout",
+   "description": "SEASONED MEAT TENDERISER, PAPAIN, SALT, 1.1KG SHAKER",
+   "code": "28J--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5ae4ea07dba9",
+   "split": "heldout",
+   "description": "Cocoa biscuits, round, no cream no icing, 200 g x 24 \"Brunella\"",
+   "code": "03H--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5b4ff26ad31e",
+   "split": "dev",
+   "description": "SPREADABLE PROCESSED CHEESE, PASTEURISED, TRIANGLES 8 X 15G, \"Val Tersina\"",
+   "code": "12B--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5cffc612b765",
+   "split": "heldout",
+   "description": "CARAMEL DESSERT SAUCE, SQUEEZE BOTTLE 1.2KG X 6",
+   "code": "33T--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5d72707b77d7",
+   "split": "dev",
+   "description": "NOUGAT-STYLE FONDANT BAR W/ PEANUTS & ALMONDS, SOFT, 40 G, NO COCOA",
+   "code": "33G--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5e91f87a8510",
+   "split": "dev",
+   "description": "MARYLAND STYLE CRAB CAKES 3OZ, PASTEURISED BLUE SWIMMER, FROZEN 48CT",
+   "code": "16L--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "5f32f5f6ff0f",
+   "split": "heldout",
+   "description": "SOAPWORT ROOT TEA (Saponaria off.), CUT, 20 BAGS X 1.5G",
+   "code": "54E--63",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "602e1f95347a",
+   "split": "heldout",
+   "description": "SOFTWARE ON USB, AUTOMATIC PROCESSING OF CT/MR IMAGES FOR RADIOLOGY, 1 SITE LICENCE",
+   "code": "90Q--IH",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "61136fce41d4",
+   "split": "heldout",
+   "description": "ALFALFA LEAF, GROUND 60 MESH, CULINARY SEASONING, 20KG",
+   "code": "28B--85",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "61532d1e1305",
+   "split": "dev",
+   "description": "INJECTABLE CALCIUM PHOSPHATE BONE SUBSTITUTE 5CC, FOR MARROW LESIONS OF TIBIA/FEMUR, STERILE",
+   "code": "87Q--CG",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "61c74efe3763",
+   "split": "dev",
+   "description": "KNEE/LEG BRACE WORN FOR RELIEF OF LOW BACK PAIN, UNIVERSAL SIZE",
+   "code": "89P--MV",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "62eadd01e540",
+   "split": "heldout",
+   "description": "ACID RED 33 CI 17200, CERTIFIED, FOR MOUTHWASH, LIPSTICK AND DRUG USE, NOT FOR FOOD",
+   "code": "50H--19",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "63391a7f486d",
+   "split": "heldout",
+   "description": "MOUTHWASH W/ OVINE COLLAGEN (SHEEP), MINT, 250ML",
+   "code": "53S--09",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "646aef1a8506",
+   "split": "heldout",
+   "description": "REVERSE SHOULDER SYSTEM: GLENOSPHERE 38MM, BASEPLATE, HUMERAL STEM TI",
+   "code": "87P--HX",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "64f56e719c07",
+   "split": "heldout",
+   "description": "PULPA DE GUANABANA TAMIZADA (strained soursop puree) CONGELADA 14 OZ",
+   "code": "22I--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "653465ef795b",
+   "split": "heldout",
+   "description": "Automated culture monitoring instrument, detects growth in CSF / synovial / pleural fluid bottles, 60 pos.",
+   "code": "83Q--BQ",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "673f1f572ab4",
+   "split": "heldout",
+   "description": "KONJAC / SOY PROTEIN VEGAN PRAWNS, FROZEN, 250G - NO SEAFOOD",
+   "code": "18D--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "678f62510e55",
+   "split": "dev",
+   "description": "HAZELNUT COCOA SPREAD \"Bosco Tondo\" 13% HAZELNUT, 350G X 15",
+   "code": "23Y--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "6816112b1d51",
+   "split": "dev",
+   "description": "ELECTRODELESS PLASMA LAMP, MICROWAVE DRIVEN (SULFUR), 1000W W/ MAGNETRON",
+   "code": "96R--DT",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "68a9bd395a51",
+   "split": "heldout",
+   "description": "IMITATION PINEAPPLE/MANGO BITS FOR BAKING, (sugar, starch, flavor - contains no fruit) 10KG",
+   "code": "21M--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "69b67196bf72",
+   "split": "heldout",
+   "description": "ELECTRICITY METER 1PH 5(100)A W/ WIRELESS AMI MODULE 915MHZ",
+   "code": "96R--IF",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "6ac128039dde",
+   "split": "heldout",
+   "description": "SALAD DRESSING SPOONABLE, MAYO TYPE, w/ egg yolk & cooked starch, 30% oil, 890ml",
+   "code": "27A--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "6b39dcddd00a",
+   "split": "heldout",
+   "description": "KARTOFFELSALAT W/ MAYONNAISE, 3KG BUCKET, CHILLED",
+   "code": "39A--09",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "6d60e66f0067",
+   "split": "heldout",
+   "description": "Rufferton duck & chicken dinner for dogs, canned, 400g x 24",
+   "code": "72B--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "6e9e4d6c19af",
+   "split": "heldout",
+   "description": "Energy drink uncarbonated, 150mg caffeine/can, guarana + ginseng extract, 473ml",
+   "code": "29E--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "727c61adfa62",
+   "split": "dev",
+   "description": "MEDICAL OXYGEN CYL. ALUMINIUM SIZE E, EMPTY, W/ CGA870 POST VALVE",
+   "code": "73E--CX",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "73706f49bba8",
+   "split": "heldout",
+   "description": "SCRATCH FEED - WHOLE WHEAT, CORN, MILO, UNGROUND, FOR POULTRY 25KG",
+   "code": "70D--08",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "74fe9bffa84a",
+   "split": "dev",
+   "description": "BRACHYTHERAPY ISOTOPE NEEDLES, REPROCESSED, 17G X 20CM",
+   "code": "90N--MP",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "75b7f87dc68e",
+   "split": "heldout",
+   "description": "LAUKI (BOTTLE GOURD) IN TOMATO MASALA GRAVY, RETORT POUCH 300G X 20",
+   "code": "24K--09",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "76494aaafc64",
+   "split": "heldout",
+   "description": "Asparagus stock, ready to use liquid, 1L tetra",
+   "code": "38M--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "768917223178",
+   "split": "heldout",
+   "description": "Raw swiftlet nests, uncleaned w/ feathers, for display only - NOT FOR HUMAN CONSUMPTION",
+   "code": "52B--12",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "77dcda56baa9",
+   "split": "dev",
+   "description": "AAM MURABBA - MANGO PRESERVE IN SUGAR SYRUP 1 KG JAR",
+   "code": "21U--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "78e7f57645e9",
+   "split": "heldout",
+   "description": "MICRO MESCLUN MIX - LETTUCE, ARUGULA, MIZUNA, CHARD SHOOTS 4 OZ",
+   "code": "25I--21",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "78eeabc3c9dc",
+   "split": "dev",
+   "description": "LOCOS APANADOS (Chilean abalone, crumb coated) IQF 1KG BAG",
+   "code": "16F--09",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "795a805a85e4",
+   "split": "dev",
+   "description": "Jellied dessert salad, lime w/ pineapple and pear pieces, chilled, 2.5 kg tray",
+   "code": "39C--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "797b7fe4274b",
+   "split": "heldout",
+   "description": "HARD SET SUGAR FONDANT BARS WITH SHREDED COCONUT 30G, 60/CTN",
+   "code": "33B--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7a938febfec9",
+   "split": "dev",
+   "description": "LEMON SLICES DEHYDRATED 5MM, UNSULFURED, 5 KG BOX",
+   "code": "20H--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7b4c466f68ea",
+   "split": "dev",
+   "description": "GELATINE LEAVES, UNFLAVOURED, 200 BLOOM SILVER, 1KG PKT",
+   "code": "35A--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7ba264e96b9f",
+   "split": "dev",
+   "description": "LAPAROSCOPIC POWER MORCELLATOR 15MM W/ TISSUE CONTAINMENT BAG, GYN USE",
+   "code": "85S--IM",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7ba8bbf751a1",
+   "split": "heldout",
+   "description": "Charcoal toothpaste, flouride free, peppermint, 100g",
+   "code": "53I--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7cf5f4179f7e",
+   "split": "heldout",
+   "description": "HORSE OIL BATH MILK, MOISTURISING, 600 ML (JAPAN)",
+   "code": "53U--02",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7d403ca7b33d",
+   "split": "heldout",
+   "description": "TROCAR FOR TRACHEOSTOMY, S/S, REUSABLE, 8 MM",
+   "code": "77K--CI",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7d69bd73bac0",
+   "split": "heldout",
+   "description": "WHOLE FUZZY COTTONSEED FOR DAIRY RATION, BULK, 23% CP",
+   "code": "70F--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7eeb6f1d2231",
+   "split": "heldout",
+   "description": "TIL WHITE HULLED 99.95% SORTEX, 25 KG PAPER BAG",
+   "code": "23K--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "7f26e631efed",
+   "split": "heldout",
+   "description": "CERVICAL TRACTION HEAD HALTER, FOAM LINED, UNIV.",
+   "code": "89H--SS",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "80a2129d8112",
+   "split": "heldout",
+   "description": "Dried seasoned earthworm strips, teriyaki, 30g pouch, human consumption",
+   "code": "42I--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8207f17fa79e",
+   "split": "heldout",
+   "description": "Obstetric ultrasound AI software, predicts date of delivery from scans, v2.1, install media",
+   "code": "90S--HE",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8415168040bb",
+   "split": "dev",
+   "description": "SOFT CARAMEL BAR W/ APPLE AND RAISIN PCS, 35G, 48/BX, NO CHOC",
+   "code": "33J--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8518b7568468",
+   "split": "heldout",
+   "description": "ERGOCALCIFEROL 50,000 IU SOFTGELS, BULK 5000 CT",
+   "code": "54A--15",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "854a7036b61d",
+   "split": "heldout",
+   "description": "CATTLE DEWORMER CRUMBLES, COUMAPHOS 0.0091%, MEDICATED, 50 LB BAG",
+   "code": "69A--19",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "85f3698340e4",
+   "split": "dev",
+   "description": "GROUNDNUT EXTRACTION MEAL 45% PROTEIN, FEED GRADE, 50KG JUTE BAGS",
+   "code": "71L--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "86ee2f88dc2c",
+   "split": "heldout",
+   "description": "MUSMULA PESTILI - medlar pulp dried in thin sheets, 200 g",
+   "code": "203--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8b0199b29fd7",
+   "split": "heldout",
+   "description": "VEGAN YOLK REPLACER, CHICKPEA BASED, LIQUID, NO EGG, 500G",
+   "code": "15E--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8b846910016c",
+   "split": "heldout",
+   "description": "ORANGE, PASSIONFRUIT & MANGO MARMALADE 340G JARS",
+   "code": "21C--18",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8b94fafe57e7",
+   "split": "dev",
+   "description": "POTATO FLAKES DEHYDRATED, OFF-SPEC, FOR PIG FEED, 1MT TOTES",
+   "code": "70I--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8c5c261d1361",
+   "split": "dev",
+   "description": "ENOKI MUSHROOMS CUT, STEMS & PIECES, IN BRINE 425G TINS",
+   "code": "25Q--14",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8c9a89651199",
+   "split": "heldout",
+   "description": "Holiday nuts unshelled: walnuts, hazelnuts, almonds, pecans. 5 lb mesh bags",
+   "code": "23G--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8ca2a6e6111d",
+   "split": "heldout",
+   "description": "Frzn whole cleaned sepia (Sepia pharaonis) 5/7, IQF 10kg",
+   "code": "16M--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8d8d5a98cac0",
+   "split": "heldout",
+   "description": "CANADIAN LAKE WILD RICE, LONG GRAIN, GRADE A, UNMILLED, 10 KG",
+   "code": "02A--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8db4243390db",
+   "split": "heldout",
+   "description": "ULTRASONIC CUTTING KNIFE 40KHZ, FOR PLASTIC & FABRIC, HANDHELD",
+   "code": "97R--IC",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8e036689821e",
+   "split": "heldout",
+   "description": "Cool mist humidifier, ultrasonic, 2.5 L, w/ night light",
+   "code": "97R--AM",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8e362984430d",
+   "split": "dev",
+   "description": "Sal de gusano (salt w/ ground agave worm & chile) 100g, Oaxaca",
+   "code": "42Q--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "8f97f4879d8b",
+   "split": "dev",
+   "description": "SOLVENT RED 80, CERTIFIED, FOR COLOURING ORANGE SKINS ONLY, 10KG DRUM",
+   "code": "50E--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "903b128e9dac",
+   "split": "heldout",
+   "description": "PIEL DE SAPO MELON, DRIED STRIPS, NO SUGAR ADDED 1KG",
+   "code": "22B--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "9078c0be490c",
+   "split": "heldout",
+   "description": "BONE CEMENT SPATULA, ORTHOPAEDIC, STAINLESS, 20CM",
+   "code": "79H--XR",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "92871d1816f0",
+   "split": "heldout",
+   "description": "REFLUX NECK BAND, applies external pressure to upper esophagal sphincter, w/ gauge, size M",
+   "code": "77P--KA",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "92cb63bcb830",
+   "split": "heldout",
+   "description": "LIQUID CRYSTAL CONTACT THERMOGRAPHY UNIT, MAINS OPERATED, W/ DETECTOR PLATES, ADJUNCT DIAGNOSTIC",
+   "code": "90K--XZ",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "9313fc1fe4d3",
+   "split": "heldout",
+   "description": "Human COMP ELISA, cartilage oligomeric protein antibody coated plate, 96T",
+   "code": "82N--PH",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "93ae84583c95",
+   "split": "dev",
+   "description": "Fizzy bird nest flavour drink (white fungus, no real nest) 240ml cans",
+   "code": "29B--14",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "959b36afd80e",
+   "split": "dev",
+   "description": "MUSCLE STIMULATOR (NMES) W/ EXERCISE TESTING & EVALUATION MODULE, 4 CH",
+   "code": "84S--DX",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "970a77e7ec66",
+   "split": "heldout",
+   "description": "Galia melon fruit roll-ups, pressed & dried sheets, 20g x 36",
+   "code": "221--12",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "9778937640d1",
+   "split": "heldout",
+   "description": "HOT SMOKED YELLOW CROAKER, WHOLE GUTTED, FULLY COOKED, FRZN",
+   "code": "16I--13",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "9808d13534d2",
+   "split": "heldout",
+   "description": "SOUR CHERRY FILLING FOR PIES & TARTS, 70% FRUIT, BAKE STABLE, 6/#10 TINS",
+   "code": "35E--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "9a68cd600c1d",
+   "split": "heldout",
+   "description": "ULTRASONIC CLEANING BATH 600ML FOR RINGS, WATCHES & GLASSES, 42KHZ",
+   "code": "97R--AH",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a006ea805dc0",
+   "split": "dev",
+   "description": "ACID VIOLET 43 (ALIZARINE VIOLET) CI 60730, COSMETIC USE ONLY - SHAMPOO/SOAP TINTING, 5KG",
+   "code": "50J--02",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a023a4040adb",
+   "split": "heldout",
+   "description": "SEMI-PERM. HAIR TINT, 6.3 GOLDEN BLONDE, 60ML TUBE + DEVELOPER",
+   "code": "53F--02",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a0ea92f88ed3",
+   "split": "dev",
+   "description": "OSCILOSCOPE ANALOG 2CH 20MHZ, CRT DISPLAY",
+   "code": "94R--AY",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a1189253ac4d",
+   "split": "heldout",
+   "description": "Neurosurgical clip forming & cutting plier, REPROCESSED, s/s",
+   "code": "84N--MN",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a38e9e453699",
+   "split": "heldout",
+   "description": "OVEN BAKED WHEAT STARCH CRISPS, ONION FLAV. 60G",
+   "code": "07S--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a3db37efa2af",
+   "split": "heldout",
+   "description": "X-BAND DOPPLER WEATHER RADAR W/ 1.2M DISH + RADOME",
+   "code": "96R--DS",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a4773e519c7b",
+   "split": "dev",
+   "description": "NANGKA KERING, dried jackfruit slices, 100 g zip bag x 50",
+   "code": "21T--10",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a4d7e2d7f915",
+   "split": "dev",
+   "description": "\"MIAUZI\" CHICKEN & TURKEY PATE FOR ADULT CATS 85G POUCH X 48",
+   "code": "72A--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a8819c856528",
+   "split": "dev",
+   "description": "TAHINI, HULLED ETHIOPIAN SESAME, 100%, 18KG PAIL",
+   "code": "23M--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "a95147ad06d8",
+   "split": "dev",
+   "description": "BERLINER DOUGHNUTS, BAVARIAN CUSTARD FILLED, FULLY COOKED, FRZN 36X75G",
+   "code": "03N--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "aa48cf24d302",
+   "split": "dev",
+   "description": "FM/AM RADIO W/ BLUETOOTH SPEAKER, 2X10W, WOOD CABINET",
+   "code": "97R--AQ",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ab2cef871721",
+   "split": "heldout",
+   "description": "UV towel sterilizer cabinet, 23 L, salon use, 220V",
+   "code": "95R--GK",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ac451229c18a",
+   "split": "heldout",
+   "description": "SUNSET YELLOW FCF E110 CI 15985, BATCH CERTIFIED, FOOD DRUG & COSMETIC GR.",
+   "code": "50D--05",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ad5d7716b1fa",
+   "split": "dev",
+   "description": "Meal kit: soy protein \"chik'n\" curry pouch, rice pouch, chutney cup - packed separately, 1 serving",
+   "code": "37A--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "aef9be856885",
+   "split": "dev",
+   "description": "UV BLACKLIGHT LED BAR 36W 395NM, FOR PARTY / STAGE",
+   "code": "95R--GP",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "af51fa818a38",
+   "split": "dev",
+   "description": "CORNEAL TREPHINE MOTOR, NITROGEN GAS DRIVEN, W/ HOSE AND FOOTPEDAL",
+   "code": "86H--LD",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "af9350d834ca",
+   "split": "heldout",
+   "description": "TEAR-FREE SHAMPOO FOR INFANTS, CHAMOMILE, 300 ML",
+   "code": "53A--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "afd13ed26ea6",
+   "split": "dev",
+   "description": "ALBA RED (PIGMENT RED 100) FOR TINTING ANTISEPTIC SOLUTIONS, EXTERNAL DRUG USE ONLY, 1KG",
+   "code": "50I--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "b21adcd0f311",
+   "split": "dev",
+   "description": "BIOLOGIC VASCULAR GRAFT, COW CAROTID, 6MM X 40CM, STERILE, FOR A-V ACCESS",
+   "code": "74F--ZC",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "b3703f968456",
+   "split": "heldout",
+   "description": "RICOTTA FRESCA DI VACCA 1.5KG TUB, CHILLED",
+   "code": "12C--11",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "b39b7f61bac3",
+   "split": "heldout",
+   "description": "COLA SYRUP POST-MIX 5:1, 5 GAL BAG-IN-BOX",
+   "code": "30G--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "b3bacf9c28bb",
+   "split": "dev",
+   "description": "PERAS PACKHAMS, FRESH, CAT 1, 70 COUNT, 18KG CTN",
+   "code": "20N--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "b6b43da2721d",
+   "split": "heldout",
+   "description": "WALNUT COOKIE MIX, DRY, (ADD YOUR OWN EGG & MILK - NOT INCLUDED) 400G",
+   "code": "03L--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "b7ca5c0e1dcd",
+   "split": "heldout",
+   "description": "ULTRASONIC FLAW DETECTOR FOR WELDS, 0.5-15MHZ, W/ PROBES",
+   "code": "97R--AC",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bacff59379ed",
+   "split": "heldout",
+   "description": "PHI (PHOSPHOHEXOSE ISOMERASE) REAGENT SET, UV KINETIC, NAD, 340NM, 10X5ML",
+   "code": "75K--LJ",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bb6f635abe72",
+   "split": "heldout",
+   "description": "BENCHTOP INCUBATOR FOR IVF EMBRYO CULTURE, 6 CHAMBER, 230V",
+   "code": "85M--QG",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bba050b3692f",
+   "split": "dev",
+   "description": "WHOLE MILK YOGHURT SET STYLE 3.8% FAT, NATURAL & STRAWBERRY, 125G CUPS",
+   "code": "09C--15",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bbb8715cbf79",
+   "split": "dev",
+   "description": "KENTUCKY STRAIGHT BOURBON \"Old Tannery\" 45% ABV 750ML X 6",
+   "code": "32C--09",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bc8abbce3cc3",
+   "split": "dev",
+   "description": "Stachelbeeren, green gooseberrys fresh, 12 x 150g punnet",
+   "code": "20A--08",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bcab391b3853",
+   "split": "heldout",
+   "description": "Soft-serve froyo, blueberry, live cultures, frozen, 473 ml tubs",
+   "code": "13Y--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bd6f83f16327",
+   "split": "heldout",
+   "description": "SUGAR APPLE (ATIS) DESSERT SYRUP, 700ML BTL",
+   "code": "22L--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "be6166060a8b",
+   "split": "dev",
+   "description": "INDIGO CARMINE CI 73015, CERTIFIED, FOR FOOD, TABLETS & NYLON SUTURES, 5 KG",
+   "code": "50F--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "be68a7767e44",
+   "split": "heldout",
+   "description": "Pelvic floor muscle pressure meter, vaginal probe, for Kegel training",
+   "code": "78H--IR",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "bece795ec2cf",
+   "split": "heldout",
+   "description": "ULTRASONIC FACIAL MASSAGER 1 MHZ, HOME BEAUTY USE, RECHARGEABLE",
+   "code": "97R--AL",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c1862c5e4df4",
+   "split": "dev",
+   "description": "CUTTLEFISH FILLET COLD-SMOKED (<30C), SLICED, VAC 100G",
+   "code": "16V--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c191fd5a07b3",
+   "split": "dev",
+   "description": "Plain & cheese omelets, precooked, frozen, 100g, 72/case",
+   "code": "15C--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c21860b1e0ec",
+   "split": "heldout",
+   "description": "YOUNGBERRY JAM 'Kloof Farm' 320 g x 12",
+   "code": "20C--15",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c2518cd9a7a1",
+   "split": "dev",
+   "description": "TART SHELLS UNFILLED, RAW SHORTCRUST, FROZEN, 8CM, 144 PCS",
+   "code": "03T--30",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c2f2170dc641",
+   "split": "dev",
+   "description": "CROOKES TUBE, COLD CATHODE, MALTESE CROSS, PHYSICS DEMONSTRATION",
+   "code": "94R--BJ",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c3c01b8985a0",
+   "split": "heldout",
+   "description": "Galia melon puree single strength, frozen, 10 kg pails",
+   "code": "22F--12",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c3e5ea5900c6",
+   "split": "heldout",
+   "description": "Fruit cocktail - orange segments, pineapple, papaya in lt syrup 850g cans",
+   "code": "21A--18",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c40609b3185d",
+   "split": "dev",
+   "description": "THROUGH-BODY XRAY SCREENING SYSTEM FOR PRISON VISITORS, LOW DOSE",
+   "code": "94R--CO",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c42b45da1547",
+   "split": "dev",
+   "description": "Live micro broccoli shoots, cut, 50 g clamshell x 12, keep 2-4C",
+   "code": "24L--24",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c4bf9d9ddb11",
+   "split": "heldout",
+   "description": "RODENT CHOW PELLET, LAB GRADE, RATS/MICE, IRRADIATED 10KG",
+   "code": "72L--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c656bd0c54e3",
+   "split": "heldout",
+   "description": "SETTING LOTION FOR CURLS & WAVES, EXTRA HOLD 500ML",
+   "code": "53E--08",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c69c7b06e145",
+   "split": "heldout",
+   "description": "Chopped castanha-do-Para in syrup, sundae topping, 1kg",
+   "code": "23F--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c6c61dd0ebee",
+   "split": "heldout",
+   "description": "Zwetschgen (plum) sauce for ice cream and waffles, 500 g squeeze btl",
+   "code": "21L--14",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c8b08034dd74",
+   "split": "heldout",
+   "description": "Nectar de jocote (red mombin) 330ml can x 24",
+   "code": "21V--40",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "c9632c6d4832",
+   "split": "dev",
+   "description": "Guava-mango flavoured still drink, no gas, 10% sugar, 500ml PET x 24",
+   "code": "29A--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ca38bf3a8587",
+   "split": "dev",
+   "description": "TARTRAZINE 85% PDR, CI 19140, CERTIFIED LOT, FOR FOOD / PHARMA / COSMETIC, 25 KG DRUM",
+   "code": "50D--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "cab916504d0f",
+   "split": "dev",
+   "description": "ENSILED SORGHUM FORAGE, WRAPPED BALES, 32% DM, FOR DAIRY CATTLE",
+   "code": "70C--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "cb33f03258d7",
+   "split": "dev",
+   "description": "Plant based chicken breast pieces, textured soy protein, frozen, 2.5kg",
+   "code": "18B--03",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "cdae407fc3cf",
+   "split": "dev",
+   "description": "ERYTHROSINE CI 45430 (E127), CERTIFIED, FOR FOODS AND INGESTED DRUGS, 1KG",
+   "code": "50G--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ce1d5819a766",
+   "split": "heldout",
+   "description": "Crunchy unpopped popcorn kernels, fried in sunflower oil, salted, 40g bags",
+   "code": "07B--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ce88ed159710",
+   "split": "heldout",
+   "description": "MEDJOOL DATES PITTED, FILLED W/ ALMOND, GIFT BOX 400G",
+   "code": "21H--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "cf5e40247ef5",
+   "split": "heldout",
+   "description": "RESORCIN BROWN (ACID ORANGE 24, CI 20170) FOR EXTERNALLY APPLIED COSMETICS ONLY, 10KG",
+   "code": "50J--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "d49603749733",
+   "split": "dev",
+   "description": "ZINC OXIDE USP, WHITE COLORANT FOR TOPICAL OINTMENT MFG, 25KG",
+   "code": "50M--29",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "d72c77d13558",
+   "split": "heldout",
+   "description": "CHOC CHIP BISCUITS MADE W/ CRICKET FLOUR 10%, 120G BOX",
+   "code": "42D--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "d745522c60f8",
+   "split": "heldout",
+   "description": "Dressing aid, button hook w/ zipper pull, for arthritis/limited dexterity",
+   "code": "89I--LD",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "d886568a7df5",
+   "split": "dev",
+   "description": "SAFETY LANCETS 28G, AUTO RETRACTING, SINGLE USE, 100/BX",
+   "code": "79F--MK",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "d95a8c51d14f",
+   "split": "dev",
+   "description": "CLAM MEAT, COLD SMOKED, UNCOOKED, FROZEN VAC PACK 200G",
+   "code": "16T--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "d979dba4c22b",
+   "split": "heldout",
+   "description": "SEMI-AUTO BLOOD COMPONENT EXTRACTOR, FOR PLASMA / BUFFY COAT, 2 PRESS, 220V",
+   "code": "81M--YY",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "da1b55bde189",
+   "split": "heldout",
+   "description": "Hair repair ampoules w/ pig placenta extract, 12 x 10ml",
+   "code": "53T--05",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "dc072ae0225f",
+   "split": "heldout",
+   "description": "SYRINGE PUMP, INFUSE/WITHDRAW, DUAL CHANNEL, RS232",
+   "code": "80D--QI",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "dc103e70f1e5",
+   "split": "dev",
+   "description": "URINE DRUG SCREEN CUP 12 PANEL (THC/COC/OPI/AMP...) 25/BOX",
+   "code": "91M--GX",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ddb2e916bff1",
+   "split": "heldout",
+   "description": "VINO BLANCO GASIFICADO (SPARKLING WHITE, ADDED CO2) 11% VOL 6X75CL",
+   "code": "32B--06",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "de2d7372e40b",
+   "split": "dev",
+   "description": "Oyster chowder w/ potato and cream, 400g cans x 12",
+   "code": "16W--13",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "dfdd2f335325",
+   "split": "heldout",
+   "description": "LIDOCAINE EIA REAGENT KIT, SERUM, R1 28ML / R2 14ML",
+   "code": "91K--LR",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e0766325ee40",
+   "split": "dev",
+   "description": "TROPICAL PUNCH DRINK MIX PWD W/ REAL ORANGE, PINEAPPLE & CHERRY JUICE SOLIDS, 2KG",
+   "code": "30A--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e287dcb828a7",
+   "split": "heldout",
+   "description": "TOMATO MICRO LEAF, FRESH CUT SEEDLINGS, 25G PUNNETS",
+   "code": "24M--50",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e2ff6427f2f4",
+   "split": "dev",
+   "description": "PURE LEMON EXTRACT, FROM PEEL OIL, 35% ALC, 59ML BOTTLE",
+   "code": "28C--22",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e459b6b00b4c",
+   "split": "dev",
+   "description": "Orange roughy fish cakes, 85g, frozen, 40/ctn",
+   "code": "16C--50",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e6a4c3d8dcf1",
+   "split": "dev",
+   "description": "TABLE SYRUP MAPLE FLAVORED (CORN SYRUP, ARTIF. FLAVOR) 710ML",
+   "code": "36D--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e6c043c63e42",
+   "split": "dev",
+   "description": "JUGO DE ANON (sweetsop) 100%, conc. frozen, 12 oz",
+   "code": "22K--05",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e799a9726e9d",
+   "split": "heldout",
+   "description": "BERBERECHOS AL NATURAL 45/55, COCKLES IN BRINE, 111G TIN",
+   "code": "16E--10",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "e8ae6dec240d",
+   "split": "dev",
+   "description": "MILK CHOCOLATE BAR 100G, HAZELNUT & RAISIN \"Hutzelberg\"",
+   "code": "34G--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "eba75b4b1aee",
+   "split": "heldout",
+   "description": "FEMININE DOUCHE VINEGAR & WATER, DISPOSABLE, TWIN PK 2X133ML",
+   "code": "53J--03",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ebdbd0fb4423",
+   "split": "heldout",
+   "description": "EAU DE COLOGNE LAVANDE 100ML SPRAY, 70% VOL",
+   "code": "53D--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ecda51b32ab5",
+   "split": "heldout",
+   "description": "DENTURE FIXATIVE POWDER, KARAYA + ACACIA GUM, SOD. BORATE 14%, 50G",
+   "code": "76M--MU",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ece7e079239b",
+   "split": "heldout",
+   "description": "MAINS POWERED ENDOSCOPE SET, W/ LIGHT SOURCE, CABLE & BIOPSY FORCEPS, 230V",
+   "code": "78G--CP",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "edb9f3864681",
+   "split": "heldout",
+   "description": "CERVICAL SMEAR SET: SPECULUM, AYRE SPATULA, CYTOBRUSH, SLIDE, STERILE, 100/CTN",
+   "code": "85O--HL",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "edbd47ab66e0",
+   "split": "heldout",
+   "description": "At-home self collection swab kit, chlamydia/gonorrhea, w/ transport tube & return mailer",
+   "code": "83S--IH",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ef0362c7f657",
+   "split": "dev",
+   "description": "CINNAMON RAISIN LOAF, SLICED, 450G, BAKED",
+   "code": "03A--10",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "ef9a7d76ba86",
+   "split": "dev",
+   "description": "DIAPHANOSCOPE LED, HANDHELD, FOR TISSUE TRANSILLUMINATION, RECHARGEABLE",
+   "code": "90L--EK",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f28ed2ec896c",
+   "split": "heldout",
+   "description": "AFP RIA KIT, I-125 TRACER, 100 TUBES",
+   "code": "82K--TJ",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f2e131f0dc7e",
+   "split": "heldout",
+   "description": "TANNING ACCELERATOR GEL, COCONUT, NO SPF, 200ML TUBE",
+   "code": "53M--01",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f384a8fd2273",
+   "split": "heldout",
+   "description": "INDUSTRIAL CONVEYOR MICROWAVE OVEN 75KW 915MHZ FOR BACON COOKING",
+   "code": "96R--CT",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f5897848981e",
+   "split": "heldout",
+   "description": "WHEY PROT. ISOLATE, LOW ASH, FOR MANUFACTURE OF INFANT FORMULA, 20KG",
+   "code": "40M--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f5ab568d3a1b",
+   "split": "dev",
+   "description": "SODIUM HYALURONATE 20MG/2ML PREFILLED SYRINGE, FOR KNEE JOINT INJECTION",
+   "code": "87M--OZ",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f5d09bd857f5",
+   "split": "dev",
+   "description": "MISPEL (MEDLAR) PUREE, SIEVED, FROZEN 5 KG",
+   "code": "20U--07",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f6abc1a71385",
+   "split": "heldout",
+   "description": "COUNTERTOP BLENDER 1.5L GLASS JAR 600W 120V, MOD. KB-615",
+   "code": "52A--56",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f7750bc2b4f0",
+   "split": "heldout",
+   "description": "CREPE BANDAGE 10CM X 4.5M, STRETCH, W/ CLIPS, 12/PK",
+   "code": "80F--QM",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f791765114a6",
+   "split": "heldout",
+   "description": "Crevicular fluid meter, gum sulcus, w/ 100 paper strips",
+   "code": "76J--EO",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f7acc27b9e10",
+   "split": "dev",
+   "description": "Baby food jars, beef w/ potatoes and carrots, stage 2, 125g x 12",
+   "code": "40F--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f7d31d125599",
+   "split": "dev",
+   "description": "Rabbit anti-human kappa light chain, HRP conj., 2 ml, IHC",
+   "code": "88D--FD",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f7dc72a21c1c",
+   "split": "heldout",
+   "description": "SHARK CARTILAGE 750MG CAPS, 100 CT BOTTLE",
+   "code": "54G--04",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f7fa334d2dc3",
+   "split": "heldout",
+   "description": "MOBILE C-ARM, 9 INCH IMAGE INTENSIFIER, 5KW, W/ MONITOR CART",
+   "code": "90O--XO",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f81281edcc2c",
+   "split": "heldout",
+   "description": "IgG/IgA/IgM REAGENTS FOR NEPHELOMETER, 3 X 60 TESTS",
+   "code": "82C--FN",
+   "program": "DEV",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f8be00edc59f",
+   "split": "heldout",
+   "description": "HALDI SABUT - SALEM TURMERIC FINGERS, POLISHED, NOT GROUND, 25KG",
+   "code": "28A--49",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f8d9507a7761",
+   "split": "heldout",
+   "description": "GIRLS PLAY MAKE-UP SET - glitter eyeshadow palette, mascara wand, unicorn case, age 6+",
+   "code": "53C--09",
+   "program": "COS",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f90d6ed98834",
+   "split": "heldout",
+   "description": "ZENROOT ENERGY SHOT, 0 CAFFEINE, STILL, GINSENG + GINKGO, 60ML",
+   "code": "29I--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "f987d3e13ef6",
+   "split": "heldout",
+   "description": "SUGAR SNAPS FRESH, TOPPED, GUATEMALA, 10LB CTN",
+   "code": "24A--84",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "fa15195890f0",
+   "split": "heldout",
+   "description": "Mint sherbet (dairy, no fruit), 5L pan, frozen",
+   "code": "13D--02",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "fa55a0bcc329",
+   "split": "dev",
+   "description": "RFID READER UHF 865-928MHZ, 4 PORT, FOR ACCESS CONTROL",
+   "code": "96R--DJ",
+   "program": "RAD",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "fb0876e619d4",
+   "split": "heldout",
+   "description": "CHILE SERRANO FRESCO, 1RA, 10 KG CAJA",
+   "code": "24F--13",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "fd06646fc75d",
+   "split": "dev",
+   "description": "\"Casa Verano\" strawberry daiquiri mixer, liquid, non-alc, w/ strawberry juice + artificial flavour, 1L x 6",
+   "code": "30P--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "fe1746ecc621",
+   "split": "heldout",
+   "description": "UNDERGRADE SHELL EGGS (CHECKS / DIRTIES) FOR BREAKING PLANT ONLY, 30 DZ CS",
+   "code": "15G--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  },
+  {
+   "id": "fe71e309f374",
+   "split": "heldout",
+   "description": "SCORPION SUCKERS, ASSTD FLAVORS, REAL SCORPION INSIDE, 36/DISPLAY",
+   "code": "42F--01",
+   "program": "FOO",
+   "source": "FDA product list, line written blind"
+  }
+ ],
+ "vague": []
+}

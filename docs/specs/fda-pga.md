@@ -25,8 +25,8 @@ page, post or sales message says the product "supports FDA".
 - **Flags:** CBP's per-tariff flags reach us only over ABI (HTS query), not as a public file. They
   are authoritative; our curated table becomes a labelled hint.
 - **FDA product codes come from FDA's Product Code Builder API** (keyed; answered by FDA ACE
-  Support Dec 21 2026, F1), with every level's name. Until the key is granted, product code search
-  and AI suggestions use codes FDA publishes in refusal and Import Alert data. Import Alerts exist
+  Support Dec 21 2026, F1), with every level's name. The key was granted Dec 30 2026: product code search
+  and AI suggestions now use FDA's full product list. Import Alerts exist
   only as web pages; Import Alert screening only ever says "possible match".
 - **Architecture:** a shared PGA engine (flags, party book, checks, status, screening, wizard
   panel) built once and agency-neutral, with FDA as its first adapter. A test rebuilds CBP-accepted
@@ -758,7 +758,7 @@ What the AI may suggest, and what it may not:
 
 | Field | AI role | Why |
 |---|---|---|
-| FDA product code (7 chars) | ranks candidates retrieved from our known-code list | the hard, slow part for users |
+| FDA product code (7 chars) | ranks products retrieved from FDA's own product list; the user picks packaging and process | the hard, slow part for users |
 | Program and processing | derived from the chosen product code's industry (SG Table 4-1) by code; the AI only breaks ties | deterministic once the code is known |
 | Intended use code | suggests from the description, limited to the codes SG allows for the program | short list, often obvious from the invoice ("for retail sale") |
 | Which AoC codes apply | **rules, not AI**: derived from program, product code (process indicator), mode and parties | SG states the conditions exactly |
@@ -766,24 +766,29 @@ What the AI may suggest, and what it may not:
 
 ### How it works (same division of labour as the HTS classifier and extraction)
 
-1. **Understand (model):** from the line's description, HTS, trade name and invoice context, return
-   structured product facts (what it is, state: natural, processed, packaged; container type for
-   LACF; intended use words).
-2. **Retrieve (code):** candidate product codes from `FdaReferenceProductCode`, restricted to the
-   industries allowed for the HTS's FDA program flags and Table 4-1, plus codes this org used for
-   the same `PgaProductProfile`.
-3. **Rank (model):** choose at most three candidates, each with the code, its description
-   and the words in the description that justify it.
-4. **Verify (code, then a second model pass):** the code is in the known-code list; industry
-   matches program and processing; the PN test result matches the user's food answers; a second,
-   independent pass must agree on the industry and class or the suggestion drops to "Check".
-5. **Abstain:** too vague ("food products", "parts") returns no suggestion and the question that
-   would decide it ("Is it canned in a hermetically sealed container?").
+1. **Understand (model):** from the line's description, HTS and program, return what the product is,
+   three to eight search phrases, and the likeliest FDA classes, chosen from FDA's own class names.
+2. **Retrieve (code):** products from FDA's list (`productCodeList.ts`, 19,101 products), only in the
+   industries Table 4-1 allows for the program. The two likeliest classes are shown to the model
+   whole; where another class is cut, its heading says "12 of 91 products shown".
+3. **Rank (model):** at most three products, each with the words of the line that justify it.
+4. **Verify (code, then a different model):** the product was among the candidates, the industry is
+   allowed, the quoted words are really in the line. A second model answers blind. The first
+   suggestion is unmarked only if both agree on FDA's class; otherwise it says "Check". Device and
+   radiation codes have no class names (FDA calls the letter "portion of device code"), so there
+   both must name the same product.
+5. **Abstain:** too vague returns no suggestion and our fixed question that would decide it; when
+   nothing fits and there is nothing to ask, it says so.
+
+A suggestion is a product, not a finished code: the invoice rarely states FDA's packaging and process
+letters, so picking one opens the picker on those two. Devices and radiation products have one
+fixed pair of letters and go straight to the line. A suggestion disappears when the line's
+description, kind of product or tariff number changes.
 
 ### How a suggestion is shown and confirmed
 
-Above the product code picker: up to three chips, each the 7-character code, its known
-description and the words it was read from (for example "from: 'MILK CHOCOLATE BARS 100G'"). A chip
+Above the product code picker: up to three chips, each FDA's product code (two dots where packaging and process are
+still to pick), its name and the words it was read from (for example "from: 'MILK CHOCOLATE BARS 100G'"). A chip
 shows the decoded parts (industry, class, subclass, process indicator, product) on hover or focus. Picking a chip fills the
 picker, which the user can still change; the line records `source: 'ai'`, the model and version, and
 the candidates shown. Lines filled from a product profile show `source: 'profile'`; typed codes
@@ -806,12 +811,14 @@ confirmation lists how many FDA fields came from a suggestion.
   of codes, not answers), but never a held-out row's description.
 - **Script:** `server/src/services/pga/fda/suggest/evalCli.ts` (development split by default; the held-out split only with `--release`), same report shape as the HTS classifier's `evalCli.ts`. The set is built by `goldenCli.ts` from saved Import Alert pages and kept in `suggest/__fixtures__/goldenSet.json`.
 - **Scoring:** a suggestion is **wrong** if its first chip differs from truth at industry plus
-  class (positions 1-3), and **misleading** if any shown chip is in the wrong industry. Coverage is
+  class (positions 1-3; for devices and radiation products, the product itself), and **misleading** if any shown chip is in the wrong industry. Coverage is
   the share of lines that get any suggestion.
 - **Release gate for the flag beyond staff (proposed; confirm after the first run, as with the
   classifier):**
   - first-chip precision at industry plus class: at least 95% on lines where a suggestion is shown;
-  - exact 7-character match within the chips shown: at least 80%;
+  - the right product within the chips shown: at least 80% (was "exact 7-character match"; changed
+    Dec 31 2026, because the packaging and process letters are now the user's to pick);
+  - no line failed to get an answer;
   - zero suggestions in an industry not allowed for the HTS's flags (enforced by code, so this is a
     test of the code);
   - all 60 vague descriptions abstain with a question;
@@ -820,24 +827,51 @@ confirmation lists how many FDA fields came from a suggestion.
 - **Results go in this spec** under "Evaluation results", with the run date, model, set version and
   cost, the way extraction records them. Never quote a number from a development set as accuracy.
 
-### Evaluation status (Dec 18 2026, before any release run)
+### Evaluation results
 
-- **Set golden-1:** the Import Alert half only. 400 rows from all 154 Import Alert pages (one
-  row per code, so 400 different codes): food 225, cosmetics 50, devices 50, RAD 50, drugs 25,
-  plus the 60 vague descriptions written by a separate agent that never saw the prompts. The
-  held-out split has not been run. The blind, invoice-style half coded in FDA's Product Code
-  Builder (Q10) is still to come.
-- **Import Alert labels are noisy.** An Import Alert's code is the one declared on the refused
-  entry, and FDA's own wording sometimes favours another code: "chili powder" is labelled
-  28C--08 (natural extract or flavor) where 28B--08 reads "Ground, Cracked". Scored against these
-  labels alone, the 95% gate measures the declarants as much as the suggester. **Proposed:** a
-  broker reviews every miss in the release run before the result is final, and marks other
-  codes they judge also right in the row's `alsoAccept` (with `reviewedBy`). The evaluation
-  counts those, and reports how many rows were adjudicated.
-- **Class names are the gap.** FDA's industry names (88, from the Product Code Builder's list)
-  are now in `server/src/data/fda/industries.ts`. The builder holds class and subclass names
-  too, and since Dec 30 2026 we hold them all (see Reference data). The release run waits for the
-  suggestions to use class names, and for them to rank products rather than Import Alert codes.
+**Release run, Dec 31 2026: the gate is NOT met. `FDA_SUGGEST` stays off.**
+Set `blind-1`, held-out split, opened once. Models gpt-5.5 (low effort) with gpt-4o as second
+opinion, build `fda-suggest-3`.
+
+| Measure | Result | Gate |
+|---|---|---|
+| First suggestion in the right class (171 lines, 170 answered) | 94.1% | 95%: **not met** |
+| Right product among the suggestions | 95.9% | 80%: met |
+| Suggestions outside the allowed industries | 0 | 0: met |
+| Lines that failed to get an answer | 0 | 0: met |
+| Vague lines that got a question instead of a guess (47) | 42 | all: **not met** |
+| Right where the suggestion carries no "Check" (158 lines) | 95.6% | reported |
+| Time for one suggestion | 7.4 s typical, 11.5 s slow | reported |
+
+First suggestion by program: food 93 of 100, devices 35 of 37, radiation 11 of 12, cosmetics 21 of
+21. Intended use was suggested 5 times and is not scored, because the set holds no answer for it;
+its own gate (98%) is therefore still open. Cost is about $0.03 a suggestion, estimated from the
+development run.
+
+What the 10 wrong first suggestions look like: in 7 the right product was the second suggestion,
+several of them goods FDA lists in two places (cottonseed, meat tenderizer, C-arm X-ray systems).
+The five guesses were "noodles", "pet treats", "shrimp product", "skin care set" and "LED light
+device", mostly answered with FDA's "not elsewhere classified" product.
+
+**Limits of this number.** The answers come from FDA's list and the lines were written from it by a
+separate agent, so no line is a real invoice and none asks for a product FDA does not list. No
+broker has checked the answers: the spot-check of 50 (Q10) was not done before this run. With 171
+lines the result is good to about 4 points either way.
+
+**This split is now spent.** Do not tune on these lines and score them again. The next attempt needs
+new held-out lines, written blind the same way, and the spot-check first.
+
+### The two test sets
+
+- **`blindSet.json` (blind-1), carries the gate:** 278 lines (107 development, 171 held out).
+  Products drawn from FDA's list by program, each described as an invoice line by a separate
+  agent that saw FDA's names but never the prompts. A person can check any answer in FDA's list.
+- **`goldenSet.json` (golden-1), Import Alerts, no longer carries the gate:** 400 lines whose answer is
+  the code an importer declared on a refused entry. Many are plainly wrong (oolong tea as "Olives,
+  Juice"; the same words with two different codes), so it scores the declarants. On its development
+  lines this build scores lower than the old one (42.7% against 52.6%), because the old one chose
+  only among the codes the answers came from. Its held-out product lines are still unopened; its 47
+  held-out vague lines were used in the run above.
 
 ## Import Alert screening
 

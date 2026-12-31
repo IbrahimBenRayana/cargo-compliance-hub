@@ -123,8 +123,8 @@ services:
       FDA_PGA_PROD_ENABLED: ${FDA_PGA_PROD_ENABLED:-false}
       # AI product code suggestions: off | staff | all; staff at most until the held-out gate passes.
       FDA_SUGGEST: ${FDA_SUGGEST:-off}
-      FDA_AI_MODEL: ${FDA_AI_MODEL:-}
-      FDA_AI_VERIFY_MODEL: ${FDA_AI_VERIFY_MODEL:-}
+      FDA_AI_MODEL: ${FDA_AI_MODEL:-gpt-5.5}
+      FDA_AI_VERIFY_MODEL: ${FDA_AI_VERIFY_MODEL:-gpt-4o}
       FDA_AI_DAILY_CALLS: ${FDA_AI_DAILY_CALLS:-300}
       # Document extraction (prefill an ISF from shipping documents): off | staff | all. Setting off is the rollback.
       DOC_EXTRACTION: ${DOC_EXTRACTION:-off}

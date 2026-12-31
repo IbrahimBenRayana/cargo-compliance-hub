@@ -1,18 +1,22 @@
 /**
  * Step 2 of FDA product code suggestions (docs/specs/fda-pga.md, "AI
- * suggestions"): candidate codes come from our known-code table only, and
- * only from the industries SG Table 4-1 allows for the line's program and
- * processing. The model never sees, and so can never suggest, a code outside
- * that pool. Scoring is plain word overlap weighted by rarity, on FDA's own
- * wording for each code.
+ * suggestions"): the products the model may choose from. They come from FDA's
+ * own product list only, and only from the industries SG Table 4-1 allows for
+ * the line's program and processing. The model never sees, and so can never
+ * suggest, anything outside them. A product is found by its words, or by its
+ * FDA class, which the model picks from FDA's own class names: "tooth paste"
+ * shares no word with "Dentifrices", but it plainly is "Oral Hygiene Prod".
  */
-import type { PrismaClient } from '@prisma/client';
 import { FDA_COMMODITIES, allowedIndustryCodes } from '../../../../data/fda/commodities.js';
-import { FDA_INDUSTRY_NAMES } from '../../../../data/fda/industries.js';
+import { describeProductCode, isListedProductCode, listedProducts, type FdaListedProduct } from '../../../../data/fda/productCodeList.js';
+import { searchByWords } from '../reference/productSearch.js';
 
-export interface KnownCodeRow {
+export interface Candidate {
+  /** With "-" for the two middle letters, which say packaging and process: those are the user's to choose. */
   code: string;
-  description: string;
+  /** The product takes no middle letters, so the code is whole as it is. */
+  complete: boolean;
+  product: FdaListedProduct;
 }
 
 /** Industries a line may use: the program and processing's, or every processing of the program when none is chosen yet. */
@@ -21,94 +25,71 @@ export function industriesFor(program: string, processing?: string): string[] {
   return [...new Set(FDA_COMMODITIES.filter((r) => r.program === program).flatMap((r) => r.industryCodes))].sort();
 }
 
-const STOP = new Set([
-  'and', 'or', 'with', 'without', 'of', 'the', 'for', 'in', 'not', 'nec', 'other', 'than', 'a', 'an', 'to', 'as',
-  'by', 'on', 'from', 'pcs', 'pc', 'ctn', 'ctns', 'carton', 'cartons', 'kg', 'kgs', 'g', 'lb', 'lbs', 'ml', 'oz',
-  'pack', 'packs', 'box', 'boxes', 'bag', 'bags', 'case', 'cases', 'unit', 'units', 'qty',
-]);
-
-/** Lower-case word stems: a crude plural strip is enough for FDA's short code wording. */
-export function terms(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .split(' ')
-    .filter((w) => w.length > 1 && !STOP.has(w) && !/^\d+$/.test(w))
-    .map((w) => (w.endsWith('ies') && w.length > 4 ? `${w.slice(0, -3)}y` : w.endsWith('s') && !w.endsWith('ss') && w.length > 3 ? w.slice(0, -1) : w));
+/** What two codes must share to say the same kind of goods: FDA's class, or the product itself where the class letter names nothing (devices, radiation products). */
+export function groupOf(code: string): string {
+  return describeProductCode(code)?.className ? code.slice(0, 3) : code.slice(0, 3) + code.slice(5);
 }
 
-export interface Candidate extends KnownCodeRow {
-  score: number;
-}
-
-/**
- * The best `limit` candidates for the query phrases, plus up to `prefixLimit`
- * codes under each industry-and-class prefix the model named (so a code whose
- * FDA wording shares no word with the invoice can still be reached).
- */
-export function rankCandidates(
-  pool: KnownCodeRow[],
-  queries: string[],
-  opts: { prefixes?: string[]; industries?: string[]; limit?: number; prefixLimit?: number; perIndustry?: number } = {},
-): Candidate[] {
-  const limit = opts.limit ?? 40;
-  // A code's words are FDA's wording for it plus its industry's name ("Spices, Flavors and Salts").
-  const docs = pool.map((r) => ({ r, t: new Set(terms(`${r.description} ${FDA_INDUSTRY_NAMES[r.code.slice(0, 2)] ?? ''}`)) }));
-  const df = new Map<string, number>();
-  for (const d of docs) for (const t of d.t) df.set(t, (df.get(t) ?? 0) + 1);
-  const idf = (t: string) => Math.log(1 + docs.length / (df.get(t) ?? docs.length));
-  const wanted = [...new Set(queries.flatMap(terms))];
-  const scored = docs
-    .map(({ r, t }) => ({ ...r, score: wanted.reduce((s, w) => s + (t.has(w) ? idf(w) : 0), 0) }))
-    .sort((a, b) => b.score - a.score || a.code.localeCompare(b.code));
-  const out = scored.filter((c) => c.score > 0).slice(0, limit);
-  const have = new Set(out.map((c) => c.code));
-  // The best matches inside each industry the model named, so one busy
-  // industry cannot crowd out the right one.
-  for (const ind of opts.industries ?? []) {
-    for (const c of scored.filter((x) => x.score > 0 && x.code.startsWith(ind) && !have.has(x.code)).slice(0, opts.perIndustry ?? 12)) {
-      out.push(c);
-      have.add(c.code);
-    }
+/** FDA's classes in these industries, one industry a line. Device classes have no names, so they are left out. */
+export function classListFor(industries: string[]): string {
+  const lines = new Map<string, Map<string, string>>();
+  for (const p of listedProducts()) {
+    if (!p.className || !industries.includes(p.industry)) continue;
+    const line = `${p.industry} ${p.industryName}`;
+    if (!lines.has(line)) lines.set(line, new Map());
+    lines.get(line)!.set(p.industry + p.classCode, p.className);
   }
-  // FDA files a product its list does not name under the class's "not
-  // elsewhere classified" code (product 99): offer it for every class the
-  // best matches fall in, and for every class the model named.
-  const classes = [...new Set([...out.slice(0, 15).map((c) => c.code.slice(0, 3)), ...(opts.prefixes ?? [])])];
-  for (const c of scored) {
-    if (c.code.endsWith('99') && classes.includes(c.code.slice(0, 3)) && !have.has(c.code)) {
-      out.push(c);
-      have.add(c.code);
-    }
-  }
-  for (const p of opts.prefixes ?? []) {
-    const extra = scored.filter((c) => c.code.startsWith(p) && !have.has(c.code)).slice(0, opts.prefixLimit ?? 8);
-    for (const c of extra) {
-      out.push(c);
-      have.add(c.code);
-    }
-  }
-  return out;
+  return [...lines].map(([line, classes]) => `${line}: ${[...classes].map(([code, name]) => `${code} ${name}`).join('; ')}`).join('\n');
 }
 
-// The known-code list changes weekly; a process keeps each industry set ten minutes.
-const cache = new Map<string, { at: number; rows: KnownCodeRow[] }>();
-const TTL_MS = 10 * 60_000;
+const FIRST_QUERY = 15;
+const PER_QUERY = 6;
+const PER_INDUSTRY = 8;
+/** The likeliest classes are shown whole, and any class this small; another one by its best matches. */
+const LIKELIEST = 2;
+const SMALL_CLASS = 25;
 
-export async function knownCodesIn(db: Pick<PrismaClient, 'fdaReferenceProductCode'>, industries: string[]): Promise<KnownCodeRow[]> {
-  const key = [...industries].sort().join(',');
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.rows;
-  const rows = (
-    await db.fdaReferenceProductCode.findMany({
-      where: { industry: { in: industries }, description: { not: null } },
-      select: { code: true, description: true },
-    })
-  ).map((r) => ({ code: r.code, description: r.description ?? '' }));
-  cache.set(key, { at: Date.now(), rows });
-  return rows;
+/** `queries`: the line's own words first, then search phrases. `classes` and `named`: the model's guesses, checked here. */
+export function findCandidates(line: { queries: string[]; industries: string[]; classes?: string[]; named?: string[] }): Candidate[] {
+  const { queries, industries } = line;
+  const found = new Map<string, Candidate>();
+  const add = (products: FdaListedProduct[]) => {
+    for (const product of products) {
+      const code = `${product.industry}${product.classCode}--${product.product}`;
+      if (!found.has(code)) found.set(code, { code, complete: isListedProductCode(code), product });
+    }
+  };
+
+  // Each phrase gets places of its own, so one busy word cannot crowd out the rest.
+  queries.forEach((q, i) => add(searchByWords(q, industries, i ? PER_QUERY : FIRST_QUERY)));
+  const all = queries.join(' ');
+  for (const industry of (line.named ?? []).filter((i) => industries.includes(i))) add(searchByWords(all, [industry], PER_INDUSTRY));
+
+  (line.classes ?? []).filter((c) => industries.includes(c.slice(0, 2))).forEach((key, i) => {
+    const inClass = (p: FdaListedProduct) => p.industry + p.classCode === key;
+    const whole = listedProducts().filter(inClass);
+    // Best matches first, under the name that matched.
+    add(searchByWords(all, [key.slice(0, 2)], Infinity).filter(inClass).slice(0, i < LIKELIEST ? Infinity : SMALL_CLASS));
+    // FDA files a product its list does not name under the class's "not elsewhere classified" product.
+    add(i < LIKELIEST || whole.length <= SMALL_CLASS ? whole : whole.filter((p) => p.product === '99'));
+  });
+  return [...found.values()];
 }
 
-export function clearKnownCodeCache(): void {
-  cache.clear();
+/** The candidates under their class, "16A Fish (Fishery/Seafood Products)", one product a line. Says so where a class is not shown whole. */
+export function listByClass(candidates: Candidate[]): string {
+  const groups = new Map<string, Candidate[]>();
+  for (const c of candidates) {
+    const key = c.product.className ? c.code.slice(0, 3) : c.product.industry;
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  return [...groups].map(([key, shown]) => {
+    const { className, industryName } = shown[0].product;
+    const total = listedProducts().filter((p) => (p.industry + p.classCode).startsWith(key)).length;
+    const part = shown.length < total ? ` (${shown.length} of ${total} products shown)` : '';
+    return [
+      `${key} ${className ? `${className} (${industryName})` : industryName}${part}`,
+      ...shown.map(({ code, product }) => `  ${code} | ${product.names.slice(0, 2).join(' / ').slice(0, 200)}`),
+    ].join('\n');
+  }).join('\n');
 }

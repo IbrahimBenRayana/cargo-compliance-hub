@@ -12,6 +12,7 @@ import { FdaFromSaved } from './FdaFromSaved';
 import { FdaPackaging } from './FdaPackaging';
 import { FdaPriorNotice } from './FdaPriorNotice';
 import { ProductCodePicker } from './ProductCodePicker';
+import { logSuggestionChoice, type AiPick } from './productCode';
 import { ProductCodeSuggestions } from './ProductCodeSuggestions';
 import { choiceFor, clockOf, errorsIn, FSVP_EXEMPTIONS, hhmmOf, intendedUseFor, kindOf, kinds, placesOf, takesPriorNotice, withKind, type DraftItem, type Trip } from './lineData';
 
@@ -29,6 +30,8 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
 }) {
   const id = useId();
   const suggest = useCurrentUser().data?.features?.fdaSuggest === true;
+  /** The suggested product whose packaging and process are being chosen; counted, so picking it again opens it again. */
+  const [suggested, setSuggested] = useState<{ pick: AiPick; count: number; logged?: true }>();
   const [showBlank, setShowBlank] = useState(startsFilled);
   const form = useRef<HTMLDivElement>(null);
   // The button is gone by then, so the first field to fill in takes over.
@@ -52,6 +55,15 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
     onChange((now) => back ?? withKind(now, kind, choices, trip));
   };
   const set = (patch: Partial<FdaLineData>) => onChange((now) => ({ ...now, data: { ...now.data!, ...patch } }));
+  const pickSuggested = (pick: AiPick) => {
+    if (!pick.complete) return setSuggested((s) => ({ pick, count: (s?.count ?? 0) + 1 }));
+    logSuggestionChoice(pick, pick.code);
+    set({ productCode: pick.code });
+  };
+  const putCode = (productCode: string) => {
+    if (suggested && !suggested.logged) { logSuggestionChoice(suggested.pick, productCode); setSuggested({ ...suggested, logged: true }); }
+    set({ productCode });
+  };
   const messages = (field: string, severity: 'error' | 'warning') => issues.find((i) => i.severity === severity && i.field.startsWith(field))?.message;
   /** Wrong is said at once, blank only once asked. */
   const problem = (field: string, value: string | undefined) => (value || showBlank ? messages(field, 'error') : undefined);
@@ -73,8 +85,8 @@ export function FdaDataForm({ declaration, choices, draft, trip, item, issues, s
           <>
             <div className="space-y-1.5">
               <HintLabel label="FDA product code" required htmlFor={`${id}-code`} />
-              {suggest && !data.productCode && <ProductCodeSuggestions description={item.description ?? ''} program={program} processing={processing} hts={item.htsNumber} onPick={(pick) => set({ productCode: pick.code })} />}
-              <ProductCodePicker id={`${id}-code`} program={program} processing={processing} value={data.productCode} error={problem('data.productCode', data.productCode)} onChange={(productCode) => set({ productCode })} />
+              {suggest && !data.productCode && <ProductCodeSuggestions key={JSON.stringify([item.description, program, processing, item.htsNumber])} description={item.description ?? ''} program={program} processing={processing} hts={item.htsNumber} onPick={pickSuggested} />}
+              <ProductCodePicker key={suggested?.count} startWith={suggested?.pick.code} id={`${id}-code`} program={program} processing={processing} value={data.productCode} error={problem('data.productCode', data.productCode)} onChange={putCode} />
               {messages('data.productCode', 'warning') && <p className="text-xs text-soon">{messages('data.productCode', 'warning')}</p>}
             </div>
             <TextField
