@@ -18,7 +18,7 @@ import type { PackQuery, PackSize } from '@/types/auditPack';
 import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
-import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
+import type { ClientChange, ClientDocument, ClientFilings, FilingKind, PageOf, Bond, BondInput, Client, ClientInput, ClientPage, ClientSearch, ImporterCheck, ImporterCheckInput, PastImporters, PastPick, PowerInput, PowerOfAttorney, RecordFile, SeenSuppliers, SuggestedMid, Supplier, SupplierInput, SendStop } from '@/types/client';
 import type { Extraction, ExtractionDecision, ExtractionFilingType, ExtractionStatus, ExtractionSummary } from '@/types/extraction';
 import type { IsfBand, OrgPricing } from '@/lib/pricing';
 
@@ -3368,10 +3368,32 @@ export interface InbondFiling {
   history?: InbondHistoryEntry[];
 }
 
+/** Permission to use the bonded carrier's bond; every in-bond with that carrier shows the same one. */
+export interface BondPermission {
+  id: string;
+  version: number;
+  status: 'own' | 'valid' | 'expired';
+  own: boolean;
+  givenBy: string | null;
+  givenOn: string | null;
+  expiresOn: string | null;
+  files: RecordFile[];
+}
+export interface BondPermissionInput {
+  own: boolean;
+  givenBy: string;
+  givenOn: string;
+  expiresOn: string;
+  /** The bonded carrier on the screen, so it is never saved for another one. */
+  carrierId: string;
+}
+
 /** GET /api/v1/inbond/:id */
 export interface InbondDetailResponse {
   filing: InbondFiling;
   deadline?: InbondDeadline | null;
+  /** Null while it names no bonded carrier. */
+  bondPermission?: BondPermission | { status: 'none' } | null;
   /** Whether this user may send in-bonds to CBP (INBOND_NATIVE rollout switch). */
   nativeEnabled?: boolean;
 }
@@ -3397,6 +3419,27 @@ export interface InbondRecordEventBody {
   /** Action-specific InbondEventInput fields (firmsCode, port, bill, …). */
   payload: Record<string, unknown>;
 }
+
+const permissionAt = (filingId: string, rest = '') => `/api/v1/inbond/${filingId}/permission${rest}`;
+const permissionOf = async (request: Promise<unknown>) => ((await request) as { permission: BondPermission }).permission;
+const savePermission = (filingId: string, opened: Opened, { carrierId, ...permission }: BondPermissionInput) =>
+  permissionOf(apiFetch(permissionAt(filingId), { method: 'PUT', body: JSON.stringify({ ...opened, carrierId, permission }) }));
+/** Shaped like a record kept on a client, so the same dialogs work on it. It is read with its in-bond. */
+export const bondPermissionApi = {
+  name: 'permission',
+  cacheKey: (filingId: string) => ['inbond', filingId],
+  /** Version 0: the screen showed none. */
+  add: (filingId: string, _id: string, { editor }: Opened, input: BondPermissionInput) => savePermission(filingId, { version: 0, editor }, input),
+  update: (filingId: string, _id: string, opened: Opened, input: BondPermissionInput) => savePermission(filingId, opened, input),
+  remove: (filingId: string, id: string) => apiFetch<{ removed: true }>(permissionAt(filingId, `/${id}`), { method: 'DELETE' }),
+  addFile(filingId: string, id: string, file: File) {
+    const form = new FormData();
+    form.append('file', file);
+    return permissionOf(apiUpload(permissionAt(filingId, `/${id}/files`), form));
+  },
+  file: (filingId: string, id: string, fileId: string) => apiDownload(permissionAt(filingId, `/${id}/files/${fileId}`)),
+  removeFile: (filingId: string, id: string, fileId: string) => permissionOf(apiFetch(permissionAt(filingId, `/${id}/files/${fileId}`), { method: 'DELETE' })),
+};
 
 export const inbondApi = {
   list(params?: InbondListParams) {

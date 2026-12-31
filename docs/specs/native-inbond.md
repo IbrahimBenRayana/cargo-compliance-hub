@@ -296,6 +296,14 @@ A filer using another party's bond needs its written authorization (In-Bond Proc
 18.1(h) for updates). An organization records it per bonded carrier: who gave it, when, until when,
 and the document. An in-bond whose bonded carrier has none shows a warning, never a block.
 
+- One live record per company and bonded carrier, matched on the letters and digits of its number.
+  Every in-bond with that carrier shows it. It is added from the in-bond page.
+- A company can say that the bond is its own, so it is not warned for ever.
+- Its last day still counts. After that the warning is back. No reminder.
+- Nothing is erased: a removed record and its files are hidden. Each step is in the history of the
+  in-bond where it was done, with only the last four of the carrier's number.
+- Not covered: the carrier that takes over liability in a transfer or a diversion event.
+
 ### Phase 2 tasks
 
 - [x] **T1 Event clock** (S): `abi-engine/inbond/eventClock.ts`, used by the scenarios and
@@ -310,7 +318,7 @@ and the document. An in-bond whose bonded carrier has none shows a warning, neve
   authorization wording above has a test and the printed pages were looked at.
 - [x] **T6 Route and button** (S).
 - [ ] *Checkpoint: review, then a pull request to staging.*
-- [ ] **T7 Bond permission** (M): own pull request.
+- [x] **T7 Bond permission** (M): own pull request.
 
 ## Commands
 

@@ -13,10 +13,10 @@
  * CBP's verdict only. With it off, nothing reaches CBP and recorded events
  * keep their old local status change.
  */
-import { Router, Response } from 'express';
+import { Router, Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
-import { authMiddleware, AuthRequest } from '../middleware/auth.js';
+import { authMiddleware, requireRole, AuthRequest } from '../middleware/auth.js';
 import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
 import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
@@ -44,7 +44,10 @@ import { renderForm7512 } from '../services/form7512.js';
 import { form7512Args, WITH_FORM_NAMES } from '../services/inbondForm7512.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
 import { DEADLINE_FIELDS, shownDeadline } from '../services/cbp/inbondDeadline.js';
+import { addPermissionFile, missingPermission, permissionFor, permissionSchema, removePermission, removePermissionFile, savePermission, takePermissionFile } from '../services/cbp/bondPermission.js';
 import { canReopenInbond, INBOND_EDITABLE_STATUSES } from '../services/cbp/inbondLifecycle.js';
+import type { Answer } from '../services/clients/clients.js';
+import { sendFile, takeFile } from './recordFiles.js';
 import { sendAsOf } from './sendAs.js';
 
 const router = Router();
@@ -169,7 +172,8 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
   const first = await prisma.inbondStatusHistory.findMany({ ...DEADLINE_FIELDS.history, where: { filingId: filing.id, ...DEADLINE_FIELDS.history.where } });
-  res.json({ filing, deadline: shownDeadline({ ...filing, history: first }, new Date()), nativeEnabled: nativeFor(req) });
+  const bondPermission = await permissionFor(filing.orgId, filing.payload);
+  res.json({ filing, deadline: shownDeadline({ ...filing, history: first }, new Date()), bondPermission, nativeEnabled: nativeFor(req) });
 });
 
 // ─── GET /:id/pdf: CBP Form 7512 ──────────────────────────
@@ -192,6 +196,43 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
     logger.error({ err, filingId: filing.id }, '[Inbond] Form 7512 could not be made');
     res.status(500).json({ error: 'Failed to make the 7512' });
   }
+});
+
+// ─── Permission to use the bonded carrier's bond ──────────
+// Everyone reads it; a viewer changes and downloads nothing, and only an admin removes.
+const canEdit = requireRole('operator', 'admin', 'owner');
+const isAdmin = requireRole('admin', 'owner');
+for (const name of ['permissionId', 'fileId']) {
+  router.param(name, (_req, res: Response, next: NextFunction, id) => {
+    if (z.string().uuid().safeParse(id).success) return next();
+    res.status(404).json({ error: name === 'fileId' ? 'File not found' : 'Permission not found' });
+  });
+}
+const send = (res: Response, { httpStatus, body }: Answer) => { res.status(httpStatus).json(body); };
+const permissionAt = (req: AuthRequest) => [String(req.params.id), String(req.params.permissionId)] as const;
+const permissionBody = z.object({ version: z.number().int(), editor: z.string().uuid().optional(), carrierId: z.string().max(40), permission: permissionSchema });
+
+router.put('/:id/permission', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = permissionBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message }));
+    res.status(422).json({ error: issues[0].message, code: 'INVALID', issues });
+    return;
+  }
+  const { permission, ...opened } = parsed.data;
+  send(res, await savePermission(actorOf(req), String(req.params.id), opened, permission));
+});
+router.delete('/:id/permission/:permissionId', isAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await removePermission(actorOf(req), ...permissionAt(req)));
+});
+router.post('/:id/permission/:permissionId/files', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await takeFile(req, res, () => missingPermission(req.user!.orgId, ...permissionAt(req)), (file) => addPermissionFile(actorOf(req), ...permissionAt(req), file)));
+});
+router.get('/:id/permission/:permissionId/files/:fileId', canEdit, async (req: AuthRequest, res: Response): Promise<void> => {
+  sendFile(res, await takePermissionFile(actorOf(req), ...permissionAt(req), String(req.params.fileId)));
+});
+router.delete('/:id/permission/:permissionId/files/:fileId', isAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
+  send(res, await removePermissionFile(actorOf(req), ...permissionAt(req), String(req.params.fileId)));
 });
 
 const updateSchema = z.object({
