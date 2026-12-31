@@ -119,17 +119,8 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
   const ready = !!data;
   useEffect(() => {
     if (!ready || hash !== '#documents') return;
-    const go = () => section.current?.scrollIntoView({ block: 'start' });
-    go();
+    section.current?.scrollIntoView({ block: 'start' });
     section.current?.focus({ preventScroll: true });
-    // What is above it can still be loading. Until that is there, or the reader moves.
-    const above = new ResizeObserver(go);
-    above.observe(document.body);
-    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-    const stop = () => { above.disconnect(); clearTimeout(late); moves.forEach((m) => window.removeEventListener(m, stop)); };
-    const late = setTimeout(stop, 4000);
-    moves.forEach((m) => window.addEventListener(m, stop, { passive: true }));
-    return stop;
   }, [ready, hash, key]);
   return (
     <section ref={section} id="documents" tabIndex={-1} aria-label="Documents" className={cn('outline-none scroll-mt-20 rounded-xl border border-border/70 bg-card px-5 py-4 shadow-card', className)}>
