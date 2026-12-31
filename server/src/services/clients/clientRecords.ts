@@ -84,7 +84,7 @@ export function clientRecords<R extends Base, I extends object, V extends object
   const answer = async (db: Db, httpStatus: number, r: R, owner: Owner): Promise<Answer> =>
     ({ httpStatus, body: { [kind.one]: kind.view(r, owner, (await filesOf(db, [r.id])).get(r.id) ?? []) } });
   const audit = (db: Db, actor: Actor, r: R, action: string, newValue: object = {}) =>
-    db.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `${entity}.${action}`, entityType: entity, entityId: r.id, newValue: { clientId: r.clientId, ...masked(newValue) } } });
+    db.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, via: 'APP', action: `${entity}.${action}`, entityType: entity, entityId: r.id, newValue: { clientId: r.clientId, ...masked(newValue) } } });
   const find = (db: Db, actor: Actor, clientId: string, id: string) =>
     rows(db).findFirst({ where: { id, clientId, orgId: actor.orgId, deletedAt: null }, include: { client: { select: { legalForm: true } } } });
 
@@ -204,7 +204,13 @@ export function clientRecords<R extends Base, I extends object, V extends object
       });
     },
 
-    getFile: (actor: Actor, clientId: string, id: string, documentId: string) => fileOf(prisma, actor, clientId, id, documentId),
+    /** Whoever gets it takes it: that is in the history before the file leaves. */
+    async getFile(actor: Actor, clientId: string, id: string, documentId: string) {
+      const [r, doc] = await Promise.all([find(prisma, actor, clientId, id), fileOf(prisma, actor, clientId, id, documentId)]);
+      if (!r || !doc) return null;
+      await audit(prisma, actor, r, 'file_downloaded', { documentId: doc.id, fileName: doc.fileName });
+      return doc;
+    },
 
     /** Hidden, not erased. */
     async removeFile(actor: Actor, clientId: string, id: string, documentId: string): Promise<Answer> {

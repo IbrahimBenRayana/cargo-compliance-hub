@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
-  prisma: { importerProfile: { findUnique: vi.fn(), upsert: vi.fn() } },
-}));
+  prisma: {
+    importerProfile: { findUnique: vi.fn(), upsert: vi.fn(async () => ({ id: 'p1' })) }, auditLog: { create: vi.fn() },
+    $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(prisma),
+  },
+})) as unknown as { prisma: { importerProfile: Record<'findUnique' | 'upsert', ReturnType<typeof vi.fn>>; auditLog: { create: ReturnType<typeof vi.fn> } } };
 vi.mock('../../config/database.js', () => ({ prisma }));
 
 import { profileFromIor, rememberImporter } from '../importerProfiles.js';
@@ -44,9 +47,10 @@ describe('profileFromIor', () => {
 });
 
 describe('rememberImporter', () => {
+  const by = { orgId: 'o1', userId: ben.id, via: 'APP' as const };
   it('creates a profile for a new importer', async () => {
     prisma.importerProfile.findUnique.mockResolvedValue(null);
-    await rememberImporter('o1', usIor, ben);
+    await rememberImporter(by, usIor, ben.email);
     expect(prisma.importerProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ orgId: 'o1', iorNumber: '12-3456789', usIorStatus: 'US', ctpatStatus: 'UNKNOWN', declaredById: 'u-1' }),
     }));
@@ -56,7 +60,7 @@ describe('rememberImporter', () => {
     prisma.importerProfile.findUnique.mockResolvedValue({
       usIorStatus: 'FOREIGN', ctpatStatus: 'NONE', name: 'ACME', declaredById: 'u-1', declaredByEmail: 'a', declaredAt: new Date(0),
     });
-    await rememberImporter('o1', { number: '12-3456789', name: 'ACME', usImporterOfRecord: false, ctpatStatus: 'NONE' }, ben);
+    await rememberImporter(by, { number: '12-3456789', name: 'ACME', usImporterOfRecord: false, ctpatStatus: 'NONE' }, ben.email);
     expect(prisma.importerProfile.upsert).not.toHaveBeenCalled();
   });
 
@@ -65,7 +69,7 @@ describe('rememberImporter', () => {
     prisma.importerProfile.findUnique.mockResolvedValue({
       usIorStatus: 'FOREIGN', ctpatStatus: 'UNKNOWN', name: 'ACME', declaredById: 'u-1', declaredByEmail: 'a', declaredAt,
     });
-    await rememberImporter('o1', { number: '12-3456789', usImporterOfRecord: false, ctpatStatus: 'VALIDATED' }, ben);
+    await rememberImporter(by, { number: '12-3456789', usImporterOfRecord: false, ctpatStatus: 'VALIDATED' }, ben.email);
     expect(prisma.importerProfile.upsert.mock.calls[0][0].update).toMatchObject({ ctpatStatus: 'VALIDATED', declaredById: 'u-1', declaredAt });
   });
 
@@ -73,7 +77,7 @@ describe('rememberImporter', () => {
     prisma.importerProfile.findUnique.mockResolvedValue({
       usIorStatus: 'FOREIGN', ctpatStatus: 'NONE', name: 'ACME', declaredById: 'u-2', declaredByEmail: 'b', declaredAt: new Date(0),
     });
-    await rememberImporter('o1', usIor, ben);
+    await rememberImporter(by, usIor, ben.email);
     expect(prisma.importerProfile.upsert.mock.calls[0][0].update).toMatchObject({ usIorStatus: 'US', declaredById: 'u-1' });
   });
 });

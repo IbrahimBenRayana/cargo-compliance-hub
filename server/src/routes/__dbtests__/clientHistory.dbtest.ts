@@ -70,8 +70,8 @@ describe('the client of an in-bond', () => {
     await put(clientId);
     await put(null);
     const history = await prisma.auditLog.findMany({ where: { entityId: sent.id }, orderBy: { createdAt: 'asc' } });
-    expect(history.map((h) => [h.action, h.userId, h.oldValue, h.newValue])).toEqual([
-      ['inbond.client_set', b.userId, { clientId: null }, { clientId }], ['inbond.client_set', b.userId, { clientId }, { clientId: null }],
+    expect(history.map((h) => [h.action, h.userId, h.newValue])).toEqual([
+      ['inbond.client_set', b.userId, { changes: [{ field: 'client_id', to: clientId }] }], ['inbond.client_set', b.userId, { changes: [{ field: 'client_id', from: clientId }] }],
     ]);
     await prisma.user.update({ where: { id: b.userId }, data: { role: 'viewer' } });
     expect((await put(clientId)).status).toBe(403);

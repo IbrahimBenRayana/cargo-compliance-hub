@@ -28,6 +28,7 @@ import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
 import * as t49 from '../services/terminal49.js';
 import { trackingErrorResponse } from '../services/trackingErrors.js';
+import { actorOf, record } from '../services/history/record.js';
 import logger from '../config/logger.js';
 
 const router = Router();
@@ -184,7 +185,8 @@ router.post('/', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthReque
     return;
   }
 
-  const row = await prisma.trackedShipment.create({
+  const row = await prisma.$transaction(async (tx) => {
+    const made = await tx.trackedShipment.create({
     data: {
       orgId,
       createdById:          req.user!.id,
@@ -197,6 +199,9 @@ router.post('/', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthReque
       failedReason: trackingRequest.failedReason ?? null,
       lastSyncedAt: new Date(),
     },
+    });
+    await record(tx, actorOf(req), { action: 'tracking.started', entityType: 'tracked_shipment', entityId: made.id, details: { requestType, requestNumber, scac: made.scac, filingId: made.filingId } });
+    return made;
   });
   res.status(201).json({ trackedShipment: row });
 });
@@ -273,13 +278,16 @@ router.delete('/:id', requireRole('admin', 'owner'), async (req: AuthRequest, re
   }
   const row = await prisma.trackedShipment.findFirst({
     where: { id, orgId: req.user!.orgId },
-    select: { id: true },
+    select: { id: true, requestNumber: true },
   });
   if (!row) {
     res.status(404).json({ error: 'Not found' });
     return;
   }
-  await prisma.trackedShipment.delete({ where: { id: row.id } });
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.trackedShipment.deleteMany({ where: { id: row.id } });
+    if (count > 0) await record(tx, actorOf(req), { action: 'tracking.stopped', entityType: 'tracked_shipment', entityId: row.id, details: { requestNumber: row.requestNumber } });
+  });
   res.json({ success: true });
 });
 

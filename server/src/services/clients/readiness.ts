@@ -198,7 +198,7 @@ export const setStops = ({ id: userId, orgId }: Actor, stops: string[]): Promise
   const { sendStops: was } = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { sendStops: true } });
   if (was.join() !== stops.join()) {
     await tx.organization.update({ where: { id: orgId }, data: { sendStops: stops } });
-    await tx.auditLog.create({ data: { orgId, userId, action: 'organization.send_stops_changed', entityType: 'organization', entityId: orgId, oldValue: { stops: was }, newValue: { stops } } });
+    await tx.auditLog.create({ data: { orgId, userId, via: 'APP', action: 'organization.send_stops_changed', entityType: 'organization', entityId: orgId, oldValue: { stops: was }, newValue: { stops } } });
   }
   return { httpStatus: 200, body: { stops } };
 });

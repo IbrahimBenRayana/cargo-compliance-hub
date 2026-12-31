@@ -1,28 +1,26 @@
 /**
  * Settings: a section list on the left (profile, organization, billing, CBP
- * identity, notifications, audit log) and the open section beside it.
+ * identity, notifications, activity) and the open section beside it.
  */
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { BillingSettings } from '@/components/billing/BillingSettings';
-import { TINT, type Tone } from '@/components/dashboard/tones';
 import { Activity, Bell, Building2, CreditCard, Key, Loader2, User, UserCheck, type IconType } from '@/components/icons';
+import { ActivitySettings } from '@/components/settings/ActivitySettings';
 import { ApprovalSettings } from '@/components/settings/ApprovalSettings';
 import { CbpIdentityCard } from '@/components/settings/CbpIdentityCard';
 import { ChangePasswordCard } from '@/components/settings/ChangePasswordCard';
 import { EntryNumberBlocksCard } from '@/components/settings/EntryNumberBlocksCard';
 import { NotificationPreferencesPanel } from '@/components/settings/NotificationPreferencesPanel';
 import { TwoFactorSettings } from '@/components/settings/TwoFactorSettings';
-import { stamp } from '@/components/shipment-detail/summary';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useCurrentUser } from '@/hooks/useAuth';
-import { useAuditLog, useOrganization, useProfile, useUpdateOrganization, useUpdateProfile } from '@/hooks/useFilings';
+import { useOrganization, useProfile, useUpdateOrganization, useUpdateProfile } from '@/hooks/useFilings';
 import { cn } from '@/lib/utils';
-import { auditWords } from '@/lib/auditWords';
 
 const PAGE = 'mx-auto flex max-w-[1360px] flex-col gap-5 -mx-2 sm:mx-auto pb-24 sm:pb-12';
 const PANEL = 'overflow-hidden rounded-xl border border-border/70 bg-card shadow-card';
@@ -52,14 +50,6 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
   );
 }
 
-/** What kind of action an audit entry records, for its colour. */
-function actionTone(action: string): Tone {
-  if (action.includes('create')) return 'done';
-  if (action.includes('delete') || action.includes('cancel')) return 'urgent';
-  if (action.includes('submit')) return 'info';
-  return 'calm';
-}
-
 type SettingsTab = 'profile' | 'organization' | 'billing' | 'api' | 'approvals' | 'notifications' | 'activity';
 
 const allTabs: { id: SettingsTab; label: string; desc: string; icon: IconType }[] = [
@@ -69,13 +59,12 @@ const allTabs: { id: SettingsTab; label: string; desc: string; icon: IconType }[
   { id: 'api', label: 'CBP identity', desc: 'Filer code and service center', icon: Key },
   { id: 'approvals', label: 'Approvals', desc: 'Who approves filings before CBP', icon: UserCheck },
   { id: 'notifications', label: 'Notifications', desc: 'What reaches you, and how', icon: Bell },
-  { id: 'activity', label: 'Audit log', desc: 'Recent activity', icon: Activity },
+  { id: 'activity', label: 'Activity', desc: 'Who did what', icon: Activity },
 ];
 
 export default function SettingsPage() {
   const { data: profile, isLoading: profileLoading } = useProfile();
   const { data: org, isLoading: orgLoading } = useOrganization();
-  const { data: auditData, isLoading: auditLoading } = useAuditLog({ limit: 30 });
   const { data: user } = useCurrentUser();
   const tabs = allTabs.filter((t) => t.id !== 'approvals' || user?.features?.approvals);
   const updateProfile = useUpdateProfile();
@@ -282,36 +271,7 @@ export default function SettingsPage() {
             </Panel>
           )}
 
-          {activeTab === 'activity' && (
-            <section className={PANEL}>
-              <div className="px-5 py-3.5">
-                <h2 className="text-[14px] font-semibold">
-                  Audit log {auditData?.data?.length ? <span className="font-normal tabular-nums text-muted-foreground">{auditData.data.length}</span> : null}
-                </h2>
-                <p className="text-[13px] text-muted-foreground">The most recent actions across your organization. Entries cannot be edited.</p>
-              </div>
-              {auditLoading ? (
-                <div className="space-y-2 border-t border-border/70 p-4">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10" />)}</div>
-              ) : !auditData?.data?.length ? (
-                <p className="border-t border-border/70 px-5 py-10 text-center text-[13px] text-muted-foreground">Nothing recorded yet. Actions taken in the app are listed here.</p>
-              ) : (
-                <ul className="divide-y divide-border/60 border-t border-border/70">
-                  {auditData.data.map((log: any) => (
-                    <li key={log.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-5 py-2.5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto]">
-                      <p className="flex min-w-0 items-center gap-2 text-[13px] font-medium">
-                        <span className="truncate">{auditWords(log.action)}</span>
-                        {log.entityType && <span className={cn('shrink-0 rounded-md px-1.5 py-px font-mono text-[11.5px] font-normal', TINT[actionTone(log.action)])}>{log.entityType}</span>}
-                      </p>
-                      <p className="truncate text-[13px] text-muted-foreground max-sm:order-last max-sm:col-span-2">
-                        {log.user ? `${log.user.firstName || ''} ${log.user.lastName || ''}`.trim() || log.user.email : 'System'}
-                      </p>
-                      <time dateTime={log.createdAt} className="whitespace-nowrap text-[12.5px] tabular-nums text-muted-foreground">{stamp(log.createdAt)}</time>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
+          {activeTab === 'activity' && <ActivitySettings seesAll={canEdit} />}
         </div>
       </div>
     </div>

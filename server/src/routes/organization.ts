@@ -11,7 +11,9 @@ import { emailField } from '../schemas/common.js';
 import { randomBytes } from 'crypto';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { getRequestMeta } from '../services/auditLog.js';
+import { changesBetween } from '../services/history/changes.js';
+import { actorOf, record } from '../services/history/record.js';
 import { endMembership, mayBecome, TeamRefusal } from '../services/approvals/team.js';
 import { sendInvitationEmail } from '../services/email.js';
 import logger from '../config/logger.js';
@@ -103,7 +105,10 @@ router.patch('/members/:id/role', requireRole('owner', 'admin'), async (req: Aut
 
     await prisma.$transaction(async (tx) => {
       await mayBecome(tx, req.user!.orgId, { userId: req.user!.id, ...getRequestMeta(req as never) }, id, role);
-      await tx.user.updateMany({ where: { id, orgId: req.user!.orgId }, data: { role } });
+      const [before] = await tx.$queryRaw<Array<{ role: string }>>`SELECT role FROM users WHERE id = ${id}::uuid AND org_id = ${req.user!.orgId}::uuid FOR UPDATE`;
+      if (!before || before.role === role) return;
+      await tx.user.update({ where: { id }, data: { role } });
+      await record(tx, actorOf(req), { action: 'member.role_changed', entityType: 'user', entityId: id, details: { email: target.email }, changes: changesBetween(before, { role }) });
     });
     const updated = await prisma.user.findFirst({
       where: { id, orgId: req.user!.orgId },
@@ -111,16 +116,6 @@ router.patch('/members/:id/role', requireRole('owner', 'admin'), async (req: Aut
     });
 
     res.json(updated);
-
-    // Audit
-    const meta = getRequestMeta(req as any);
-    writeAuditLog({
-      orgId: req.user!.orgId, userId: req.user!.id,
-      action: 'member.role_changed', entityType: 'user', entityId: id,
-      oldValue: { role: target.role },
-      newValue: { role },
-      ...meta,
-    });
   } catch (err: any) {
     if (refused(err, res)) return;
     logger.error({ err: err.message }, '[Org] Error changing role:');
@@ -159,18 +154,11 @@ router.delete('/members/:id', requireRole('owner', 'admin'), async (req: AuthReq
       const { count } = await tx.user.updateMany({ where: { id, orgId }, data: { isActive: false, refreshToken: null } });
       if (count === 0) throw new TeamRefusal(404, 'NOT_FOUND', 'Member not found');
       // Their API keys could still file to CBP; revoke them with the account.
-      await tx.apiKey.updateMany({ where: { createdById: id, orgId, revokedAt: null }, data: { revokedAt: new Date() } });
+      const keys = await tx.apiKey.updateMany({ where: { createdById: id, orgId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await record(tx, actorOf(req), { action: 'member.removed', entityType: 'user', entityId: id, details: { email: target.email, role: target.role, ...(keys.count > 0 && { apiKeysRevoked: keys.count }) } });
     });
 
     res.json({ message: 'Member removed', memberId: id });
-
-    const meta = getRequestMeta(req as any);
-    writeAuditLog({
-      orgId: req.user!.orgId, userId: req.user!.id,
-      action: 'member.removed', entityType: 'user', entityId: id,
-      oldValue: { email: target.email, role: target.role },
-      ...meta,
-    });
   } catch (err: any) {
     if (refused(err, res)) return;
     logger.error({ err: err.message }, '[Org] Error removing member:');
@@ -219,7 +207,8 @@ router.post('/invitations', requireRole('owner', 'admin'), async (req: AuthReque
     const token = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-    const invitation = await prisma.orgInvitation.create({
+    const invitation = await prisma.$transaction(async (tx) => {
+      const made = await tx.orgInvitation.create({
       data: {
         orgId: req.user!.orgId,
         invitedById: req.user!.id,
@@ -232,6 +221,9 @@ router.post('/invitations', requireRole('owner', 'admin'), async (req: AuthReque
         invitedBy: { select: { firstName: true, lastName: true, email: true } },
         organization: { select: { name: true } },
       },
+      });
+      await record(tx, actorOf(req), { action: 'invitation.created', entityType: 'invitation', entityId: made.id, details: { email: data.email, role: data.role } });
+      return made;
     });
 
     res.status(201).json({
@@ -255,14 +247,6 @@ router.post('/invitations', requireRole('owner', 'admin'), async (req: AuthReque
       role: data.role,
       inviteToken: token,
     }).catch((err) => logger.error({ err }, '[Org] Invitation email failed'));
-
-    const meta = getRequestMeta(req as any);
-    writeAuditLog({
-      orgId: req.user!.orgId, userId: req.user!.id,
-      action: 'invitation.created', entityType: 'invitation', entityId: invitation.id,
-      newValue: { email: data.email, role: data.role },
-      ...meta,
-    });
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.flatten() });
@@ -309,12 +293,7 @@ router.post('/invitations/:id/link', requireRole('owner', 'admin'), async (req: 
       res.status(404).json({ error: 'Invitation not found, already used or expired' });
       return;
     }
-    writeAuditLog({
-      orgId: req.user!.orgId, userId: req.user!.id,
-      action: 'invitation.link_copied', entityType: 'invitation', entityId: invitation.id,
-      newValue: { email: invitation.email },
-      ...getRequestMeta(req),
-    });
+    await record(prisma, actorOf(req), { action: 'invitation.link_copied', entityType: 'invitation', entityId: invitation.id, details: { email: invitation.email } });
     res.json({ inviteLink: `/register?invite=${invitation.token}` });
   } catch (err: any) {
     logger.error({ err: err.message }, '[Org] Error reading invitation link:');
@@ -334,10 +313,16 @@ router.delete('/invitations/:id', requireRole('owner', 'admin'), async (req: Aut
       return;
     }
 
-    await prisma.orgInvitation.update({
-      where: { id: invitation.id },
-      data: { status: 'revoked' },
+    const revoked = await prisma.$transaction(async (tx) => {
+      // Accepted meanwhile: that one stays accepted.
+      const { count } = await tx.orgInvitation.updateMany({ where: { id: invitation.id, status: 'pending' }, data: { status: 'revoked' } });
+      if (count > 0) await record(tx, actorOf(req), { action: 'invitation.revoked', entityType: 'invitation', entityId: invitation.id, details: { email: invitation.email, role: invitation.role } });
+      return count > 0;
     });
+    if (!revoked) {
+      res.status(409).json({ error: 'This invitation was used or withdrawn just now.' });
+      return;
+    }
 
     res.json({ message: 'Invitation revoked' });
   } catch (err: any) {
@@ -416,20 +401,17 @@ router.post('/accept-invite', async (req: AuthRequest, res: Response): Promise<v
         where: { id: invitation.id },
         data: { status: 'accepted', acceptedAt: new Date() },
       });
+      if (count === 0) return;
+      const by = actorOf(req);
+      // Both companies: the one they left cannot see the other's history.
+      await record(tx, by, { action: 'member.left', entityType: 'user', entityId: by.userId, details: { email: req.user!.email } });
+      await record(tx, { ...by, orgId: invitation.orgId }, { action: 'invitation.accepted', entityType: 'invitation', entityId: invitation.id, details: { email: req.user!.email, role: invitation.role } });
     });
 
     res.json({
       message: `You've joined ${invitation.organization.name}`,
       organization: { id: invitation.orgId, name: invitation.organization.name },
       role: invitation.role,
-    });
-
-    const meta = getRequestMeta(req as any);
-    writeAuditLog({
-      orgId: invitation.orgId, userId: req.user!.id,
-      action: 'invitation.accepted', entityType: 'invitation', entityId: invitation.id,
-      newValue: { email: req.user!.email, role: invitation.role },
-      ...meta,
     });
   } catch (err: any) {
     if (refused(err, res)) return;
@@ -466,14 +448,13 @@ router.patch('/cbp/ctpat', requireRole('owner', 'admin'), async (req: AuthReques
     return;
   }
   const orgId = req.user!.orgId;
-  const before = await prisma.organization.findUnique({ where: { id: orgId }, select: { ctpatStatus: true } });
-  await prisma.organization.update({ where: { id: orgId }, data: { ctpatStatus: parsed.data.ctpatStatus } });
-  writeAuditLog({
-    orgId, userId: req.user!.id, action: 'org.ctpat_status_set',
-    entityType: 'organization', entityId: orgId,
-    oldValue: { ctpatStatus: before?.ctpatStatus ?? 'UNKNOWN' },
-    newValue: { ctpatStatus: parsed.data.ctpatStatus },
-    ...getRequestMeta(req),
+  const { ctpatStatus } = parsed.data;
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+    const before = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select: { ctpatStatus: true } });
+    if (before.ctpatStatus === ctpatStatus) return;
+    await tx.organization.update({ where: { id: orgId }, data: { ctpatStatus } });
+    await record(tx, actorOf(req), { action: 'org.ctpat_status_set', entityType: 'organization', entityId: orgId, changes: changesBetween(before, { ctpatStatus }) });
   });
   res.json({ cbp: { ctpatStatus: parsed.data.ctpatStatus } });
 });
@@ -495,17 +476,18 @@ router.patch('/cbp', requireRole('owner', 'admin'), async (req: AuthRequest, res
       return;
     }
   }
-  const updated = await prisma.orgCbpConfig.upsert({
-    where: { orgId },
-    create: { orgId, isfFilerModeDefault: parsed.data.isfFilerModeDefault, updatedById: req.user!.id },
-    update: { isfFilerModeDefault: parsed.data.isfFilerModeDefault, updatedById: req.user!.id },
-  });
-  writeAuditLog({
-    orgId, userId: req.user!.id, action: 'org.isf_filer_default_set',
-    entityType: 'organization', entityId: orgId,
-    oldValue: { isfFilerModeDefault: cfg?.isfFilerModeDefault ?? 'SIGMA' },
-    newValue: { isfFilerModeDefault: updated.isfFilerModeDefault },
-    ...getRequestMeta(req),
+  const { isfFilerModeDefault } = parsed.data;
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+    const before = await tx.orgCbpConfig.findUnique({ where: { orgId }, select: { isfFilerModeDefault: true } });
+    const after = await tx.orgCbpConfig.upsert({
+      where: { orgId },
+      create: { orgId, isfFilerModeDefault, updatedById: req.user!.id },
+      update: { isfFilerModeDefault, updatedById: req.user!.id },
+    });
+    const changes = changesBetween({ isfFilerModeDefault: before?.isfFilerModeDefault ?? 'SIGMA' }, { isfFilerModeDefault });
+    if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'org.isf_filer_default_set', entityType: 'organization', entityId: orgId, changes });
+    return after;
   });
   res.json({ cbp: { isfFilerModeDefault: updated.isfFilerModeDefault } });
 });

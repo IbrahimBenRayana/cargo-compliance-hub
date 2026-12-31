@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { airManifestApi, type AirHouseAction, type AirHouseDetail } from '@/api/client';
 import { HouseAwbForm } from './HouseAwbForm';
 import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { WhoDidWhat } from '@/components/history/WhoDidWhat';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
 import { ASKING } from '@/components/approvals/words';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -286,6 +287,8 @@ export function HouseAwbDetail({ id }: { id: string }) {
           </ol>
         )}
       </section>
+
+      <WhoDidWhat kind="air_house_waybill" id={bill.id} rev={bill.updatedAt} />
     </div>
   );
 }

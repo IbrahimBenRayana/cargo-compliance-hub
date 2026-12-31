@@ -95,6 +95,19 @@ describe('a summary CBP rejects after accepting it', () => {
   });
 });
 
+it('a refused replacement is in the history as taken out again, with what is back', async () => {
+  const e = await acceptedEntry();
+  const { payload } = await entryNow(e.id) as unknown as { payload: { manifest: Array<{ carrier: { vesselName: string } }> } };
+  const was = payload.manifest[0].carrier.vesselName;
+  payload.manifest[0].carrier.vesselName = 'WRONG SHIP';
+  await prisma.abiDocument.update({ where: { id: e.id }, data: { payload: payload as never } });
+  const { id } = await e.send('REPLACE');
+  await e.says(20, { app: 'AX', verdict: 'REJECTED', about: id });
+  const [row, ...more] = await prisma.auditLog.findMany({ where: { entityId: e.id, action: 'entry.change_undone' } });
+  expect(more).toEqual([]);
+  expect(row).toMatchObject({ via: 'SYSTEM', userId: null, newValue: { changes: [{ field: 'payload.manifest.1.carrier.vesselName', from: 'WRONG SHIP', to: was }] } });
+});
+
 describe.each([['5', 'INACTIVATED'], ['6', 'CANCELLED']])('a summary CBP ends (%s)', (code, entrySummaryStatus) => {
   it('makes the entry cancelled for good', async () => {
     const e = await acceptedEntry();

@@ -6,6 +6,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
+import { record, type HistoryActor } from './history/record.js';
 import { INBOND_EDITABLE_STATUSES } from './cbp/inbondLifecycle.js';
 
 /** `gateway`: it left through CustomsCity, which has no row in cbp_transmissions but usually one in submission_logs. */
@@ -26,7 +27,7 @@ const SUBMISSIONS = ['/api/documents', '/api/send', '/api/abi/'];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function deleteDraft(
-  kind: keyof typeof KINDS, id: string, by: { orgId: string; userId: string; ipAddress?: string; userAgent?: string },
+  kind: keyof typeof KINDS, id: string, by: HistoryActor,
 ): Promise<Deleted> {
   if (!UUID.test(id)) return 'not_found';
   const { table, statuses, gateway, action } = KINDS[kind];
@@ -50,9 +51,7 @@ export async function deleteDraft(
       if (entries.some((e) => e.left) || await db.cargoRelease.count({ where: { abiDocumentId: { in: entries.map((e) => e.id) } } })) return 'entry_was_sent';
     }
     await db.$executeRaw`DELETE FROM ${Prisma.raw(table)} WHERE id = ${id}::uuid`;
-    await db.auditLog.create({
-      data: { orgId: by.orgId, userId: by.userId, action, entityType: kind, entityId: id, ipAddress: by.ipAddress ?? null, userAgent: by.userAgent ?? null },
-    });
+    await record(db, by, { action, entityType: kind, entityId: id });
     return 'deleted';
   });
 }

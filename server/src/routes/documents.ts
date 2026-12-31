@@ -14,7 +14,7 @@ import crypto from 'crypto';
 import { fileTypeFromFile } from 'file-type';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { actorOf, record } from '../services/history/record.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
 import logger from '../config/logger.js';
 
@@ -125,9 +125,10 @@ router.post('/:filingId', upload.array('files', 5), async (req: AuthRequest, res
     const docTypeRaw = (req.body.documentType as string) || 'other';
     const docTypes = docTypeRaw.split(',').map((t: string) => t.trim());
 
-    const documents = await prisma.$transaction(
-      files.map((file, i) =>
-        prisma.filingDocument.create({
+    const documents = await prisma.$transaction(async (tx) => {
+      const made = [];
+      for (const [i, file] of files.entries()) {
+        made.push(await tx.filingDocument.create({
           data: {
             filingId,
             uploadedById: req.user!.id,
@@ -137,24 +138,18 @@ router.post('/:filingId', upload.array('files', 5), async (req: AuthRequest, res
             storagePath: file.filename, // relative to UPLOAD_DIR
             documentType: docTypes[i] || docTypes[0] || 'other',
           },
-        })
-      )
-    );
+        }));
+      }
+      await record(tx, actorOf(req), {
+        action: 'document.uploaded', entityType: 'filing', entityId: filingId,
+        details: { files: made.map((m) => ({ id: m.id, name: m.fileName, type: m.documentType })) },
+      });
+      return made;
+    });
 
     res.status(201).json({
       data: documents,
       count: documents.length,
-    });
-
-    const meta = getRequestMeta(req as any);
-    writeAuditLog({
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      action: 'document.uploaded',
-      entityType: 'filing',
-      entityId: filingId,
-      newValue: { files: documents.map(d => ({ id: d.id, name: d.fileName, type: d.documentType })) },
-      ...meta,
     });
   } catch (err: any) {
     if (err.message?.includes('File type not allowed')) {
@@ -217,6 +212,9 @@ router.get('/:filingId/:docId/download', async (req: AuthRequest, res: Response)
       return;
     }
 
+    // Before the first byte: a file nobody can be shown to have taken is not handed out.
+    await record(prisma, actorOf(req), { action: 'document.downloaded', entityType: 'filing', entityId: filingId, details: { id: doc.id, name: doc.fileName, type: doc.documentType } });
+
     // Force application/octet-stream on download so the browser doesn't
     // try to render the file inline (audit Phase 6). An attacker who
     // managed to upload a polyglot file would otherwise get the browser
@@ -258,20 +256,12 @@ router.delete('/:filingId/:docId', async (req: AuthRequest, res: Response): Prom
     }
 
     // Hidden, not gone: brokers must keep their records, and it may have been part of a filing.
-    await prisma.filingDocument.updateMany({ where: { id: docId, filingId, deletedAt: null }, data: { deletedAt: new Date(), deletedById: req.user!.id } });
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.filingDocument.updateMany({ where: { id: docId, filingId, deletedAt: null }, data: { deletedAt: new Date(), deletedById: req.user!.id } });
+      if (count > 0) await record(tx, actorOf(req), { action: 'document.deleted', entityType: 'filing', entityId: filingId, details: { id: doc.id, name: doc.fileName, type: doc.documentType } });
+    });
 
     res.json({ message: 'Document deleted' });
-
-    const meta = getRequestMeta(req as any);
-    writeAuditLog({
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      action: 'document.deleted',
-      entityType: 'filing',
-      entityId: filingId,
-      oldValue: { id: doc.id, name: doc.fileName, type: doc.documentType },
-      ...meta,
-    });
   } catch (err: any) {
     logger.error({ err: err.message }, '[Documents] Delete error:');
     res.status(500).json({ error: 'Failed to delete document' });

@@ -270,7 +270,7 @@ export async function giveUpRelease(by: { docId: string; orgId: string; userId: 
     const updated = await tx.cargoRelease.update({ where: { id: release.id }, data: { givenUpAt: new Date() } });
     await tx.auditLog.create({
       data: {
-        orgId: by.orgId, userId: by.userId, action: 'release.given_up', entityType: 'cargo_release', entityId: release.id,
+        orgId: by.orgId, userId: by.userId, via: 'APP', action: 'release.given_up', entityType: 'cargo_release', entityId: release.id,
         newValue: { abiDocumentId: entry.id, lastTransmissionId: release.lastTransmissionId } satisfies Prisma.InputJsonValue,
         ipAddress: by.ipAddress ?? null, userAgent: by.userAgent ?? null,
       },

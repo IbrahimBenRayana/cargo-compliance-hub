@@ -41,6 +41,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type AbiDocument } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
+import { changesBetween } from '../history/changes.js';
+import { record, systemActor } from '../history/record.js';
 import { notifyIn, notifyOrThrow } from '../notifications.js';
 import { emitWebhook } from '../webhooks.js';
 import { billShipment } from '../shipmentBilling.js';
@@ -298,6 +300,11 @@ async function settleSummary(tx: Tx, entry: AbiDocument, opts: { transmissionId:
       }),
     },
   });
+
+  if (fallback) {
+    const changes = changesBetween({ client_id: before.clientId, payload: before.payload }, { client_id: doc.clientId, payload: doc.payload });
+    if (changes.list.length > 0) await record(tx, systemActor(before.orgId), { action: 'entry.change_undone', entityType: 'abi_document', entityId: before.id, changes });
+  }
 
   const announce = summary.verdict === 'REJECTED' ? [await announceRejected(tx, before, transmissionId, summary, refusedChange)] : [];
   const settled = await settleRelease(tx, doc, { before, newVersion });

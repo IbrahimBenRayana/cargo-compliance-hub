@@ -210,7 +210,7 @@ function numberRows(input: ClientInput) {
 }
 
 function audit(tx: Prisma.TransactionClient, actor: Actor, id: string, action: string, name: string, more: object = {}) {
-  return tx.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `client.${action}`, entityType: 'client', entityId: id, newValue: { name, ...more } } });
+  return tx.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, via: 'APP', action: `client.${action}`, entityType: 'client', entityId: id, newValue: { name, ...more } } });
 }
 /** Which numbers came and went, by their last four digits. */
 const cameAndWent = (before: string[], next: string[]) => {
@@ -256,7 +256,7 @@ async function moveBonds(tx: Prisma.TransactionClient, actor: Actor, gone: { id:
   if (bonds.length === 0) return;
   await tx.clientBond.updateMany({ where: { numberId: gone.id }, data: { numberId: to?.id ?? null, version: { increment: 1 }, lastEditor: null } });
   await tx.auditLog.createMany({ data: bonds.map((b) => ({
-    orgId: actor.orgId, userId: actor.id, action: to ? 'bond.number_corrected' : 'bond.number_removed', entityType: 'bond', entityId: b.id,
+    orgId: actor.orgId, userId: actor.id, via: 'APP', action: to ? 'bond.number_corrected' : 'bond.number_removed', entityType: 'bond', entityId: b.id,
     newValue: { clientId: b.clientId, was: { importerNumber: maskNumber(gone.number) }, ...(to && { importerNumber: maskNumber(to.number) }) },
   })) });
 }

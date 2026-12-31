@@ -9,6 +9,8 @@ import { transmitAirHouse } from '../nativeAirAms.js';
 import { transmitEntryNative } from '../nativeEntry.js';
 import { transmitInbondAdd } from '../nativeInbond.js';
 import { transmitIsfNative } from '../nativeIsf.js';
+import { recordAnswer } from '../../history/answers.js';
+import { settleUnsent } from '../unsentRollback.js';
 import { cbpAirTransport, cbpTransport } from '../transport.js';
 
 afterEach(async () => {
@@ -107,6 +109,33 @@ it('records the warnings an air waybill was sent with', async () => {
   expect(warnings, JSON.stringify(sent.body)).not.toHaveLength(0);
   const [log] = await prisma.auditLog.findMany({ where: { entityId: bill.id } });
   expect((log.newValue as { sentDespite: unknown }).sentDespite).toEqual(JSON.parse(JSON.stringify(warnings.map(({ field, cbpError }) => ({ field, cbpError })))));
+});
+
+it('a change to an ISF says what stands at CBP and what it is to become', async () => {
+  const { org, user } = await makeOrg();
+  const made = await makeIsf(org.id, user.id, { vesselName: 'OLD VESSEL', status: 'accepted', cbpState: 'ON_FILE', cbpTransactionId: 'ABC-12345678901', isfFilerCode: 'S7P', estimatedArrival: new Date('2027-01-10') });
+  const sent = await transmitIsfNative({ filingId: made.id, orgId: org.id, userId: user.id, action: 'REPLACE', edits: { vesselName: 'NEW VESSEL', estimatedArrival: '2027-01-10' } });
+  expect(sent.httpStatus, JSON.stringify(sent.body)).toBe(202);
+  const [log] = await prisma.auditLog.findMany({ where: { entityId: made.id } });
+  expect((log.newValue as { changes: unknown }).changes).toEqual([{ field: 'vesselName', from: 'OLD VESSEL', to: 'NEW VESSEL' }]);
+});
+
+it('a send that never left is in the history as that', async () => {
+  const record = await isf('ADD');
+  await record.send();
+  const { id } = await prisma.cbpTransmission.findFirstOrThrow({ where: { entityId: record.id } });
+  await prisma.cbpTransmission.update({ where: { id }, data: { status: 'QUEUED' } });
+  expect(await settleUnsent(id, 'the bridge refused it', 'sender')).toBe(true);
+  expect(await settleUnsent(id, 'again', 'sender')).toBe(false);
+  expect((await prisma.auditLog.findMany({ where: { entityId: record.id }, orderBy: { seq: 'asc' } })).map((r) => [r.action, r.via])).toEqual([['filing.native_add', 'APP'], ['cbp.not_sent', 'SYSTEM']]);
+});
+
+it('an answer to a send we had given up is found on the filing', async () => {
+  const record = await isf('ADD');
+  await record.send();
+  const { id } = await prisma.cbpTransmission.findFirstOrThrow({ where: { entityId: record.id } });
+  await prisma.$transaction((tx) => recordAnswer(tx, { messageId: randomUUID(), application: 'SN', entityType: 'cbp_transmission', entityId: id, transmissionId: id, verdict: 'ACCEPTED' }));
+  expect((await prisma.auditLog.findFirstOrThrow({ where: { entityId: record.id, action: 'cbp.answered' } })).newValue).toMatchObject({ verdict: 'ACCEPTED', answerTo: { application: 'SF', action: 'A' } });
 });
 
 describe('submitted through the public API', () => {

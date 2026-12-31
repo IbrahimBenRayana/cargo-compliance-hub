@@ -13,7 +13,7 @@ import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js'
 import { hashApiKey } from '../middleware/apiKeyAuth.js';
 import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
 import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { actorOf, record } from '../services/history/record.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -48,21 +48,19 @@ router.post('/', requireRole('owner', 'admin'), requireVerifiedEmail, requireMfa
     return;
   }
   const raw = `mcl_live_${randomBytes(24).toString('hex')}`;
-  const created = await prisma.apiKey.create({
-    data: {
-      orgId: req.user!.orgId,
-      name: parsed.data.name,
-      prefix: raw.slice(0, 16),
-      keyHash: hashApiKey(raw),
-      scopes: parsed.data.scopes,
-      createdById: req.user!.id,
-    },
-  });
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'api_key.create', entityType: 'api_key', entityId: created.id,
-    newValue: { name: created.name, prefix: created.prefix, scopes: created.scopes },
-    ...getRequestMeta(req),
+  const created = await prisma.$transaction(async (tx) => {
+    const made = await tx.apiKey.create({
+      data: {
+        orgId: req.user!.orgId,
+        name: parsed.data.name,
+        prefix: raw.slice(0, 16),
+        keyHash: hashApiKey(raw),
+        scopes: parsed.data.scopes,
+        createdById: req.user!.id,
+      },
+    });
+    await record(tx, actorOf(req), { action: 'api_key.create', entityType: 'api_key', entityId: made.id, details: { name: made.name, prefix: made.prefix, scopes: made.scopes } });
+    return made;
   });
   // The raw key is shown exactly once — it is never recoverable after this.
   res.status(201).json({
@@ -82,12 +80,10 @@ router.delete('/:id', requireRole('owner', 'admin'), async (req: AuthRequest, re
     res.status(404).json({ error: 'API key not found.' });
     return;
   }
-  await prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'api_key.revoke', entityType: 'api_key', entityId: id,
-    oldValue: { name: existing.name, prefix: existing.prefix },
-    ...getRequestMeta(req),
+  await prisma.$transaction(async (tx) => {
+    // A second click finds it revoked already.
+    const { count } = await tx.apiKey.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (count > 0) await record(tx, actorOf(req), { action: 'api_key.revoke', entityType: 'api_key', entityId: id, details: { name: existing.name, prefix: existing.prefix } });
   });
   res.json({ success: true });
 });

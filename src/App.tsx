@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
@@ -57,7 +57,9 @@ const SubmissionLogs = lazyPage(() => import("@/pages/SubmissionLogs"), "default
 const SettingsPage = lazyPage(() => import("@/pages/SettingsPage"), "default");
 const TeamPage = lazyPage(() => import("@/pages/TeamPage"), "default");
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  // Whatever somebody just did is in the history now.
+  mutationCache: new MutationCache({ onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['history'] }); } }),
   defaultOptions: {
     queries: {
       retry: 1,

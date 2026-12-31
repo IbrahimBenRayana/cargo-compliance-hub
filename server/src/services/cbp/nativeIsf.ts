@@ -13,10 +13,11 @@
  *   5. then it sends; FAILED has already put the ISF back as it was, UNKNOWN
  *      stays awaiting CBP, SENT waits for CBP's response (isfVerdicts)
  */
-import { Prisma } from '@prisma/client';
+import { Prisma, type Filing } from '@prisma/client';
 import { earlierSendRefusal, earlierSendUnknown, isfBills, newBills, othersOnBill, sameBillRefusal, typedReason, type Bill, type SameBill } from './sameBill.js';
 import { CHANGED_WHILE_SENDING } from '../editRecord.js';
 import { prisma } from '../../config/database.js';
+import { changesBetween } from '../history/changes.js';
 import { approvedReason, REASON_NEEDED, type SendAs } from '../approvals/gate.js';
 import { env } from '../../config/env.js';
 import { mapFilingToIsfInput, type PlatformIsfFiling } from '../../abi-engine/isf/fromFiling.js';
@@ -40,6 +41,15 @@ function transmissionDate(): string {
 
 const ACTION_CODE: Record<IsfAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 const APPROVAL_ACTION = { ADD: 'SEND', REPLACE: 'CORRECT', DELETE: 'CANCEL' } as const;
+
+/** For the history: what CBP is asked to change. The deadline follows from the dates. */
+function isfChanges(filing: Filing, edits: IsfEdits) {
+  const { filingDeadline: _follows, ...to } = isfEditsToRow(edits, filing);
+  // As JSON, so that a day is compared as a day.
+  const plain = (v: object) => JSON.parse(JSON.stringify(v, (_, x) => x ?? null)) as Record<string, unknown>;
+  const { list, more } = changesBetween(plain(Object.fromEntries(Object.keys(to).map((k) => [k, filing[k as keyof Filing]]))), plain(to));
+  return { changes: list.map((c) => (c.field === 'clientId' ? { ...c, field: 'client_id' } : c)), ...(more > 0 && { more }) };
+}
 
 export interface IsfTransmitOutcome {
   httpStatus: number;
@@ -127,7 +137,7 @@ export async function transmitIsfNative(opts: {
   let reason = typed;
   const sentDespite = [...(opts.sentDespite ?? []), ...warnings].map((w) => w.code);
   const details: Record<string, unknown> = {
-    ...(opts.edits && { changedFields: Object.keys(opts.edits) }),
+    ...(opts.edits && isfChanges(filing, opts.edits)),
     ...(sentDespite.length > 0 && { sentDespite }),
     ...(opts.apiKeyId && { apiKeyId: opts.apiKeyId }),
   };

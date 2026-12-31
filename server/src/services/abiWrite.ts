@@ -31,6 +31,8 @@ import {
 import { sanitizeErrorMessage } from './errorTranslator.js';
 import { createABIDocumentSchema, abiDocumentBodySchema, entryDataIssues } from '../schemas/abiDocument.js';
 import { writeAuditLog } from './auditLog.js';
+import { changesBetween } from './history/changes.js';
+import { record, type HistoryActor, type Person } from './history/record.js';
 import { notify } from './notifications.js';
 import { CHANGED_WHILE_SENDING, isStale, STALE_SEND } from './editRecord.js';
 import { answered, keepReason, leftUnknown, onItsWay, tellResultUnknown, UNKNOWN_RESULT } from './customsCityClaim.js';
@@ -52,12 +54,11 @@ type CreateAbiInput = z.infer<typeof createABIDocumentSchema>;
 // ─── Create a DRAFT ABI Entry document ─────────────────────
 export async function createAbiDocumentForOrg(params: {
   data: CreateAbiInput & { clientId?: string | null };
-  orgId: string;
-  userId: string;
+  by: Person;
   /** The signed-in user, when a person may confirm a U.S. IOR. Absent for the public API. */
   attestedBy?: { id: string; email: string };
 }): Promise<AbiWriteOutcome> {
-  const { data, orgId, userId } = params;
+  const { data, by: { orgId, userId } } = params;
   const { payload: providedPayload, manifestQueryId, filingId } = data;
 
   // "File entry" opened again: go on with the draft it made. Only from the app, and only
@@ -110,17 +111,21 @@ export async function createAbiDocumentForOrg(params: {
   const denorm = extractDenormFromPayload(initialPayload);
 
   try {
-    const doc = await prisma.abiDocument.create({
-      data: {
-        orgId,
-        userId,
-        status: 'DRAFT',
-        payload: initialPayload,
-        filingId: filingId ?? null,
-        manifestQueryId: manifestQueryId ?? null,
-        clientId,
-        ...denorm,
-      },
+    const doc = await prisma.$transaction(async (tx) => {
+      const made = await tx.abiDocument.create({
+        data: {
+          orgId,
+          userId,
+          status: 'DRAFT',
+          payload: initialPayload,
+          filingId: filingId ?? null,
+          manifestQueryId: manifestQueryId ?? null,
+          clientId,
+          ...denorm,
+        },
+      });
+      await record(tx, params.by, { action: 'abi_document.created', entityType: 'abi_document', entityId: made.id, details: { ...(filingId && { filingId }), ...(manifestQueryId && { manifestQueryId }) } });
+      return made;
     });
     return { httpStatus: 201, body: { data: doc } };
   } catch (err: any) {
@@ -166,18 +171,22 @@ export function notEditableReason(doc: EntryEditState): string {
  * Put the edits from a rejected replace back on the entry as unsent changes,
  * to fix and send again. They replace any edits made since the rejection.
  */
-export async function reopenRejectedReplace(opts: { docId: string; orgId: string }): Promise<{ httpStatus: number; body: Record<string, unknown> }> {
-  const doc = await prisma.abiDocument.findFirst({ where: { id: opts.docId, orgId: opts.orgId } });
+export async function reopenRejectedReplace(opts: { docId: string; by: HistoryActor }): Promise<{ httpStatus: number; body: Record<string, unknown> }> {
+  const doc = await prisma.abiDocument.findFirst({ where: { id: opts.docId, orgId: opts.by.orgId } });
   if (!doc) return { httpStatus: 404, body: { error: 'ABI document not found' } };
 
   const nothingToReopen = { httpStatus: 409, body: { error: 'There are no rejected changes to reopen on this entry.', code: 'NO_REJECTED_CHANGES' } };
   if (!doc.rejectedPayload || doc.status === 'CANCELLED' || doc.pendingAction || doc.cbpState !== 'ON_FILE') return nothingToReopen;
 
-  const reopened = await prisma.abiDocument.updateMany({
-    where: { id: doc.id, orgId: opts.orgId, pendingAction: null, cbpState: 'ON_FILE' },
-    data: { payload: doc.rejectedPayload as Prisma.InputJsonValue, ...extractDenormFromPayload(doc.rejectedPayload), rejectedPayload: Prisma.DbNull },
+  const reopened = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.abiDocument.updateMany({
+      where: { id: doc.id, orgId: opts.by.orgId, pendingAction: null, cbpState: 'ON_FILE' },
+      data: { payload: doc.rejectedPayload as Prisma.InputJsonValue, ...extractDenormFromPayload(doc.rejectedPayload), rejectedPayload: Prisma.DbNull },
+    });
+    if (count > 0) await record(tx, opts.by, { action: 'abi_document.changes_reopened', entityType: 'abi_document', entityId: doc.id, changes: changesBetween(doc.payload, doc.rejectedPayload) });
+    return count > 0;
   });
-  return reopened.count > 0 ? { httpStatus: 200, body: { message: 'Rejected changes reopened' } } : nothingToReopen;
+  return reopened ? { httpStatus: 200, body: { message: 'Rejected changes reopened' } } : nothingToReopen;
 }
 
 // ─── Send (transmit) an ABI Entry to CBP ───────────────────

@@ -10,6 +10,7 @@ const { prisma, cbp, envMock } = vi.hoisted(() => ({
     inbondFiling: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     inbondEvent: { create: vi.fn() },
     inbondStatusHistory: { create: vi.fn() },
+    auditLog: { create: vi.fn() },
     $transaction: vi.fn(),
   },
   cbp: { transmitInbondAdd: vi.fn(), transmitInbondDelete: vi.fn(), transmitInbondEvent: vi.fn(), addBillsAsSent: vi.fn() },
@@ -35,7 +36,7 @@ const AUTHORIZED = { id: 'b1', orgId: 'o1', status: 'AUTHORIZED', cbpState: 'ON_
 beforeEach(() => {
   vi.clearAllMocks();
   envMock.INBOND_NATIVE = 'staff';
-  prisma.$transaction.mockImplementation(async (ops: unknown[]) => Promise.all(ops));
+  prisma.$transaction.mockImplementation(async (work: (tx: unknown) => unknown) => work(prisma));
   prisma.inbondFiling.findFirst.mockResolvedValue(AUTHORIZED);
   prisma.inbondEvent.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'e1', ...data }));
 });

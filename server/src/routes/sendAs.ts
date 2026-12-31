@@ -1,5 +1,6 @@
 /** How a request wants a filing sent, or only put up for approval (docs/specs/filing-approval.md). */
 import type { Request } from 'express';
+import type { ApiRequest } from '../middleware/apiKeyAuth.js';
 import type { SendAs } from '../services/approvals/gate.js';
 
 /**
@@ -12,6 +13,7 @@ export function sendAsOf(req: Request, by: SendAs['by'] = 'APP'): SendAs {
   const no = /xml/i.test(req.headers['content-type'] ?? '') ? 'false' : false;
   return {
     by: by === 'APP' && several === true ? 'BULK' : by,
+    ...(by === 'API' && { apiKeyId: (req as ApiRequest).apiContext?.keyId }),
     ...(askApproval !== undefined && askApproval !== no && askApproval !== false && { ask: true }),
     ...(typeof emergencyReason === 'string' && { emergencyReason: emergencyReason.slice(0, 500) }),
   };

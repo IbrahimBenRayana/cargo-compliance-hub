@@ -5,7 +5,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({ prisma: { user: { update: vi.fn() } } }));
+const { prisma } = vi.hoisted(() => {
+  const p = { user: { update: vi.fn(), findUniqueOrThrow: vi.fn(async () => ({ firstName: 'Ann', lastName: 'Old' })) }, auditLog: { create: vi.fn() }, $transaction: (work: (tx: unknown) => unknown) => work(p) };
+  return { prisma: p };
+});
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
@@ -16,7 +19,7 @@ const handler = (router as unknown as { stack: Layer[] }).stack.find((l) => l.ro
 
 async function patch(body: unknown) {
   const res = { statusCode: 200, body: undefined as any, status(c: number) { this.statusCode = c; return this; }, json(b: unknown) { this.body = b; return this; } };
-  await handler({ body, user: { id: 'u1', orgId: 'o1', role: 'admin', email: 'me@example.com' } }, res, vi.fn());
+  await handler({ body, headers: {}, user: { id: 'u1', orgId: 'o1', role: 'admin', email: 'me@example.com' } }, res, vi.fn());
   return res;
 }
 
@@ -27,6 +30,7 @@ describe('PATCH /settings/profile', () => {
     const res = await patch({ firstName: 'Ann', lastName: 'Lee', email: 'me@example.com' });
     expect(res.statusCode).toBe(200);
     expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { firstName: 'Ann', lastName: 'Lee' } }));
+    expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({ action: 'user.profile_updated', newValue: { changes: [{ field: 'lastName', from: 'Old', to: 'Lee' }] } });
   });
 
   it('still refuses an email change', async () => {

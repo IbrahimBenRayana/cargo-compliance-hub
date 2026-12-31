@@ -44,6 +44,7 @@ import { pgaSaveRefusal } from '../services/pga/index.js';
 import { notify } from '../services/notifications.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
+import { actorOf, record } from '../services/history/record.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import logger from '../config/logger.js';
 import { runSinglePoll, pollABIDocumentStatus } from '../services/abiPolling.js';
@@ -120,8 +121,7 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   }
   const outcome = await createAbiDocumentForOrg({
     data: parsed.data,
-    orgId: req.user!.orgId,
-    userId: req.user!.id,
+    by: actorOf(req),
     attestedBy: req.user!,
   });
   res.status(outcome.httpStatus).json(outcome.body);
@@ -285,7 +285,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = updateABIDocumentSchema.safeParse(req.body);
   let entryNumber: string | undefined;
   try {
-    const saved = await editRecord('abi_documents', id, orgId, req.body, async (db) => {
+    const saved = await editRecord('abi_documents', id, actorOf(req), req.body, async (db) => {
       const existing = await db.abiDocument.findFirst({ where: { id, orgId } });
       if (!existing) {
         return { status: 404, body: { error: 'ABI document not found' } };
@@ -314,7 +314,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       return;
     }
     // Saved importers: remember a completed declaration for the next entry.
-    rememberImporter(orgId, (saved.doc.payload as { ior?: never }).ior, req.user!).catch((err) =>
+    rememberImporter(actorOf(req), (saved.doc.payload as { ior?: never }).ior, req.user!.email).catch((err) =>
       logger.warn({ err, docId: id }, '[AbiDocuments] saving the importer profile failed')
     );
     res.json({ data: saved.doc });
@@ -331,7 +331,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 // ── DELETE /:id — a draft that was never sent ────────────────────
 
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const outcome = await deleteDraft('abi_document', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  const outcome = await deleteDraft('abi_document', String(req.params.id), actorOf(req));
   if (outcome === 'not_found') res.status(404).json({ error: 'ABI document not found' });
   else if (outcome === 'not_a_draft') res.status(400).json({ error: 'Only a draft can be deleted.' });
   else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
@@ -350,15 +350,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
 router.post('/draw-entry-number', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const drawn = await drawEntryNumber(req.user!.orgId);
-    await writeAuditLog({
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      action: 'entry_number.draw',
-      entityType: 'entry_number_block',
-      entityId: drawn.blockId,
-      newValue: { entryNumber: drawn.entryNumber, remaining: drawn.remaining },
-      ...getRequestMeta(req),
-    });
+    await record(prisma, actorOf(req), { action: 'entry_number.draw', entityType: 'entry_number_block', entityId: drawn.blockId, details: { entryNumber: drawn.entryNumber, remaining: drawn.remaining } });
     res.json({ data: drawn });
   } catch (err) {
     if (err instanceof EntryNumberDrawError) {
@@ -479,7 +471,7 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
   }
 
   // Append valid items to the target invoice inside the stored payload.
-  const saved = await editRecord('abi_documents', doc.id, doc.orgId, req.body, async (db) => {
+  const saved = await editRecord('abi_documents', doc.id, actorOf(req), req.body, async (db) => {
     const now = await db.abiDocument.findFirst({ where: { id: doc.id, status: 'DRAFT' } });
     if (!now) {
       return { status: 409, body: { error: 'This entry is not a draft any more, so no lines were imported.' } };
@@ -494,21 +486,11 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
     }
     invoice.items = [...(Array.isArray(invoice.items) ? invoice.items : []), ...result.items];
     return { doc: await db.abiDocument.update({ where: { id: doc.id }, data: { payload, ...extractDenormFromPayload(payload) } }) };
-  });
+  }, { action: 'abi_document.import_lines', details: { imported: result.items.length, rejected: result.errors.length, invoiceIndex } });
   if (!saved.doc) {
     res.status(saved.status).json(saved.body);
     return;
   }
-
-  await writeAuditLog({
-    orgId: req.user!.orgId,
-    userId: req.user!.id,
-    action: 'abi_document.import_lines',
-    entityType: 'abi_document',
-    entityId: doc.id,
-    newValue: { imported: result.items.length, rejected: result.errors.length, invoiceIndex },
-    ...getRequestMeta(req),
-  });
 
   res.json({
     data: {
@@ -683,7 +665,7 @@ router.post('/:id/cbp-action', ccApiLimiter, requireVerifiedEmail, requireMfaEnr
 
 // ── POST /:id/reopen-rejected — Edits from a rejected replace, back to fix ──
 router.post('/:id/reopen-rejected', async (req: AuthRequest, res: Response): Promise<void> => {
-  const outcome = await reopenRejectedReplace({ docId: String(req.params.id), orgId: req.user!.orgId });
+  const outcome = await reopenRejectedReplace({ docId: String(req.params.id), by: actorOf(req) });
   res.status(outcome.httpStatus).json(outcome.body);
 });
 

@@ -5,13 +5,14 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma, cbp, envMock } = vi.hoisted(() => ({
-  prisma: {
+const { prisma, cbp, envMock } = vi.hoisted(() => {
+  const prisma = {
     airHouseWaybill: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
-  },
-  cbp: { transmitAirHouse: vi.fn() },
-  envMock: { AIR_AMS_NATIVE: 'staff' },
-}));
+    auditLog: { create: vi.fn() },
+    $transaction: async (run: (tx: unknown) => unknown): Promise<unknown> => run(prisma),
+  };
+  return { prisma, cbp: { transmitAirHouse: vi.fn() }, envMock: { AIR_AMS_NATIVE: 'staff' } };
+});
 const { entitlements } = vi.hoisted(() => ({ entitlements: { getOrgEntitlements: vi.fn() } }));
 vi.mock('../../services/entitlements.js', () => entitlements);
 vi.mock('../../config/database.js', () => ({ prisma }));

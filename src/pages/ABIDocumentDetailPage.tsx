@@ -44,6 +44,7 @@ import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { EntryAgencyStatus } from '@/components/entries/AgencyStatus';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { WhoDidWhat } from '@/components/history/WhoDidWhat';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
 import { ASKING } from '@/components/approvals/words';
 import { useSendApproval } from '@/hooks/useApprovals';
@@ -787,6 +788,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
               <div className="border-t border-border/70">{invoices.map((inv, i) => <InvoiceCard key={i} invoice={inv} index={i} />)}</div>
             )}
           </section>
+          <WhoDidWhat kind="abi_document" id={doc.id} rev={doc.updatedAt} />
         </div>
 
         <aside aria-label="Related and dates" className={cn(PANEL, 'divide-y divide-border/70 lg:sticky lg:top-4')}>

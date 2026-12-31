@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { prisma } = vi.hoisted(() => {
-  const tables = { cargoRelease: { findUnique: vi.fn(async () => null) }, abiDocument: { findFirst: vi.fn(), update: vi.fn() }, $queryRaw: vi.fn() };
+  const tables = { cargoRelease: { findUnique: vi.fn(async () => null) }, abiDocument: { findFirst: vi.fn(), update: vi.fn() }, $queryRaw: vi.fn(async () => []) };
   return { prisma: { ...tables, $transaction: async (run: (tx: unknown) => unknown) => run(tables) } };
 });
 vi.mock('../../config/database.js', () => ({ prisma }));
@@ -20,7 +20,7 @@ async function patch(payload: unknown) {
     status(code: number) { this.statusCode = code; return this; },
     json(body: unknown) { this.body = body; return this; },
   };
-  await handler({ params: { id: 'd1' }, body: { payload }, user: { id: 'u1', orgId: 'o1', email: 'a@b.c' } }, res, vi.fn());
+  await handler({ headers: {}, params: { id: 'd1' }, body: { payload }, user: { id: 'u1', orgId: 'o1', email: 'a@b.c' } }, res, vi.fn());
   return res;
 }
 

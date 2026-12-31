@@ -18,6 +18,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { giveBack } from '../approvals/gate.js';
+import { record, systemActor } from '../history/record.js';
 import { deriveEntryStatus } from './entryLifecycle.js';
 import { afterSettling, settleRelease } from './entryVerdicts.js';
 
@@ -202,9 +203,11 @@ export async function settleUnsent(id: string, lastError: string, by: 'sender' |
       data: { status: 'FAILED', lastError },
     });
     if (failed.count === 0) return false;
-    const row = await tx.cbpTransmission.findUniqueOrThrow({ where: { id }, select: { entityId: true, priorState: true, approvalId: true } });
+    const row = await tx.cbpTransmission.findUniqueOrThrow({ where: { id }, select: { orgId: true, entityType: true, entityId: true, priorState: true, approvalId: true } });
     if (row.approvalId) await giveBack(tx, row.approvalId);
     if (row.priorState && row.entityId) ({ after } = await restore(tx, { id, entityId: row.entityId }, row.priorState as unknown as PriorState));
+    // The history says that this send was started.
+    if (row.priorState && row.orgId && row.entityType && row.entityId) await record(tx, systemActor(row.orgId), { action: 'cbp.not_sent', entityType: row.entityType, entityId: row.entityId, details: { transmissionId: id } });
     return true;
   });
   // The undo is done either way; the sweeper repeats an announcement that fails here.

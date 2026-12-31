@@ -70,6 +70,7 @@ import { InbondStatusPill, InbondTypeBadge } from '@/pages/InbondListPage';
 import { WirePreview } from '@/components/inbond/WirePreview';
 import { InbondCbpMessages } from '@/components/inbond/InbondCbpMessages';
 import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { WhoDidWhat } from '@/components/history/WhoDidWhat';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
 import { ASKING } from '@/components/approvals/words';
 import { lastWords, useApprovalHistory, useSendApproval, type SendApproval } from '@/hooks/useApprovals';
@@ -1319,6 +1320,8 @@ export default function InbondDetailPage() {
           </CardContent>
         </Card>
       )}
+
+      <WhoDidWhat key={filing.id} kind="inbond_filing" id={filing.id} rev={filing.updatedAt} />
 
       {/* Record event dialog */}
       <RecordEventDialog

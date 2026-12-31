@@ -15,6 +15,7 @@ const { prisma, abiGateway, mapper, schema, billing, entitlements } = vi.hoisted
     submissionLog: { create: vi.fn(), update: vi.fn() },
     orgCbpConfig: { findUnique: vi.fn() },
     $transaction: vi.fn(), $queryRaw: async () => [{ scope: 'OFF', emergencySend: false }],
+    auditLog: { create: vi.fn() },
     cargoRelease: { findUnique: vi.fn(async () => null) },
   },
   abiGateway: { createABIDocument: vi.fn(), sendABIDocument: vi.fn(), deleteABIDocument: vi.fn() },
@@ -63,7 +64,7 @@ const APPROVED_CBP = { filerCode: 'ABC', isfFilerModeDefault: 'CLIENT', serviceC
 
 describe('File entry opened again for the same ISF', () => {
   const create = (data: object, app = true) => createAbiDocumentForOrg({
-    data: { payload: {}, ...data } as never, orgId: 'o1', userId: 'u1', ...(app && { attestedBy: { id: 'u1', email: 'a@b.c' } }),
+    data: { payload: {}, ...data } as never, by: { orgId: 'o1', userId: 'u1', via: 'APP' }, ...(app && { attestedBy: { id: 'u1', email: 'a@b.c' } }),
   }).catch(() => null);
   it('goes on with the open draft', async () => {
     expect(await create({ filingId: 'f1', payload: { entryType: '01' } })).toEqual({ httpStatus: 200, body: { data: DRAFT } });
@@ -241,7 +242,7 @@ describe('notEditableReason', () => {
 describe('reopenRejectedReplace', () => {
   const REJECTED_EDITS = { iorName: 'EDITED IOR' };
   const DOC = { id: 'd1', orgId: 'o1', status: 'ACCEPTED', cbpState: 'ON_FILE', pendingAction: null, rejectedPayload: REJECTED_EDITS };
-  const ARGS = { docId: 'd1', orgId: 'o1' };
+  const ARGS = { docId: 'd1', by: { orgId: 'o1', userId: 'u1', via: 'APP' as const } };
 
   beforeEach(() => {
     prisma.abiDocument.findFirst.mockResolvedValue(DOC);

@@ -28,6 +28,8 @@ import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { addressSchema, commoditySchema, containerSchema, createFilingInAppSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
+import { changesBetween } from '../services/history/changes.js';
+import { actorOf, record } from '../services/history/record.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
 import { editRecord, isStale, STALE, STALE_SEND } from '../services/editRecord.js';
@@ -122,9 +124,7 @@ router.post('/', filingMutationLimiter, async (req: AuthRequest, res: Response):
     }
     const filing = await createFilingForOrg({
       data,
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      meta: getRequestMeta(req),
+      by: actorOf(req),
     });
     res.status(201).json(filing);
   } catch (err) {
@@ -252,25 +252,13 @@ router.post('/consolidation', filingMutationLimiter, async (req: AuthRequest, re
           });
         }),
       );
+      for (const row of rows) {
+        await record(tx, actorOf(req), {
+          action: 'filing.created', entityType: 'filing', entityId: row.id,
+          details: { filingType: shared.filingType, consolidationId, consolidationMode, houseBolCount: rows.length, ...(shared.masterBol && { masterBol: shared.masterBol }) },
+        });
+      }
       return rows;
-    });
-
-    const meta = getRequestMeta(req);
-    writeAuditLog({
-      orgId: req.user!.orgId,
-      userId: req.user!.id,
-      action: 'filing.consolidation_created',
-      entityType: 'filing',
-      entityId: consolidationId,
-      newValue: {
-        consolidationId,
-        consolidationMode,
-        masterBol: shared.masterBol,
-        houseBolCount: normalised.length,
-        perHblOverrideCount: (perHbl ?? []).filter((o) => Object.keys(o).length > 0).length,
-        filingIds: created.map((f) => f.id),
-      },
-      ...meta,
     });
 
     res.status(201).json({
@@ -425,7 +413,7 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = updateFilingSchema.safeParse(req.body);
   const where = { id: paramId(req), orgId: req.user!.orgId };
-  const saved = await editRecord('filings', where.id, where.orgId, req.body, async (db) => {
+  const saved = await editRecord('filings', where.id, actorOf(req), req.body, async (db) => {
     const existing = await db.filing.findFirst({ where });
     if (!existing) {
       return { status: 404, body: { error: 'Filing not found' } };
@@ -484,7 +472,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // ─── DELETE /api/v1/filings/:id — Delete draft filing ─────
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const outcome = await deleteDraft('filing', paramId(req), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  const outcome = await deleteDraft('filing', paramId(req), actorOf(req));
   if (outcome === 'not_found') res.status(404).json({ error: 'Filing not found' });
   else if (outcome === 'not_a_draft') res.status(400).json({ error: 'Only draft filings can be deleted' });
   else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);
@@ -689,7 +677,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       orgId: req.user!.orgId, userId: req.user!.id,
       action: 'filing.amended', entityType: 'filing', entityId: filing.id,
       oldValue: { status: filing.status },
-      newValue: { status: 'amended', amendments: updates },
+      newValue: { status: 'amended', changes: changesBetween(Object.fromEntries(Object.keys(updates).map((k) => [k, filing[k as keyof typeof filing]])), updates).list as object[] },
       ...meta,
     });
     notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, updatedFiling);
@@ -1272,55 +1260,51 @@ router.post('/:id/duplicate', filingMutationLimiter, async (req: AuthRequest, re
   }
 
   // Clone all filing data except identity/status fields
-  const duplicated = await prisma.filing.create({
-    data: {
-      orgId: req.user!.orgId,
-      createdById: req.user!.id,
-      filingType: filing.filingType,
-      status: 'draft',
-      clientId: filing.clientId,
-      importerName: filing.importerName,
-      importerNumber: filing.importerNumber,
-      consigneeName: filing.consigneeName,
-      consigneeNumber: filing.consigneeNumber,
-      consigneeAddress: filing.consigneeAddress ?? undefined,
-      manufacturer: filing.manufacturer ?? undefined,
-      seller: filing.seller ?? undefined,
-      buyer: filing.buyer ?? undefined,
-      shipToParty: filing.shipToParty ?? undefined,
-      containerStuffingLocation: filing.containerStuffingLocation ?? undefined,
-      consolidator: filing.consolidator ?? undefined,
-      masterBol: '', // Must be unique — user fills in
-      houseBol: '',  // Must be unique — user fills in
-      scacCode: filing.scacCode,
-      vesselName: filing.vesselName,
-      voyageNumber: '',  // Different per shipment
-      foreignPortOfUnlading: filing.foreignPortOfUnlading,
-      placeOfDelivery: filing.placeOfDelivery,
-      bondType: filing.bondType,
-      bondSuretyCode: filing.bondSuretyCode,
-              bondReferenceNumber: filing.bondReferenceNumber,
-              houseBillScac: filing.houseBillScac || undefined,
-              isfFilerMode: filing.isfFilerMode ?? undefined,
-      isf5Data: filing.isf5Data ?? undefined,
-      commodities: filing.commodities as any ?? [],
-      containers: [], // Different per shipment
-      statusHistory: {
-        create: {
-          status: 'draft',
-          message: `Duplicated from filing ${filing.houseBol || filing.masterBol || filing.id.slice(0, 8)}`,
-          changedById: req.user!.id,
+  const duplicated = await prisma.$transaction(async (tx) => {
+    const made = await tx.filing.create({
+      data: {
+        orgId: req.user!.orgId,
+        createdById: req.user!.id,
+        filingType: filing.filingType,
+        status: 'draft',
+        clientId: filing.clientId,
+        importerName: filing.importerName,
+        importerNumber: filing.importerNumber,
+        consigneeName: filing.consigneeName,
+        consigneeNumber: filing.consigneeNumber,
+        consigneeAddress: filing.consigneeAddress ?? undefined,
+        manufacturer: filing.manufacturer ?? undefined,
+        seller: filing.seller ?? undefined,
+        buyer: filing.buyer ?? undefined,
+        shipToParty: filing.shipToParty ?? undefined,
+        containerStuffingLocation: filing.containerStuffingLocation ?? undefined,
+        consolidator: filing.consolidator ?? undefined,
+        masterBol: '', // Must be unique — user fills in
+        houseBol: '',  // Must be unique — user fills in
+        scacCode: filing.scacCode,
+        vesselName: filing.vesselName,
+        voyageNumber: '',  // Different per shipment
+        foreignPortOfUnlading: filing.foreignPortOfUnlading,
+        placeOfDelivery: filing.placeOfDelivery,
+        bondType: filing.bondType,
+        bondSuretyCode: filing.bondSuretyCode,
+                bondReferenceNumber: filing.bondReferenceNumber,
+                houseBillScac: filing.houseBillScac || undefined,
+                isfFilerMode: filing.isfFilerMode ?? undefined,
+        isf5Data: filing.isf5Data ?? undefined,
+        commodities: filing.commodities as any ?? [],
+        containers: [], // Different per shipment
+        statusHistory: {
+          create: {
+            status: 'draft',
+            message: `Duplicated from filing ${filing.houseBol || filing.masterBol || filing.id.slice(0, 8)}`,
+            changedById: req.user!.id,
+          },
         },
       },
-    },
-  });
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'filing.duplicated', entityType: 'filing', entityId: duplicated.id,
-    newValue: { sourceFilingId: filing.id, filingType: filing.filingType },
-    ...meta,
+    });
+    await record(tx, actorOf(req), { action: 'filing.duplicated', entityType: 'filing', entityId: made.id, details: { sourceFilingId: filing.id, filingType: filing.filingType } });
+    return made;
   });
 
   await recordScoreSnapshot(duplicated.id, 'created');
@@ -1370,22 +1354,18 @@ router.post('/:id/save-template', filingMutationLimiter, async (req: AuthRequest
     commodities: filing.commodities,
   };
 
-  const template = await prisma.filingTemplate.create({
-    data: {
-      orgId: req.user!.orgId,
-      createdById: req.user!.id,
-      name: name.trim(),
-      filingType: filing.filingType,
-      templateData: templateData as any,
-    },
-  });
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'template.created', entityType: 'filing_template', entityId: template.id,
-    newValue: { name: template.name, filingType: template.filingType, sourceFilingId: filing.id },
-    ...meta,
+  const template = await prisma.$transaction(async (tx) => {
+    const made = await tx.filingTemplate.create({
+      data: {
+        orgId: req.user!.orgId,
+        createdById: req.user!.id,
+        name: name.trim(),
+        filingType: filing.filingType,
+        templateData: templateData as any,
+      },
+    });
+    await record(tx, actorOf(req), { action: 'template.created', entityType: 'filing_template', entityId: made.id, details: { name: made.name, filingType: made.filingType, sourceFilingId: filing.id } });
+    return made;
   });
 
   res.status(201).json(template);
@@ -1498,7 +1478,7 @@ router.post('/bulk-delete', filingMutationLimiter, async (req: AuthRequest, res:
     }
 
     const outcomes: Array<Deleted | 'failed'> = [];
-    for (const id of new Set(filingIds)) outcomes.push(await deleteDraft('filing', String(id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) }).catch((err) => {
+    for (const id of new Set(filingIds)) outcomes.push(await deleteDraft('filing', String(id), actorOf(req)).catch((err) => {
       logger.error({ err, filingId: id }, '[BulkDelete] One draft could not be deleted');
       return 'failed' as const;
     }));

@@ -32,8 +32,9 @@ trap 'STOPPING=1' TERM INT
 echo "🔄 Running Prisma migrations..."
 until migrate; do
   FAILED=$(sed -n 's/^Migration name: *//p' "$OUT" | head -1)
-  # 55P03: a lock did not come free in time. Anything else needs a person.
-  if [ -z "$FAILED" ] || ! grep -q 55P03 "$OUT"; then exit 1; fi
+  # 55P03: a lock did not come free in time. 40P01: the database chose this one of two that waited for each other.
+  # Anything else needs a person.
+  if [ -z "$FAILED" ] || ! grep -qE '55P03|40P01' "$OUT"; then exit 1; fi
   echo "⏳ $FAILED could not get a lock. Nothing was changed by it."
   ./node_modules/.bin/prisma migrate resolve --rolled-back "$FAILED" --schema="$SCHEMA"
   if [ -n "$STOPPING" ] || [ "$(date +%s)" -ge "$GIVE_UP_AT" ]; then exit 1; fi

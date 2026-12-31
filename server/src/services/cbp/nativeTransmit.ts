@@ -26,6 +26,7 @@ import type { AbiTransport } from '../../abi-engine/transport/contract.js';
 import { CbpEnvironmentMismatchError, CbpTransportUnavailableError } from './guardedTransport.js';
 import { BRIDGE_REFUSED } from '../../abi-engine/transport/mqiptTransport.js';
 import { letGo, lockApprovals, NotApproved, REASON_NEEDED, requestApproval, waitTurn, type ApprovalAsk, type LetGo } from '../approvals/gate.js';
+import { record } from '../history/record.js';
 import { copyOffsite, OffsiteCopyError } from '../offsiteCopy.js';
 import { readApproval, readRecord } from './recordCopy.js';
 import { undoUnsent, withRetry, type PriorState } from './unsentRollback.js';
@@ -175,12 +176,11 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
         data: { ...row, sendProtocol: 2, ...(passed && { approvalId: passed.id }), ...(claim && { priorState: claim.prior as unknown as Prisma.InputJsonValue }) },
       });
       if (claim) {
-        await tx.auditLog.create({
-          data: {
-            orgId: input.orgId, userId: claim.audit.userId, action: claim.audit.action,
-            entityType: input.entityType, entityId: input.entityId,
-            newValue: { transmissionId: id, filerCode: input.filerCode, ...claim.audit.details, ...(passed && { approval: { ...passed } }) } as Prisma.InputJsonValue,
-          },
+        const { details } = claim.audit;
+        const apiKeyId = details?.apiKeyId;
+        await record(tx, { orgId: input.orgId!, userId: claim.audit.userId, ...(typeof apiKeyId === 'string' ? { via: 'API', apiKeyId } : { via: 'APP' }) }, {
+          action: claim.audit.action, entityType: input.entityType, entityId: input.entityId,
+          details: { transmissionId: id, filerCode: input.filerCode, ...details, ...(passed && { approval: { ...passed } }) } as Prisma.InputJsonObject,
         });
       }
       return passed;

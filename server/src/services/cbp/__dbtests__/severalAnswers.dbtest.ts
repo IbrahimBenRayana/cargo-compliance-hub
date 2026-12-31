@@ -49,6 +49,11 @@ it('updates every entry it answers, once', async () => {
 
   await run();
   expect(await partsOf(whole)).toHaveLength(2);
+  // Each answer is in the history of its own entry, once.
+  for (const [entry, verdict] of [[a, 'ACCEPTED'], [b, 'REJECTED']] as const) {
+    expect(await prisma.auditLog.findMany({ where: { entityId: entry.id, action: 'cbp.answered' } }))
+      .toMatchObject([{ orgId: (await org).org.id, userId: null, via: 'SYSTEM', newValue: { application: 'AX', verdict, transmissionId: entry.tx.id } }]);
+  }
   expect([await entryNow(a.id), await entryNow(b.id)]).toEqual(both);
 });
 
