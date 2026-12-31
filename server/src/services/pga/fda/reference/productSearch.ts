@@ -17,6 +17,8 @@ interface Doc {
 
 let docs: Doc[] | undefined;
 const weight = new Map<string, number>();
+/** Which products (by place in `docs`) use a word in one of their names. */
+const usedBy = new Map<string, number[]>();
 
 /** Words are weighed by how few products use them: "tuna" says more than "product". */
 function load(): Doc[] {
@@ -29,6 +31,12 @@ function load(): Doc[] {
   const uses = new Map<string, number>();
   for (const d of docs) for (const w of new Set([...d.names.flatMap((n) => [...n.own, ...n.explained]), ...d.around])) uses.set(w, (uses.get(w) ?? 0) + 1);
   for (const [w, n] of uses) weight.set(w, Math.log(1 + docs.length / n));
+  docs.forEach((d, i) => {
+    for (const w of new Set(d.names.flatMap((n) => [...n.own, ...n.explained]))) {
+      if (!usedBy.has(w)) usedBy.set(w, []);
+      usedBy.get(w)!.push(i);
+    }
+  });
   return docs;
 }
 
@@ -43,15 +51,20 @@ export function readCodePrefix(q: string): string | null {
 }
 
 export function searchFdaProducts(q: string, industries: string[] | null, limit: number): FdaListedProduct[] {
-  const pool = load().filter((d) => !industries || industries.includes(d.product.industry));
   const code = readCodePrefix(q);
   if (code) {
-    return pool
+    return load()
+      .filter((d) => !industries || industries.includes(d.product.industry))
       .filter(({ product: p }) => `${p.industry}${p.classCode}`.startsWith(code.slice(0, 3)) && p.product.startsWith(code.slice(5)))
       .slice(0, limit)
       .map((d) => d.product);
   }
+  return searchByWords(q, industries, limit);
+}
 
+/** The same for text that is never a code, such as an invoice line ("24 TEA BAGS"). */
+export function searchByWords(q: string, industries: string[] | null, limit: number): FdaListedProduct[] {
+  const all = load();
   const wanted = [...new Set(terms(q))];
   if (!wanted.length) return [];
   const worth = new Map(wanted.map((w) => [w, (weight.get(w) ?? Infinity) * (LATER.has(w) ? 0.2 : 1)]));
@@ -65,7 +78,11 @@ export function searchFdaProducts(q: string, industries: string[] | null, limit:
     return best;
   };
   const found: Array<{ product: FdaListedProduct; score: number }> = [];
-  for (const d of pool) {
+  const matching = new Set<number>();
+  for (const [w, places] of usedBy) if (wanted.some((x) => w === x || (x.length > 2 && w.startsWith(x)))) for (const i of places) matching.add(i);
+  for (const i of [...matching].sort((a, b) => a - b)) {
+    const d = all[i];
+    if (industries && !industries.includes(d.product.industry)) continue;
     let score = 0;
     let at = 0;
     d.names.forEach(({ own, explained }, i) => {

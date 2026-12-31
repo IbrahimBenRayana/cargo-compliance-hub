@@ -9,12 +9,13 @@
  * the default; the held-out split runs only with --release, once, for the
  * release run, whose numbers go in the spec. Never quote development numbers
  * as accuracy. Needs the AI key, no database.
- * Env: EVAL_CONCURRENCY (default 4).
+ * Env: EVAL_CONCURRENCY (default 4), FDA_AI_DAILY_CALLS (three calls a row).
  */
 import { readFileSync } from 'node:fs';
+import { env } from '../../../../config/env.js';
 import { suggestProductCode, type SuggestResult } from './suggest.js';
 import { suggestModel, suggestVerifyModel, SUGGEST_VERSION } from './llm.js';
-import { industriesFor } from './retrieve.js';
+import { groupOf, industriesFor } from './retrieve.js';
 import type { GoldenRow, VagueRow } from './goldenCli.js';
 
 export interface Scored {
@@ -32,7 +33,7 @@ const productOf = (code: string) => code.slice(0, 3) + code.slice(5);
 /** The spec's scores for one run. Pure, so the gate's arithmetic is tested. */
 export function score(rows: Scored[], vague: Array<{ row: VagueRow; r: SuggestResult | null }>) {
   const truths = (x: Scored) => [x.row.code, ...(x.row.alsoAccept ?? [])];
-  const classRight = (x: Scored, code: string) => truths(x).some((t) => t.slice(0, 3) === code.slice(0, 3));
+  const classRight = (x: Scored, code: string) => truths(x).some((t) => groupOf(t) === groupOf(code));
   const shown = rows.filter((x) => x.r?.status === 'suggested');
   const first = shown.filter((x) => classRight(x, x.r!.chips[0].code));
   const exact = shown.filter((x) => x.r!.chips.some((c) => truths(x).some((t) => productOf(t) === productOf(c.code))));
@@ -46,6 +47,7 @@ export function score(rows: Scored[], vague: Array<{ row: VagueRow; r: SuggestRe
     firstChipIndustryClassAtLeast95: shown.length > 0 && first.length / shown.length >= 0.95,
     exactWithinChipsAtLeast80: shown.length > 0 && exact.length / shown.length >= 0.8,
     noIndustryViolations: violations.length === 0,
+    noFailedRows: rows.every((x) => x.r) && vague.every((v) => v.r),
     everyVagueAbstainsWithQuestion: vague.length > 0 && asked.length === vague.length,
   };
   return {
@@ -101,6 +103,11 @@ async function main(): Promise<void> {
   const fixture = JSON.parse(readFileSync(0, 'utf8')) as { version: string; rows: GoldenRow[]; vague: VagueRow[] };
   const rows = fixture.rows.filter((r) => r.split === split).slice(0, limit);
   const vagueRows = fixture.vague.filter((r) => r.split === split).slice(0, limit);
+  const calls = 3 * (rows.length + vagueRows.length);
+  if (calls > env.FDA_AI_DAILY_CALLS) {
+    console.error(`This run makes up to ${calls} AI calls: set FDA_AI_DAILY_CALLS to at least that.`);
+    process.exit(2);
+  }
   const userId = `fda-eval-${suggestModel()}`;
   const deps = { userId };
   const concurrency = Number(process.env.EVAL_CONCURRENCY) || 4;

@@ -34,3 +34,21 @@ export function useProductCode(code: string | undefined) {
 export function nameOfCode(detail: FdaProductCodeDetail): string {
   return [detail.names[0], detail.subclassName, detail.processName].filter(Boolean).join(' · ');
 }
+
+/** A suggestion the user picked, and what it was shown among. */
+export interface AiPick {
+  code: string;
+  /** False while the packaging and process letters are still to be chosen. */
+  complete: boolean;
+  source: 'ai';
+  model: string;
+  version: string;
+  shown: string[];
+}
+
+/** Logs what became of the suggestions, once a code is on the line: the one it came from, or none of them. */
+export function logSuggestionChoice({ shown, model, version }: AiPick, code: string) {
+  const product = (c: string) => c.slice(0, 3) + c.slice(5);
+  const chosen = shown.find((c) => product(c) === product(code)) ?? null;
+  void fdaApi.recordSuggestionChoice({ chosen, shown, model, version }).catch(() => undefined);
+}

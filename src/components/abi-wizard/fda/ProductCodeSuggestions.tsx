@@ -4,7 +4,7 @@ import { Loader2, Sparkles } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { fdaApi, type FdaSuggestion, type FdaSuggestionChip } from '@/api/client';
 import { cn } from '@/lib/utils';
-import { openProductCode } from './productCode';
+import { openProductCode, type AiPick } from './productCode';
 
 /**
  * AI product code suggestions above the product code picker (FDA PGA spec,
@@ -15,16 +15,6 @@ import { openProductCode } from './productCode';
  * model supplies codes and the user's own words it read them from.
  * Staff only until the evaluation gate passes (features.fdaSuggest).
  */
-
-export interface AiPick {
-  code: string;
-  /** False while the packaging and process letters are still to be chosen. */
-  complete: boolean;
-  source: 'ai';
-  model: string;
-  version: string;
-  shown: string[];
-}
 
 export function ProductCodeSuggestions({
   description,
@@ -48,9 +38,7 @@ export function ProductCodeSuggestions({
 
   const pick = (chip: FdaSuggestionChip) => {
     if (!result) return;
-    const shown = result.chips.map((c) => c.code);
-    void fdaApi.recordSuggestionChoice({ chosen: chip.code, shown, model: result.model, version: result.version }).catch(() => undefined);
-    onPick({ code: chip.code, complete: chip.complete, source: 'ai', model: result.model, version: result.version, shown });
+    onPick({ code: chip.code, complete: chip.complete, source: 'ai', model: result.model, version: result.version, shown: result.chips.map((c) => c.code) });
   };
 
   return (

@@ -6,10 +6,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ABIDocumentDraft } from '@/api/client';
 import type { FdaChoice, FdaLineData, PgaDraftIssue } from '@/types/pga';
 
-const api = vi.hoisted(() => ({ on: true, suggest: false, suggestProductCode: vi.fn(), productCode: vi.fn(), fdaHints: vi.fn(), check: vi.fn(), firms: { search: vi.fn(), get: vi.fn(), add: vi.fn(), update: vi.fn() }, products: { search: vi.fn(), add: vi.fn() } }));
+const api = vi.hoisted(() => ({ on: true, suggest: false, suggestProductCode: vi.fn(), recordChoice: vi.fn(async (_: unknown) => ({ ok: true })), productCode: vi.fn(), fdaHints: vi.fn(), check: vi.fn(), firms: { search: vi.fn(), get: vi.fn(), add: vi.fn(), update: vi.fn() }, products: { search: vi.fn(), add: vi.fn() } }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'admin', features: { fdaPga: api.on, fdaSuggest: api.suggest } } }) }));
 vi.mock('@/api/client', () => ({
-  fdaApi: { productCodes: vi.fn().mockResolvedValue({ industries: [], usedBefore: [], known: [], products: [] }), productCode: api.productCode, suggestProductCode: api.suggestProductCode, recordSuggestionChoice: vi.fn(async () => ({ ok: true })) },
+  fdaApi: { productCodes: vi.fn().mockResolvedValue({ industries: [], usedBefore: [], known: [], products: [] }), productCode: api.productCode, suggestProductCode: api.suggestProductCode, recordSuggestionChoice: api.recordChoice },
   pgaApi: { fdaChoices: vi.fn(async () => ({ choices: CHOICES })), check: api.check, fdaHints: api.fdaHints, firms: api.firms, products: api.products },
 }));
 
@@ -110,12 +110,26 @@ describe('the form', () => {
     fireEvent.keyDown(await screen.findByRole('button', { name: 'Use this code' }), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Use this code' })).toBeNull());
     expect(data().productCode).toBeUndefined();
+    expect(api.recordChoice).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /53G··05/ }));
     await screen.findByRole('button', { name: 'Use this code' });
     fireEvent.keyDown(screen.getByLabelText(/Form/), { key: 'Enter' });
     fireEvent.keyDown(await screen.findByRole('option', { name: /Sticks/ }), { key: 'Enter' });
     press('Use this code');
     expect(data().productCode).toBe('53GK-05');
+    expect(api.recordChoice.mock.calls).toEqual([[{ chosen: '53G--05', shown: ['53G--05'], model: 'm', version: 'v' }]]);
+  });
+
+  it('forgets a suggestion once the line it was made for says something else', async () => {
+    api.suggest = true;
+    api.suggestProductCode.mockResolvedValue({ status: 'needs_detail', chips: [], questions: [{ code: 'what_product', text: 'What exactly is the product?' }], intendedUse: null, model: 'm', verifyModel: 'm', version: 'v' });
+    show([{ ...LINE, pga: [cosmetic({ productCode: undefined })] }]);
+    press(/Open/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest a code' }));
+    expect(await screen.findByText('What exactly is the product?')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Description/), { target: { value: 'Shampoo' } });
+    expect(screen.queryByText('What exactly is the product?')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Suggest a code' })).toBeTruthy();
   });
 
   it('starts from the line, asks for what the kind of product needs, and says what is blank only when asked', async () => {

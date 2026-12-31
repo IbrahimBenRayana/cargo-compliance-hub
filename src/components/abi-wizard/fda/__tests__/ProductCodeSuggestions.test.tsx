@@ -42,7 +42,8 @@ describe('ProductCodeSuggestions', () => {
     expect(onPick).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Bass'));
     expect(onPick).toHaveBeenCalledWith({ code: '16A--04', complete: false, source: 'ai', model: 'gpt-x', version: 'fda-suggest-3', shown: ['16A--04', '80F--MF'] });
-    expect(recordSuggestionChoice).toHaveBeenCalledWith({ chosen: '16A--04', shown: ['16A--04', '80F--MF'], model: 'gpt-x', version: 'fda-suggest-3' });
+    // Not yet a code: whoever puts it on the line logs it.
+    expect(recordSuggestionChoice).not.toHaveBeenCalled();
   });
 
   it('shows our question instead of a guess', async () => {

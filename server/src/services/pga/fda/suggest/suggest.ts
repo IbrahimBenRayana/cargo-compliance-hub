@@ -17,9 +17,10 @@
 import { z } from 'zod';
 import logger from '../../../../config/logger.js';
 import { FDA_INDUSTRY_NAMES, FDA_SCENARIOS } from '../../../../data/fda/index.js';
+import { productCodeName } from '../../../../data/fda/productCodeList.js';
 import type { IntendedUseEntry } from '../../../../data/fda/types.js';
 import { askJson as defaultAsk, suggestModel, suggestVerifyModel, SUGGEST_VERSION } from './llm.js';
-import { classListFor, findCandidates, industriesFor, type Candidate } from './retrieve.js';
+import { classListFor, findCandidates, groupOf, industriesFor, listByClass } from './retrieve.js';
 
 /** The questions a suggestion may ask instead of guessing. Our wording, picked by code. */
 export const QUESTIONS = {
@@ -103,18 +104,9 @@ export function intendedUseCodes(program: string, processing?: string): Intended
 
 const strings = z.preprocess((v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : typeof v === 'string' && v ? [v] : []), z.array(z.string()));
 const questionCodes = (xs: string[]) => [...new Set(xs.map((x) => x.trim().toLowerCase()).filter((x): x is QuestionCode => (QUESTION_CODES as string[]).includes(x)))].slice(0, 2);
+/** The description stays on one line and inside its quotes, so nothing in it can pass for our own text. */
 const lineContext = (i: SuggestInput) =>
-  `Invoice line description:\n"""${i.description}"""\nFDA program: ${i.program}${i.processing ? `, processing ${i.processing}` : ''}${i.hts ? `\nHTS: ${i.hts}` : ''}`;
-
-/** The candidates under their class: "16A Fish (Fishery/Seafood Products)", then one product a line. */
-function listByClass(candidates: Candidate[]): string {
-  const groups = new Map<string, string[]>();
-  for (const { code, product: p } of candidates) {
-    const heading = p.className ? `${p.industry}${p.classCode} ${p.className} (${p.industryName})` : `${p.industry} ${p.industryName}`;
-    groups.set(heading, [...(groups.get(heading) ?? []), `  ${code} | ${p.names.slice(0, 2).join(' / ').slice(0, 200)}`]);
-  }
-  return [...groups].map(([heading, lines]) => [heading, ...lines].join('\n')).join('\n');
-}
+  `Invoice line description:\n"""${i.description.replace(/\s+/g, ' ').replace(/"{2,}/g, '"')}"""\nFDA program: ${i.program}${i.processing ? `, processing ${i.processing}` : ''}${i.hts ? `\nHTS: ${i.hts}` : ''}`;
 
 // ── 1. understand ──────────────────────────────────────────
 
@@ -154,7 +146,8 @@ You get the line and a list of FDA products, grouped by FDA's class. Choose only
 A wrong code means wrong FDA data, holds and refusals. Decide the class first, by what the goods are and the form
 they are in (dried, juice, extract, candy with or without nuts), then the product within it, reading FDA's names
 literally. When the line names a product FDA's class does not list, the class's "N.E.C." product (99) is the right
-pick; when it names no product at all, only a group ("dried fish", "perfumery"), abstain and ask instead. Packaging and processing (canned, frozen, cooked) are asked for afterwards: never abstain for them, unless
+pick, unless the heading says only part of the class is shown and the product could be in the rest: then give the
+closest class's 99 last. When the line names no product at all, only a group ("dried fish", "perfumery"), abstain and ask instead. Packaging and processing (canned, frozen, cooked) are asked for afterwards: never abstain for them, unless
 they decide the class. When the class depends on a fact the line does not state, abstain and ask for it. If no
 product fits, abstain. Return one JSON object only:
 {"abstain": false, "questions": [], "picks": [{"code": "<from the list>", "evidence": ["<words copied exactly from the line>"]}],
@@ -211,7 +204,7 @@ export async function suggestProductCode(
 
   // 2. retrieve
   const candidates = findCandidates({
-    queries: [input.description, ...(understood ? [understood.product, ...understood.searchWords] : [])],
+    queries: [input.description, ...(understood ? [understood.product, ...understood.searchWords.slice(0, 8)] : [])],
     industries,
     classes: (understood?.likelyClasses ?? []).map((c) => c.trim().toUpperCase().slice(0, 3)).slice(0, 5),
     named: (understood?.likelyIndustries ?? []).map((i) => i.trim().slice(0, 2)).slice(0, 3),
@@ -228,6 +221,7 @@ export async function suggestProductCode(
     logger.warn({ issues: r.error.issues.slice(0, 3) }, '[FDA suggest] rank: unusable AI reply');
     return { ...base, status: 'no_match', chips: [], questions: [] };
   }
+  if (r.data.abstain && questionCodes(r.data.questions).length === 0) return { ...base, status: 'no_match', chips: [], questions: [] };
   if (r.data.abstain) return { ...needsDetail(questionCodes(r.data.questions)), candidates: base.candidates };
 
   // 4. verify by code: only listed candidates, only allowed industries, evidence really in the line.
@@ -245,7 +239,7 @@ export async function suggestProductCode(
       await ask(deps.userId, SECOND, `${lineContext(input)}\n\nFDA products:\n${list}`, 100, suggestVerifyModel()),
     );
     const code = second.success ? second.data.code.replace(/\s+/g, '').toUpperCase() : '';
-    agreed = byCode.has(code) && code.slice(0, 3) === picks[0].code.slice(0, 3);
+    agreed = byCode.has(code) && groupOf(code) === groupOf(picks[0].code);
   } catch (err) {
     logger.warn({ err: (err as Error).message }, '[FDA suggest] second pass failed');
   }
@@ -253,7 +247,7 @@ export async function suggestProductCode(
   const chips: ProductCodeChip[] = picks.map((p, i) => ({
     code: p.code,
     complete: byCode.get(p.code)!.complete,
-    description: byCode.get(p.code)!.product.names[0],
+    description: productCodeName(p.code) ?? '',
     evidence: p.evidence,
     confidence: i === 0 && agreed && p.evidence.length > 0 ? 'high' : 'check',
   }));
