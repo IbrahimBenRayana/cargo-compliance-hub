@@ -1,4 +1,6 @@
 /** What there is of a client beside its details: its filings, its documents, and who changed its file. */
+import { sizeOf, typeWords } from '@/components/documents/documentWords';
+import { saveFile } from '@/lib/saveFile';
 import { useEffect, useState } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -103,21 +105,16 @@ export function ClientFilings({ clientId }: { clientId: string }) {
 }
 
 const FILES = { power_of_attorney: powersApi, importer_check: importerChecksApi, bond: bondsApi, supplier: suppliersApi };
-const DOCUMENT_TYPES: Record<string, string> = { bol: 'Bill of lading', commercial_invoice: 'Commercial invoice', packing_list: 'Packing list' };
-const sizeOf = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+const ON_FILING = { filing: ['ISF', '/shipments/', 'an ISF without a bill number'], abi_document: ['entry', '/abi-documents/', 'an entry without a number'], inbond_filing: ['in-bond', '/inbond/', 'an in-bond without a number'] } as const;
+type FilingEntity = keyof typeof ON_FILING;
+const onFiling = (entity: ClientDocument['entity']): entity is FilingEntity => entity in ON_FILING;
 
 export function ClientDocuments({ clientId, role }: { clientId: string; role: string }) {
   const [page, setPage] = useState(1);
   const list = useClientDocuments(clientId, page);
   const onDownload = async (d: ClientDocument) => {
     try {
-      const { blob } = await (d.entity === 'filing' ? documentsApi.download(d.recordId, d.id) : FILES[d.entity].file(clientId, d.recordId, d.id));
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = d.fileName;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveFile((await (onFiling(d.entity) ? documentsApi.file(d.entity, d.recordId, d.id) : FILES[d.entity].file(clientId, d.recordId, d.id))).blob, d.fileName);
     } catch {
       toast.error('The file could not be downloaded.');
     }
@@ -125,22 +122,22 @@ export function ClientDocuments({ clientId, role }: { clientId: string; role: st
   return (
     <Listing
       title="Documents" what="documents" none="No documents yet." list={list} page={page} onPage={setPage}
-      about={`The files on this client's powers of attorney, importer checks, bonds, suppliers and ISFs.${can(role).canEdit ? ' Add a file on the ISF, or under Details on the power of attorney, check or bond.' : ''}`}
+      about={`The files on this client's powers of attorney, importer checks, bonds, suppliers and filings.${can(role).canEdit ? ' Add a file on the filing, or under Details on the power of attorney, check or bond.' : ''}`}
     >
       {(rows) => rows.map((d) => (
         <li key={`${d.id}-${d.recordId}`} className={ROW}>
           <div className="min-w-0 flex-1 basis-52">
             <p className="break-all font-medium">{d.fileName}</p>
             <p className={cn('mt-0.5 break-words', NOTE)}>
-              {d.entity === 'filing' ? (
-                <>{DOCUMENT_TYPES[d.documentType] ?? 'Document'} on <Link to={`/shipments/${d.recordId}`} className={cn('text-foreground underline underline-offset-2', LINK)}>{d.about ? `ISF ${d.about}` : 'an ISF without a bill number'}</Link></>
+              {onFiling(d.entity) ? (
+                <>{typeWords(d.documentType)} on <Link to={ON_FILING[d.entity][1] + d.recordId} className={cn('text-foreground underline underline-offset-2', LINK)}>{d.about ? `${ON_FILING[d.entity][0]} ${d.about}` : ON_FILING[d.entity][2]}</Link></>
               ) : <>{d.documentType === 'poa_revocation' ? 'Revocation letter' : RECORD_WORDS[d.entity]}{d.about && `: ${d.about}`}</>}
             </p>
           </div>
           <div className="flex items-center gap-3">
             <span className={NOTE}>{day(d.added)}, {sizeOf(d.size)}</span>
             {/* As on the record itself: a viewer sees that the file is there. */}
-            {(d.entity === 'filing' || can(role).canEdit) && <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={`Download ${d.fileName}`} onClick={() => onDownload(d)}><Download aria-hidden /></Button>}
+            {(onFiling(d.entity) || can(role).canEdit) && <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={`Download ${d.fileName}`} onClick={() => onDownload(d)}><Download aria-hidden /></Button>}
           </div>
         </li>
       ))}

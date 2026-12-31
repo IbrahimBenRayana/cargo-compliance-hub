@@ -74,6 +74,8 @@ export interface PowerOfAttorney {
   /** Its last valid day, if it has one, and whether that is the two-year limit for partnerships. */
   lastDay: string | null;
   twoYearLimit: boolean;
+  /** Of a revoked one: five years on. */
+  keepUntil: string | null;
   files: RecordFile[];
 }
 export type PowerInput = Pick<PowerOfAttorney, 'kind' | 'scope' | 'signerName' | 'signerTitle' | 'signedOn' | 'expiresOn'>;
@@ -202,10 +204,10 @@ export interface ClientDocument {
   size: number;
   documentType: string;
   added: string;
-  /** What it is on: an ISF, or a record on the client. */
-  entity: 'filing' | 'power_of_attorney' | 'importer_check' | 'bond' | 'supplier';
+  /** What it is on: a filing, or a record on the client. */
+  entity: 'filing' | 'abi_document' | 'inbond_filing' | 'power_of_attorney' | 'importer_check' | 'bond' | 'supplier';
   recordId: string;
-  /** The ISF's bill, or the supplier's name. */
+  /** The ISF's bill, the number of the entry or in-bond, or the supplier's name. */
   about: string | null;
 }
 export interface ClientChange {

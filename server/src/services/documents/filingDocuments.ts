@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { prisma } from '../../config/database.js';
 import { masked, withoutSsn } from '../clients/clientRecords.js';
 import type { Answer } from '../clients/clients.js';
+import { keepUntil } from './keepUntil.js';
 import { heldFiling, type FilingKind } from '../deleteDraft.js';
 import { record, type HistoryActor } from '../history/record.js';
 
@@ -29,32 +30,31 @@ const live = (db: Db, orgId: string, kind: FilingKind, id: string, documentId: s
   db.document.findFirst({ where: { id: documentId, orgId, deletedAt: null, links: on(kind, id) } });
 const named = (d: { id: string; fileName: string; documentType: string }) => ({ id: d.id, name: d.fileName, type: d.documentType });
 
-/** `on`: the filing it hangs on. An entry shows what its ISF holds as well. */
+/** `on`: the filing it hangs on. `keepUntil`: once it was sent. An entry shows what its ISF holds as well. */
 export async function listDocuments(orgId: string, kind: FilingKind, id: string): Promise<Answer> {
-  return prisma.$transaction(async (db) => {
-    const held = await heldFiling(db, kind, id, orgId);
-    if (!held) return NOT_FOUND;
-    const isf = kind === 'abi_document' ? (await db.abiDocument.findUniqueOrThrow({ where: { id }, select: { filingId: true } })).filingId : null;
-    const places = [{ entityType: kind as string, entityId: id }, ...(isf ? [{ entityType: 'filing', entityId: isf }] : [])];
-    const documents = await db.document.findMany({
-      where: { orgId, deletedAt: null, links: { some: { OR: places } } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      include: { uploadedBy: PERSON, links: { where: { OR: places } } },
-    });
-    return {
-      httpStatus: 200,
-      body: {
-        sent: held.sent !== null,
-        data: documents.map((d) => {
-          const own = d.links.some((l) => l.entityId === id);
-          return {
-            id: d.id, fileName: withoutSsn(d.fileName), fileType: d.fileType, fileSizeBytes: d.fileSizeBytes, documentType: d.documentType, createdAt: d.createdAt, uploadedBy: d.uploadedBy,
-            on: own ? { kind, id } : { kind: 'filing', id: isf },
-            replaced: d.replacedAt && { at: d.replacedAt, reason: masked(d.replacedReason) },
-          };
-        }),
-      },
-    };
+  const held = await heldFiling(prisma, kind, id, orgId, false);
+  if (!held) return NOT_FOUND;
+  const isf = kind === 'abi_document' ? (await prisma.abiDocument.findUniqueOrThrow({ where: { id }, select: { filingId: true } })).filingId : null;
+  const places = [{ entityType: kind as string, entityId: id }, ...(isf ? [{ entityType: 'filing', entityId: isf }] : [])];
+  const documents = await prisma.document.findMany({
+    where: { orgId, deletedAt: null, links: { some: { OR: places } } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    include: { uploadedBy: PERSON, links: { where: { OR: places } } },
   });
+  return {
+    httpStatus: 200,
+    body: {
+      sent: held.sent !== null,
+      keepUntil: held.sent ? await keepUntil(prisma, kind, id) : null,
+      data: documents.map((d) => {
+        const own = d.links.some((l) => l.entityId === id);
+        return {
+          id: d.id, fileName: withoutSsn(d.fileName), fileType: d.fileType, fileSizeBytes: d.fileSizeBytes, documentType: d.documentType, createdAt: d.createdAt, uploadedBy: d.uploadedBy,
+          on: own ? { kind, id } : { kind: 'filing', id: isf },
+          replaced: d.replacedAt && { at: d.replacedAt, reason: masked(d.replacedReason) },
+        };
+      }),
+    },
+  };
 }
 
 /** `kept`: the stored files that are needed; the others were refused, or are there already. */

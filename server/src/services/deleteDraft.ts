@@ -27,14 +27,15 @@ const SUBMISSIONS = ['/api/documents', '/api/send', '/api/abi/'];
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** The filing, held until the transaction ends, and whether anything of it ever left. Null when the company has no such filing. */
-export async function heldFiling(db: Prisma.TransactionClient, kind: FilingKind, id: string, orgId: string): Promise<{ status: string; sent: 'was_sent' | 'entry_was_sent' | null } | null> {
+/** The filing, held until the transaction ends, and whether anything of it ever left. Null when the company has no such filing. `hold`: false to only look. */
+export async function heldFiling(db: Prisma.TransactionClient, kind: FilingKind, id: string, orgId: string, hold = true): Promise<{ status: string; sent: 'was_sent' | 'entry_was_sent' | null } | null> {
   if (!UUID.test(id)) return null;
   const { table, gateway } = KINDS[kind];
+  const lock = hold ? Prisma.sql`FOR UPDATE` : Prisma.empty;
   // A send writes to this row, or a row that points to it, before anything leaves: whoever is second sees what the other did.
   const [row] = await db.$queryRaw<Array<{ status: string; left: boolean }>>`
     SELECT status, (last_transmission_id IS NOT NULL OR ${Prisma.raw(gateway)}) AS left
-    FROM ${Prisma.raw(table)} WHERE id = ${id}::uuid AND org_id = ${orgId}::uuid FOR UPDATE`;
+    FROM ${Prisma.raw(table)} WHERE id = ${id}::uuid AND org_id = ${orgId}::uuid ${lock}`;
   if (!row) return null;
   const is = (sent: 'was_sent' | 'entry_was_sent' | null) => ({ status: row.status, sent });
   if (row.left || (await db.cbpTransmission.count({ where: { entityType: kind, entityId: id } })) > 0) return is('was_sent');
@@ -46,7 +47,7 @@ export async function heldFiling(db: Prisma.TransactionClient, kind: FilingKind,
   if (kind === 'filing') {
     const entries = await db.$queryRaw<Array<{ id: string; left: boolean }>>`
       SELECT id, (last_transmission_id IS NOT NULL OR ${Prisma.raw(KINDS.abi_document.gateway)}) AS left
-      FROM abi_documents WHERE filing_id = ${id}::uuid FOR UPDATE`;
+      FROM abi_documents WHERE filing_id = ${id}::uuid ${lock}`;
     if (entries.some((e) => e.left) || await db.cargoRelease.count({ where: { abiDocumentId: { in: entries.map((e) => e.id) } } })) return is('entry_was_sent');
   }
   return is(null);

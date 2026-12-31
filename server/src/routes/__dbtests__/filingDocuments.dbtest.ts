@@ -194,6 +194,51 @@ it('a viewer reads and changes nothing', async () => {
   expect((await b.call('POST', `${url}/${doc}/replaced`, { reason: 'because' })).status).toBe(403);
 });
 
+describe('until when they must be kept', () => {
+  const until = async (b: Broker, kind: Kind, id: string) => (await b.call('GET', `/records/${kind}/${id}/documents`)).body.keepUntil;
+
+  it('is not said before the filing was sent', async () => {
+    const b = await broker();
+    expect(await until(b, 'abi_document', (await makeEntry(b.orgId, b.userId, b.filerCode, { entryDate: '20260301' })).id)).toBeNull();
+  });
+
+  it('an entry: five years from the entry, or from the release when that is later', async () => {
+    const b = await broker();
+    const { id, entryNumber } = await makeEntry(b.orgId, b.userId, b.filerCode, { entryDate: '20240229', arrivalDate: '20240301', sentAt: new Date() });
+    // Never a day short.
+    expect(await until(b, 'abi_document', id)).toEqual({ on: '2029-03-01', from: 'entry' });
+    await prisma.cargoRelease.create({ data: { orgId: b.orgId, abiDocumentId: id, entryNumber: entryNumber!.replace(/-/g, ''), releaseDate: '20240305', summaryDue: '20240319' } });
+    expect(await until(b, 'abi_document', id)).toEqual({ on: '2029-03-05', from: 'entry' });
+  });
+
+  it('an entry without a usable date: from the arrival, then from the send in Washington', async () => {
+    const b = await broker();
+    const { id } = await makeEntry(b.orgId, b.userId, b.filerCode, { entryDate: '20261399', importDate: '20260401', arrivalDate: '20260402', sentAt: new Date('2026-05-02T02:00:00Z') });
+    expect(await until(b, 'abi_document', id)).toEqual({ on: '2031-04-02', from: 'arrival' });
+    await prisma.abiDocument.update({ where: { id }, data: { importDate: null, arrivalDate: null } });
+    expect(await until(b, 'abi_document', id)).toEqual({ on: '2031-05-01', from: 'sent' });
+  });
+
+  it('an ISF: as long as the entry made from it', async () => {
+    const b = await broker();
+    const isf = await makeIsf(b.orgId, b.userId, { submittedAt: new Date('2026-01-10T12:00:00Z'), estimatedArrival: new Date('2026-02-01T00:00:00Z') });
+    await sent(b, 'filing', isf.id);
+    expect(await until(b, 'filing', isf.id)).toEqual({ on: '2031-02-01', from: 'arrival' });
+    await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id, entryDate: '20260210' });
+    expect(await until(b, 'filing', isf.id)).toEqual({ on: '2031-02-10', from: 'entry' });
+  });
+
+  it('an in-bond and an air waybill, also when the send failed', async () => {
+    const b = await broker();
+    const inbond = await makeInbond(b.orgId, b.userId, { filerCode: b.filerCode, arrivedAt: new Date('2026-03-03T17:00:00Z') });
+    const bill = await makeAirBill(b.orgId, b.userId);
+    await sent(b, 'inbond_filing', inbond.id);
+    await sent(b, 'air_house_waybill', bill.id);
+    expect(await until(b, 'inbond_filing', inbond.id)).toEqual({ on: '2031-03-03', from: 'arrival' });
+    expect(await until(b, 'air_house_waybill', bill.id)).toMatchObject({ from: 'sent' });
+  });
+});
+
 it('an unknown kind is not found', async () => {
   const b = await broker();
   expect((await b.call('GET', `/records/user/${b.userId}/documents`)).status).toBe(404);

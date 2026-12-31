@@ -107,20 +107,22 @@ const recordsOf = (orgId: string, clientId: string) => Prisma.join(
 
 interface DocumentRow { id: string; fileName: string; size: number; documentType: string; added: Date; entity: string; recordId: string; about: string | null; total: number }
 
-/** The files on the client's own records and on its ISFs, newest first. */
+/** The files on the client's own records and on its filings, newest first. */
 export async function clientDocuments(actor: Actor, clientId: string, input: z.output<typeof pageSchema>): Promise<Answer> {
   const { orgId } = actor;
   const theirs = await filingsOf(orgId, clientId);
   if (!theirs) return NOT_FOUND;
   const found = Prisma.sql`
-    FROM (${recordsOf(orgId, clientId)} UNION ALL SELECT 'filing', id FROM ${theirs} AS f WHERE kind = 'isf') AS r
+    FROM (${recordsOf(orgId, clientId)} UNION ALL SELECT CASE kind WHEN 'isf' THEN 'filing' WHEN 'entry' THEN 'abi_document' ELSE 'inbond_filing' END, id FROM ${theirs} AS f) AS r
     JOIN document_links AS l ON l.entity_type = r.entity AND l.entity_id = r.id
     JOIN documents AS d ON d.id = l.document_id AND d.org_id = ${orgId}::uuid AND d.deleted_at IS NULL`;
   const [rows, [{ total }]] = await Promise.all([
     prisma.$queryRaw<DocumentRow[]>`
       SELECT d.id, d.file_name AS "fileName", d.file_size_bytes AS size, d.document_type AS "documentType", d.created_at AS added, r.entity, r.id AS "recordId",
         CASE r.entity WHEN 'supplier' THEN (SELECT name FROM client_suppliers WHERE id = r.id)
-          WHEN 'filing' THEN (SELECT coalesce(nullif(house_bol, ''), nullif(master_bol, '')) FROM filings WHERE id = r.id) END AS about
+          WHEN 'filing' THEN (SELECT coalesce(nullif(house_bol, ''), nullif(master_bol, '')) FROM filings WHERE id = r.id)
+          WHEN 'abi_document' THEN (SELECT entry_number FROM abi_documents WHERE id = r.id)
+          WHEN 'inbond_filing' THEN (SELECT inbond_number FROM inbond_filings WHERE id = r.id) END AS about
       ${found} ORDER BY d.created_at DESC, d.id, r.id ${only(input.page)}`,
     prisma.$queryRaw<[{ total: number }]>`SELECT count(*)::int AS total ${found}`,
   ]);

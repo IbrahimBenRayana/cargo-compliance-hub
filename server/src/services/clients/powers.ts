@@ -7,6 +7,7 @@ import type { ClientPowerOfAttorney } from '@prisma/client';
 import { z } from 'zod';
 import { clientRecords, day, pastDay, text, type Owner, type RecordFile } from './clientRecords.js';
 import type { Actor, Answer } from './clients.js';
+import { fiveYearsOn } from '../documents/keepUntil.js';
 import { asDay, lastDay, statusOf } from './powerDates.js';
 
 export const powerSchema = z.object({
@@ -32,7 +33,7 @@ function view(p: ClientPowerOfAttorney, { legalForm }: Owner, files: RecordFile[
   return {
     id: p.id, version: p.version, kind: p.kind, scope: p.scope, signerName: p.signerName, signerTitle: p.signerTitle,
     signedOn: asDay(p.signedOn), expiresOn: p.expiresOn && asDay(p.expiresOn), revokedOn: p.revokedOn && asDay(p.revokedOn), revokedNote: p.revokedNote,
-    status: statusOf(p, legalForm), lastDay: last && asDay(last.on), twoYearLimit: !!last?.twoYearLimit,
+    status: statusOf(p, legalForm), keepUntil: p.revokedOn && asDay(fiveYearsOn(p.revokedOn)), lastDay: last && asDay(last.on), twoYearLimit: !!last?.twoYearLimit,
     files: files.map((f) => ({ id: f.id, fileName: f.fileName, size: f.fileSizeBytes, revocation: f.documentType === 'poa_revocation' })),
   };
 }

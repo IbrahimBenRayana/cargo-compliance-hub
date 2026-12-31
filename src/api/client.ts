@@ -11,6 +11,7 @@ import type { ActionFilter, ActionsPage, DashboardResponse } from '@/types/dashb
 import type { HtsClassifyResult } from '@/types/htsClassify';
 import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
+import type { FilingDocuments } from '@/types/documents';
 import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
 import type { Filing } from '@/types/shipment';
@@ -1006,36 +1007,21 @@ async function apiDownload(path: string): Promise<{ blob: Blob; filename: string
 }
 
 // ─── Documents API ────────────────────────────────────────
-export interface FilingDoc {
-  id: string;
-  filingId: string;
-  fileName: string;
-  fileType: string;
-  fileSizeBytes: number;
-  documentType: string;
-  createdAt: string;
-  uploadedBy: { firstName: string | null; lastName: string | null; email: string };
-}
-
+const documentsAt = (kind: HistoryKind, id: string) => `/api/v1/records/${kind}/${id}/documents`;
 export const documentsApi = {
-  list(filingId: string) {
-    return apiFetch<{ data: FilingDoc[] }>(`/api/v1/documents/${filingId}`);
+  list: (kind: HistoryKind, id: string) => apiFetch<FilingDocuments>(documentsAt(kind, id)),
+  /** `type`: one for each file, in the same order. */
+  add(kind: HistoryKind, id: string, files: Array<{ file: File; type: string }>) {
+    const form = new FormData();
+    // Before the files: the server reads a form in order.
+    form.append('documentType', files.map((f) => f.type).join(','));
+    for (const { file } of files) form.append('files', file);
+    return apiUpload<{ count: number }>(documentsAt(kind, id), form);
   },
-
-  upload(filingId: string, files: File[], documentType: string) {
-    const formData = new FormData();
-    files.forEach(f => formData.append('files', f));
-    formData.append('documentType', documentType);
-    return apiUpload<{ data: FilingDoc[]; count: number }>(`/api/v1/documents/${filingId}`, formData);
-  },
-
-  download(filingId: string, docId: string) {
-    return apiDownload(`/api/v1/documents/${filingId}/${docId}/download`);
-  },
-
-  delete(filingId: string, docId: string) {
-    return apiFetch<SuccessResponse>(`/api/v1/documents/${filingId}/${docId}`, { method: 'DELETE' });
-  },
+  file: (kind: HistoryKind, id: string, documentId: string) => apiDownload(`${documentsAt(kind, id)}/${documentId}/file`),
+  remove: (kind: HistoryKind, id: string, documentId: string) => apiFetch<SuccessResponse>(`${documentsAt(kind, id)}/${documentId}`, { method: 'DELETE' }),
+  replaced: (kind: HistoryKind, id: string, documentId: string, reason: string) =>
+    apiFetch<SuccessResponse>(`${documentsAt(kind, id)}/${documentId}/replaced`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };
 
 // ─── Document extraction (prefill an ISF from shipping documents) ──

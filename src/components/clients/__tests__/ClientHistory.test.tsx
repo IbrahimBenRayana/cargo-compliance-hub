@@ -8,7 +8,7 @@ import { changeWords } from '../changeWords';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), filings: vi.fn(), documents: vi.fn(), changes: vi.fn() }));
 const records = vi.hoisted(() => (name: string) => ({ name, list: vi.fn().mockResolvedValue([]), file: vi.fn(), seen: vi.fn().mockResolvedValue({ seen: [], unsaved: 0 }) }));
-const kinds = vi.hoisted(() => ({ suppliers: records('suppliers'), documents: { download: vi.fn() } }));
+const kinds = vi.hoisted(() => ({ suppliers: records('suppliers'), documents: { file: vi.fn() } }));
 const auth = vi.hoisted(() => ({ role: 'operator' }));
 vi.mock('@/api/client', () => ({ clientsApi: api, powersApi: records('powers'), importerChecksApi: records('checks'), bondsApi: records('bonds'), suppliersApi: kinds.suppliers, documentsApi: kinds.documents }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: auth.role, features: { clientFiles: true } } }) }));
@@ -35,7 +35,7 @@ beforeEach(() => {
   api.documents.mockReset();
   api.changes.mockReset();
   kinds.suppliers.file.mockReset();
-  kinds.documents.download.mockReset();
+  kinds.documents.file.mockReset();
 });
 
 describe('views', () => {
@@ -106,7 +106,7 @@ describe('documents', () => {
 
   it('say what each is on, and come from where they are kept', async () => {
     api.documents.mockResolvedValue(pageOf([bol, catalogue]));
-    kinds.documents.download.mockRejectedValue(new Error());
+    kinds.documents.file.mockRejectedValue(new Error());
     kinds.suppliers.file.mockRejectedValue(new Error());
     show('/clients/c1?view=documents');
     const [first, second] = await screen.findAllByRole('listitem');
@@ -117,7 +117,7 @@ describe('documents', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download bol.pdf' }));
     fireEvent.click(screen.getByRole('button', { name: 'Download catalogue.pdf' }));
     await waitFor(() => expect(kinds.suppliers.file).toHaveBeenCalledWith('c1', 's1', 'd2'));
-    expect(kinds.documents.download).toHaveBeenCalledWith('f1', 'd1');
+    expect(kinds.documents.file).toHaveBeenCalledWith('filing', 'f1', 'd1');
   });
 
   it('a viewer cannot take the files of the client\'s own records', async () => {

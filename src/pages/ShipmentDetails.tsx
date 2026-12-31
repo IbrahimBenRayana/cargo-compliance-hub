@@ -48,7 +48,7 @@ import { toast } from 'sonner';
 import { missingFields } from '@/lib/sendErrors';
 import { cn } from '@/lib/utils';
 import { useNow } from '@/hooks/useDashboard';
-import { DocumentsPanel } from '@/components/shipment-detail/DocumentsPanel';
+import { FilingDocuments } from '@/components/documents/FilingDocuments';
 import { FilingDetails } from '@/components/shipment-detail/FilingDetails';
 import { Rail } from '@/components/shipment-detail/Rail';
 import { latestLinked, relatedItems, type LinkedEntry, type LinkedQuery } from '@/components/shipment-detail/related';
@@ -1056,7 +1056,7 @@ export default function ShipmentDetails() {
           )}
 
           <FilingDetails filing={filing} />
-          <DocumentsPanel filingId={filing.id} />
+          <FilingDocuments key={`documents-${filing.id}`} kind="filing" id={filing.id} rev={filing.updatedAt} />
           <ScoreHistoryCard filingId={filing.id} />
           <WhoDidWhat key={filing.id} kind="filing" id={filing.id} rev={filing.updatedAt} />
         </div>

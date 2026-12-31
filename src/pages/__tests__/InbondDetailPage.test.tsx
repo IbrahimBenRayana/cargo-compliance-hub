@@ -31,6 +31,8 @@ const mutation = (fn: ReturnType<typeof vi.fn>) => ({
 
 // This broker keeps no client files; choosing a client is in chosenClient.test.tsx.
 vi.mock('@/components/inbond/InbondClient', () => ({ InbondClient: () => null }));
+// Has its own tests.
+vi.mock('@/components/documents/FilingDocuments', () => ({ FilingDocuments: () => null }));
 vi.mock('@/hooks/useInbond', () => ({
   useInbondFiling: () => ({ data: detail, isLoading: false, isError: false, error: null }),
   useBuildInbond: () => mutation(vi.fn()),

@@ -3,7 +3,7 @@ import { openedAs, saveRecord, shownAs, type Opened } from '@/lib/openRecord';
 import type { SendAs } from '@/types/approval';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { filingsApi, FilingListParams, notificationsApi, templatesApi, settingsApi, integrationsApi, bulkApi, organizationApi, documentsApi, exportApi } from '../api/client';
+import { filingsApi, FilingListParams, notificationsApi, templatesApi, settingsApi, integrationsApi, bulkApi, organizationApi, exportApi } from '../api/client';
 
 export function useFilings(params?: FilingListParams) {
   return useQuery({
@@ -644,55 +644,6 @@ export function useCompleteOnboarding() {
     mutationFn: () => organizationApi.completeOnboarding(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['org-overview'] });
-    },
-  });
-}
-
-// ─── Documents ────────────────────────────────────────────
-export function useFilingDocuments(filingId: string | undefined) {
-  return useQuery({
-    queryKey: ['filing-documents', filingId],
-    queryFn: () => documentsApi.list(filingId!),
-    enabled: !!filingId,
-  });
-}
-
-export function useUploadDocuments() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ filingId, files, documentType }: { filingId: string; files: File[]; documentType: string }) =>
-      documentsApi.upload(filingId, files, documentType),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['filing-documents', variables.filingId] });
-    },
-  });
-}
-
-export function useDownloadDocument() {
-  return useMutation({
-    mutationFn: ({ filingId, docId }: { filingId: string; docId: string }) =>
-      documentsApi.download(filingId, docId),
-    onSuccess: (result) => {
-      // Trigger browser download
-      const url = URL.createObjectURL(result.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = result.filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    },
-  });
-}
-
-export function useDeleteDocument() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ filingId, docId }: { filingId: string; docId: string }) =>
-      documentsApi.delete(filingId, docId),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['filing-documents', variables.filingId] });
     },
   });
 }
