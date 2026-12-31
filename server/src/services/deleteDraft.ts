@@ -41,14 +41,16 @@ export async function heldFiling(db: Prisma.TransactionClient, kind: FilingKind,
   if (row.left || (await db.cbpTransmission.count({ where: { entityType: kind, entityId: id } })) > 0) return is('was_sent');
   // Asked after the row is ours: a release only locks its entry, so the query that waited for it would not see it.
   if (kind === 'abi_document' && await db.cargoRelease.count({ where: { abiDocumentId: id } })) return is('was_sent');
-  if (await db.submissionLog.count({
-    where: { method: 'POST', AND: [{ OR: [{ filingId: id }, { correlationId: id }] }, { OR: SUBMISSIONS.map((url) => ({ url: { startsWith: url } })) }] },
-  })) return is('was_sent');
+  const viaGateway = (which: Prisma.SubmissionLogWhereInput[]) => db.submissionLog.count({ where: { method: 'POST', AND: [{ OR: which }, { OR: SUBMISSIONS.map((url) => ({ url: { startsWith: url } })) }] } });
+  if (await viaGateway([{ filingId: id }, { correlationId: id }])) return is('was_sent');
   if (kind === 'filing') {
     const entries = await db.$queryRaw<Array<{ id: string; left: boolean }>>`
       SELECT id, (last_transmission_id IS NOT NULL OR ${Prisma.raw(KINDS.abi_document.gateway)}) AS left
       FROM abi_documents WHERE filing_id = ${id}::uuid ${lock}`;
-    if (entries.some((e) => e.left) || await db.cargoRelease.count({ where: { abiDocumentId: { in: entries.map((e) => e.id) } } })) return is('entry_was_sent');
+    const ids = { in: entries.map((e) => e.id) };
+    // The entry itself shows nothing of a send that failed.
+    if (entries.some((e) => e.left) || (entries.length > 0 && (await db.cargoRelease.count({ where: { abiDocumentId: ids } })
+      || await db.cbpTransmission.count({ where: { entityType: 'abi_document', entityId: ids } }) || await viaGateway([{ correlationId: ids }])))) return is('entry_was_sent');
   }
   return is(null);
 }

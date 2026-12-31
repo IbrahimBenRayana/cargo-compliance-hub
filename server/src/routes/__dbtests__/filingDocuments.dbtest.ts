@@ -6,7 +6,7 @@ import { makeAirBill, makeEntry, makeInbond, makeIsf, makeOrg } from '../../__db
 import { serve } from '../../__dbtests__/http.js';
 import { prisma } from '../../config/database.js';
 import { deleteDraft } from '../../services/deleteDraft.js';
-import { uploadsDir } from '../../services/docExtraction/store.js';
+import { recordDecisions, uploadsDir } from '../../services/docExtraction/store.js';
 import documents, { recordDocuments } from '../documents.js';
 
 vi.mock('../../middleware/rateLimiter.js', async (original) =>
@@ -114,10 +114,10 @@ it('an entry shows what its ISF holds, and says where it hangs', async () => {
   expect(data.map((d: Json) => [d.fileName, d.on])).toEqual([['invoice.pdf', { kind: 'abi_document', id: entry.id }], ['bill.pdf', { kind: 'filing', id: isf.id }]]);
   // Changed where it hangs, not from the entry.
   expect((await b.call('DELETE', `${at}/${data[1].id}`)).status).toBe(404);
-  // The entry went out with them, so those of the ISF stay as well.
+  // The entry went out with them, so those of the ISF stay as well: also after a send that failed, which leaves nothing on the entry.
   await sent(b, 'abi_document', entry.id);
-  await prisma.abiDocument.update({ where: { id: entry.id }, data: { sentAt: new Date() } });
   expect((await b.call('DELETE', `/records/filing/${isf.id}/documents/${data[1].id}`)).status).toBe(409);
+  expect(await deleteDraft('filing', isf.id, { orgId: b.orgId, userId: b.userId, via: 'APP' })).toBe('entry_was_sent');
 });
 
 it('the older address of an ISF works on the same documents', async () => {
@@ -128,6 +128,42 @@ it('the older address of an ISF works on the same documents', async () => {
   expect((await b.call('GET', `/documents/${isf.id}/${id}/download`)).status).toBe(200);
   await sent(b, 'filing', isf.id);
   expect((await b.call('DELETE', `/documents/${isf.id}/${id}`)).status).toBe(409);
+});
+
+it('a download of a file that is gone is not in the history as one', async () => {
+  const b = await broker();
+  const { id } = await makeEntry(b.orgId, b.userId, b.filerCode);
+  const url = `/records/abi_document/${id}/documents`;
+  const doc = (await b.call('POST', url, form([['a.pdf', PDF]]))).body.data[0].id;
+  fs.rmSync(path.join(uploadsDir(), (await prisma.document.findUniqueOrThrow({ where: { id: doc } })).storagePath));
+  expect(await b.call('GET', `${url}/${doc}/file`)).toMatchObject({ status: 404, body: { error: expect.stringContaining('missing') } });
+  expect(await prisma.auditLog.count({ where: { entityId: id, action: 'document.downloaded' } })).toBe(0);
+});
+
+it('a full filing takes the right document once the wrong one is marked', async () => {
+  const b = await broker();
+  const { id } = await makeEntry(b.orgId, b.userId, b.filerCode);
+  const url = `/records/abi_document/${id}/documents`;
+  for (let i = 0; i < 50; i += 1) await prisma.document.create({ data: { orgId: b.orgId, fileName: `${i}.pdf`, fileType: 'application/pdf', fileSizeBytes: 1, storagePath: `none-${id}-${i}`, documentType: 'other', links: { create: { entityType: 'abi_document', entityId: id } } } });
+  expect((await b.call('POST', url, form([['right.pdf', PDF]]))).status).toBe(409);
+  const { data } = (await b.call('GET', url)).body;
+  await b.call('POST', `${url}/${data[0].id}/replaced`, { reason: 'Wrong one' });
+  expect((await b.call('POST', url, form([['right.pdf', PDF]]))).status).toBe(201);
+});
+
+it('files taken over from the reading of documents are in the history of the ISF, with their checksum', async () => {
+  const b = await broker();
+  const isf = await makeIsf(b.orgId, b.userId);
+  const read = await prisma.documentExtraction.create({ data: {
+    orgId: b.orgId, userId: b.userId, filingType: 'ISF-10', status: 'done', pipelineVersion: 'x', expiresAt: new Date(Date.now() + 60_000),
+    documents: { create: [{ orgId: b.orgId, fileName: 'bill.pdf', fileType: 'application/pdf', fileSizeBytes: 1, sha256: 'c'.repeat(64), storagePath: `none-${isf.id}`, detectedType: 'bill_of_lading' }] },
+  } });
+  const both = await Promise.all([1, 2].map(() => recordDecisions(read.id, { orgId: b.orgId, userId: b.userId }, { filingId: isf.id, decisions: [] })));
+  expect(both.every(Boolean)).toBe(true);
+  const [doc, ...more] = await prisma.document.findMany({ where: { orgId: b.orgId } });
+  expect(more).toEqual([]);
+  expect(doc).toMatchObject({ fileName: 'bill.pdf', documentType: 'bol', sha256: 'c'.repeat(64) });
+  expect(await prisma.auditLog.count({ where: { entityId: isf.id, action: 'document.uploaded' } })).toBe(1);
 });
 
 it('the same file twice is one document, also at the same moment', async () => {
@@ -213,16 +249,19 @@ describe('until when they must be kept', () => {
 
   it('an entry without a usable date: from the arrival, then from the send in Washington', async () => {
     const b = await broker();
-    const { id } = await makeEntry(b.orgId, b.userId, b.filerCode, { entryDate: '20261399', importDate: '20260401', arrivalDate: '20260402', sentAt: new Date('2026-05-02T02:00:00Z') });
-    expect(await until(b, 'abi_document', id)).toEqual({ on: '2031-04-02', from: 'arrival' });
+    const { id } = await makeEntry(b.orgId, b.userId, b.filerCode, { entryDate: '20261399', importDate: '20260401', arrivalDate: '20260502', sentAt: new Date('2026-05-02T02:00:00Z') });
+    expect(await until(b, 'abi_document', id)).toEqual({ on: '2031-05-02', from: 'arrival' });
     await prisma.abiDocument.update({ where: { id }, data: { importDate: null, arrivalDate: null } });
     expect(await until(b, 'abi_document', id)).toEqual({ on: '2031-05-01', from: 'sent' });
   });
 
   it('an ISF: as long as the entry made from it', async () => {
     const b = await broker();
-    const isf = await makeIsf(b.orgId, b.userId, { submittedAt: new Date('2026-01-10T12:00:00Z'), estimatedArrival: new Date('2026-02-01T00:00:00Z') });
+    const isf = await makeIsf(b.orgId, b.userId, { submittedAt: new Date('2026-01-10T12:00:00Z'), estimatedArrival: new Date('2025-02-01T00:00:00Z') });
     await sent(b, 'filing', isf.id);
+    // The year was typed wrong: never less than from the send.
+    expect(await until(b, 'filing', isf.id)).toEqual({ on: '2031-01-10', from: 'sent' });
+    await prisma.filing.update({ where: { id: isf.id }, data: { estimatedArrival: new Date('2026-02-01T00:00:00Z') } });
     expect(await until(b, 'filing', isf.id)).toEqual({ on: '2031-02-01', from: 'arrival' });
     await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id, entryDate: '20260210' });
     expect(await until(b, 'filing', isf.id)).toEqual({ on: '2031-02-10', from: 'entry' });

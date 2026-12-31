@@ -6,7 +6,7 @@ export const DOCUMENT_TYPES: Record<string, string> = {
 };
 export const typeWords = (type: string) => DOCUMENT_TYPES[type] ?? 'Document';
 export const sizeOf = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
-export const KEPT_FROM: Record<NonNullable<FilingDocuments['keepUntil']>['from'], string> = { entry: 'the entry', arrival: 'the arrival', sent: 'the day it was sent' };
+export const KEPT_FROM: Record<NonNullable<FilingDocuments['keepUntil']>['from'], string> = { entry: 'the entry', arrival: 'the arrival date', sent: 'the day it was sent' };
 
 const MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_AT_ONCE = 5;

@@ -141,12 +141,13 @@ describe('each night', () => {
     expect(tellStaff).toHaveBeenCalledTimes(2);
   });
 
-  it('a file that cannot be read says nothing about the document', async () => {
-    const { id, storagePath } = await file();
-    fs.rmSync(path.join(uploads, storagePath));
-    fs.mkdirSync(path.join(uploads, storagePath));
-    await expect(again()).rejects.toThrow();
-    expect(await stored(id)).toMatchObject({ fileProblem: null, checkedAt: null });
-    fs.rmdirSync(path.join(uploads, storagePath));
+  it('a file that cannot be read is told, and the others are read all the same', async () => {
+    const [bad, good] = [await file(), await file()];
+    fs.rmSync(path.join(uploads, bad.storagePath));
+    fs.mkdirSync(path.join(uploads, bad.storagePath));
+    expect(await again()).toEqual({ checked: 2, problems: 1 });
+    expect(lines()).toEqual([`unreadable: document ${bad.id}, organization ${org.org.id}`]);
+    expect(await stored(good.id)).toMatchObject({ checkedAt: NOW, fileProblem: null });
+    fs.rmdirSync(path.join(uploads, bad.storagePath));
   });
 });

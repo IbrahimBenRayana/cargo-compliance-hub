@@ -823,7 +823,7 @@ model Document {
   fileSizeBytes Int       @map("file_size_bytes")
   /// Null until the file check has read the file.
   sha256        String?   @db.VarChar(64)
-  /// What the file check found: missing | size | changed. Null when all is well.
+  /// What the file check found: missing | size | changed | unreadable. Null when all is well.
   fileProblem   String?   @map("file_problem") @db.VarChar(20)
   storagePath   String    @map("storage_path") @db.VarChar(500)
   documentType  String    @map("document_type") @db.VarChar(50)

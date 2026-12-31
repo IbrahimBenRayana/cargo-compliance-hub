@@ -53,11 +53,14 @@ async function daysOf(db: Prisma.TransactionClient, kind: FilingKind, id: string
 /** For a filing that was sent. */
 export async function keepUntil(db: Prisma.TransactionClient, kind: FilingKind, id: string): Promise<KeepUntil | null> {
   const days = await daysOf(db, kind, id);
+  // An expected arrival can be wrong or long past: never less than from the send.
+  if (days.arrival && days.sent && days.arrival < days.sent) days.arrival = null;
   for (const from of ['entry', 'arrival', 'sent'] as const) {
     const day = days[from];
     if (day) return { on: asDay(fiveYearsOn(day)), from };
   }
+  const release = kind === 'abi_document' ? await db.cargoRelease.findUnique({ where: { abiDocumentId: id }, select: { id: true } }) : null;
   // A send that failed leaves no date on the filing itself.
-  const last = await db.cbpTransmission.findFirst({ where: { entityType: kind, entityId: id }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+  const last = await db.cbpTransmission.findFirst({ where: { OR: [{ entityType: kind, entityId: id }, ...(release ? [{ entityType: 'cargo_release', entityId: release.id }] : [])] }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
   return last && { on: asDay(fiveYearsOn(today(last.createdAt))), from: 'sent' };
 }

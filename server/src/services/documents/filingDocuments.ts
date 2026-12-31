@@ -4,7 +4,9 @@
  * from then on it can only be marked as replaced, and stays readable.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database.js';
@@ -12,6 +14,7 @@ import { masked, withoutSsn } from '../clients/clientRecords.js';
 import type { Answer } from '../clients/clients.js';
 import { keepUntil } from './keepUntil.js';
 import { heldFiling, type FilingKind } from '../deleteDraft.js';
+import { uploadsDir } from '../docExtraction/store.js';
 import { record, type HistoryActor } from '../history/record.js';
 
 export const DOCUMENT_TYPES = ['commercial_invoice', 'packing_list', 'bol', 'certificate_of_origin', 'agency', 'delivery_order', 'cbp_notice', 'other'] as const;
@@ -82,7 +85,7 @@ export async function addDocuments(by: HistoryActor, kind: FilingKind, id: strin
       made.push(doc); answered.push(doc); kept.push(file.storedAs);
     }
     // Thrown, so that none of them stays.
-    if (there.length + made.length > MAX_FILES) throw new TooMany();
+    if (there.filter((d) => !d.replacedAt).length + made.length > MAX_FILES) throw new TooMany();
     if (made.length > 0) await record(db, by, { action: 'document.uploaded', entityType: kind, entityId: id, details: { files: made.map(named) } });
     return { httpStatus: made.length > 0 ? 201 : 200, body: { data: answered.map((d) => ({ id: d.id, fileName: withoutSsn(d.fileName) })), count: answered.length }, kept };
   }).catch((err) => {
@@ -92,9 +95,10 @@ export async function addDocuments(by: HistoryActor, kind: FilingKind, id: strin
 }
 class TooMany extends Error {}
 
-/** Whoever gets it takes it: that is in the history before the file leaves. */
+/** Whoever gets it takes it: that is in the history before the file leaves. `missing`: the stored file is gone. */
 export async function takeDocument(by: HistoryActor, kind: FilingKind, id: string, documentId: string) {
   const doc = await live(prisma, by.orgId, kind, id, documentId);
+  if (doc && !existsSync(path.join(uploadsDir(), doc.storagePath))) return 'missing';
   if (doc) await record(prisma, by, { action: 'document.downloaded', entityType: kind, entityId: id, details: named(doc) });
   return doc;
 }

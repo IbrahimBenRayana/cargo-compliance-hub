@@ -90,13 +90,12 @@ function routesAt(router: Router, all: string, one: string, download: string) {
 
   router.get(download, async (req: AuthRequest, res: Response): Promise<void> => {
     const doc = await takeDocument(actorOf(req), ...of(req), String(req.params.documentId));
-    const stored = doc && path.join(uploadsDir(), doc.storagePath);
-    if (!doc || !stored || !fs.existsSync(stored)) { res.status(404).json({ error: doc ? 'The file is missing. Our team has to look at it.' : 'Document not found' }); return; }
+    if (!doc || doc === 'missing') { res.status(404).json({ error: doc ? 'The file is missing. Our team has to look at it.' : 'Document not found' }); return; }
     // Saved, never opened under our own address.
     res.setHeader('Content-Disposition', contentDispositionAttachment(withoutSsn(doc.fileName)));
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    fs.createReadStream(stored).on('error', () => res.destroy()).pipe(res);
+    fs.createReadStream(path.join(uploadsDir(), doc.storagePath)).on('error', () => res.destroy()).pipe(res);
   });
 
   router.delete(one, async (req: AuthRequest, res: Response): Promise<void> => {

@@ -70,7 +70,7 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
       {data?.keepUntil && <p className={cn('mt-0.5', NOTE)}>Keep them until at least {formatDay(data.keepUntil.on)}, five years from {KEPT_FROM[data.keepUntil.from]}.</p>}
       {isError && !data && <p role="alert" className="mt-3 text-[13px]">We could not load the documents. <button type="button" className={LINK} onClick={() => refetch()}>Try again</button></p>}
       {!data && !isError && <div className="mt-3 h-10 animate-pulse rounded-md bg-muted motion-reduce:animate-none" role="status" aria-label="Loading documents" />}
-      {data && current.length === 0 && <p className="mt-3 text-[13px] text-muted-foreground">No documents yet.</p>}
+      {data && current.length === 0 && <p className="mt-3 text-[13px] text-muted-foreground">{all.length === 0 ? 'No documents yet.' : 'Every document here was replaced.'}</p>}
       {own.length > 0 && (
         <ul className="mt-1 divide-y divide-border/60">
           {own.map((d) => (

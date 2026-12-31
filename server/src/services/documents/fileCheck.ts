@@ -18,10 +18,12 @@ const DAY = 86_400_000;
 const EVERY = 25;
 /** What a night reads at least, however few there are. */
 const AT_LEAST = 200;
+/** In one email. */
+const LISTED = 50;
 
 const FILE = { id: true, orgId: true, storagePath: true, fileSizeBytes: true, sha256: true, checkedAt: true } as const;
 type Stored = Pick<Document, keyof typeof FILE>;
-type Problem = 'missing' | 'size' | 'changed';
+type Problem = 'missing' | 'size' | 'changed' | 'unreadable';
 
 /** Its checksum now, and what is wrong with it. */
 async function read(d: Stored, uploads: string): Promise<{ sha256?: string; problem: Problem | null }> {
@@ -30,9 +32,10 @@ async function read(d: Stored, uploads: string): Promise<{ sha256?: string; prob
   try {
     for await (const chunk of createReadStream(path.join(uploads, d.storagePath))) { hash.update(chunk as Buffer); size += (chunk as Buffer).length; }
   } catch (err) {
-    // Anything but a missing file (a full disk, no permission) says nothing about the document: try again later.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    return { problem: 'missing' };
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { problem: 'missing' };
+    // Damaged, or nothing about the file itself: it is tried again each night. The others are read all the same.
+    logger.error({ err, documentId: d.id }, '[Documents] A stored file could not be read');
+    return { problem: 'unreadable' };
   }
   const sha256 = hash.digest('hex');
   return { sha256, problem: size !== d.fileSizeBytes ? 'size' : d.sha256 && d.sha256 !== sha256 ? 'changed' : null };
@@ -80,7 +83,7 @@ export async function checkFilesAgain(uploads = uploadsDir(), now = new Date()):
   }
   if (tell.length > 0) {
     const told = await tellStaff(`${tell.length} stored ${tell.length === 1 ? 'document is' : 'documents are'} not what was uploaded`,
-      'The file is missing, or it was changed after its upload. Brokers must keep these for years. Put the file back from the off-site copy and find out what happened to it.', tell.slice(0, 50).map((t) => t.line));
+      'The file is missing, cannot be read, or was changed after its upload. Brokers must keep these for years. Put the file back from the off-site copy and find out what happened to it.', [...tell.slice(0, LISTED).map((t) => t.line), ...(tell.length > LISTED ? [`And ${tell.length - LISTED} more: see file_problem in the table documents.`] : [])]);
     if (!told) throw new Error('Our staff could not be told about stored files with a problem; tried again tomorrow.');
     await prisma.document.updateMany({ where: { id: { in: tell.map((t) => t.id) } }, data: { checkedAt: now } });
   }

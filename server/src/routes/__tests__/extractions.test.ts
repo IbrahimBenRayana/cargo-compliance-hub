@@ -244,7 +244,7 @@ describe('POST /:id/decisions', () => {
     const res = await json('POST', `/${ID}/decisions`, MEMBER, { filingId: FILING, decisions });
     expect(res.status).toBe(200);
     expect((await res.json()).filingId).toBe(FILING);
-    expect(store.recordDecisions).toHaveBeenCalledWith(ID, { orgId: 'org-a', userId: 'user-1' }, { filingId: FILING, decisions });
+    expect(store.recordDecisions).toHaveBeenCalledWith(ID, expect.objectContaining({ orgId: 'org-a', userId: 'user-1', via: 'APP' }), { filingId: FILING, decisions });
   });
 
   it('refuses decisions in the wrong form, including any attempt to send field values', async () => {
