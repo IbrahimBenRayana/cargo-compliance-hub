@@ -34,7 +34,10 @@ async function send(req: AuthRequest, res: Response, planned: () => Promise<Pack
     await writePack(by, plan, res);
   } catch (err) {
     if (!(err instanceof Gone)) logger.error({ err, orgId: by.orgId }, '[AuditPack] Not finished');
-    if (!res.headersSent) throw err;
+    if (!res.headersSent) {
+      for (const h of ['Content-Type', 'Content-Disposition']) res.removeHeader(h);
+      throw err;
+    }
     // Cut off, so that half a pack is a failed download and not a pack.
     res.destroy();
   } finally {

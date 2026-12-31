@@ -1,6 +1,6 @@
 # Spec: the audit pack
 
-Status: tasks 1 to 3 built and task 4 measured; the review is open. Builds on `activity-history.md` and `filing-documents.md`.
+Status: built, measured and reviewed; waits for a yes for staging. Builds on `activity-history.md` and `filing-documents.md`.
 
 ## Objective
 
@@ -37,7 +37,9 @@ The client's pages: numbers, powers of attorney, bonds, suppliers and importer c
 
 **Limits.** Up to 500 filings and 1 GB of documents. For a client or a period, the screen first says how much it is; over the limit it asks for a shorter period. One pack at a time for each company.
 
-**Whose messages.** Only messages tied to a send of the filing, or matched to it. A CBP message with answers for several filings is stored cut into one row for each; only those rows are taken, never the whole message.
+**Whose messages.** Only messages tied to a send of the filing, or matched to it. A CBP message with answers for several filings is stored cut into one row for each; only those rows are taken, never the whole message. An air message stays one row, so it is cut while the pack is made.
+
+**What is not in it is said.** Sends through the gateway we used before, files removed from the client's records, answers we could not tell apart: the first page names them. An answer we hold but could not handle yet is in the pack, marked as such, when it carries the tag of our send. One that carries no tag (air), or stands behind the first in an unread message with several, cannot be traced to a filing until it is handled.
 
 **The password.** Characters 9 to 14 of the first record (A) of a message hold our connection password. The last record (Z) has the same place. Both are replaced by `*` before anything else is done with the text, and so is the password we use now wherever else it stands.
 

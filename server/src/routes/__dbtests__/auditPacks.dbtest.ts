@@ -185,6 +185,114 @@ it('a pack that breaks halfway is a failed download, not a small pack', async ()
   await pack(b, 'filing', id);
 });
 
+describe('says what is not as it seems', () => {
+  const viaGateway = (b: Broker, over: Record<string, unknown>) => prisma.submissionLog.create({ data: { orgId: b.orgId, method: 'POST', url: '/api/documents', ...over } as never });
+
+  it('an ISF that never left is not called sent because its entry was', async () => {
+    const b = await broker();
+    const isf = await makeIsf(b.orgId, b.userId);
+    const entry = await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id });
+    await send(b, 'abi_document', entry.id);
+    const { page, names } = await pack(b, 'abi_document', entry.id);
+    expect(page('index.html')).not.toContain('What is missing');
+    expect(page(names.find((n) => /^filings\/ISF.*index\.html$/.test(n))!)).toContain('This ISF was not sent');
+  });
+
+  it('a send through the gateway is named, also next to messages of our own', async () => {
+    const b = await broker();
+    const { id } = await makeIsf(b.orgId, b.userId);
+    await viaGateway(b, { filingId: id, createdAt: new Date('2026-03-02T15:00:00Z') });
+    await send(b, 'filing', id);
+    expect((await pack(b, 'filing', id)).page('index.html')).toMatch(/through a gateway on Mar 2, 2026.*not here/);
+  });
+
+  it('an answer we could not handle yet is there, and is said to be', async () => {
+    const b = await broker();
+    const { id } = await makeEntry(b.orgId, b.userId, b.filerCode);
+    const tx = await send(b, 'abi_document', id);
+    await answer({ userDataTag: tx.userDataTag, rawText: 'A1303S7P      123126     AX\nE0 ODD', parseError: 'odd' });
+    await answer({ userDataTag: 'SOMEBODYELSE', rawText: 'THEIRS' });
+    const { all } = await pack(b, 'abi_document', id);
+    expect(all).toContain('E0 ODD');
+    expect(all).toContain('not handled by MyCargoLens yet');
+    expect(all).not.toContain('THEIRS');
+  });
+
+  it('of an air message for several waybills, each gets its own answer only', async () => {
+    const [b, other] = [await broker(), await broker()];
+    const bills = [await makeAirBill(b.orgId, b.userId), await makeAirBill(other.orgId, other.userId), await makeAirBill(b.orgId, b.userId)];
+    const key = (i: number) => `999-12345675-${bills[i].hawbNumber}`;
+    const sent = [];
+    for (const [i, bill] of bills.entries()) sent.push(await send(i === 1 ? other : b, 'air_house_waybill', bill.id, { application: 'FRI', awbKey: key(i) }));
+    const row = await answer({ application: 'FSN', transmissionId: sent[0].id, matchedEntityType: 'air_house_waybill', matchedEntityId: bills[0].id, rawText: bills.map((x) => `FSN\n999-12345675-${x.hawbNumber}\nCSN/1C-10/31DEC1200`).join('\n') });
+    for (const bill of bills) await prisma.airWaybillEvent.create({ data: { waybillId: bill.id, kind: 'FSN', inboundMessageId: row.id } });
+    for (const [i, bill] of bills.entries()) {
+      const { files, names } = await pack(i === 1 ? other : b, 'air_house_waybill', bill.id);
+      const answers = names.filter((n) => n.includes('-answer-')).map((n) => files[n].toString());
+      expect(answers).toHaveLength(1);
+      for (const x of bills) expect(answers[0].includes(x.hawbNumber)).toBe(x.id === bill.id);
+    }
+  });
+
+  it('a master gets the answers for its houses, but not for one that was filed itself', async () => {
+    const [b, other] = [await broker(), await broker()];
+    const serial = String(Math.floor(Math.random() * 9e7) + 1e7);
+    const master = await makeAirBill(b.orgId, b.userId, { mawbSerial: serial });
+    const house = await makeAirBill(other.orgId, other.userId, { mawbSerial: serial });
+    const tx = await send(b, 'air_house_waybill', master.id, { application: 'FSQ', awbKey: `999-${serial}` });
+    await send(other, 'air_house_waybill', house.id, { application: 'FRI', awbKey: `999-${serial}-${house.hawbNumber}` });
+    await answer({ application: 'FSC', transmissionId: tx.id, rawText: ['UNFILED', house.hawbNumber].map((h) => `FSC\n999-${serial}-${h}\nFSC/10`).join('\n') });
+    const { all } = await pack(b, 'air_house_waybill', master.id);
+    expect(all).toContain('UNFILED');
+    expect(all).not.toContain(house.hawbNumber);
+  });
+
+  it('the question about the manifest that a filing was made from', async () => {
+    const b = await broker();
+    const { id } = await makeIsf(b.orgId, b.userId);
+    const q = await prisma.manifestQuery.create({ data: { orgId: b.orgId, userId: b.userId, bolNumber: 'X1', filingId: id } });
+    await send(b, 'manifest_query', q.id, { application: 'CQ', wireText: 'CQ OURS' });
+    expect((await pack(b, 'filing', id)).all).toContain('CQ OURS');
+  });
+
+  it('the test system of CBP, and a message that never left', async () => {
+    const b = await broker();
+    const { id } = await makeIsf(b.orgId, b.userId);
+    await send(b, 'filing', id, { environment: 'CERT', status: 'ACCEPTED' });
+    await send(b, 'filing', id, { status: 'FAILED' });
+    await send(b, 'filing', id, { status: 'NOT_RECEIVED' });
+    const { page, names } = await pack(b, 'filing', id);
+    const filing = page(names.find((n) => /^filings\/.*index\.html$/.test(n))!);
+    expect(filing).toContain('test system');
+    expect(page('index.html')).toContain('test system');
+    expect(names.filter((n) => n.includes('-not-received-'))).toHaveLength(2);
+    expect(filing).not.toContain('NOT_RECEIVED');
+  });
+
+  it('a message we could only keep in part, with or without its original', async () => {
+    const b = await broker();
+    const { id } = await makeIsf(b.orgId, b.userId);
+    const tx = await send(b, 'filing', id);
+    const a = await answer({ transmissionId: tx.id });
+    await prisma.cbpUnreadableMessage.create({ data: { environment: 'MOCK', mqMessageId: a.mqMessageId } });
+    const { page, all } = await pack(b, 'filing', id);
+    expect(page('index.html')).toContain('not here letter for letter');
+    expect(all).not.toContain('MyCargoLens keeps what was received');
+    expect(all).not.toContain('As sent and received, letter for letter');
+  });
+
+  it('a pack that fails before it starts is an error, not a zip', async () => {
+    const b = await broker();
+    const { id } = await makeIsf(b.orgId, b.userId);
+    const broken = vi.spyOn(prisma.organization, 'findUniqueOrThrow').mockRejectedValueOnce(new Error('gone'));
+    const res = await ask(b, 'filing', id);
+    broken.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.headers.get('content-type')).toContain('json');
+    expect(res.headers.get('content-disposition')).toBeNull();
+  });
+});
+
 describe('many at once', () => {
   const many = (b: Broker, query: string) => fetch(`${base}${query}`, { headers: { authorization: `Bearer ${jwt.sign({ sub: b.userId }, env.JWT_ACCESS_SECRET)}` } });
   const read = async (res: Response) => { const bytes = new Uint8Array(await res.arrayBuffer()); expect(res.status, Buffer.from(bytes).toString().slice(0, 300)).toBe(200); return Object.fromEntries(Object.entries(unzipSync(bytes)).map(([n, d]) => [n, Buffer.from(d)])); };
@@ -229,6 +337,18 @@ describe('many at once', () => {
     expect(folders(files).map((n) => /^filings\/(Air-waybill|Entry|ISF|In-bond)-/.exec(n)?.[1]).sort()).toEqual(['Air-waybill', 'Entry', 'Entry', 'ISF', 'In-bond']);
   });
 
+  it('counts a send through the gateway, also one with an unknown end or one that was sent again since', async () => {
+    const b = await broker();
+    const unknown = await makeIsf(b.orgId, b.userId);
+    const again = await makeEntry(b.orgId, b.userId, b.filerCode, { sentAt: new Date('2026-05-10T12:00:00Z') });
+    const createdAt = new Date('2026-03-10T12:00:00Z');
+    const log = { orgId: b.orgId, method: 'POST', createdAt };
+    await prisma.submissionLog.createMany({ data: [{ ...log, url: '/api/documents', filingId: unknown.id }, { ...log, url: '/api/abi/documents', correlationId: again.id }, { ...log, url: '/api/lookups', filingId: (await makeIsf(b.orgId, b.userId)).id }] });
+    expect(await size(b, '?first=2026-03-01&last=2026-03-31')).toMatchObject({ filings: 2 });
+    expect(await size(b, '?first=2026-05-01&last=2026-05-31')).toMatchObject({ filings: 0 });
+    expect((await read(await many(b, '/?first=2026-03-01&last=2026-03-31')))['index.html'].toString()).toContain('never sent are not in it');
+  });
+
   it('holds nothing of another company', async () => {
     const [b, other] = [await broker(), await broker()];
     const f = await makeIsf(other.orgId, other.userId, { submittedAt: new Date() });
@@ -243,10 +363,12 @@ describe('many at once', () => {
     const theirs = await makeIsf(b.orgId, b.userId, { submittedAt: new Date('2026-03-10T12:00:00Z'), importerNumber: '98-7654321' });
     const power = await prisma.clientPowerOfAttorney.create({ data: { orgId: b.orgId, clientId: client.id, kind: 'GENERAL', signerName: 'Pat Doe', signedOn: new Date('2026-01-05') } as never });
     await file(b, 'power_of_attorney', power.id, { fileName: 'poa.pdf' }, '%PDF signed');
+    await file(b, 'power_of_attorney', power.id, { fileName: 'old-poa.pdf', deletedAt: new Date() });
     expect(await size(b, `?client=${client.id}`)).toMatchObject({ filings: 1, documents: 1, bytes: 11, problem: null });
     const files = await read(await many(b, `/?client=${client.id}`));
     expect(files['client/power-of-attorney/01-poa.pdf'].toString()).toBe('%PDF signed');
     const page = files['client/index.html'].toString();
+    expect(page).toMatch(/old-poa\.pdf.*was removed/);
     expect(page).toContain('Acme &lt;Foods&gt;');
     for (const w of ['12-3456789', 'Pat Doe', 'Jan 5, 2026', 'poa.pdf']) expect(page).toContain(w);
     expect(page).not.toMatch(new RegExp(`${client.id}|${b.orgId}`));

@@ -23,7 +23,7 @@ export const WAS_SENT = { error: 'This was sent to CBP before, so it is kept for
 export const ENTRY_WAS_SENT = { error: 'An entry made from this ISF was sent to CBP. The ISF holds its documents, so it is kept for your records and cannot be deleted.', code: 'ENTRY_WAS_SENT' };
 
 /** The CustomsCity calls that hand a filing over; the log also holds lookups and status checks. */
-const SUBMISSIONS = ['/api/documents', '/api/send', '/api/abi/'];
+export const SUBMISSIONS = ['/api/documents', '/api/send', '/api/abi/'];
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 

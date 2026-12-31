@@ -5,7 +5,7 @@ import path from 'node:path';
 import { prisma } from '../../config/database.js';
 import logger from '../../config/logger.js';
 import { withoutSsn } from '../clients/clientRecords.js';
-import { heldFiling, type FilingKind } from '../deleteDraft.js';
+import { heldFiling, SUBMISSIONS, type FilingKind } from '../deleteDraft.js';
 import { uploadsDir } from '../docExtraction/store.js';
 import { keepUntil } from '../documents/keepUntil.js';
 import { entrySummaryPdf, WITH_FILER } from '../entrySummaryPdf.js';
@@ -23,8 +23,10 @@ const ENDING = /\.(pdf|jpg|png|webp|doc|xls|docx|xlsx|csv|txt)$/;
 const SENT_AS: Record<string, string> = { REQUESTED: 'Asked for', OWN_SEND: 'Sent by someone who may approve', EMERGENCY: 'Sent without approval, as an emergency' };
 const APPROVAL: Record<string, string> = { REQUESTED: 'waiting', APPROVED: 'approved', RETURNED: 'sent back', USED: 'sent', CANCELLED: 'ended' };
 const STATUS: Record<string, string> = {
-  QUEUED: 'Not sent yet', SENDING: 'Being sent', SENT: 'Sent, no answer yet', UNKNOWN: 'It is not known whether CBP got it', ACCEPTED: 'Accepted', REJECTED: 'Rejected', CONDITIONAL: 'Answered, not final', FAILED: 'Did not leave: CBP did not get it',
+  QUEUED: 'Not sent yet', SENDING: 'Being sent', SENT: 'Sent, no answer yet', UNKNOWN: 'It is not known whether CBP got it', ACCEPTED: 'Accepted', REJECTED: 'Rejected', CONDITIONAL: 'Answered, not final', FAILED: 'Did not leave: CBP did not get it', NOT_RECEIVED: 'CBP did not have it', UNHANDLED: 'Received, but not handled by MyCargoLens yet',
 };
+/** Meant for CBP, which does not have it. */
+const NOT_THERE = new Set(['QUEUED', 'FAILED', 'NOT_RECEIVED']);
 const two = (n: number) => String(n).padStart(2, '0');
 /** Safe as the name of a file on every system, and as part of a path. */
 export const safe = (s: string) => s.normalize('NFKD').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
@@ -58,11 +60,22 @@ export function* filledIn(v: unknown, at = ''): Generator<[field: string, value:
   else yield [at, valueWords(v, at)];
 }
 
-export interface PackedFiling { kind: FilingKind; number: string; client: string | null; status: string; folder: string; keepUntil: string | null; messages: number; documents: number; problems: string[] }
+export interface PackedFiling { kind: FilingKind; number: string; client: string | null; status: string; folder: string; keepUntil: string | null; messages: number; documents: number; test: boolean; problems: string[] }
 
 /** The ISF an entry was made from, for the pack to bring along. */
 export const isfOf = async (orgId: string, kind: FilingKind, id: string): Promise<string | null> =>
   (kind === 'abi_document' ? (await prisma.abiDocument.findFirst({ where: { id, orgId }, select: { filingId: true } }))?.filingId ?? null : null);
+
+/** The days it was handed to the gateway to CBP we used before. Those messages were not ours, so we do not have them as they were sent. */
+async function gatewayDays(orgId: string, id: string): Promise<string[] | null> {
+  const [calls, isf, entry] = await Promise.all([
+    prisma.submissionLog.findMany({ where: { orgId, method: 'POST', AND: [{ OR: [{ filingId: id }, { correlationId: id }] }, { OR: SUBMISSIONS.map((url) => ({ url: { startsWith: url } })) }] }, select: { createdAt: true }, orderBy: { createdAt: 'asc' } }),
+    prisma.filing.count({ where: { id, orgId, ccFilingId: { not: null } } }),
+    prisma.abiDocument.count({ where: { id, orgId, ccDocumentId: { not: null } } }),
+  ]);
+  if (calls.length === 0 && isf + entry === 0) return null;
+  return [...new Set(calls.map((c) => c.createdAt.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' })))];
+}
 
 /** Files by the id they are linked to, oldest first, with a checksum that is compared to the one of the upload. */
 export async function addDocumentsOf(zip: ZipOut, orgId: string, entityType: string, ids: string[], folder: string, wrong: string[], within = 'documents') {
@@ -107,13 +120,16 @@ export async function addFiling(zip: ZipOut, orgId: string, kind: FilingKind, id
   taken.add(folder.toLowerCase());
   const wrong: string[] = [];
 
-  const { messages, unclear, inexact } = await messagesOf(orgId, kind, id);
+  const { messages, unclear, inexact, kept } = await messagesOf(orgId, kind, id);
   if (unclear > 0) wrong.push(`${unclear} ${unclear === 1 ? 'message' : 'messages'} from CBP also answered other filings, and the part about this one could not be told apart. Ask MyCargoLens for ${unclear === 1 ? 'it' : 'them'}.`);
-  if (inexact > 0) wrong.push(`${inexact} ${inexact === 1 ? 'message' : 'messages'} from CBP held characters that text cannot hold, so ${inexact === 1 ? 'it is' : 'they are'} not here letter for letter. MyCargoLens keeps what was received.`);
-  if (held.sent && messages.length === 0) wrong.push('This filing was sent, but its messages are not here: it did not go through our own connection to CBP.');
+  if (inexact > 0) wrong.push(`${inexact} ${inexact === 1 ? 'message' : 'messages'} from CBP held characters that text cannot hold, so ${inexact === 1 ? 'it is' : 'they are'} not here letter for letter. ${kept === inexact ? ' MyCargoLens keeps what was received.' : ''}`);
+  const gateway = await gatewayDays(orgId, id);
+  if (gateway) wrong.push(`This filing was sent, or was tried to be sent, through a gateway${gateway.length > 0 ? ` on ${gateway.join('; ')}` : ''}. Those messages and their answers are not here.`);
+  else if (held.sent === 'was_sent' && messages.length === 0) wrong.push('This filing was sent, but its messages are not here: it did not go through our own connection to CBP.');
+  const test = messages.some((m) => m.environment === 'CERT');
   const files: string[] = [];
   for (const [i, m] of messages.entries()) {
-    const file = `messages/${two(i + 1)}-${m.way === 'sent' ? 'sent' : 'answer'}-${safe(m.application) || 'message'}.txt`;
+    const file = `messages/${two(i + 1)}-${m.way === 'received' ? 'answer' : NOT_THERE.has(m.status!) ? 'not-received' : 'sent'}-${safe(m.application) || 'message'}.txt`;
     await zip.add(`${folder}/${file}`, m.text);
     files.push(file);
   }
@@ -143,24 +159,24 @@ export async function addFiling(zip: ZipOut, orgId: string, kind: FilingKind, id
   await zip.add(`${folder}/index.html`, page(`${KIND_WORDS[kind]} ${number}`, html`
 <p>${link('../../index.html', 'All filings')}</p>
 <h1>${KIND_WORDS[kind]} ${number}</h1>
-<p class="note">${about.client && `Client: ${about.client}. `}Status in MyCargoLens: ${valueWords(about.status.toLowerCase().replace(/_/g, ' '))}.${until && ` Keep the records until at least ${valueWords(until.on)}, five years from ${KEPT_FROM[until.from]}.`}</p>
+<p class="note">${about.client && `Client: ${about.client}. `}Status in MyCargoLens: ${valueWords(about.status.toLowerCase().replace(/_/g, ' '))}.${held.sent === 'entry_was_sent' && ' This ISF was not sent. It is here because an entry made from it was.'}${until && ` Keep the records until at least ${valueWords(until.on)}, five years from ${KEPT_FROM[until.from]}.`}</p>
 ${problems(wrong)}
 <h2>Messages with CBP</h2>
 ${messages.length === 0 ? html`<p>None.</p>` : table(['Time', 'Message', 'What', 'State'], messages.map((m, i) => [
-    time(m.at), link(files[i], files[i].slice(9)), `${m.way === 'sent' ? 'Sent to CBP' : 'Received from CBP'}${m.cut ? '. Our part of a message that also answered other filings' : ''}`, m.status && (STATUS[m.status] ?? m.status),
+    time(m.at), link(files[i], files[i].slice(9)), `${m.way === 'received' ? 'Received from CBP' : NOT_THERE.has(m.status!) ? 'Meant for CBP' : 'Sent to CBP'}${m.environment === 'CERT' ? ', test system' : ''}${m.cut ? '. Our part of a message that also answered other filings' : ''}`, m.status && (STATUS[m.status] ?? m.status),
   ]))}
-<p class="note">As sent and received, letter for letter. Only our connection password is replaced by ******.</p>
+${messages.length > 0 && html`<p class="note">${inexact === 0 && 'As sent and received, letter for letter. '}Only our connection password is replaced by ******.</p>`}
 <h2>Documents</h2>
 ${documentTable(documents)}
-${pdf && html`<p>${link('entry-summary.pdf', 'Data copy of the entry summary')}, made today from the entry as it is in MyCargoLens. It is not the official form.</p>`}
+${pdf && html`<p>${link('entry-summary.pdf', 'Data copy of the entry summary')}, made on ${clock(new Date())} from the entry as it was in MyCargoLens then. It is not the official form.</p>`}
 ${approvals.length > 0 && html`<h2>Approvals</h2>${table(['Asked', 'By', 'How', 'Result', 'Decided', 'By', 'Note'], approvals.map((a) => [
     time(a.requestedAt), a.requestedByName, SENT_AS[a.kind] ?? a.kind, APPROVAL[a.status] ?? a.status.toLowerCase(), time(a.decidedAt), a.decidedByName, [a.note, a.endedWhy].filter(Boolean).join(' '),
   ]))}`}
 <h2>What is filled in</h2>
-<p class="note">As it is in MyCargoLens now. What CBP was told at each time is in the messages.</p>
+<p class="note">As it was in MyCargoLens when this was made. What CBP was told at each time is in the messages.</p>
 ${table(['Field', 'Value'], [...filledIn(about.data)].map(([f, v]) => [fieldWords(f), v]))}
 <h2>Who did what</h2>
 ${!whole && html`<p class="note">This filing is older than the full history, so earlier changes can be missing here.</p>`}
 ${historyTable(history)}`));
-  return { kind, number, client: about.client, status: about.status, folder, keepUntil: until?.on ?? null, messages: messages.length, documents: documents.length, problems: wrong };
+  return { kind, number, client: about.client, status: about.status, folder, keepUntil: until?.on ?? null, messages: messages.length, documents: documents.length, test, problems: wrong };
 }

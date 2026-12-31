@@ -9,7 +9,7 @@ import { prisma } from '../../config/database.js';
 import { filingsOf, recordsOf } from '../clients/history.js';
 import { addClient } from './client.js';
 import { formatDay } from '../history/words/parts.js';
-import { heldFiling, type FilingKind } from '../deleteDraft.js';
+import { heldFiling, SUBMISSIONS, type FilingKind } from '../deleteDraft.js';
 import { record, type Person } from '../history/record.js';
 import { addFiling, isfOf, KIND_WORDS, safe, type PackedFiling } from './filing.js';
 import { clock, html, link, page, problems, table } from './pages.js';
@@ -38,6 +38,9 @@ const firstSent = (orgId: string) => Prisma.sql`
     UNION ALL SELECT 'filing', id, submitted_at FROM filings WHERE org_id = ${orgId}::uuid AND submitted_at IS NOT NULL
     UNION ALL SELECT 'abi_document', id, sent_at FROM abi_documents WHERE org_id = ${orgId}::uuid AND sent_at IS NOT NULL
     UNION ALL SELECT 'inbond_filing', id, submitted_at FROM inbond_filings WHERE org_id = ${orgId}::uuid AND submitted_at IS NOT NULL
+    UNION ALL SELECT k.kind, k.id, l.created_at FROM submission_logs AS l
+      JOIN (SELECT 'filing' AS kind, id FROM filings WHERE org_id = ${orgId}::uuid UNION ALL SELECT 'abi_document', id FROM abi_documents WHERE org_id = ${orgId}::uuid) AS k ON k.id::text IN (l.filing_id::text, l.correlation_id)
+      WHERE l.org_id = ${orgId}::uuid AND l.method = 'POST' AND l.url LIKE ANY(${SUBMISSIONS.map((url) => `${url}%`)})
     UNION ALL SELECT 'air_house_waybill', id, sent_at FROM air_house_waybills WHERE org_id = ${orgId}::uuid AND sent_at IS NOT NULL
   ) AS s GROUP BY kind, id`;
 /** What is there: a message can be about something that is no filing, or is gone. */
@@ -110,8 +113,9 @@ export async function writePack(by: Person, plan: PackPlan, out: Writable, now =
 ${wrong.length > 0 && html`<h2>What is missing or not as it should be</h2>`}${problems(wrong)}
 ${client && html`<p>${link('client/index.html', 'The file of the client')}: details, powers of attorney, bonds, suppliers and importer checks.</p>`}
 <h2>${packed.length} ${packed.length === 1 ? 'filing' : 'filings'}</h2>
+${['client', 'organization'].includes(plan.entityType) && html`<p class="note">What was sent to CBP, by the day it was first sent. Filings that were never sent are not in it.</p>`}
 ${table(['Filing', 'Client', 'Status', 'Messages', 'Documents', 'Keep until at least'], packed.map((p) => [
-    link(`${p.folder}/index.html`, `${KIND_WORDS[p.kind]} ${p.number}`), p.client, p.status.toLowerCase().replace(/_/g, ' '), p.messages, p.documents, p.keepUntil,
+    link(`${p.folder}/index.html`, `${KIND_WORDS[p.kind]} ${p.number}`), p.client, `${p.status.toLowerCase().replace(/_/g, ' ')}${p.test ? ' (CBP test system)' : ''}`, p.messages, p.documents, p.keepUntil,
   ]))}`));
   await zip.add('checksums.txt', `${zip.sums.join('\n')}\n`);
   await zip.end();

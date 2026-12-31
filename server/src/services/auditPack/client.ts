@@ -1,11 +1,12 @@
 /** The client's own file in its pack: what is recorded about it, with the papers and who changed what. */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import { withoutSsn } from '../clients/clientRecords.js';
 import { recordsOf } from '../clients/history.js';
 import { readLines, STAFF } from '../history/read.js';
 import { fieldWords } from '../history/words/historyWords.js';
 import { addDocumentsOf, documentTable, filledIn, historyTable } from './filing.js';
-import { html, link, page, problems, table, type Piece } from './pages.js';
+import { clock, html, link, page, problems, table, type Piece } from './pages.js';
 import type { ZipOut } from './zip.js';
 
 /** What the app keeps for itself. */
@@ -30,6 +31,8 @@ export async function addClient(zip: ZipOut, orgId: string, id: string): Promise
   const wrong: string[] = [];
   const papers = async (entity: string, rows: Array<{ id: string }>) => {
     const documents = await addDocumentsOf(zip, orgId, entity, rows.map((r) => r.id), 'client', wrong, entity.replace(/_/g, '-'));
+    const removed = await prisma.document.findMany({ where: { orgId, deletedAt: { not: null }, links: { some: { entityType: entity, entityId: { in: rows.map((r) => r.id) } } } }, select: { fileName: true, deletedAt: true }, orderBy: { deletedAt: 'asc' } });
+    for (const d of removed) wrong.push(`The file "${withoutSsn(d.fileName)}" was removed on ${clock(d.deletedAt!)}, so it is not here.`);
     return documents.length > 0 && html`<h3>Files</h3>${documentTable(documents)}`;
   };
   const found = await prisma.$queryRaw<Array<{ id: string; staff: boolean }>>`
