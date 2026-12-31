@@ -9,10 +9,10 @@ import { heldFiling, type FilingKind } from '../deleteDraft.js';
 import { uploadsDir } from '../docExtraction/store.js';
 import { keepUntil } from '../documents/keepUntil.js';
 import { entrySummaryPdf, WITH_FILER } from '../entrySummaryPdf.js';
-import { filingHistory } from '../history/read.js';
+import { filingHistory, type HistoryLine } from '../history/read.js';
 import { factWords, fieldWords, valuesMissing, valueWords, whatWords, whoDid } from '../history/words/historyWords.js';
 import { messagesOf } from './messages.js';
-import { html, link, page, problems, table, time } from './pages.js';
+import { clock, html, link, page, problems, table, time } from './pages.js';
 import type { ZipOut } from './zip.js';
 
 export const KIND_WORDS: Record<FilingKind, string> = { filing: 'ISF', abi_document: 'Entry', inbond_filing: 'In-bond', air_house_waybill: 'Air waybill' };
@@ -51,9 +51,9 @@ async function aboutOf(orgId: string, kind: FilingKind, id: string): Promise<Abo
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Every value that is filled in, with the path to it. Lines are numbered from 1, as on the screen. */
-function* filledIn(v: unknown, at = ''): Generator<[field: string, value: string]> {
+export function* filledIn(v: unknown, at = ''): Generator<[field: string, value: string]> {
   if (v === null || v === undefined || v === '' || (typeof v === 'string' && UUID.test(v))) return;
-  if (v instanceof Date) yield [at, v.getTime() % 86_400_000 === 0 ? valueWords(v.toISOString()) : time(v)];
+  if (v instanceof Date) yield [at, v.getTime() % 86_400_000 === 0 ? valueWords(v.toISOString()) : clock(v)];
   else if (typeof v === 'object') for (const [k, x] of Object.entries(v)) yield* filledIn(x, `${at && `${at}.`}${Array.isArray(v) ? Number(k) + 1 : k}`);
   else yield [at, valueWords(v, at)];
 }
@@ -65,13 +65,13 @@ export const isfOf = async (orgId: string, kind: FilingKind, id: string): Promis
   (kind === 'abi_document' ? (await prisma.abiDocument.findFirst({ where: { id, orgId }, select: { filingId: true } }))?.filingId ?? null : null);
 
 /** Files by the id they are linked to, oldest first, with a checksum that is compared to the one of the upload. */
-export async function addDocumentsOf(zip: ZipOut, orgId: string, entityType: string, ids: string[], folder: string, wrong: string[]) {
+export async function addDocumentsOf(zip: ZipOut, orgId: string, entityType: string, ids: string[], folder: string, wrong: string[], within = 'documents') {
   const documents = await prisma.document.findMany({ where: { orgId, deletedAt: null, links: { some: { entityType, entityId: { in: ids } } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], include: { uploadedBy: { select: { firstName: true, lastName: true, email: true } } } });
   const rows = [];
   for (const [i, d] of documents.entries()) {
     const name = withoutSsn(d.fileName);
     const bytes = await readFile(path.join(uploadsDir(), d.storagePath)).catch((err) => { logger.error({ err, documentId: d.id }, '[AuditPack] A stored file could not be read'); return null; });
-    const file = `documents/${two(i + 1)}-${safe(name.replace(/\.[^.]*$/, '')) || 'document'}${ENDING.exec(d.storagePath)?.[0] ?? ''}`;
+    const file = `${within}/${two(i + 1)}-${safe(name.replace(/\.[^.]*$/, '')) || 'document'}${ENDING.exec(d.storagePath)?.[0] ?? ''}`;
     if (!bytes) wrong.push(`The document "${name}" is missing: its stored file could not be read.`);
     else {
       if (d.sha256 && createHash('sha256').update(bytes).digest('hex') !== d.sha256) wrong.push(`The document "${name}" is not the file that was uploaded: its checksum is different.`);
@@ -82,8 +82,17 @@ export async function addDocumentsOf(zip: ZipOut, orgId: string, entityType: str
   return rows;
 }
 export const documentTable = (rows: Awaited<ReturnType<typeof addDocumentsOf>>) => (rows.length === 0 ? html`<p>None.</p>` : table(['File', 'Kind', 'Added', 'By', 'Replaced'], rows.map((d) => [
-  d.file ? link(d.file, d.name) : `${d.name} (missing)`, DOCUMENTS[d.documentType] ?? 'Other', time(d.createdAt), d.by, d.replacedAt && `${time(d.replacedAt)}: ${d.replacedReason ?? ''}`,
+  d.file ? link(d.file, d.name) : `${d.name} (missing)`, DOCUMENTS[d.documentType] ?? 'Other', time(d.createdAt), d.by, d.replacedAt && [time(d.replacedAt), `: ${d.replacedReason ?? ''}`],
 ])));
+
+export const historyTable = (lines: HistoryLine[]) => table(['Time', 'Who', 'What', 'Details'], lines.map(({ at, ...rest }) => {
+  const l = { ...rest, at: at.toISOString() };
+  return [time(at), whoDid(l), whatWords(l), [
+    factWords(l).map((f) => html`<p>${f}</p>`),
+    l.changes.map((c) => html`<p>${fieldWords(c.field)}${valuesMissing(c) ? ' changed' : [': ', c.from !== undefined && `was ${valueWords(c.from, c.field)}, `, `now ${valueWords(c.to, c.field)}`]}</p>`),
+    l.more > 0 && html`<p>And ${l.more} more that are not listed.</p>`,
+  ]];
+}));
 
 /** Null when the company has no such filing. `taken`: folders that are there already. */
 export async function addFiling(zip: ZipOut, orgId: string, kind: FilingKind, id: string, taken: Set<string>): Promise<PackedFiling | null> {
@@ -122,7 +131,7 @@ export async function addFiling(zip: ZipOut, orgId: string, kind: FilingKind, id
   }
 
   const approvals = await prisma.filingApproval.findMany({ where: { orgId, entityType: kind, entityId: id }, omit: { content: true }, orderBy: { requestedAt: 'asc' } });
-  const history = [];
+  const history: HistoryLine[] = [];
   let whole = true;
   for (let n = 1, last = 1; n <= last; n += 1) {
     const read = (await filingHistory(orgId, kind, id, n, 500))!;
@@ -152,12 +161,6 @@ ${approvals.length > 0 && html`<h2>Approvals</h2>${table(['Asked', 'By', 'How', 
 ${table(['Field', 'Value'], [...filledIn(about.data)].map(([f, v]) => [fieldWords(f), v]))}
 <h2>Who did what</h2>
 ${!whole && html`<p class="note">This filing is older than the full history, so earlier changes can be missing here.</p>`}
-${table(['Time', 'Who', 'What', 'Details'], history.map(({ at, ...rest }) => { const l = { ...rest, at: at.toISOString() }; return [
-    time(at), whoDid(l), whatWords(l), [
-      factWords(l).map((f) => html`<p>${f}</p>`),
-      l.changes.map((c) => html`<p>${fieldWords(c.field)}${valuesMissing(c) ? ' changed' : [': ', c.from !== undefined && `was ${valueWords(c.from, c.field)}, `, `now ${valueWords(c.to, c.field)}`]}</p>`),
-      l.more > 0 && html`<p>And ${l.more} more that are not listed.</p>`,
-    ],
-  ]; }))}`));
+${historyTable(history)}`));
   return { kind, number, client: about.client, status: about.status, folder, keepUntil: until?.on ?? null, messages: messages.length, documents: documents.length, problems: wrong };
 }

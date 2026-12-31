@@ -1,6 +1,6 @@
 /** The pages of the pack. Plain HTML that needs nothing from outside and runs nothing. */
 export class Html { constructor(readonly text: string) {} }
-type Piece = Html | string | number | null | undefined | false | Piece[];
+export type Piece = Html | string | number | null | undefined | false | Piece[];
 
 const ESCAPED: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const put = (p: Piece): string => (p instanceof Html ? p.text : Array.isArray(p) ? p.map(put).join('') : p === null || p === undefined || p === false ? '' : String(p).replace(/[&<>"']/g, (c) => ESCAPED[c]));
@@ -9,7 +9,7 @@ export const html = (parts: TemplateStringsArray, ...values: Piece[]): Html => n
 
 const STYLE = new Html(`body{font:14px/1.5 system-ui,sans-serif;color:#1b2333;max-width:1000px;margin:32px auto;padding:0 20px}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px}p{margin:4px 0}
-table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:6px 12px 6px 0;border-top:1px solid #dfe3ea;overflow-wrap:anywhere}th{font-weight:600}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:6px 14px 6px 0;border-top:1px solid #dfe3ea}td{overflow-wrap:anywhere}td p{margin:0 0 4px}th{font-weight:600}time{white-space:nowrap}
 .note{color:#5a6478}.problem{border-left:3px solid #b3261e;padding-left:12px}a{color:#1b2333}@media print{body{margin:0}}`);
 
 export const page = (title: string, body: Piece): string => html`<!doctype html>
@@ -26,4 +26,5 @@ ${rows.map((row) => html`<tr>${row.map((c) => html`<td>${c}</td>`)}</tr>
 export const problems = (list: string[]): Piece => list.length > 0 && html`<div class="problem">${list.map((p) => html`<p>${p}</p>`)}</div>`;
 export const link = (to: string, text: string): Html => html`<a href="${to}">${text}</a>`;
 /** One clock for everybody who reads it. */
-export const time = (at: Date | null | undefined): string => (at ? `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : '');
+export const clock = (at: Date): string => `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+export const time = (at: Date | null | undefined): Piece => at && html`<time>${clock(at)}</time>`;

@@ -57,7 +57,7 @@ async function under(orgId: string, numbers: string[]): Promise<string[]> {
 }
 
 /** The client's filings, as a table to select from. Null when it is not this broker's client. */
-async function filingsOf(orgId: string, clientId: string) {
+export async function filingsOf(orgId: string, clientId: string) {
   const client = await prisma.client.findFirst({ where: { id: clientId, orgId }, select: { numbers: { select: { number: true } } } });
   if (!client) return null;
   const ids = await under(orgId, client.numbers.map((n) => n.number));
@@ -102,7 +102,7 @@ export async function clientFilings({ orgId }: Actor, clientId: string, input: z
 /** The records kept on a client, by their name on files and in the history. */
 const RECORDS = { power_of_attorney: 'client_powers_of_attorney', importer_check: 'client_importer_checks', bond: 'client_bonds', supplier: 'client_suppliers' } as const;
 /** Also the removed ones: they are hidden, and their history stays. */
-const recordsOf = (orgId: string, clientId: string) => Prisma.join(
+export const recordsOf = (orgId: string, clientId: string) => Prisma.join(
   Object.entries(RECORDS).map(([entity, table]) => Prisma.sql`SELECT ${entity}::text AS entity, id FROM ${Prisma.raw(table)} WHERE org_id = ${orgId}::uuid AND client_id = ${clientId}::uuid`), ' UNION ALL ');
 
 interface DocumentRow { id: string; fileName: string; size: number; documentType: string; added: Date; entity: string; recordId: string; about: string | null; total: number }

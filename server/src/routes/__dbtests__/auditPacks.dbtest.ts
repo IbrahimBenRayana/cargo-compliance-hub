@@ -184,3 +184,89 @@ it('a pack that breaks halfway is a failed download, not a small pack', async ()
   broken.mockRestore();
   await pack(b, 'filing', id);
 });
+
+describe('many at once', () => {
+  const many = (b: Broker, query: string) => fetch(`${base}${query}`, { headers: { authorization: `Bearer ${jwt.sign({ sub: b.userId }, env.JWT_ACCESS_SECRET)}` } });
+  const read = async (res: Response) => { const bytes = new Uint8Array(await res.arrayBuffer()); expect(res.status, Buffer.from(bytes).toString().slice(0, 300)).toBe(200); return Object.fromEntries(Object.entries(unzipSync(bytes)).map(([n, d]) => [n, Buffer.from(d)])); };
+  const folders = (files: Record<string, Buffer>) => Object.keys(files).filter((n) => /^filings\/[^/]+\/index\.html$/.test(n));
+  const size = async (b: Broker, query: string) => (await many(b, `/size${query}`)).json();
+  // CLIENT_FILES can be off here: MyCargoLens staff see it then.
+  const withClient = async () => {
+    const b = await broker();
+    await prisma.user.update({ where: { id: b.userId }, data: { isPlatformAdmin: true } });
+    env.CLIENT_FILES = 'staff';
+    const client = await prisma.client.create({ data: { orgId: b.orgId, name: 'Acme <Foods>' } });
+    await prisma.clientImporterNumber.create({ data: { orgId: b.orgId, clientId: client.id, number: '12-3456789', numberType: 'EIN' } });
+    return { b, client };
+  };
+
+  it('takes what was first sent in the period, by the day in Washington', async () => {
+    const b = await broker();
+    const at = async (sentAt: string, over = {}) => { const f = await makeIsf(b.orgId, b.userId, { submittedAt: new Date(sentAt), ...over }); return f.houseBol!; };
+    const [before, first, last, after] = [await at('2026-03-01T04:59:00Z'), await at('2026-03-01T05:01:00Z'), await at('2026-04-01T03:59:00Z'), await at('2026-04-01T04:01:00Z')];
+    const draft = (await makeIsf(b.orgId, b.userId)).houseBol!;
+    // Sent before the period, and corrected in it.
+    const early = await makeIsf(b.orgId, b.userId, { submittedAt: new Date('2026-03-10T12:00:00Z') });
+    await send(b, 'filing', early.id, { sentAt: new Date('2026-02-10T12:00:00Z') });
+    const q = '?first=2026-03-01&last=2026-03-31';
+    expect(await size(b, q)).toMatchObject({ filings: 2, problem: null });
+    const index = (await read(await many(b, `/${q}`)))['index.html'].toString();
+    for (const bill of [first, last]) expect(index).toContain(bill);
+    for (const bill of [before, after, draft, early.houseBol!]) expect(index).not.toContain(bill);
+    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'audit_pack.downloaded' } })).toMatchObject({ entityType: 'organization', entityId: b.orgId });
+  });
+
+  it('of all four kinds, each once, with the ISF of an entry and an entry of which only the release went', async () => {
+    const b = await broker();
+    const isf = await makeIsf(b.orgId, b.userId);
+    const entry = await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id });
+    const inbond = await makeInbond(b.orgId, b.userId, { filerCode: b.filerCode });
+    const air = await makeAirBill(b.orgId, b.userId);
+    const released = await makeEntry(b.orgId, b.userId, b.filerCode);
+    const release = await prisma.cargoRelease.create({ data: { orgId: b.orgId, abiDocumentId: released.id, entryNumber: released.entryNumber! } });
+    for (const [kind, id] of [['cargo_release', release.id], ['abi_document', entry.id], ['abi_document', entry.id], ['inbond_filing', inbond.id], ['air_house_waybill', air.id], ['no_filing', randomUUID()]] as const) await send(b, kind, id);
+    const files = await read(await many(b, '/?first=2020-01-01&last=2099-01-01'));
+    expect(folders(files).map((n) => /^filings\/(Air-waybill|Entry|ISF|In-bond)-/.exec(n)?.[1]).sort()).toEqual(['Air-waybill', 'Entry', 'Entry', 'ISF', 'In-bond']);
+  });
+
+  it('holds nothing of another company', async () => {
+    const [b, other] = [await broker(), await broker()];
+    const f = await makeIsf(other.orgId, other.userId, { submittedAt: new Date() });
+    await send(other, 'filing', f.id);
+    expect(await size(b, '?first=2020-01-01&last=2099-01-01')).toMatchObject({ filings: 0, problem: 'Nothing was sent in this period.' });
+    expect((await many(b, '/?first=2020-01-01&last=2099-01-01')).status).toBe(422);
+  });
+
+  it('of a client: its file with papers, and the filings that are its own', async () => {
+    const { b, client } = await withClient();
+    const mine = await makeIsf(b.orgId, b.userId, { clientId: client.id, submittedAt: new Date('2026-03-10T12:00:00Z') });
+    const theirs = await makeIsf(b.orgId, b.userId, { submittedAt: new Date('2026-03-10T12:00:00Z'), importerNumber: '98-7654321' });
+    const power = await prisma.clientPowerOfAttorney.create({ data: { orgId: b.orgId, clientId: client.id, kind: 'GENERAL', signerName: 'Pat Doe', signedOn: new Date('2026-01-05') } as never });
+    await file(b, 'power_of_attorney', power.id, { fileName: 'poa.pdf' }, '%PDF signed');
+    expect(await size(b, `?client=${client.id}`)).toMatchObject({ filings: 1, documents: 1, bytes: 11, problem: null });
+    const files = await read(await many(b, `/?client=${client.id}`));
+    expect(files['client/power-of-attorney/01-poa.pdf'].toString()).toBe('%PDF signed');
+    const page = files['client/index.html'].toString();
+    expect(page).toContain('Acme &lt;Foods&gt;');
+    for (const w of ['12-3456789', 'Pat Doe', 'Jan 5, 2026', 'poa.pdf']) expect(page).toContain(w);
+    expect(page).not.toMatch(new RegExp(`${client.id}|${b.orgId}`));
+    expect(files['index.html'].toString()).toContain(mine.houseBol!);
+    expect(files['index.html'].toString()).not.toContain(theirs.houseBol!);
+    expect(await size(b, `?client=${client.id}&first=2026-04-01&last=2026-04-30`)).toMatchObject({ filings: 0, problem: null });
+  });
+
+  it('refuses another company’s client, a period without an end, and what is no day', async () => {
+    const [{ client }, { b }] = [await withClient(), await withClient()];
+    expect((await many(b, `/?client=${client.id}`)).status).toBe(404);
+    expect((await many(b, `/size?client=${client.id}`)).status).toBe(404);
+    for (const q of ['', '?first=2026-01-01', '?first=2026-02-30&last=2026-03-01', '?first=2026-03-02&last=2026-03-01', '?first=x&last=y']) expect((await many(b, `/${q}`)).status).toBe(400);
+  });
+
+  it('is refused when it is too much, before anything is made', async () => {
+    const b = await broker();
+    await prisma.filing.createMany({ data: Array.from({ length: 501 }, (_, i) => ({ orgId: b.orgId, createdById: b.userId, filingType: 'ISF-10', houseBol: `MANY${i}`, submittedAt: new Date() })) });
+    expect((await size(b, '?first=2020-01-01&last=2099-01-01')).problem).toMatch(/501 filings.*up to 500/);
+    expect((await many(b, '/?first=2020-01-01&last=2099-01-01')).status).toBe(422);
+    expect(await prisma.auditLog.count({ where: { orgId: b.orgId, action: 'audit_pack.downloaded' } })).toBe(0);
+  });
+});

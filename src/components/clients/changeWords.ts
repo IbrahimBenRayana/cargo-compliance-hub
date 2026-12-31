@@ -53,6 +53,7 @@ function which(entity: string, d: ClientChange['details']): string | undefined {
 
 export function changeWords({ action, details: d }: ClientChange): { title: string; lines: string[] } {
   const [entity, done] = action.split('.');
+  if (entity === 'audit_pack') return { title: 'Audit pack downloaded', lines: [] };
   const lines: string[] = [];
   if (entity === 'client') {
     const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : '');

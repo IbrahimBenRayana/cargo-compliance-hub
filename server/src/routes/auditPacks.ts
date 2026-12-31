@@ -1,13 +1,15 @@
 /** Audit packs. For owners and admins: they hold importer numbers in full. */
 import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import logger from '../config/logger.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
-import { auditPackLimiter } from '../middleware/rateLimiter.js';
-import { planFiling, recordPack, writePack, type PackPlan } from '../services/auditPack/pack.js';
+import { auditPackLimiter, historyLimiter } from '../middleware/rateLimiter.js';
+import { planFiling, planMany, recordPack, sizeOf, writePack, type PackPlan } from '../services/auditPack/pack.js';
 import { Gone } from '../services/auditPack/zip.js';
 import { actorOf } from '../services/history/record.js';
 import { FILING_KINDS } from '../services/history/read.js';
+import { seesRollout } from '../services/rollout.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
 
 const router = Router();
@@ -22,7 +24,9 @@ async function send(req: AuthRequest, res: Response, planned: () => Promise<Pack
   busy.add(by.orgId);
   try {
     const plan = await planned();
-    if (!plan) { res.status(404).json({ error: 'Filing not found' }); return; }
+    if (!plan) { res.status(404).json({ error: 'Not found' }); return; }
+    const { problem } = await sizeOf(by.orgId, plan);
+    if (problem) { res.status(422).json({ error: problem, code: 'PACK_SIZE' }); return; }
     await recordPack(by, plan);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', contentDispositionAttachment(plan.fileName));
@@ -37,6 +41,26 @@ async function send(req: AuthRequest, res: Response, planned: () => Promise<Pack
     busy.delete(by.orgId);
   }
 }
+
+const day = z.string().regex(/^\d{4}-\d\d-\d\d$/).refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d));
+const wanted = z.object({ client: z.string().uuid().optional(), first: day.optional(), last: day.optional() })
+  .refine((w) => w.client || (w.first && w.last)).refine((w) => !w.first || !w.last || w.first <= w.last);
+
+/** The filings sent for a client, in a period, or both; and what that comes to, to ask before. */
+function many(answer: (req: AuthRequest, res: Response, planned: () => Promise<PackPlan | null>) => Promise<void>) {
+  return async (req: AuthRequest, res: Response): Promise<void> => {
+    const { success, data } = wanted.safeParse(req.query);
+    if (!success) { res.status(400).json({ error: 'Choose a client, or the first and last day of a period.' }); return; }
+    if (data.client && !seesRollout(env.CLIENT_FILES, !!req.user!.isPlatformAdmin)) { res.status(404).json({ error: 'Not found' }); return; }
+    await answer(req, res, () => planMany(req.user!.orgId, data));
+  };
+}
+router.get('/', auditPackLimiter, many(send));
+router.get('/size', historyLimiter, many(async (req, res, planned) => {
+  const plan = await planned();
+  if (plan) res.json(await sizeOf(req.user!.orgId, plan));
+  else res.status(404).json({ error: 'Not found' });
+}));
 
 const asked = z.object({ kind: z.enum(FILING_KINDS), id: z.string().uuid() });
 router.get('/:kind/:id', auditPackLimiter, async (req: AuthRequest, res: Response): Promise<void> => {

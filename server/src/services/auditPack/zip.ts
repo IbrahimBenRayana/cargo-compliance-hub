@@ -21,6 +21,8 @@ export class ZipOut {
   }
 
   async add(name: string, content: Buffer | string): Promise<void> {
+    // What a plain zip can count.
+    if (this.sums.length >= 65_000) throw new Error('Too many files for one pack');
     const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
     this.sums.push(`${createHash('sha256').update(bytes).digest('hex')}  ${name}`);
     // A PDF or picture does not get smaller.

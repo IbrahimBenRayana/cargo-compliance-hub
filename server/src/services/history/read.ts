@@ -53,7 +53,7 @@ const SHOWN = Prisma.sql`NOT (
   OR ((a.action IN ('inbond.transmitted', 'inbond.cancel_transmitted', 'inbond.event_transmitted') OR a.action LIKE 'air\\_hawb.%\\_sent') AND (coalesce(a.new_value->>'httpStatus', '') !~ '^2'
     OR EXISTS (SELECT 1 FROM audit_logs AS n WHERE n.entity_type = a.entity_type AND n.entity_id = a.entity_id AND n.action LIKE '%.native\\_%' AND n.created_at BETWEEN a.created_at - interval '5 minutes' AND a.created_at))))`;
 /** One of our own people. Older rows do not say so. */
-const STAFF = Prisma.sql`(coalesce(a.via, '') = 'STAFF' OR (a.via IS NULL AND (a.action LIKE 'admin.%' OR EXISTS (SELECT 1 FROM users AS s WHERE s.id = a.user_id AND s.is_platform_admin AND s.org_id <> a.org_id))))`;
+export const STAFF = Prisma.sql`(coalesce(a.via, '') = 'STAFF' OR (a.via IS NULL AND (a.action LIKE 'admin.%' OR EXISTS (SELECT 1 FROM users AS s WHERE s.id = a.user_id AND s.is_platform_admin AND s.org_id <> a.org_id))))`;
 interface Found { id: string; staff: boolean }
 
 /** Null when the company has no such filing. */
@@ -112,7 +112,7 @@ function changesOf(action: string, before: unknown, d: Json): Change[] {
 }
 
 /** In the order of the ids. */
-async function readLines(orgId: string, found: Found[], withAbout = false): Promise<HistoryLine[]> {
+export async function readLines(orgId: string, found: Found[], withAbout = false): Promise<HistoryLine[]> {
   const staff = new Set(found.flatMap((f) => (f.staff ? [f.id] : [])));
   const rows = await prisma.auditLog.findMany({ where: { id: { in: found.map((f) => f.id) }, orgId }, include: { user: { select: { firstName: true, lastName: true, email: true } } } });
   const clientIds = new Set<string>();
