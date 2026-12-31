@@ -13,11 +13,11 @@ export async function serve(routers: Record<string, Router>) {
   await new Promise((done) => server.once('listening', done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
-    call: async (userId: string, method: string, path: string, body?: unknown) => {
+    call: async (userId: string, method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
       const res = await fetch(base + path, {
         method,
         // A form sets its own content type.
-        headers: { authorization: `Bearer ${jwt.sign({ sub: userId }, env.JWT_ACCESS_SECRET)}`, ...(!(body instanceof FormData) && { 'content-type': 'application/json' }) },
+        headers: { authorization: `Bearer ${jwt.sign({ sub: userId }, env.JWT_ACCESS_SECRET)}`, ...(!(body instanceof FormData) && { 'content-type': 'application/json' }), ...headers },
         ...(body !== undefined && { body: body instanceof FormData ? body : JSON.stringify(body) }),
       });
       const text = await res.text();

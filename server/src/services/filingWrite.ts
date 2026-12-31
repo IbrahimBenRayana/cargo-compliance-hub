@@ -22,6 +22,7 @@ import { validateFiling, isValidTransition, getAllowedTransitions } from './vali
 import { recordScoreSnapshot, triggerForStatus } from './compliance/scoreSnapshot.js';
 import { translateValidationErrors } from './errorTranslator.js';
 import { writeAuditLog } from './auditLog.js';
+import { record, type Person } from './history/record.js';
 import { notifyFilingSubmitted, notifyFilingRejected } from './notifications.js';
 import { getOrgEntitlements } from './entitlements.js';
 import { CAPABILITIES } from '../config/plans.js';
@@ -38,63 +39,58 @@ export interface SubmitOutcome {
 // ─── Create a draft filing ─────────────────────────────────
 export async function createFilingForOrg(params: {
   data: CreateFilingInput & { clientId?: string | null };
-  orgId: string;
-  userId: string;
-  meta?: AuditMeta;
+  by: Person;
 }): Promise<Filing> {
-  const { data, orgId, userId, meta = {} } = params;
+  const { data, by: { orgId, userId } } = params;
 
   // ISF deadline: 24h before lading, estimated from departure (services/isfDeadline).
   const filingDeadline = isfFilingDeadline(data.estimatedDeparture, data.estimatedLading);
 
-  const filing = await prisma.filing.create({
-    data: {
-      orgId,
-      createdById: userId,
-      filingType: data.filingType,
-      status: 'draft',
-      clientId: data.clientId,
-      importerName: data.importerName,
-      importerNumber: data.importerNumber,
-      consigneeName: data.consigneeName,
-      consigneeNumber: data.consigneeNumber,
-      consigneeAddress: data.consigneeAddress ?? undefined,
-      manufacturer: data.manufacturer ?? undefined,
-      seller: data.seller ?? undefined,
-      buyer: data.buyer ?? undefined,
-      shipToParty: data.shipToParty ?? undefined,
-      containerStuffingLocation: data.containerStuffingLocation ?? undefined,
-      consolidator: data.consolidator ?? undefined,
-      masterBol: data.masterBol,
-      houseBol: data.houseBol,
-      scacCode: data.scacCode,
-      vesselName: data.vesselName,
-      voyageNumber: data.voyageNumber,
-      foreignPortOfUnlading: data.foreignPortOfUnlading,
-      placeOfDelivery: data.placeOfDelivery,
-      estimatedDeparture: data.estimatedDeparture ? new Date(data.estimatedDeparture) : undefined,
-      estimatedArrival: data.estimatedArrival ? new Date(data.estimatedArrival) : undefined,
-      estimatedLading: data.estimatedLading ? new Date(data.estimatedLading) : undefined,
-      filingDeadline: filingDeadline ?? undefined,
-      bondType: data.bondType,
-      bondSuretyCode: data.bondSuretyCode,
-      bondReferenceNumber: data.bondReferenceNumber,
-      houseBillScac: data.houseBillScac || undefined,
-      isfFilerMode: data.isfFilerMode ?? undefined,
-      isf5Data: data.isf5Data ?? undefined,
-      commodities: data.commodities,
-      containers: data.containers,
-      statusHistory: {
-        create: { status: 'draft', message: 'Filing created', changedById: userId },
+  const filing = await prisma.$transaction(async (tx) => {
+    const made = await tx.filing.create({
+      data: {
+        orgId,
+        createdById: userId,
+        filingType: data.filingType,
+        status: 'draft',
+        clientId: data.clientId,
+        importerName: data.importerName,
+        importerNumber: data.importerNumber,
+        consigneeName: data.consigneeName,
+        consigneeNumber: data.consigneeNumber,
+        consigneeAddress: data.consigneeAddress ?? undefined,
+        manufacturer: data.manufacturer ?? undefined,
+        seller: data.seller ?? undefined,
+        buyer: data.buyer ?? undefined,
+        shipToParty: data.shipToParty ?? undefined,
+        containerStuffingLocation: data.containerStuffingLocation ?? undefined,
+        consolidator: data.consolidator ?? undefined,
+        masterBol: data.masterBol,
+        houseBol: data.houseBol,
+        scacCode: data.scacCode,
+        vesselName: data.vesselName,
+        voyageNumber: data.voyageNumber,
+        foreignPortOfUnlading: data.foreignPortOfUnlading,
+        placeOfDelivery: data.placeOfDelivery,
+        estimatedDeparture: data.estimatedDeparture ? new Date(data.estimatedDeparture) : undefined,
+        estimatedArrival: data.estimatedArrival ? new Date(data.estimatedArrival) : undefined,
+        estimatedLading: data.estimatedLading ? new Date(data.estimatedLading) : undefined,
+        filingDeadline: filingDeadline ?? undefined,
+        bondType: data.bondType,
+        bondSuretyCode: data.bondSuretyCode,
+        bondReferenceNumber: data.bondReferenceNumber,
+        houseBillScac: data.houseBillScac || undefined,
+        isfFilerMode: data.isfFilerMode ?? undefined,
+        isf5Data: data.isf5Data ?? undefined,
+        commodities: data.commodities,
+        containers: data.containers,
+        statusHistory: {
+          create: { status: 'draft', message: 'Filing created', changedById: userId },
+        },
       },
-    },
-  });
-
-  writeAuditLog({
-    orgId, userId,
-    action: 'filing.created', entityType: 'filing', entityId: filing.id,
-    newValue: { filingType: data.filingType, masterBol: data.masterBol },
-    ...meta,
+    });
+    await record(tx, params.by, { action: 'filing.created', entityType: 'filing', entityId: made.id, details: { filingType: data.filingType, ...(data.masterBol && { masterBol: data.masterBol }) } });
+    return made;
   });
 
   await recordScoreSnapshot(filing.id, 'created');

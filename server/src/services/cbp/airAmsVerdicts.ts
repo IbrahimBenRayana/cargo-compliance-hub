@@ -27,6 +27,7 @@
  * transmission and is kept on the inbound row.
  */
 import type { CbpTransmission, Prisma } from '@prisma/client';
+import { recordAnswer } from '../history/answers.js';
 import { prisma } from '../../config/database.js';
 import { readMessages, isSmi } from '../../abi-engine/airAms/codec.js';
 import { parseCamirMessage, type CamirMessage } from '../../abi-engine/airAms/parser.js';
@@ -231,6 +232,7 @@ export async function applyAirMessage(db: Prisma.TransactionClient, input: {
   });
 
   await settle(db, input.transmissionId, effect);
+  await recordAnswer(db, { messageId: input.inboundMessageId, application: String(input.msg.smi), entityType: AIR_ENTITY, entityId: bill.id, transmissionId: input.transmissionId, verdict: effect.kind.toUpperCase() });
   return { status: next.status, effect };
 }
 

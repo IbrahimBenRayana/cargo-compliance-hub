@@ -6,9 +6,10 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({
-  prisma: { cbpInboundMessage: { findMany: vi.fn(), update: vi.fn() } },
-}));
+const { prisma } = vi.hoisted(() => {
+  const tables = { cbpInboundMessage: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) } };
+  return { prisma: { ...tables, $transaction: (run: (tx: unknown) => Promise<unknown>) => run(tables) } };
+});
 vi.mock('../../../config/database.js', () => ({ prisma }));
 
 import { dispatchPending } from '../dispatcher.js';

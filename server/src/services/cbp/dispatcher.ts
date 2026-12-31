@@ -14,6 +14,7 @@
  */
 import { Prisma, type CbpInboundMessage } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import { recordAnswer } from '../history/answers.js';
 import logger from '../../config/logger.js';
 import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
 import { SPLIT, splitAnswers } from './splitAnswers.js';
@@ -123,18 +124,26 @@ export async function dispatchPending(opts: {
         match = await handler(row);
         if (match) break;
       }
-      await prisma.cbpInboundMessage.update({
-        where: { id: r.id },
-        data: {
-          dispatchedAt: new Date(),
-          parseError: null,
-          failingSince: null,
-          staffAlertedAt: null, // that was about the failure
-          matchedEntityType: match?.entityType ?? null,
-          matchedEntityId: match?.entityId ?? null,
-          transmissionId: match?.transmissionId ?? null,
-          parsed: match?.parsed === undefined ? undefined : JSON.parse(JSON.stringify(match.parsed)),
-        },
+      await prisma.$transaction(async (tx) => {
+        // Air answers are marked, and in the history, already (airAmsVerdicts.ts).
+        const { count } = await tx.cbpInboundMessage.updateMany({ where: { id: r.id, dispatchedAt: null }, data: { dispatchedAt: new Date() } });
+        await tx.cbpInboundMessage.update({
+          where: { id: r.id },
+          data: {
+            dispatchedAt: new Date(),
+            parseError: null,
+            failingSince: null,
+            staffAlertedAt: null, // that was about the failure
+            matchedEntityType: match?.entityType ?? null,
+            matchedEntityId: match?.entityId ?? null,
+            transmissionId: match?.transmissionId ?? null,
+            parsed: match?.parsed === undefined ? undefined : JSON.parse(JSON.stringify(match.parsed)),
+          },
+        });
+        if (match && count > 0) {
+          const { verdict } = (match.parsed ?? {}) as { verdict?: string };
+          await recordAnswer(tx, { messageId: r.id, application: r.application, entityType: match.entityType, entityId: match.entityId, transmissionId: match.transmissionId ?? null, verdict });
+        }
       });
       result.dispatched++;
       if (match) result.matched++;

@@ -18,6 +18,7 @@ import { publicApiIpLimiter, apiKeyLimiter } from '../middleware/rateLimiter.js'
 import { xmlContentNegotiation } from '../middleware/xmlContent.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { createFilingSchema } from '../schemas/filing.js';
+import { keyActorOf } from '../services/history/record.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { createABIDocumentSchema } from '../schemas/abiDocument.js';
 import { createAbiDocumentForOrg, sendAbiDocumentToCBP } from '../services/abiWrite.js';
@@ -78,8 +79,7 @@ router.post('/shipments', requireScope('filings:write'), async (req: ApiRequest,
     const data = createFilingSchema.parse(req.body);
     const filing = await createFilingForOrg({
       data,
-      orgId: req.apiContext!.orgId,
-      userId: req.apiContext!.actorUserId,
+      by: keyActorOf(req),
     });
     res.status(201).json({ data: filing });
   } catch (err) {
@@ -138,8 +138,7 @@ router.post('/entries', requireScope('entries:write'), async (req: ApiRequest, r
   }
   const outcome = await createAbiDocumentForOrg({
     data: parsed.data,
-    orgId: req.apiContext!.orgId,
-    userId: req.apiContext!.actorUserId,
+    by: keyActorOf(req),
   });
   res.status(outcome.httpStatus).json(outcome.body);
 });

@@ -2,19 +2,45 @@
  * Saving what a person changed. The record is read, checked and written while
  * it is locked: two saves run one after the other, and a send that starts
  * meanwhile waits and then sees the change, or the save sees the send. Answer
- * the request after this returns: only then is it saved.
+ * the request after this returns: only then is it saved. What changed goes into
+ * the history with it; a save that changes nothing leaves no row there.
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
+import { changesBetween } from './history/changes.js';
+import { record, type HistoryActor } from './history/record.js';
 
-type Table = 'filings' | 'abi_documents' | 'inbond_filings' | 'air_house_waybills';
+/** `kept`: what a person enters. The other columns are derived from it, or are ours. */
+const TABLES = {
+  filings: { entity: 'filing', action: 'filing.updated', kept: ['filing_type', 'client_id', 'isf_filer_mode', 'house_bill_scac', 'importer_name', 'importer_number', 'consignee_name', 'consignee_number', 'consignee_address', 'manufacturer', 'seller', 'buyer', 'ship_to_party', 'container_stuffing_location', 'consolidator', 'master_bol', 'house_bol', 'scac_code', 'vessel_name', 'voyage_number', 'foreign_port_of_unlading', 'place_of_delivery', 'estimated_departure', 'estimated_arrival', 'estimated_lading', 'bond_type', 'bond_surety_code', 'bond_reference_number', 'isf5_data', 'commodities', 'containers'] },
+  abi_documents: { entity: 'abi_document', action: 'abi_document.updated', kept: ['client_id', 'payload'] },
+  // Its client has a row of its own (routes/inbond.ts).
+  inbond_filings: { entity: 'inbond_filing', action: 'inbond.updated', kept: ['entry_type', 'payload'] },
+  air_house_waybills: { entity: 'air_house_waybill', action: 'air_hawb.updated', kept: ['mawb_prefix', 'mawb_serial', 'hawb_number', 'payload'] },
+} as const;
+type Table = keyof typeof TABLES;
 
 /** `body` is the request: it may say which version the screen opened, and which browser tab it is. */
-export async function editRecord<T>(table: Table, id: string, orgId: string, body: unknown, work: (db: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export async function editRecord<T>(
+  table: Table, id: string, by: HistoryActor, body: unknown, work: (db: Prisma.TransactionClient) => Promise<T>,
+  /** When it was more than typing: what the history calls it. */
+  as: { action?: string; details?: Prisma.InputJsonObject } = {},
+): Promise<T> {
+  const { entity, action, kept } = TABLES[table];
   return prisma.$transaction(async (db) => {
     await db.$queryRaw`SELECT set_config('app.editor', ${opened(body).editor ?? ''}, true)`;
-    await db.$queryRaw`SELECT 1 FROM ${Prisma.raw(table)} WHERE id = ${id}::uuid AND org_id = ${orgId}::uuid FOR UPDATE`;
-    return work(db);
+    const read = async (lock = Prisma.empty) => {
+      const [row] = await db.$queryRaw<Array<{ entered: Record<string, unknown> }>>`
+        SELECT to_jsonb(t) AS entered FROM ${Prisma.raw(table)} AS t WHERE id = ${id}::uuid AND org_id = ${by.orgId}::uuid ${lock}`;
+      return row && Object.fromEntries(kept.map((k) => [k, row.entered[k]]));
+    };
+    const before = await read(Prisma.sql`FOR UPDATE`);
+    const done = await work(db);
+    const after = before && await read();
+    if (!after) return done;
+    const changes = changesBetween(before, after);
+    if (changes.list.length > 0) await record(db, by, { action: as.action ?? action, entityType: entity, entityId: id, details: as.details, changes });
+    return done;
   });
 }
 

@@ -1,9 +1,10 @@
 /** A draft started from a template keeps who files it. */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const { prisma } = vi.hoisted(() => ({
-  prisma: { filingTemplate: { findFirst: vi.fn() }, filing: { create: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'f1', ...a.data })) } },
-}));
+const { prisma } = vi.hoisted(() => {
+  const tables = { filingTemplate: { findFirst: vi.fn() }, filing: { create: vi.fn(async (a: { data: Record<string, unknown> }) => ({ id: 'f1', ...a.data })) }, auditLog: { create: vi.fn() } };
+  return { prisma: { ...tables, $transaction: async (run: (tx: unknown) => unknown) => run(tables) } };
+});
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getRequestMeta: () => ({}) }));

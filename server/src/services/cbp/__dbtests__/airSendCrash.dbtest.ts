@@ -216,6 +216,9 @@ describe('an answer that lands during a send', () => {
   it('is not applied again, to a newer message, when recording it failed', async () => {
     const { bill, caller } = await amending();
     await receive('FER', errorReport(bill.hawbNumber, REFUSED));
+    // Applied, and then neither the row nor the error can be written.
+    const real = prisma.$transaction.bind(prisma) as (fn: never, options?: never) => Promise<unknown>;
+    vi.spyOn(prisma, '$transaction').mockRejectedValue(new Error('database went away')).mockImplementationOnce(real as never);
     vi.spyOn(prisma.cbpInboundMessage, 'update').mockRejectedValue(new Error('database went away'));
     await expect(dispatchAir()).rejects.toThrow('database went away');
     vi.restoreAllMocks();

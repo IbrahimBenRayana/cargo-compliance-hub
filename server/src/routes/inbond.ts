@@ -34,6 +34,8 @@ import { env } from '../config/env.js';
 import { chosenClient } from '../schemas/filing.js';
 import { notOurs } from '../services/clients/clients.js';
 import { editRecord, isStale, STALE } from '../services/editRecord.js';
+import { changesBetween } from '../services/history/changes.js';
+import { actorOf, record } from '../services/history/record.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { seesRollout } from '../services/rollout.js';
 import { addBillsAsSent, transmitInbondAdd, transmitInbondDelete, transmitInbondEvent } from '../services/cbp/nativeInbond.js';
@@ -126,20 +128,19 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
   const payload = { ...parsed.data.payload, entryType: parsed.data.entryType };
-  const filing = await prisma.inbondFiling.create({
-    data: {
-      orgId: req.user!.orgId,
-      createdById: req.user!.id,
-      entryType: parsed.data.entryType,
-      clientId,
-      payload: JSON.parse(JSON.stringify(payload)),
-      ...denorm(payload),
-    },
-  });
-  await writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'inbond.created', entityType: 'inbond_filing', entityId: filing.id,
-    ...getRequestMeta(req),
+  const filing = await prisma.$transaction(async (tx) => {
+    const made = await tx.inbondFiling.create({
+      data: {
+        orgId: req.user!.orgId,
+        createdById: req.user!.id,
+        entryType: parsed.data.entryType,
+        clientId,
+        payload: JSON.parse(JSON.stringify(payload)),
+        ...denorm(payload),
+      },
+    });
+    await record(tx, actorOf(req), { action: 'inbond.created', entityType: 'inbond_filing', entityId: made.id });
+    return made;
   });
   res.status(201).json({ filing });
 });
@@ -174,7 +175,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     return;
   }
   const where = { id: String(req.params.id), orgId: req.user!.orgId };
-  const saved = await editRecord('inbond_filings', where.id, where.orgId, req.body, async (db) => {
+  const saved = await editRecord('inbond_filings', where.id, actorOf(req), req.body, async (db) => {
     const existing = await db.inbondFiling.findFirst({ where });
     if (!existing) {
       return { status: 404, body: { error: 'In-bond filing not found' } };
@@ -215,10 +216,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 /** Whose it is stands on no form: the history of changes says who chose it. */
 async function clientSet(db: Prisma.TransactionClient, req: AuthRequest, before: { clientId: string | null }, { id, clientId }: { id: string; clientId: string | null }) {
   if (clientId === before.clientId) return;
-  const { ipAddress, userAgent } = getRequestMeta(req);
-  await db.auditLog.create({
-    data: { orgId: req.user!.orgId, userId: req.user!.id, action: 'inbond.client_set', entityType: 'inbond_filing', entityId: id, oldValue: { clientId: before.clientId }, newValue: { clientId }, ipAddress, userAgent },
-  });
+  await record(db, actorOf(req), { action: 'inbond.client_set', entityType: 'inbond_filing', entityId: id, changes: changesBetween({ client_id: before.clientId }, { client_id: clientId }) });
 }
 
 // ─── PUT /:id/client ──────────────────────────────────────
@@ -230,7 +228,7 @@ router.put('/:id/client', async (req: AuthRequest, res: Response): Promise<void>
     return;
   }
   const where = { id: String(req.params.id), orgId: req.user!.orgId };
-  const saved = await editRecord('inbond_filings', where.id, where.orgId, req.body, async (db) => {
+  const saved = await editRecord('inbond_filings', where.id, actorOf(req), req.body, async (db) => {
     const existing = await db.inbondFiling.findFirst({ where });
     if (!existing) return { status: 404, body: { error: 'In-bond filing not found' } };
     const refused = await notOurs(db, where.orgId, parsed.data.clientId);
@@ -244,7 +242,7 @@ router.put('/:id/client', async (req: AuthRequest, res: Response): Promise<void>
 
 // ─── DELETE /:id ──────────────────────────────────────────
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const outcome = await deleteDraft('inbond_filing', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  const outcome = await deleteDraft('inbond_filing', String(req.params.id), actorOf(req));
   if (outcome === 'not_found') res.status(404).json({ error: 'In-bond filing not found' });
   else if (outcome === 'not_a_draft') res.status(409).json({ error: 'Only a draft in-bond can be deleted.' });
   else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);

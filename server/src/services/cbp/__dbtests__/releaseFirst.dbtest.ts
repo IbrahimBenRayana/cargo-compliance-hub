@@ -420,10 +420,10 @@ describe('the rest of the app knows a release', () => {
   it('an entry that ever sent a release cannot be deleted', async () => {
     const d = await sent();
     await answers(d, 'REJECTED', { reason: 'X' });
-    expect(await deleteDraft('abi_document', d.id, { orgId: d.orgId, userId: d.userId })).toBe('was_sent');
-    expect(await deleteDraft('abi_document', (await draft()).id, { orgId: d.orgId, userId: d.userId })).toBe('not_found');
+    expect(await deleteDraft('abi_document', d.id, { orgId: d.orgId, userId: d.userId, via: 'APP' })).toBe('was_sent');
+    expect(await deleteDraft('abi_document', (await draft()).id, { orgId: d.orgId, userId: d.userId, via: 'APP' })).toBe('not_found');
     const never = await draft();
-    expect(await deleteDraft('abi_document', never.id, { orgId: never.orgId, userId: never.userId })).toBe('deleted');
+    expect(await deleteDraft('abi_document', never.id, { orgId: never.orgId, userId: never.userId, via: 'APP' })).toBe('deleted');
   });
 
   it('nor can the ISF it was made from', async () => {
@@ -432,7 +432,7 @@ describe('the rest of the app knows a release', () => {
     const isf = await makeIsf(org.id, user.id);
     const entry = await makeEntry(org.id, user.id, filerCode, { filingId: isf.id });
     await transmitReleaseNative({ docId: entry.id, orgId: org.id, userId: user.id, acknowledgeWarnings: true });
-    expect(await deleteDraft('filing', isf.id, { orgId: org.id, userId: user.id })).toBe('entry_was_sent');
+    expect(await deleteDraft('filing', isf.id, { orgId: org.id, userId: user.id, via: 'APP' })).toBe('entry_was_sent');
   });
 
   it('the copy outside the server brings back both', async () => {
@@ -533,7 +533,7 @@ describe('what a second look found', () => {
       let deleting!: Promise<string>;
       await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM abi_documents WHERE id = ${entry.id}::uuid FOR UPDATE`;
-        deleting = deleteDraft(kind, kind === 'filing' ? isf.id : entry.id, { orgId: org.id, userId: user.id });
+        deleting = deleteDraft(kind, kind === 'filing' ? isf.id : entry.id, { orgId: org.id, userId: user.id, via: 'APP' });
         await new Promise((r) => setTimeout(r, 200)); // it now waits for the lock
         await tx.cargoRelease.create({ data: { orgId: org.id, abiDocumentId: entry.id, entryNumber: 'X', status: 'SENT', pendingAction: 'ADD' } });
       });

@@ -24,6 +24,7 @@ import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { editRecord, isStale, STALE } from '../services/editRecord.js';
+import { actorOf, record } from '../services/history/record.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
 import { AWB_PREFIX, AWB_SERIAL, normaliseHawb } from '../abi-engine/airAms/awb.js';
 import { allowedHouseActions, type HouseAction, type HouseState, type HouseStatus } from '../abi-engine/airAms/status.js';
@@ -173,10 +174,13 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
   }
   const { payload, ...awb } = parsed.data;
   try {
-    const bill = await prisma.airHouseWaybill.create({
-      data: { ...awb, orgId: req.user!.orgId, createdById: req.user!.id, payload: payload as Prisma.InputJsonValue },
+    const bill = await prisma.$transaction(async (tx) => {
+      const made = await tx.airHouseWaybill.create({
+        data: { ...awb, orgId: req.user!.orgId, createdById: req.user!.id, payload: payload as Prisma.InputJsonValue },
+      });
+      await record(tx, actorOf(req), { action: 'air_hawb.created', entityType: 'air_house_waybill', entityId: made.id });
+      return made;
     });
-    await audit(req, 'air_hawb.created', bill.id);
     res.status(201).json({ data: bill });
   } catch (err) {
     if (isDuplicate(err)) {
@@ -229,7 +233,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   }
   try {
     // Only an unchanged row is written, so an edit never lands on a bill mid-send.
-    const updated = await editRecord('air_house_waybills', bill.id, bill.orgId, req.body, (db) => db.airHouseWaybill.updateMany({
+    const updated = await editRecord('air_house_waybills', bill.id, actorOf(req), req.body, (db) => db.airHouseWaybill.updateMany({
       where: { id: bill.id, status: bill.status, version: bill.version },
       data: { ...awb, ...(payload ? { payload: payload as Prisma.InputJsonValue } : {}) },
     }));
@@ -244,14 +248,13 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
     }
     throw err;
   }
-  await audit(req, 'air_hawb.updated', bill.id);
   const fresh = await prisma.airHouseWaybill.findFirst({ where: { id: bill.id, orgId: req.user!.orgId } });
   res.json({ data: fresh, allowedActions: allowedHouseActions(stateOf(fresh!)), preview: previewOf(fresh!) });
 });
 
 // ─── DELETE /:id ── drafts only; anything CBP saw is cancelled with FRX ──
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
-  const outcome = await deleteDraft('air_house_waybill', String(req.params.id), { orgId: req.user!.orgId, userId: req.user!.id, ...getRequestMeta(req) });
+  const outcome = await deleteDraft('air_house_waybill', String(req.params.id), actorOf(req));
   if (outcome === 'not_found') res.status(404).json({ error: 'Air waybill not found' });
   else if (outcome === 'not_a_draft') res.status(409).json({ error: 'Only an unsent draft can be deleted; cancel a filed bill instead.', code: 'AIR_AMS_ACTION_NOT_ALLOWED' });
   else if (outcome === 'was_sent') res.status(409).json(WAS_SENT);

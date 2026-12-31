@@ -13,6 +13,7 @@ import { Router, Response } from 'express';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
+import { actorOf, record } from '../services/history/record.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -155,50 +156,49 @@ router.post('/:id/apply', async (req: AuthRequest, res: Response): Promise<void>
   const data = template.templateData as any;
 
   // Create a new draft filing pre-filled from the template
-  const filing = await prisma.filing.create({
-    data: {
-      orgId: req.user!.orgId,
-      createdById: req.user!.id,
-      filingType: template.filingType,
-      status: 'draft',
-      importerName: data.importerName ?? null,
-      importerNumber: data.importerNumber ?? null,
-      consigneeName: data.consigneeName ?? null,
-      consigneeNumber: data.consigneeNumber ?? null,
-      consigneeAddress: data.consigneeAddress ?? undefined,
-      manufacturer: data.manufacturer ?? undefined,
-      seller: data.seller ?? undefined,
-      buyer: data.buyer ?? undefined,
-      shipToParty: data.shipToParty ?? undefined,
-      containerStuffingLocation: data.containerStuffingLocation ?? undefined,
-      consolidator: data.consolidator ?? undefined,
-      scacCode: data.scacCode ?? null,
-      houseBillScac: data.houseBillScac ?? null,
-      foreignPortOfUnlading: data.foreignPortOfUnlading ?? null,
-      placeOfDelivery: data.placeOfDelivery ?? null,
-      bondType: data.bondType ?? null,
-      bondSuretyCode: data.bondSuretyCode ?? null,
-      // Who files it; null follows the organization's default.
-      isfFilerMode: data.isfFilerMode === 'SIGMA' || data.isfFilerMode === 'CLIENT' ? data.isfFilerMode : null,
-      isf5Data: data.isf5Data ?? undefined,
-      commodities: data.commodities ?? [],
-      containers: [], // Always empty — user fills per shipment
-      statusHistory: {
-        create: {
-          status: 'draft',
-          message: `Created from template: ${template.name}`,
-          changedById: req.user!.id,
+  const filing = await prisma.$transaction(async (tx) => {
+    const made = await tx.filing.create({
+      data: {
+        orgId: req.user!.orgId,
+        createdById: req.user!.id,
+        filingType: template.filingType,
+        status: 'draft',
+        importerName: data.importerName ?? null,
+        importerNumber: data.importerNumber ?? null,
+        consigneeName: data.consigneeName ?? null,
+        consigneeNumber: data.consigneeNumber ?? null,
+        consigneeAddress: data.consigneeAddress ?? undefined,
+        manufacturer: data.manufacturer ?? undefined,
+        seller: data.seller ?? undefined,
+        buyer: data.buyer ?? undefined,
+        shipToParty: data.shipToParty ?? undefined,
+        containerStuffingLocation: data.containerStuffingLocation ?? undefined,
+        consolidator: data.consolidator ?? undefined,
+        scacCode: data.scacCode ?? null,
+        houseBillScac: data.houseBillScac ?? null,
+        foreignPortOfUnlading: data.foreignPortOfUnlading ?? null,
+        placeOfDelivery: data.placeOfDelivery ?? null,
+        bondType: data.bondType ?? null,
+        bondSuretyCode: data.bondSuretyCode ?? null,
+        // Who files it; null follows the organization's default.
+        isfFilerMode: data.isfFilerMode === 'SIGMA' || data.isfFilerMode === 'CLIENT' ? data.isfFilerMode : null,
+        isf5Data: data.isf5Data ?? undefined,
+        commodities: data.commodities ?? [],
+        containers: [], // Always empty — user fills per shipment
+        statusHistory: {
+          create: {
+            status: 'draft',
+            message: `Created from template: ${template.name}`,
+            changedById: req.user!.id,
+          },
         },
       },
-    },
-  });
-
-  const meta = getRequestMeta(req);
-  writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action: 'filing.created_from_template', entityType: 'filing', entityId: filing.id,
-    newValue: { templateId: template.id, templateName: template.name, filingType: template.filingType },
-    ...meta,
+    });
+    await record(tx, actorOf(req), {
+      action: 'filing.created_from_template', entityType: 'filing', entityId: made.id,
+      details: { templateId: template.id, templateName: template.name, filingType: template.filingType },
+    });
+    return made;
   });
 
   res.status(201).json(filing);

@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => {
   const prisma = {
+    auditLog: { create: vi.fn() },
     $transaction: (run: (db: unknown) => Promise<unknown>) => run(prisma),
     airHouseWaybill: { findUnique: vi.fn(), updateMany: vi.fn() },
     airWaybillEvent: { create: vi.fn() },

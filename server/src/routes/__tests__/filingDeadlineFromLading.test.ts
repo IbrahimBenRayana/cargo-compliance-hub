@@ -4,8 +4,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const { prisma } = vi.hoisted(() => ({
   prisma: {
     filing: { findFirst: vi.fn(), findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 1 })), update: vi.fn(async () => ({})), create: vi.fn(async (a: { data: unknown }) => ({ id: 'f1', ...(a.data as object) })) },
-    $queryRaw: vi.fn(),
+    $queryRaw: vi.fn(async () => []),
     $transaction: vi.fn(),
+    auditLog: { create: vi.fn() },
   },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
