@@ -79,7 +79,7 @@ if (!(CONFIG.recordDelimiter in DELIMITERS)) {
   console.error(`mq-bridge: MQ_RECORD_DELIMITER must be lf|crlf|none, got '${CONFIG.recordDelimiter}'`);
   process.exit(1);
 }
-const { server, session } = createBridge({ mq, config: CONFIG, channels: CHANNELS });
+const { server, close } = createBridge({ mq, config: CONFIG, channels: CHANNELS });
 
 server.listen(CONFIG.port, () => {
   console.log(
@@ -90,7 +90,7 @@ server.listen(CONFIG.port, () => {
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     server.close(() => {
-      session.reset().finally(() => process.exit(0));
+      close().finally(() => process.exit(0));
     });
   });
 }

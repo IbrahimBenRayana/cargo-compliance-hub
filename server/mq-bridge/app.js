@@ -36,16 +36,21 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
 
   const DELIMITER = DELIMITERS[CONFIG.recordDelimiter];
   const session = new MqSession(mq, CONFIG);
+  /** DIS has a connection of its own: calls on one connection wait for each other, and a 14 MB send takes long enough to make a filing time out. */
+  const disSession = new MqSession(mq, CONFIG);
 
   /** Run an MQ operation; on failure reset the session so the next call reconnects. */
-  async function withSession(fn) {
+  async function using(s, fn) {
     try {
-      return await fn(session);
+      return await fn(s);
     } catch (err) {
-      await session.reset();
+      await s.reset();
       throw err;
     }
   }
+  const withSession = (fn) => using(session, fn);
+  /** A read blocks this whole process while a send on the same connection runs, so with DIS they take turns. */
+  const withChannel = (ch, fn) => (ch.name === 'dis' ? oneAtATime('dis connection', () => using(disSession, fn)) : withSession(fn));
 
   /** Two pulls of one queue share its browse position, so they take turns. A pull that hangs holds up the next only for a while. */
   const turns = new Map();
@@ -116,7 +121,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     'GET /health': async (_body, query) => {
       const ch = channelOf(query.get('channel'));
       try {
-        await withSession(async (s) => {
+        await withChannel(ch, async (s) => {
           await s.open(ch.send, false);
           await s.open(ch.receive, true);
         });
@@ -139,7 +144,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
         if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > ch.maxText) {
           return refused(400, `text must be the complete ${ch.name} message (non-empty string, up to ${ch.maxText} characters)`);
         }
-        const messageId = await withSession((s) => s.put(ch.send, body.text, body.correlationId));
+        const messageId = await withChannel(ch, (s) => s.put(ch.send, body.text, body.correlationId));
         return { status: 200, body: { messageId } };
       }
       if (!Array.isArray(body.lines) || body.lines.length === 0 || !body.lines.every((l) => typeof l === 'string')) {
@@ -183,7 +188,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
         : { msgId: m.msgId, lines: messageToLines(m.text), raw: m.raw });
       const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 0, 0), 60000);
       const max = Math.min(Math.max(Number(body.max) || 25, 1), 100);
-      const found = await oneAtATime(ch.receive, () => withSession(async (s) => {
+      const found = await oneAtATime(ch.receive, () => withChannel(ch, async (s) => {
         const out = { readable: [], unreadable: [], emptied: true };
         const deadline = Date.now() + timeoutMs;
         let first = await s.browseOne(ch.receive, true);
@@ -219,7 +224,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
       if (ids.length === 0 || ids.length > 100 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f]{48}$/.test(id))) {
         return refused(400, 'msgIds must be 1-100 hex MQ message ids (48 chars)');
       }
-      const result = await withSession(async (s) => {
+      const result = await withChannel(ch, async (s) => {
         const acked = [];
         const missing = [];
         for (const id of ids) ((await s.ackById(ch.receive, id)) ? acked : missing).push(id);
@@ -271,7 +276,7 @@ function createBridge({ mq, config: CONFIG, channels: CHANNELS, log = console.er
     }
   });
 
-  return { server, session };
+  return { server, close: () => Promise.all([session.reset(), disSession.reset()]) };
 }
 
 module.exports = { createBridge, DELIMITERS };

@@ -13,8 +13,8 @@ export type DisCheck = 'PASSED' | 'FAILED' | 'UNKNOWN';
 export type DisReview = 'ACCEPTED' | 'REJECTED' | 'UNDER_REVIEW' | 'UNKNOWN';
 
 export type DisAnswer =
-  | { kind: 'validation'; /** Ours. */ messageId: string; status: DisCheck; texts: string[]; documents: Array<{ documentId: string; status: DisCheck; texts: string[] }> }
-  | { kind: 'review'; /** Ours. */ documentId: string; status: DisReview; comment?: string; reason?: string };
+  | { kind: 'validation'; /** Ours. */ messageId: string; status: DisCheck; texts: string[]; documents: Array<{ /** CBP may leave out which. */ documentId?: string; status: DisCheck; texts: string[] }> }
+  | { kind: 'review'; /** Ours. */ documentId: string; fileName?: string; status: DisReview; comment?: string; reason?: string };
 
 export class DisReadError extends Error {
   constructor(message: string) {
@@ -46,13 +46,22 @@ const check = (result: unknown): { status: DisCheck; texts: string[] } => ({
   texts: [text(result, 'ProcessingStatusSummaryText'), ...list(result, 'ProcessingLogText')].filter((t): t is string => typeof t === 'string' && t !== ''),
 });
 
+/** The parser refuses more than the validator does, such as very deep nesting. */
+function parse(xml: string): unknown {
+  try {
+    return parser.parse(xml);
+  } catch (err) {
+    throw new DisReadError(`The answer cannot be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Throws DisReadError when it is not an answer we can use. */
 export function readDisAnswer(xml: string): DisAnswer {
   if (xml.length > MAX_LENGTH) throw new DisReadError('The answer is too long');
   // CBP uses neither, and both can make a reader fetch files or run out of memory.
   if (/<!(DOCTYPE|ENTITY)/i.test(xml)) throw new DisReadError('The answer has a document type');
   if (XMLValidator.validate(xml) !== true) throw new DisReadError('The answer is not valid XML');
-  const body = at(parser.parse(xml), 'MessageEnvelope', 'MessageBody');
+  const body = at(parse(xml), 'MessageEnvelope', 'MessageBody');
 
   const validation = at(body, 'MessageValidationResponse');
   if (validation !== undefined) {
@@ -62,9 +71,9 @@ export function readDisAnswer(xml: string): DisAnswer {
       kind: 'validation',
       messageId,
       ...check(at(validation, 'MessageLevelResult', 'MessageProcessingResult')),
-      documents: list(validation, 'DocumentLevelResult').flatMap((d) => {
+      documents: list(validation, 'DocumentLevelResult').map((d) => {
         const documentId = text(d, 'ProcessedDocumentHeader', 'DocumentID');
-        return documentId ? [{ documentId, ...check(at(d, 'DocumentProcessingResult')) }] : [];
+        return { ...(documentId && { documentId }), ...check(at(d, 'DocumentProcessingResult')) };
       }),
     };
   }
@@ -73,11 +82,13 @@ export function readDisAnswer(xml: string): DisAnswer {
   if (review !== undefined) {
     const documentId = text(review, 'DocumentHeader', 'DocumentID');
     if (!documentId) throw new DisReadError('The review does not say which document it is about');
+    const fileName = text(review, 'DocumentHeader', 'CompleteFileName');
     const comment = text(review, 'DocumentReviewResult', 'DocumentReviewComment');
     const reason = text(review, 'DocumentReviewResult', 'DocumentRejectReason');
     return {
       kind: 'review',
       documentId,
+      ...(fileName && { fileName }),
       status: oneOf(text(review, 'DocumentReviewResult', 'DocumentReviewStatus'), ['ACCEPTED', 'REJECTED', 'UNDER_REVIEW']),
       ...(comment && { comment }),
       ...(reason && { reason }),

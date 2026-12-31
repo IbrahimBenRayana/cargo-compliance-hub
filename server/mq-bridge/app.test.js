@@ -28,7 +28,7 @@ function fakeMq({ fail = {}, queue = [], hangOpens = 0 } = {}) {
     ConnxPromise: async () => { failing('connect'); return {}; },
     OpenPromise: async () => { failing('open'); if (calls.open <= hangOpens) await new Promise(() => {}); return {}; },
     DiscPromise: async () => { calls.disconnect++; },
-    PutPromise: async (_h, md) => { failing('put'); md.MsgId = Buffer.alloc(24, 7); },
+    PutPromise: async (_h, md, _pmo, buf) => { if (buf.includes('SLOW')) await new Promise((r) => setTimeout(r, 300)); failing('put'); md.MsgId = Buffer.alloc(24, 7); },
     GetSync: (_h, md, gmo, buf, cb) => {
       cursor = gmo.Options & MQC.MQGMO_BROWSE_FIRST ? 0 : cursor;
       const m = queue[cursor];
@@ -222,4 +222,23 @@ test('the larger limit is for DIS sends alone', () => withBridge({ queues: WITH_
   assert.equal((await post('/send?channel=dis', { channel: 'air', text: 'x' })).status, 400);
   assert.equal((await post('/send', { channel: 'air', text: 'x'.repeat(1024 * 1024 + 1) })).status, 400);
   assert.equal(mq.calls.put, 0);
+}));
+
+const ABI_AND_DIS = { MQ_SEND_QUEUE: 'IN', MQ_RECEIVE_QUEUE: 'OUT', MQ_DIS_SEND_QUEUE: 'DIN', MQ_DIS_RECEIVE_QUEUE: 'DOUT' };
+
+test('a slow document holds up no filing, and its own answers wait for it', () => withBridge({ queues: ABI_AND_DIS }, async ({ post, mq }) => {
+  const done = [];
+  const as = (name, p) => p.then((r) => { assert.equal(r.status, 200); done.push(name); });
+  const slow = as('document', post('/send?channel=dis', { channel: 'dis', text: 'SLOW' }));
+  await new Promise((r) => setTimeout(r, 50));
+  await Promise.all([slow, as('read', post('/browse', { channel: 'dis' })), as('filing', post('/send', SEND))]);
+  assert.deepEqual(done, ['filing', 'document', 'read']);
+  assert.equal(mq.calls.connect, 2);
+}));
+
+test('a refused document leaves the connection of the filings alone', () => withBridge({ queues: ABI_AND_DIS, fail: { put: (n) => (n === 2 ? mqError(2010) : null) } }, async ({ post, mq }) => {
+  await post('/send', SEND);
+  assert.equal((await post('/send?channel=dis', { channel: 'dis', text: 'x' })).reasonCode, 2010);
+  await post('/send', SEND);
+  assert.deepEqual([mq.calls.connect, mq.calls.disconnect], [2, 1]);
 }));

@@ -26,11 +26,21 @@ describe('readDisAnswer', () => {
     expect(readDisAnswer(xml)).toEqual({ kind: 'validation', messageId: 'MCL1', status: 'FAILED', texts: ['Bad header'], documents: [] });
   });
 
+  it('keeps a refused document of which CBP does not say which', () => {
+    const xml = validation(result('PASSED', 'OK'), result('FAILED', 'Bad label')).replace(/<DIS:ProcessedDocumentHeader>.*<\/DIS:ProcessedDocumentHeader>/, '');
+    expect(schemaProblems(xml)).toEqual([]);
+    expect(readDisAnswer(xml)).toMatchObject({ documents: [{ status: 'FAILED', texts: ['Bad label'] }] });
+  });
+
+  it('says so of XML that is valid but cannot be read', () => {
+    for (const bad of ['<a>'.repeat(150) + '</a>'.repeat(150), '<constructor>x</constructor>', '<a><__proto__>x</__proto__></a>']) expect(() => readDisAnswer(bad)).toThrow(DisReadError);
+  });
+
   it('reads a review, with and without a reason', () => {
     const rejected = review('<DIS:DocumentReviewStatus>REJECTED</DIS:DocumentReviewStatus><DIS:DocumentReviewComment>Page 2 is black</DIS:DocumentReviewComment><DIS:DocumentRejectReason>POOR_IMAGE_QUALITY</DIS:DocumentRejectReason>');
     expect(schemaProblems(rejected)).toEqual([]);
-    expect(readDisAnswer(rejected)).toEqual({ kind: 'review', documentId: 'MCLD-1', status: 'REJECTED', comment: 'Page 2 is black', reason: 'POOR_IMAGE_QUALITY' });
-    expect(readDisAnswer(review('<DIS:DocumentReviewStatus>UNDER_REVIEW</DIS:DocumentReviewStatus>'))).toEqual({ kind: 'review', documentId: 'MCLD-1', status: 'UNDER_REVIEW' });
+    expect(readDisAnswer(rejected)).toEqual({ kind: 'review', documentId: 'MCLD-1', fileName: 'MCLD-1.pdf', status: 'REJECTED', comment: 'Page 2 is black', reason: 'POOR_IMAGE_QUALITY' });
+    expect(readDisAnswer(review('<DIS:DocumentReviewStatus>UNDER_REVIEW</DIS:DocumentReviewStatus>'))).toEqual({ kind: 'review', documentId: 'MCLD-1', fileName: 'MCLD-1.pdf', status: 'UNDER_REVIEW' });
   });
 
   it('does not take a status it does not know for a pass', () => {
