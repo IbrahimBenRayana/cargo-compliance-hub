@@ -13,7 +13,7 @@ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect()
 const CLIENT = { id: 'c1', version: 1, name: 'Acme Imports', legalForm: 'LLC' } as Client;
 const power = (over: Partial<PowerOfAttorney> = {}): PowerOfAttorney => ({
   id: 'p1', version: 4, kind: 'GENERAL', scope: null, signerName: 'Ann Owner', signerTitle: 'President', signedOn: '2025-03-01', expiresOn: null, revokedOn: null, revokedNote: null,
-  status: 'valid', lastDay: null, twoYearLimit: false, files: [{ id: 'f1', fileName: 'poa.pdf', size: 10, revocation: false }], ...over,
+  status: 'valid', lastDay: null, twoYearLimit: false, keepUntil: null, files: [{ id: 'f1', fileName: 'poa.pdf', size: 10, revocation: false }], ...over,
 });
 const refuse = (body: object) => Object.assign(new Error('refused'), { body });
 const show = (role = 'admin', client = CLIENT) => render(

@@ -61,6 +61,7 @@ function PowerRow({ client, power: p, role, onOpen }: { client: Client; power: P
           <p className="break-words text-[13px] font-medium">{title}</p>
           <p className="mt-0.5 break-words text-[12.5px] text-muted-foreground">Signed {day(p.signedOn)} by {p.signerName}{p.signerTitle && `, ${p.signerTitle}`}</p>
           {p.revokedNote && <p className="mt-0.5 break-words text-[12.5px] text-muted-foreground">{p.revokedNote}</p>}
+          {p.keepUntil && <p className="mt-0.5 text-[12.5px] text-muted-foreground">Keep it until at least {day(p.keepUntil)}, and for five years after you last did business for this client.</p>}
           {p.twoYearLimit && p.status !== 'revoked' && <p className="mt-0.5 text-[12.5px] text-muted-foreground">From a partnership: two years at most.</p>}
         </div>
         <StatusPill tone={tone}>{words(p)}</StatusPill>

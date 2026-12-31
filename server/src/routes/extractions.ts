@@ -29,6 +29,7 @@ import { DocLimitError, usageFor } from '../services/docExtraction/limits.js';
 import {
   deleteExtraction, getExtraction, listExtractions, pageImagePath, recordDecisions, submitExtraction, uploadsDir, type StoredExtraction,
 } from '../services/docExtraction/store.js';
+import { actorOf } from '../services/history/record.js';
 import { seesRollout } from '../services/rollout.js';
 
 const router = Router();
@@ -241,7 +242,7 @@ router.post('/:id/decisions', async (req: AuthRequest, res: Response): Promise<v
       res.status(400).json({ error: 'The decisions are not in the expected form.' });
       return;
     }
-    const row = await recordDecisions(id.data, { orgId: req.user!.orgId, userId: req.user!.id }, body.data);
+    const row = await recordDecisions(id.data, actorOf(req), body.data);
     if (!row) {
       res.status(404).json({ error: 'Extraction not found' });
       return;

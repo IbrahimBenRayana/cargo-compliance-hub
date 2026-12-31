@@ -66,6 +66,7 @@ vi.mock('../../../config/database.js', () => {
       },
     },
     filingDocument: { findMany: async () => [], create: async ({ data }: Row) => { const row = { id: id(), ...data }; db.filingDocuments.push(row); return row; } },
+    document: { update: async () => ({}) }, auditLog: { create: async () => ({}) },
     // Deliberately no `update`: nothing in extraction may write a filing's fields.
     filing: { findFirst: async ({ where }: Row) => db.filings.find((f) => matches(f, where)) ?? null },
     htsRateLine: { findFirst: async ({ where }: Row) => (db.hts.some((h) => h.startsWith(where.htsNumber.startsWith)) ? { htsNumber: 'x' } : null) },
@@ -313,6 +314,21 @@ describe('deleteExtraction', () => {
     expect(await getExtraction(row.id, ORG)).not.toBeNull();
     expect(existsSync(path.join(uploadsDir(), 'bill.bin'))).toBe(true);
     expect(db.filingDocuments).toHaveLength(2);
+  });
+
+  it.each(['deleted by hand', 'swept'])('applied to a filing just before it is %s: the files stay', async (how) => {
+    const row = await start();
+    db.extractions.find((e) => e.id === row.id)!.expiresAt = new Date(0);
+    const { prisma } = await import('../../../config/database.js');
+    const real = prisma.documentExtraction.deleteMany;
+    const between = vi.spyOn(prisma.documentExtraction, 'deleteMany').mockImplementationOnce((async (q: never) => {
+      await recordDecisions(row.id, { orgId: ORG, userId: 'user-1' }, { filingId: 'filing-a', decisions: [] });
+      return real(q);
+    }) as never);
+    if (how === 'swept') await sweepExtractions(); else expect(await deleteExtraction(row.id, ORG)).toBe('applied');
+    between.mockRestore();
+    expect(db.filingDocuments).toHaveLength(2);
+    expect(existsSync(path.join(uploadsDir(), 'bill.bin'))).toBe(true);
   });
 
   it('does nothing for another organization', async () => {

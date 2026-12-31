@@ -8,7 +8,7 @@ const PNG_1x1 = Buffer.from(
 );
 
 test.describe('Filing documents', () => {
-  test('upload a document to a filing, see it listed, then delete it', async ({ page }) => {
+  test('upload a document to a filing, see it listed, then take it away', async ({ page }) => {
     // Open a filing's detail page via the shipments list.
     await gotoAuthed(page, '/shipments');
     await page.locator('table tbody tr a[href^="/shipments/"]').first().click();
@@ -16,25 +16,25 @@ test.describe('Filing documents', () => {
 
     const fileName = `e2e-upload-${Date.now()}.png`;
 
-    // Open the upload dialog and attach the file.
-    await page.getByRole('button', { name: /^Upload$/ }).first().click();
-    const dialog = page.getByRole('dialog').filter({ hasText: /Upload Document/i });
-    await expect(dialog).toBeVisible();
-    await dialog.locator('input[type="file"]').setInputFiles({
-      name: fileName,
-      mimeType: 'image/png',
-      buffer: PNG_1x1,
-    });
-    await dialog.getByRole('button', { name: /^Upload$/ }).click();
+    const documents = page.getByRole('region', { name: 'Documents' });
+    await documents.getByRole('button', { name: 'Add documents' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'image/png', buffer: PNG_1x1 });
+    await dialog.getByLabel(fileName).selectOption('other');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(documents.getByText(fileName)).toBeVisible({ timeout: 15000 });
 
-    // Confirmation toast + the document appears in the list.
-    await expect(page.getByText(/file\(s\) uploaded/i)).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText(fileName)).toBeVisible();
-
-    // Clean up: delete the document we just uploaded.
-    const docRow = page.locator('div', { hasText: fileName }).filter({ has: page.getByRole('button', { name: /Delete/i }) }).last();
-    await docRow.getByRole('button', { name: /Delete/i }).first().click();
-    await page.getByRole('alertdialog').getByRole('button', { name: /^Delete$/i }).click();
-    await expect(page.getByText(fileName)).toHaveCount(0, { timeout: 15000 });
+    // Clean up. On a filing that was sent it can only be marked as replaced.
+    const remove = documents.getByRole('button', { name: `Remove ${fileName}` });
+    if (await remove.isVisible()) {
+      await remove.click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+      await expect(documents.getByText(fileName)).toHaveCount(0, { timeout: 15000 });
+    } else {
+      await documents.getByRole('button', { name: `Mark ${fileName} as replaced` }).click();
+      await dialog.getByRole('textbox').fill('Added by a test');
+      await dialog.getByRole('button', { name: 'Mark as replaced' }).click();
+      await expect(documents.getByText('Added by a test')).toHaveCount(1, { timeout: 15000 });
+    }
   });
 });

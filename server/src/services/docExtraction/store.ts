@@ -14,6 +14,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
+import { record, type HistoryActor } from '../history/record.js';
 import { extractForIsf, ExtractionRefused } from './index.js';
 import { reserve } from './limits.js';
 import { readerModel } from './read.js';
@@ -203,7 +204,7 @@ export interface Decision {
  * extraction already belongs to a different filing.
  */
 export async function recordDecisions(
-  id: string, who: { orgId: string; userId: string }, input: { filingId?: string; decisions: Decision[] },
+  id: string, who: { orgId: string; userId: string } & Partial<HistoryActor>, input: { filingId?: string; decisions: Decision[] },
 ): Promise<StoredExtraction | null> {
   const row = await getExtraction(id, who.orgId);
   if (!row) return null;
@@ -214,26 +215,31 @@ export async function recordDecisions(
     const filing = await prisma.filing.findFirst({ where: { id: filingId, orgId: who.orgId }, select: { id: true } });
     if (!filing) return null;
   }
-  await prisma.$transaction(async (tx) => {
-    if (filingId) {
-      for (const d of row.documents.filter((x) => !x.filingDocumentId)) {
-        const attached = await tx.filingDocument.create({
-          data: {
-            filingId, uploadedById: who.userId, fileName: d.fileName, fileType: d.fileType, fileSizeBytes: d.fileSizeBytes,
-            storagePath: d.storagePath, documentType: FILING_DOCUMENT_TYPE[d.detectedType ?? ''] ?? 'other',
-          },
-        });
-        await tx.extractionDocument.updateMany({ where: { id: d.id, extractionId: id }, data: { filingDocumentId: attached.id } });
-      }
-    }
-    await tx.documentExtraction.updateMany({
-      where: { id, orgId: who.orgId },
+  const saved = await prisma.$transaction(async (tx) => {
+    // First, so that it is held: a delete or another save at the same moment waits, and then sees this one.
+    const { count } = await tx.documentExtraction.updateMany({
+      where: { id, orgId: who.orgId, ...(filingId ? { OR: [{ filingId: null }, { filingId }] } : {}) },
       data: {
         decisions: input.decisions as unknown as Prisma.InputJsonValue,
         ...(filingId ? { filingId, appliedAt: row.appliedAt ?? new Date(), expiresAt: null } : {}),
       },
     });
+    if (count === 0) return false;
+    if (!filingId) return true;
+    const files = [];
+    for (const d of (await tx.documentExtraction.findFirst({ where: { id, orgId: who.orgId }, include: WITH_DOCUMENTS }))!.documents.filter((x) => !x.filingDocumentId)) {
+      const documentType = FILING_DOCUMENT_TYPE[d.detectedType ?? ''] ?? 'other';
+      const attached = await tx.filingDocument.create({
+        data: { filingId, uploadedById: who.userId, fileName: d.fileName, fileType: d.fileType, fileSizeBytes: d.fileSizeBytes, storagePath: d.storagePath, documentType },
+      });
+      await tx.document.update({ where: { id: attached.id }, data: { sha256: d.sha256 } });
+      await tx.extractionDocument.updateMany({ where: { id: d.id, extractionId: id }, data: { filingDocumentId: attached.id } });
+      files.push({ id: attached.id, name: d.fileName, type: documentType });
+    }
+    if (files.length > 0) await record(tx, { via: 'APP', ...who }, { action: 'document.uploaded', entityType: 'filing', entityId: filingId, details: { files } });
+    return true;
   });
+  if (!saved) return null;
   return getExtraction(id, who.orgId);
 }
 
@@ -259,7 +265,9 @@ export async function deleteExtraction(id: string, orgId: string): Promise<'dele
   const row = await getExtraction(id, orgId);
   if (!row) return 'not_found';
   if (row.appliedAt) return 'applied';
-  await prisma.documentExtraction.deleteMany({ where: { id, orgId, appliedAt: null } });
+  const { count } = await prisma.documentExtraction.deleteMany({ where: { id, orgId, appliedAt: null } });
+  // Applied to a filing in between: the files are the filing's now.
+  if (count === 0) return (await getExtraction(id, orgId)) ? 'applied' : 'not_found';
   await removeFiles(row);
   return 'deleted';
 }
@@ -278,8 +286,8 @@ export async function sweepExtractions(now = new Date()): Promise<{ timedOut: nu
     where: { expiresAt: { lt: now }, appliedAt: null }, include: WITH_DOCUMENTS, take: 200,
   });
   for (const row of expired) {
-    await prisma.documentExtraction.deleteMany({ where: { id: row.id, appliedAt: null } });
-    await removeFiles(row);
+    const { count } = await prisma.documentExtraction.deleteMany({ where: { id: row.id, appliedAt: null } });
+    if (count === 1) await removeFiles(row);
   }
   return { timedOut: stuck.count, expired: expired.length };
 }

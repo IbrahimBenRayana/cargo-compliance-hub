@@ -8,6 +8,7 @@
 import type { ClientImporterCheck } from '@prisma/client';
 import { z } from 'zod';
 import { clientRecords, day, pastDay, text, type Owner, type RecordFile } from './clientRecords.js';
+import { fiveYearsOn } from '../documents/keepUntil.js';
 import { asDay, today } from './powerDates.js';
 
 /** The kinds of records CBP names for this check, in the rule and in its November 2026 guide. */
@@ -44,13 +45,6 @@ export const checkSchema = z.object({
   ...c, basis: c.result === 'QUALIFIES' ? c.basis : null, otherRecords: c.records.includes('OTHER') ? c.otherRecords : null,
 })).and(goesWith);
 export type CheckInput = z.output<typeof checkSchema>;
-
-function fiveYearsOn(d: Date) {
-  const then = new Date(d);
-  // February 29 becomes March 1: never a day short.
-  then.setUTCFullYear(d.getUTCFullYear() + 5);
-  return then;
-}
 
 function view(c: ClientImporterCheck, _client: Owner, files: RecordFile[]) {
   const due = !!c.nextCheckOn && c.nextCheckOn <= today();

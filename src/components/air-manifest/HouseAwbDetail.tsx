@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { airManifestApi, type AirHouseAction, type AirHouseDetail } from '@/api/client';
 import { HouseAwbForm } from './HouseAwbForm';
 import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { FilingDocuments } from '@/components/documents/FilingDocuments';
 import { WhoDidWhat } from '@/components/history/WhoDidWhat';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
 import { ASKING } from '@/components/approvals/words';
@@ -288,6 +289,7 @@ export function HouseAwbDetail({ id }: { id: string }) {
         )}
       </section>
 
+      <FilingDocuments kind="air_house_waybill" id={bill.id} rev={bill.updatedAt} />
       <WhoDidWhat kind="air_house_waybill" id={bill.id} rev={bill.updatedAt} />
     </div>
   );
