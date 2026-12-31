@@ -1,6 +1,7 @@
 /** A line of a filing's history in words: who, what else there is to say, and each change. */
 import { auditWords } from './auditWords.js';
-import { formatDay, INBOND_EVENT_ACTION_MAP, isfFieldLabel, type HistoryLine } from './parts.js';
+import type { HistoryLine } from './line.js';
+import { formatDay, INBOND_EVENT_ACTION_MAP, isfFieldLabel } from './parts.js';
 
 const FIELDS: Record<string, string> = { client_id: 'Client', filing_type: 'Filing type', isf_filer_mode: 'ISF filer', entry_type: 'Entry type', mawb_prefix: 'Master air waybill prefix', mawb_serial: 'Master air waybill number', hawb_number: 'House air waybill', place_of_delivery: 'Place of delivery', scope: 'What needs approval', emergencySend: 'Sending without approval in an emergency', licenceNumber: 'Licence number', stops: 'Warnings that stop a send', numbers: 'Importer numbers' };
 const VERDICTS: Record<string, string> = { ACCEPTED: 'Accepted', REJECTED: 'Rejected', WARNINGS: 'Accepted with warnings', CONDITIONAL: 'Not final yet' };

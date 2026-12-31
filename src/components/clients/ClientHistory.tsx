@@ -1,4 +1,5 @@
 /** What there is of a client beside its details: its filings, its documents, and who changed its file. */
+import { AuditPack } from '@/components/audit-pack/AuditPack';
 import { sizeOf, typeWords } from '@/components/documents/documentWords';
 import { saveFile } from '@/lib/saveFile';
 import { useEffect, useState } from 'react';
@@ -26,8 +27,8 @@ const NOTE = 'text-[12.5px] text-muted-foreground';
 const LINK = 'outline-none can-hover:hover:underline focus-visible:underline';
 
 /** One page of a list, and what to say when there is none. `what`: "filings". */
-function Listing<T extends { id: string }>({ title, about, what, none, list, page, onPage, filter, children }: {
-  title: string; about: string; what: string; none: string; list: UseQueryResult<PageOf<T>>; page: number; onPage: (page: number) => void; filter?: React.ReactNode; children: (rows: T[]) => React.ReactNode;
+function Listing<T extends { id: string }>({ title, about, what, none, list, page, onPage, filter, action, children }: {
+  action?: React.ReactNode; title: string; about: string; what: string; none: string; list: UseQueryResult<PageOf<T>>; page: number; onPage: (page: number) => void; filter?: React.ReactNode; children: (rows: T[]) => React.ReactNode;
 }) {
   const { data } = list;
   const last = data?.pagination.totalPages ?? 1;
@@ -36,9 +37,12 @@ function Listing<T extends { id: string }>({ title, about, what, none, list, pag
   const busy = list.isFetching && list.isPlaceholderData;
   return (
     <section aria-label={title} className="relative mx-auto w-full max-w-[1080px] overflow-hidden rounded-xl border border-border/70 bg-card shadow-card">
-      <div className="px-4 py-4 sm:px-6">
-        <h2 className="text-[14px] font-semibold">{title}</h2>
-        <p className={cn('mt-1 max-w-[70ch]', NOTE)}>{about}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4 sm:px-6">
+        <div className="min-w-0 flex-1 basis-56">
+          <h2 className="text-[14px] font-semibold">{title}</h2>
+          <p className={cn('mt-1 max-w-[70ch]', NOTE)}>{about}</p>
+        </div>
+        {action}
       </div>
       {filter && <div className="border-b border-border sm:px-2">{filter}</div>}
       {busy && <div className="dash-progress" role="progressbar" aria-label={`Loading ${what}`} />}
@@ -121,7 +125,7 @@ export function ClientDocuments({ clientId, role }: { clientId: string; role: st
   };
   return (
     <Listing
-      title="Documents" what="documents" none="No documents yet." list={list} page={page} onPage={setPage}
+      title="Documents" what="documents" action={<AuditPack of={{ client: clientId }} />} none="No documents yet." list={list} page={page} onPage={setPage}
       about={`The files on this client's powers of attorney, importer checks, bonds, suppliers and filings.${can(role).canEdit ? ' Add a file on the filing, or under Details on the power of attorney, check or bond.' : ''}`}
     >
       {(rows) => rows.map((d) => (

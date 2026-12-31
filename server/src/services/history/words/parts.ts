@@ -1,12 +1,8 @@
 /**
  * What auditWords.ts and historyWords.ts need around them. Those two are copies of the files in src/lib, for text
  * that is made on the server; src/lib/__tests__/serverWords.test.ts fails when they, or the names here, differ.
+ * It imports nothing: that test belongs to the web app.
  */
-import type { HistoryLine as Line } from '../read.js';
-
-/** As it reaches the screen: with the time as text. */
-export type HistoryLine = Omit<Line, 'at'> & { at: string };
-
 /** "Dec 20, 2025", for a day kept as midnight UTC. */
 export const formatDay = (iso: string): string => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
