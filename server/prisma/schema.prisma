@@ -72,6 +72,7 @@ model Organization {
   filingApprovers   FilingApprover[]
   filingApprovals   FilingApproval[]
 
+  cbpStatements CbpStatement[]
   @@map("organizations")
   cbpConfig        OrgCbpConfig?
   importerProfiles ImporterProfile[]
@@ -1400,6 +1401,7 @@ model AbiDocument {
   disSubmissions DisSubmission[]
   pgaStatusEvents PgaStatusEvent[]
 
+  statementEntries CbpStatementEntry[]
   @@index([orgId, status])
   @@index([mbolNumber])
   @@index([clientId])
@@ -2485,4 +2487,142 @@ model FilingApproval {
   @@index([entityType, entityId])
   @@index([orgId, status])
   @@map("filing_approvals")
+}
+
+/**
+ * A CBP daily, periodic daily or periodic monthly statement (PF, MS), as CBP
+ * last sent it (docs/specs/cbp-ach.md). One row per statement number and
+ * environment; a final or a changed statement updates it and, when what is
+ * due changes, raises its version. orgId is null while it is held for staff:
+ * its entries are not all one org's, or it is under our own filer code.
+ * Amounts are cents; null is "CBP left it blank", never 0.
+ */
+model CbpStatement {
+  id                String    @id @default(uuid()) @db.Uuid
+  environment       String    @db.VarChar(4)
+  orgId             String?   @map("org_id") @db.Uuid
+  heldReason        String?   @map("held_reason") @db.VarChar(200)
+  /**
+   * DAILY | PERIODIC_DAILY | PERIODIC_MONTHLY.
+   */
+  kind              String    @db.VarChar(16)
+  statementNumber   String    @map("statement_number") @db.VarChar(10)
+  filerCode         String?   @map("filer_code") @db.VarChar(3)
+  processingPort    String?   @map("processing_port") @db.VarChar(4)
+  printDate         DateTime? @map("print_date") @db.Date
+  /**
+   * Periodic monthly only.
+   */
+  dueDate           DateTime? @map("due_date") @db.Date
+  /**
+   * PRELIMINARY | FINAL.
+   */
+  stage             String    @db.VarChar(12)
+  amountDueCents    BigInt?   @map("amount_due_cents")
+  amountPaidCents   BigInt?   @map("amount_paid_cents")
+  /**
+   * Duty, taxes, fees and counts as CBP gave them (abi-engine/statements StatementTotals).
+   */
+  preliminaryTotals Json?     @map("preliminary_totals")
+  finalTotals       Json?     @map("final_totals")
+  /**
+   * Raised when CBP sends a statement whose amount due or entries differ.
+   */
+  version           Int       @default(1)
+  firstMessageId    String    @map("first_message_id") @db.Uuid
+  latestMessageId   String    @map("latest_message_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  org       Organization?        @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  entries   CbpStatementEntry[]
+  rollups   CbpStatementRollup[] @relation("MonthlyRollups")
+  onMonthly CbpStatementRollup[] @relation("PeriodicDailyOnMonthly")
+
+  @@unique([environment, statementNumber])
+  @@index([orgId, printDate])
+  @@map("cbp_statements")
+}
+
+/**
+ * An entry summary on a daily or periodic daily statement (PF Q1, Q2, QA).
+ */
+model CbpStatementEntry {
+  id                   String    @id @default(uuid()) @db.Uuid
+  statementId          String    @map("statement_id") @db.Uuid
+  entryFilerCode       String    @map("entry_filer_code") @db.VarChar(3)
+  /**
+   * 8 characters: 7 digits and the check digit.
+   */
+  entryNumber          String    @map("entry_number") @db.VarChar(8)
+  abiDocumentId        String?   @map("abi_document_id") @db.Uuid
+  port                 String?   @db.VarChar(4)
+  importerNumber       String?   @map("importer_number") @db.VarChar(12)
+  entryType            String?   @map("entry_type") @db.VarChar(2)
+  brokerReference      String?   @map("broker_reference") @db.VarChar(9)
+  dutyCents            BigInt?   @map("duty_cents")
+  taxCents             BigInt?   @map("tax_cents")
+  deferredTax          Boolean?  @map("deferred_tax")
+  addCents             BigInt?   @map("add_cents")
+  cvdCents             BigInt?   @map("cvd_cents")
+  /**
+   * 2, 3, 5 daily; 6, 7, 8 periodic daily.
+   */
+  paymentTypeIndicator String?   @map("payment_type_indicator") @db.VarChar(1)
+  /**
+   * Y: in the amount due. N: not paid on this statement.
+   */
+  payIndicator         String?   @map("pay_indicator") @db.VarChar(1)
+  addIndicator         String?   @map("add_indicator") @db.VarChar(1)
+  cvdIndicator         String?   @map("cvd_indicator") @db.VarChar(1)
+  /**
+   * [{ classCode, cents }]
+   */
+  fees                 Json      @default("[]")
+  /**
+   * CBP took it off the statement (Q7).
+   */
+  deletedAt            DateTime? @map("deleted_at") @db.Timestamptz()
+  /**
+   * ABI (the filer's statement update) or CBP.
+   */
+  deletedSource        String?   @map("deleted_source") @db.VarChar(3)
+
+  statement   CbpStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  abiDocument AbiDocument? @relation(fields: [abiDocumentId], references: [id], onDelete: SetNull)
+
+  @@unique([statementId, entryFilerCode, entryNumber])
+  @@index([abiDocumentId])
+  @@map("cbp_statement_entries")
+}
+
+/**
+ * A periodic daily statement listed on a periodic monthly statement (MS Q1, Q2, QA).
+ */
+model CbpStatementRollup {
+  id                       String    @id @default(uuid()) @db.Uuid
+  monthlyStatementId       String    @map("monthly_statement_id") @db.Uuid
+  statementNumber          String    @map("statement_number") @db.VarChar(10)
+  /**
+   * That periodic daily statement's own row, when we have it.
+   */
+  periodicDailyStatementId String?   @map("periodic_daily_statement_id") @db.Uuid
+  port                     String?   @db.VarChar(4)
+  /**
+   * The day CBP processed its RM.
+   */
+  presentationDate         DateTime? @map("presentation_date") @db.Date
+  dutyCents                BigInt?   @map("duty_cents")
+  taxCents                 BigInt?   @map("tax_cents")
+  addCents                 BigInt?   @map("add_cents")
+  cvdCents                 BigInt?   @map("cvd_cents")
+  amountCents              BigInt?   @map("amount_cents")
+  fees                     Json      @default("[]")
+
+  monthly       CbpStatement  @relation("MonthlyRollups", fields: [monthlyStatementId], references: [id], onDelete: Cascade)
+  periodicDaily CbpStatement? @relation("PeriodicDailyOnMonthly", fields: [periodicDailyStatementId], references: [id], onDelete: SetNull)
+
+  @@unique([monthlyStatementId, statementNumber])
+  @@index([periodicDailyStatementId])
+  @@map("cbp_statement_rollups")
 }

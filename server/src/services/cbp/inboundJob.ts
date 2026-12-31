@@ -19,6 +19,7 @@ import { manifestQueryHandler } from './nativeManifestQuery.js';
 import { airAmsHandler, airEnvelopeKeys } from './airAmsVerdicts.js';
 import { disEnvelopeKeys, disHandler } from '../dis/answers.js';
 import type { AnswersRead } from './unanswered.js';
+import { readStoredStatements, statementHandler } from './statements.js';
 
 export function inboundEnvironment(): InboundEnvironment {
   if (cbpTrafficConfig.transport === 'mock') return 'MOCK';
@@ -28,13 +29,14 @@ export function inboundEnvironment(): InboundEnvironment {
 /**
  * Handlers per environment, first claim wins: replies to our manifest
  * queries, our other tagged transmissions, in-bond status notifications by
- * in-bond number, then cert-console scenarios (CERT only), then unsolicited
- * messages by ISF transaction / entry number.
+ * in-bond number, then cert-console scenarios (CERT only), then CBP's
+ * statements (PF, MS), then unsolicited messages by ISF transaction / entry
+ * number.
  */
 function handlersFor(environment: InboundEnvironment): InboundHandler[] {
   return environment === 'PROD'
-    ? [manifestQueryHandler, taggedTransmissionHandler, inbondStatusHandler, currencyRateHandler, businessKeyHandler]
-    : [manifestQueryHandler, taggedTransmissionHandler, inbondStatusHandler, certInboundHandler, currencyRateHandler, businessKeyHandler];
+    ? [manifestQueryHandler, taggedTransmissionHandler, inbondStatusHandler, currencyRateHandler, statementHandler, businessKeyHandler]
+    : [manifestQueryHandler, taggedTransmissionHandler, inbondStatusHandler, certInboundHandler, currencyRateHandler, statementHandler, businessKeyHandler];
 }
 
 export interface InboundRun {
@@ -100,6 +102,20 @@ export function answersRead(run: InboundRun | null): AnswersRead {
 
 let running: Promise<InboundRun> | null = null;
 
+/** Statements that came before statements were read, or while held: read again once after each start. */
+let storedStatementsRead = false;
+async function readStoredStatementsOnce(environment: InboundEnvironment): Promise<void> {
+  if (storedStatementsRead) return;
+  storedStatementsRead = true;
+  try {
+    const out = await readStoredStatements(environment);
+    if (out.read) logger.info({ environment, ...out }, '[CBP] Read statements stored earlier');
+  } catch (err) {
+    storedStatementsRead = false;
+    logger.error({ err, environment }, '[CBP] Could not read statements stored earlier; will retry');
+  }
+}
+
 export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRun> {
   if (running) return running;
   const environment = inboundEnvironment();
@@ -118,6 +134,7 @@ export function processInbound(opts?: { timeoutMs?: number }): Promise<InboundRu
       throw err;
     }
     const { dispatch, air, dis } = await handleStored();
+    await readStoredStatementsOnce(environment);
     return { pull, dispatch, ...(air && { air }), ...(dis && { dis }) };
   })().finally(() => {
     running = null;
