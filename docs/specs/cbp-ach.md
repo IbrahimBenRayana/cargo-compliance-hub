@@ -141,7 +141,7 @@ Tables (additive migration):
 - `cbp_statement_rollups` (MS only): the monthly statement, and each periodic daily statement on it with its presentation date and totals, linked to that statement's row.
 - `cbp_statement_authorizations`: statement, the statement version it was built from, method (DEBIT, CREDIT), amount in cents, payer (client or org), transmission id, status (DRY_RUN, QUEUED, SENT, UNKNOWN, ACCEPTED, REJECTED, NEGATED), CBP condition, date accepted, authorized_by, authorized_at. A unique index allows one row per statement in QUEUED, SENT, UNKNOWN or ACCEPTED. The PUN is not copied here; it is read from the payer at send time.
 
-Matching: the org is the one whose entries are on the statement. A statement whose entries belong to more than one org, or to none, is held for staff and shown to nobody else (Open Q10). A deletion (Q7) or a later version of a statement replaces what the app shows, and any authorization not yet sent is withdrawn.
+Matching: the org is the one whose entries are on the statement (PF), or whose periodic daily statements are on it (MS). A statement whose entries belong to more than one org, or to none, or that is under our own filer code, is held for staff and shown to nobody else (Open Q10). A held statement is stored, and its message stays in the list of messages that match no filing, so staff are told as for any other. Statements stored before this was built are read once after each start. A deletion (Q7) or a later version of a statement replaces what the app shows, and any authorization not yet sent is withdrawn.
 
 ### Statements in the app
 
@@ -187,7 +187,7 @@ Every authorization starts as a dry run: the PT record, the B-record with applic
 
 1. Statement record layouts and parser (PF, MS), tests against the chapter's own examples and synthetic messages built from the layouts. A real CERT message is used only in a local test, never committed. No schema.
 2. PZ parser, tests.
-3. Tables and inbound matching: PF, MS, PZ stored and linked; held when not one org. Staff console view.
+3. Tables and inbound matching: PF and MS stored and linked; held when not one org. PZ links to an authorization, so it comes with task 6. The staff view comes with task 4.
 4. Entry page and Statements page (read only).
 5. Client and org fields (method, PMS, branch, refund), PUN masked in the client API and encrypted at rest, wizard suggestions and refusals, including no statement types under our filer codes.
 6. Dry-run authorization: build the PT record, show it, store DRY_RUN. No send route.
