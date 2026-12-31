@@ -6,7 +6,7 @@ import { toAeEntrySummaryInput } from '../payload/toAeInput.js';
 import { TYPE01_PAYLOAD_V2 } from './fixtures/type01PayloadV2.js';
 
 const correction = (disReferences?: string[], over: Partial<AeEntrySummaryInput> = {}): AeEntrySummaryInput => ({
-  ...toAeEntrySummaryInput(parseAbiPayloadV2(TYPE01_PAYLOAD_V2)), action: 'R', cargoReleaseCertification: true,
+  ...toAeEntrySummaryInput(parseAbiPayloadV2(TYPE01_PAYLOAD_V2), 'R'), cargoReleaseCertification: true,
   cargoEntities: [{ code: 'BY', identifier: { qualifier: 'EI', value: '12-3456789XX' } }], certifyContact: { name: 'JO SMITH', phone: '2025550100', disReferences }, ...over,
 });
 

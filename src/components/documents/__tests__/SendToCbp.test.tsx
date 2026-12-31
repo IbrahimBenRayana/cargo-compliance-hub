@@ -208,7 +208,7 @@ it('the approver reads who else gets it', () => {
   expect(screen.getByText(/invoice\.pdf/).textContent).toBe('Packing list: invoice.pdf. Also for: EPA, DEA.');
 });
 
-const asks = (over: Partial<CbpRequest> = {}): CbpRequest => ({ key: 'UC-2-122826-S7P1', what: 'the entry summary package', number: 'S7P1', label: 'PACKING_LIST', otherType: null, askedOn: '2026-12-28', state: 'OPEN', ...over });
+const asks = (over: Partial<CbpRequest> = {}): CbpRequest => ({ key: 'UC-2-122826-S7P1', what: 'the entry summary package', number: 'S7P1', label: 'PACKING_LIST', otherType: null, askedOn: '2026-12-28', before: [], state: 'OPEN', ...over });
 const WORDS = 'the entry summary package, Dec 28, 2026, request S7P1';
 
 it('answers a request of CBP with the document one picks, its number already there', async () => {
@@ -216,7 +216,7 @@ it('answers a request of CBP with the document one picks, its number already the
   cbp.list.mockResolvedValue(about({ requests: [asks()] }));
   show();
   expect(await screen.findByText('Not answered yet')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: `Send a document for ${WORDS}` }));
+  fireEvent.click(screen.getByRole('button', { name: `Send documents: ${WORDS}` }));
   const pick = within(await screen.findByRole('dialog'));
   // Only what CBP takes.
   expect(pick.queryByRole('option', { name: 'notes.docx' })).toBeNull();
@@ -226,7 +226,7 @@ it('answers a request of CBP with the document one picks, its number already the
   fireEvent.click(pick.getByRole('button', { name: 'Continue' }));
   const form = within(await screen.findByRole('dialog', { name: /Send a document to CBP/ }));
   expect((form.getByLabelText('What it is') as HTMLSelectElement).value).toBe('PACKING_LIST');
-  expect((form.getByLabelText('Did CBP ask for it?') as HTMLSelectElement).selectedOptions[0].textContent).toBe(`Yes, for ${WORDS}`);
+  expect((form.getByLabelText('Did CBP ask for it?') as HTMLSelectElement).selectedOptions[0].textContent).toBe(`Yes, ${WORDS}`);
   await press(form);
   await waitFor(() => expect(cbp.send).toHaveBeenCalledWith('e1', expect.objectContaining({ documentId: 'd2', label: 'PACKING_LIST', request: { kind: 'notice', key: 'UC-2-122826-S7P1' } })));
 });
@@ -238,14 +238,14 @@ it('says where each request stands, and a viewer cannot answer', async () => {
   expect(await screen.findByText('Document sent, waiting for CBP')).toBeTruthy();
   expect(screen.getByText('CBP received a document for it')).toBeTruthy();
   expect(screen.getByText(/document type ZZ9/)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /^Send a document for/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Send (documents|another): / })).toBeNull();
 });
 
 it('says what to do when there is no document to answer with', async () => {
   docs.list.mockResolvedValue({ sent: true, keepUntil: null, data: [] });
   cbp.list.mockResolvedValue(about({ requests: [asks()] }));
   show();
-  fireEvent.click(await screen.findByRole('button', { name: /^Send a document for/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Send (documents|another): / }));
   expect(toast.info.mock.calls[0][0]).toContain('Add the document here first');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
@@ -262,4 +262,35 @@ it('goes ahead of a correction only when that is ticked, and only where there ca
 it('offers no correction where the app cannot send one', async () => {
   const dialog = await open();
   expect(dialog.queryByRole('checkbox', { name: /It supports a correction/ })).toBeNull();
+});
+
+it('leaves what it is open when CBP asked for another kind than this document', async () => {
+  cbp.list.mockResolvedValue(about({ requests: [asks()] })); // a packing list; the only document is an invoice
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: `Send documents: ${WORDS}` }));
+  const form = within(await screen.findByRole('dialog', { name: /Send a document to CBP/ }));
+  expect((form.getByLabelText('What it is') as HTMLSelectElement).value).toBe('');
+});
+
+it('says a better copy takes the place on the correction too', async () => {
+  cbp.list.mockResolvedValue(about({ canCorrect: true, sent: [was({ canReplace: true, correction: 'NEXT', state: 'RECEIVED' })] }));
+  const dialog = await open();
+  fireEvent.change(dialog.getByLabelText('In place of'), { target: { value: was().id } });
+  expect(dialog.getByText(/tells CBP about this one instead/)).toBeTruthy();
+  expect(dialog.queryByRole('checkbox', { name: /It supports a correction/ })).toBeNull();
+});
+
+it('still answers the request it was approved for after CBP sent that again with a number', async () => {
+  approved({ request: 'UNKNOWN', answers: 'UC-2-122826-' });
+  cbp.list.mockResolvedValue(about({ requests: [asks({ before: ['UC-2-122826-'] })] }));
+  const dialog = await open();
+  await dialog.findByLabelText('What it is');
+  await waitFor(() => expect((dialog.getByLabelText('Did CBP ask for it?') as HTMLSelectElement).selectedOptions[0].textContent).toBe(`Yes, ${WORDS}`));
+});
+
+it('never turns a request that is gone into a document nobody asked for', async () => {
+  approved({ request: 'UNKNOWN', answers: 'SO-96-gone' });
+  const dialog = await open();
+  await dialog.findByLabelText('What it is');
+  expect((dialog.getByLabelText('Did CBP ask for it?') as HTMLSelectElement).value).toBe('unknown');
 });

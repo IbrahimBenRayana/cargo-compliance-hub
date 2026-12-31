@@ -32,7 +32,7 @@ import { dataIncomplete, entryIncomplete } from './entryIncomplete.js';
 import { entryDeleteInput } from '../../abi-engine/payload/deleteInput.js';
 import { toAeEntrySummaryInput } from '../../abi-engine/payload/toAeInput.js';
 import { validateEntrySummary } from '../../abi-engine/validate/entrySummary.js';
-import { buildEntrySummary } from '../../abi-engine/ae/builder.js';
+import { buildEntrySummary, MAX_CARGO_REFERENCES } from '../../abi-engine/ae/builder.js';
 import { buildBatch } from '../../abi-engine/envelope/batch.js';
 import { RecordCodecError } from '../../abi-engine/records/codec.js';
 import type { AbiDocumentBody } from '../abi/types.js';
@@ -55,7 +55,9 @@ import { entryPga, payloadHasPga, pgaEnabledFor, pgaSendWarnings, type PgaSendWa
 
 const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: 'R', DELETE: 'D' };
 const APPROVAL_ACTION = { ADD: 'SEND', REPLACE: 'CORRECT', DELETE: 'CANCEL' } as const;
-interface CorrectionWarning { code: 'CORRECTION_DOCUMENT_UNCONFIRMED'; message: string }
+/** As many as fit, the last ones sent. */
+const namedNow = (waiting: CorrectionDocument[]) => waiting.slice(-MAX_CARGO_REFERENCES);
+interface CorrectionWarning { code: 'CORRECTION_DOCUMENT_UNCONFIRMED' | 'CORRECTION_DOCUMENTS_LEFT'; message: string }
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
  *  CATAIR note ee bars only 3x and 51, so 03 certifies like 01. */
 export const RELEASE_ENTRY_TYPES = new Set(['01', '03', '11']);
@@ -202,7 +204,7 @@ export async function buildNativeEntry(opts: {
   }
 
   const releaseRequested = RELEASE_ENTRY_TYPES.has(doc.entryType) && !released;
-  let documents: CorrectionDocument[] = [];
+  let waiting: CorrectionDocument[] = [];
   // Foreign invoice values become USD at CBP's certified rate (audit ENG-02).
   let conversions: CurrencyConversion[] = [];
   let usdBody: AbiDocumentBody;
@@ -268,7 +270,8 @@ export async function buildNativeEntry(opts: {
       const entities = releaseEntities(body);
       if ('missing' in entities) return { ok: false, httpStatus: 422, body: { error: entities.missing, code: 'ENTRY_DATA_INCOMPLETE' } };
       input.cargoReleaseCertification = true;
-      if (opts.action === 'REPLACE') documents = await correctionDocuments(prisma, doc.id);
+      if (opts.action === 'REPLACE') waiting = (await correctionDocuments(prisma, doc.id)).next;
+      const documents = namedNow(waiting);
       input.certifyContact = { name, phone, ...(documents.length > 0 && { disReferences: documents.map((d) => d.reference) }) };
       input.cargoEntities = entities.header;
       input.lines?.forEach((line, i) => { line.cargoEntities = [entities.lines[i]]; });
@@ -342,10 +345,12 @@ export async function buildNativeEntry(opts: {
   const differs: ReleaseDifference[] = differences.length > 0
     ? [{ code: 'DIFFERS_FROM_RELEASE', message: `This summary differs from the release CBP accepted: ${differences.join(', ')}. Check that the summary is right.` }]
     : [];
-  const unconfirmed: CorrectionWarning[] = documents.some((d) => !d.confirmed)
+  const documents = namedNow(waiting);
+  const aboutDocuments: CorrectionWarning[] = documents.some((d) => !d.confirmed)
     ? [{ code: 'CORRECTION_DOCUMENT_UNCONFIRMED', message: 'CBP has not said yet that it has every document sent for this correction. If it refuses one, the correction names a document it does not have.' }]
     : [];
-  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...pgaWarnings, ...unconfirmed, ...aboutClient], documents };
+  if (waiting.length > documents.length) aboutDocuments.push({ code: 'CORRECTION_DOCUMENTS_LEFT', message: `A correction can name ${MAX_CARGO_REFERENCES} documents. It names the last ones you sent; ${waiting.length - documents.length} more wait for the correction after it.` });
+  return { ok: true, doc, body, lines, districtPort, filerCode: filer.filerCode, releaseRequested, releasedBefore: !!released, conversions, warnings: [...differs, ...warnings, ...pgaWarnings, ...aboutDocuments, ...aboutClient], documents };
 }
 
 export async function transmitEntryNative(opts: {
@@ -450,7 +455,7 @@ export async function transmitEntryNative(opts: {
         // As the message was put together: a document sent meanwhile has to be named too.
         if (opts.action === 'REPLACE' && releaseRequested) {
           const named = built.documents.map((d) => d.reference).join();
-          otherDocuments = (await correctionDocuments(tx, doc.id)).map((d) => d.reference).join() !== named;
+          otherDocuments = namedNow((await correctionDocuments(tx, doc.id)).next).map((d) => d.reference).join() !== named;
           if (otherDocuments) return false;
           if (named) await tx.disSubmission.updateMany({ where: { id: { in: built.documents.map((d) => d.id) } }, data: { carriedBy: transmissionId } });
         }

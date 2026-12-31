@@ -315,6 +315,31 @@ describe('a request of CBP', () => {
     expect((await s.look()).requests).toMatchObject([{ number: s.flat, state: 'ANSWERED' }]);
   });
 
+  it('is not answered by what was sent before it, or as something else, under the same number', async () => {
+    const s = await setup();
+    const byHand = { kind: 'number', id: s.flat };
+    const old = await s.send({ label: 'COMMERCIAL_INVOICE', request: byHand });
+    await passed(old.id);
+    await notice(s, 'UC', { code: '1', requestNumber: s.flat, manual: true });
+    await notice(s, 'UC', { code: '2', requestNumber: s.flat, manual: true });
+    expect((await s.look()).requests.map((r: Json) => r.state)).toEqual(['OPEN', 'OPEN']);
+    // The same invoice answers the new request.
+    const { key } = (await s.look()).requests.find((r: Json) => r.label === 'COMMERCIAL_INVOICE');
+    expect((await s.send({ label: 'COMMERCIAL_INVOICE', request: { kind: 'notice', key } })).status).toBe(202);
+    const pack = await paper(s.org.id, s.user.id, { entityType: 'abi_document', entityId: s.entry.id });
+    await passed((await s.send({ documentId: pack.id, label: 'ENTRY_SUMMARY_PACKAGE', request: byHand })).id);
+    expect(Object.fromEntries((await s.look()).requests.map((r: Json) => [r.label, r.state]))).toEqual({ ENTRY_SUMMARY_PACKAGE: 'ANSWERED', COMMERCIAL_INVOICE: 'WAITING' });
+  });
+
+  it('stays with the number CBP accepted when another was typed into the entry since', async () => {
+    const s = await setup({ ...ON_FILE });
+    await prisma.abiDocument.update({ where: { id: s.entry.id }, data: { acceptedVersion: { payload: s.entry.payload } as never, entryNumber: s.entry.entryNumber!.replace(/\d-\d$/, (x) => `${(Number(x[0]) + 1) % 10}-${x[2]}`) } });
+    await notice(s, 'SO', { code: '96' });
+    expect((await s.look()).requests).toHaveLength(1);
+    expect((await s.send()).status).toBe(202);
+    expect((await prisma.cbpTransmission.findFirstOrThrow({ where: { entityType: 'dis_submission', orgId: s.org.id } })).entryNumber).toBe(s.flat);
+  });
+
   it('of another entry or another number of this one is not there', async () => {
     const [s, other] = [await setup(), await setup()];
     await notice(other, 'SO', { code: '96' });
@@ -377,6 +402,68 @@ describe('a document for a correction', () => {
     await s.correct();
     expect(named(wires[1])).toEqual(named(wires[0]));
     expect(named(wires[1])).toHaveLength(1);
+  });
+
+  const carrier = (s: Setup) => prisma.cbpTransmission.findFirstOrThrow({ where: { entityId: s.entry.id, application: 'AE' }, orderBy: { createdAt: 'desc' } });
+  const heard = async (s: Setup, application: string, parsed: Json) => prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', mqMessageId: randomUUID().replace(/-/g, ''), rawText: 'X', application, transmissionId: (await carrier(s)).id, dispatchedAt: new Date(), parsed } });
+
+  it.each([
+    ['rejected its release part', 'SX', { verdict: 'REJECTED' }],
+    ['turned the request down later', 'SO', { verdict: 'INFO', notices: [{ code: '86', date: '123026', time: '', narrative: 'X' }] }],
+  ])('is named again when CBP %s', async (_what, application, parsed) => {
+    const s = await held();
+    await passed((await s.send({ forCorrection: true })).id);
+    await s.correct();
+    await settle(s, 'ACCEPTED');
+    expect((await s.look()).sent[0].correction).toBe('NAMED');
+    await heard(s, application, parsed);
+    expect((await s.look()).sent[0].correction).toBe('NEXT');
+    await s.correct();
+    expect(named(wires[1])).toEqual(named(wires[0]));
+    // CBP took that one: done, whatever it said of the one before.
+    await settle(s, 'ACCEPTED');
+    expect((await s.look()).sent[0].correction).toBe('NAMED');
+  });
+
+  it('is not named again when CBP turns a later correction down', async () => {
+    const s = await held();
+    await passed((await s.send({ forCorrection: true })).id);
+    await s.correct();
+    await settle(s, 'ACCEPTED');
+    await s.correct();
+    await settle(s, 'ACCEPTED');
+    await heard(s, 'SO', { verdict: 'INFO', notices: [{ code: '86', date: '123026', time: '', narrative: 'X' }] });
+    expect((await s.look()).sent[0].correction).toBe('NAMED');
+  });
+
+  it('gives its place to a better copy, also when nobody says so, and with four waiting', async () => {
+    const s = await held();
+    const first = await s.send({ forCorrection: true });
+    await passed(first.id);
+    for (let i = 0; i < 3; i++) await passed((await s.send({ documentId: await s.another(), forCorrection: true })).id);
+    const better = await s.send({ documentId: await s.another(), replaces: first.id });
+    expect(better.status, JSON.stringify(better.body)).toBe(202);
+    await passed(better.id);
+    await s.correct();
+    expect(named(wires[0])).toHaveLength(4);
+    expect(named(wires[0])).toContain(field(sent[4], 'ReferenceNumber'));
+    expect(named(wires[0])).not.toContain(field(sent[0], 'ReferenceNumber'));
+  });
+
+  it('waits its turn when a correction that failed brings back more than fit', async () => {
+    const s = await held();
+    for (let i = 0; i < 4; i++) await passed((await s.send({ documentId: await s.another(), forCorrection: true })).id);
+    await s.correct();
+    expect((await s.send({ forCorrection: true })).body.code).toBe('DIS_CORRECTION_PENDING');
+    await settle(s, 'ACCEPTED');
+    await passed((await s.send({ forCorrection: true })).id);
+    await prisma.cbpTransmission.update({ where: { id: (await carrier(s)).id }, data: { status: 'REJECTED' } });
+    const asked = await s.correct({});
+    expect((asked.body.warnings as Json[]).map((w) => w.code)).toContain('CORRECTION_DOCUMENTS_LEFT');
+    expect((await s.correct()).httpStatus).toBe(202);
+    expect(named(wires[1])).toHaveLength(4);
+    expect(named(wires[1])).toContain(field(sent[4], 'ReferenceNumber'));
+    expect((await s.look()).sent.filter((d: Json) => d.correction === 'NEXT')).toHaveLength(1);
   });
 
   it('that CBP refused is not named, and one in its place is', async () => {

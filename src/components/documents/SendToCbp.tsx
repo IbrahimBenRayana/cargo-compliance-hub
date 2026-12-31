@@ -42,15 +42,22 @@ export function SendToCbp(props: Props) {
 function Form({ entryId, document: d, about, answers, onClose, approval }: Props & { approval: SendApproval }) {
   // Opened from a notice, it is about that one, whatever was asked for before.
   const proposed = approval.live?.proposed?.document;
-  const asked = answers && proposed?.answers !== answers.key ? undefined : proposed;
-  const guess = answers?.label ?? LABEL_OF[d.documentType];
+  // CBP can have sent the notice again with a number since.
+  const noticeOf = (key?: string) => about.requests.find((r) => key && (r.key === key || r.before.includes(key)));
+  const notice = answers ?? noticeOf(proposed?.answers);
+  const asked = answers && noticeOf(proposed?.answers)?.key !== answers.key ? undefined : proposed;
+  // Left open when the document is another kind than CBP asked for.
+  const kind = LABEL_OF[d.documentType];
+  const guess = answers?.label && kind && kind !== answers.label ? '' : answers?.label ?? kind;
   const [label, setLabel] = useState(asked?.label ?? (about.labels.some((l) => l.label === guess) ? guess : ''));
-  const [request, setRequest] = useState(answers ? NOTICE + answers.key : asked?.answers ? (about.requests.some((r) => r.key === asked.answers) ? NOTICE + asked.answers : '') : !asked || asked.request === 'UNSOLICITED' ? '' : asked.request === 'UNKNOWN' ? 'unknown' : 'number');
-  const [number, setNumber] = useState(asked && !asked.answers && !['UNSOLICITED', 'UNKNOWN'].includes(asked.request) ? asked.request : '');
+  const [request, setRequest] = useState(notice ? NOTICE + notice.key : !asked || asked.request === 'UNSOLICITED' ? '' : asked.request === 'UNKNOWN' ? 'unknown' : 'number');
+  const [number, setNumber] = useState(asked && !notice && !['UNSOLICITED', 'UNKNOWN'].includes(asked.request) ? asked.request : '');
   const [forCorrection, setForCorrection] = useState(!!asked?.forCorrection);
   const [agencies, setAgencies] = useState<string[]>(asked?.agencies ?? []);
   const earlier = about.sent.filter((s) => s.canReplace);
   const [replaces, setReplaces] = useState(earlier.some((s) => s.id === asked?.replaces) ? asked!.replaces! : '');
+  // The next correction names the one it takes the place of, and then this one instead.
+  const inherits = about.canCorrect && earlier.find((s) => s.id === replaces)?.correction === 'NEXT';
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
   const [refusal, setRefusal] = useState('');
   const [tried, setTried] = useState(false);
@@ -115,11 +122,11 @@ function Form({ entryId, document: d, about, answers, onClose, approval }: Props
       {replaces ? <p className="text-[13px] sm:col-span-2">CBP gets it as the same kind of document: {earlier.find((s) => s.id === replaces)?.labelName ?? 'as before'}.</p> : (
         <PickField className="sm:col-span-2" label="What it is" empty="Choose" options={labels} value={label} onChange={setLabel} error={tried && !label ? 'Choose what the document is.' : undefined} />
       )}
-      <PickField className={about.requests.length > 0 ? 'sm:col-span-2' : undefined} label="Did CBP ask for it?" empty="No" options={[...about.requests.map((r) => ({ value: NOTICE + r.key, label: `Yes, for ${requestWords(r)}` })), ...ASKED]} value={request} onChange={onRequest} />
+      <PickField className={about.requests.length > 0 ? 'sm:col-span-2' : undefined} label="Did CBP ask for it?" empty="No" options={[...about.requests.map((r) => ({ value: NOTICE + r.key, label: `Yes, ${requestWords(r)}` })), ...ASKED]} value={request} onChange={onRequest} />
       {request === 'number' && <TextField label="Request number" mono value={number} onChange={setNumber} hint="As in CBP's notice." error={tried && !number.trim() ? "Enter CBP's request number." : undefined} />}
-      {(about.canCorrect || forCorrection) && (
+      {inherits ? <p className="text-[13px] sm:col-span-2">Your next correction of this entry tells CBP about this one instead.</p> : (about.canCorrect || forCorrection) && (
         <label className="flex items-start gap-2 text-[13px] leading-snug sm:col-span-2">
-          <Checkbox className="mt-px" checked={forCorrection} onCheckedChange={(on) => setForCorrection(on === true)} />
+          <Checkbox className="mt-px rounded-[4px]" checked={forCorrection} onCheckedChange={(on) => setForCorrection(on === true)} />
           <span>It supports a correction I still have to send<span className="mt-0.5 block text-[12.5px] text-muted-foreground">Send this first. The next correction of this entry then tells CBP about it.</span></span>
         </label>
       )}

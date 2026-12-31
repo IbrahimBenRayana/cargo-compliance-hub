@@ -33,7 +33,7 @@ function AtCbp({ sent }: { sent: SentDocument[] }) {
     <ul>
       {sent.map((s) => (
         <li key={s.id} className={cn('mt-0.5 break-words text-[12.5px]', ['REFUSED', 'REJECTED'].includes(s.state) && 'text-urgent')}>
-          <span className="font-medium">To CBP as {s.labelName.charAt(0).toLowerCase() + s.labelName.slice(1)}, {addedOn(s.createdAt)}:</span> {sentWords(s)}.{s.state === 'REJECTED' && ' Send a better copy.'}{s.correction && (s.correction === 'NEXT' ? ' Your next correction of this entry tells CBP about it.' : ' A correction told CBP about it.')}
+          <span className="font-medium">To CBP as {s.labelName.charAt(0).toLowerCase() + s.labelName.slice(1)}, {addedOn(s.createdAt)}:</span> {sentWords(s)}.{s.state === 'REJECTED' && ' Send a better copy.'}{s.correction && (s.correction === 'NEXT' ? ' Your next correction of this entry tells CBP about it.' : ' A correction you sent names it.')}
         </li>
       ))}
     </ul>
@@ -45,7 +45,7 @@ const ANSWER: Record<CbpRequest['state'], string> = { OPEN: 'Not answered yet', 
 /** What CBP asked for, with the button that answers it. */
 function Requests({ requests, onAnswer }: { requests: CbpRequest[]; onAnswer?: (r: CbpRequest) => void }) {
   return (
-    <div className="mt-3 border-t border-border/60 pt-3">
+    <div className="mt-3 border-y border-border/60 pt-3">
       <h3 className="text-[13px] font-medium">CBP asked for</h3>
       <ul className="divide-y divide-border/60">
         {requests.map((r) => (
@@ -54,7 +54,7 @@ function Requests({ requests, onAnswer }: { requests: CbpRequest[]; onAnswer?: (
               <p className="break-words text-[13px] first-letter:uppercase">{requestWords(r)}</p>
               <p className={cn('mt-0.5 text-[12.5px]', r.state === 'OPEN' ? 'font-medium text-soon' : 'text-muted-foreground')}>{ANSWER[r.state]}</p>
             </div>
-            {onAnswer && <Button type="button" size="sm" variant="outline" className="h-8" aria-label={`Send a document for ${requestWords(r)}`} onClick={() => onAnswer(r)}>{r.state === 'OPEN' ? 'Send documents' : 'Send another'}</Button>}
+            {onAnswer && <Button type="button" size="sm" variant="outline" className="h-8" aria-label={`${r.state === 'OPEN' ? 'Send documents' : 'Send another'}: ${requestWords(r)}`} onClick={() => onAnswer(r)}>{r.state === 'OPEN' ? 'Send documents' : 'Send another'}</Button>}
           </li>
         ))}
       </ul>
@@ -118,10 +118,21 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
   const section = useRef<HTMLElement>(null);
   const ready = !!data;
   useEffect(() => {
-    if (ready && hash === '#documents') section.current?.scrollIntoView?.({ block: 'start' });
+    if (!ready || hash !== '#documents') return;
+    const go = () => section.current?.scrollIntoView({ block: 'start' });
+    go();
+    section.current?.focus({ preventScroll: true });
+    // What is above it can still be loading. Until that is there, or the reader moves.
+    const above = new ResizeObserver(go);
+    above.observe(document.body);
+    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const stop = () => { above.disconnect(); clearTimeout(late); moves.forEach((m) => window.removeEventListener(m, stop)); };
+    const late = setTimeout(stop, 4000);
+    moves.forEach((m) => window.addEventListener(m, stop, { passive: true }));
+    return stop;
   }, [ready, hash, key]);
   return (
-    <section ref={section} id="documents" aria-label="Documents" className={cn('scroll-mt-20 rounded-xl border border-border/70 bg-card px-5 py-4 shadow-card', className)}>
+    <section ref={section} id="documents" tabIndex={-1} aria-label="Documents" className={cn('outline-none scroll-mt-20 rounded-xl border border-border/70 bg-card px-5 py-4 shadow-card', className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[15px] font-semibold">Documents</h2>
         {data && <div className="flex flex-wrap gap-2"><AuditPack of={{ kind, id }} />{canEdit && <Button type="button" size="sm" variant="outline" onClick={() => setOpen({ what: 'add' })}><Upload aria-hidden />Add documents</Button>}</div>}

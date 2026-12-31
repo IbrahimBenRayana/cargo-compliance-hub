@@ -6,8 +6,8 @@ import { buildBatch } from '../../../abi-engine/envelope/batch.js';
 import { summarizeResponse } from '../../cbp/responses.js';
 import { requestsIn } from '../requests.js';
 
-const so = (...notices: object[]) => ({ application: 'SO', parsed: { notices: notices.map((n) => ({ date: '122826', time: '1000', narrative: 'X', ...n })) } });
-const uc = (code: string, over: object = {}) => ({ application: 'UC', parsed: { notices: [{ code, date: '122826', time: '', narrative: 'X', ...over }] } });
+const so = (...notices: object[]) => ({ application: 'SO', receivedAt: new Date(), parsed: { notices: notices.map((n) => ({ date: '122826', time: '1000', narrative: 'X', ...n })) } });
+const uc = (code: string, over: object = {}) => ({ application: 'UC', receivedAt: new Date(), parsed: { notices: [{ code, date: '122826', time: '', narrative: 'X', ...over }] } });
 const NO = 'S7P00006102';
 
 describe('the requests of CBP', () => {

@@ -23,6 +23,8 @@ export interface CbpRequest {
   otherType: string | null;
   /** YYYY-MM-DD */
   askedOn: string | null;
+  /** Its keys before CBP sent it again. */
+  before: string[];
   state: 'OPEN' | 'WAITING' | 'ANSWERED';
 }
 export interface DocumentPreview { fileName: string; fileBytes: number; entryNumber: string; action: 'ADD' | 'REPLACE'; messageBytes: number }

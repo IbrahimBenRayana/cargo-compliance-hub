@@ -28,11 +28,13 @@ export interface CbpRequest {
   /** The document type as CBP wrote it, when we do not know it. */
   otherType: string | null;
   askedOn: string | null;
+  /** When its notice reached us first. */
+  heardAt: Date;
   /** Under which other keys it came before: the courtesy copy of ESS-23, Note 2. */
   before: string[];
 }
 
-function read(application: string, n: StatusNotice): CbpRequest | null {
+function read(application: string, heardAt: Date, n: StatusNotice): CbpRequest | null {
   const asks = ASKS[`${application}-${n.code}`];
   if (!asks) return null;
   const type = n.documentType?.trim().toUpperCase() || null;
@@ -42,21 +44,21 @@ function read(application: string, n: StatusNotice): CbpRequest | null {
     key: [application, n.code, `${n.date}${n.time}`, n.requestNumber ?? type ?? ''].join('-').slice(0, 80),
     what: known ? `${asks.what} (${disLabel(known.label)!.name})` : asks.what,
     number: n.requestNumber ?? null, label, otherType: known ? null : type,
-    askedOn: cbpDate(n.date)?.toISOString().slice(0, 10) ?? null, before: [],
+    askedOn: cbpDate(n.date)?.toISOString().slice(0, 10) ?? null, heardAt, before: [],
   };
 }
 
 /** The requests in these messages, the oldest message first; returned with the newest first. */
-export function requestsIn(messages: Array<{ application: string | null; parsed: unknown }>): CbpRequest[] {
+export function requestsIn(messages: Array<{ application: string | null; receivedAt: Date; parsed: unknown }>): CbpRequest[] {
   const found: CbpRequest[] = [];
   for (const m of messages) {
     const application = (m.application ?? '').trim();
     for (const n of (m.parsed as ResponseSummary | null)?.notices ?? []) {
-      const request = read(application, n);
+      const request = read(application, m.receivedAt, n);
       if (!request || found.some((f) => f.key === request.key || f.before.includes(request.key))) continue;
       // CBP's system asks without a number first, and can send a copy with it later. An officer's request always has one.
       const first = application === 'UC' && request.number && !n.manual ? found.find((f) => f.key.startsWith(`UC-${n.code}-`) && !f.number) : undefined;
-      if (first) Object.assign(first, { ...request, askedOn: first.askedOn ?? request.askedOn, before: [...first.before, first.key] });
+      if (first) Object.assign(first, { ...request, askedOn: first.askedOn ?? request.askedOn, heardAt: first.heardAt, before: [...first.before, first.key] });
       else found.push(request);
     }
   }
@@ -71,6 +73,6 @@ export async function requestsOf(db: Prisma.TransactionClient, entry: { id: stri
       application: { in: ['SO', 'UC'] },
       transmission: { entryNumber, OR: [{ entityType: 'abi_document', entityId: entry.id }, ...(entry.cargoRelease ? [{ entityType: 'cargo_release', entityId: entry.cargoRelease.id }] : [])] },
     },
-    orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { application: true, parsed: true },
+    orderBy: [{ receivedAt: 'asc' }, { part: 'asc' }], select: { application: true, receivedAt: true, parsed: true },
   }));
 }
