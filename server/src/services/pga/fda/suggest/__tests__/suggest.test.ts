@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { terms } from '../../reference/words.js';
-import { classListFor, findCandidates, industriesFor, listByClass } from '../retrieve.js';
+import { classListFor, findCandidates, industriesFor, listByClass, saysOnlyTheGroup } from '../retrieve.js';
 import { intendedUseCodes, QUESTIONS, realEvidence, suggestProductCode, type Ask } from '../suggest.js';
 import { onlyRepeatsCode, programOf, readAlertDescriptions, selectRows, splitOf } from '../goldenCli.js';
 import { score, type Scored } from '../evalCli.js';
@@ -61,6 +61,20 @@ describe('candidates', () => {
     expect(inClass('16C')).toBeLessThan(91);
     expect(listByClass(c)).toMatch(/16C .*\(\d+ of 91 products shown\)/);
     expect(listByClass(c)).not.toMatch(/16A .*products shown/);
+  });
+
+  it.each([
+    ['CHEESE 200 CTNS', '12A--99', true],
+    ['Frozen fish fillets, 10 kg blocks', '16A--99', true],
+    ['MAKEUP SET 48X170G', '53G--99', true],
+    // Names goods the class has no product for, which is what "not elsewhere classified" is for.
+    ['HALLOUMI CHEESE 225G X 20', '12A--99', false],
+    // FDA files it under "not elsewhere classified", but by name.
+    ['TOOTHPASTE 100 ML', '53I--99', false],
+    // A product of its own, not the rest of a class.
+    ['TUNA 48X170G', '16A--45', false],
+  ])('%s with %s: the line only names the group: %s', (line, code, only) => {
+    expect(saysOnlyTheGroup(line, code)).toBe(only);
   });
 
   it('says when a product takes no packaging or process letters', () => {
@@ -178,6 +192,16 @@ describe('suggestProductCode', () => {
     expect(r.candidates.length).toBeGreaterThan(0);
     expect(r.candidates.every((c) => /^5[03]/.test(c))).toBe(true);
     expect(r.chips).toEqual([]);
+  });
+
+  it('asks instead of offering "not elsewhere classified" for a line that only names the group', async () => {
+    const rest = (code: string, evidence: string, kind: string) => deps(model({ understand: { searchWords: [evidence], likelyClasses: [kind] }, rank: { picks: [{ code, evidence: [evidence] }] }, second: { code } }));
+    expect(await suggestProductCode({ description: 'CHEESE 200 CTNS', program: 'FOO' }, rest('12A--99', 'CHEESE', '12A')))
+      .toMatchObject({ status: 'needs_detail', chips: [], questions: [{ code: 'species', text: QUESTIONS.species }] });
+    expect(await suggestProductCode({ description: 'MAKEUP SET', program: 'COS' }, rest('53G--99', 'MAKEUP', '53G')))
+      .toMatchObject({ status: 'needs_detail', questions: [{ code: 'cosmetic_type' }] });
+    expect(await suggestProductCode({ description: 'HALLOUMI CHEESE', program: 'FOO' }, rest('12A--99', 'HALLOUMI', '12A')))
+      .toMatchObject({ status: 'suggested', chips: [{ code: '12A--99' }] });
   });
 
   it('passes on the abstention and its question', async () => {

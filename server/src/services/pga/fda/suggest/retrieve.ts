@@ -10,6 +10,7 @@
 import { FDA_COMMODITIES, allowedIndustryCodes } from '../../../../data/fda/commodities.js';
 import { describeProductCode, isListedProductCode, listedProducts, type FdaListedProduct } from '../../../../data/fda/productCodeList.js';
 import { searchByWords } from '../reference/productSearch.js';
+import { terms } from '../reference/words.js';
 
 export interface Candidate {
   /** With "-" for the two middle letters, which say packaging and process: those are the user's to choose. */
@@ -28,6 +29,23 @@ export function industriesFor(program: string, processing?: string): string[] {
 /** What two codes must share to say the same kind of goods: FDA's class, or the product itself where the class letter names nothing (devices, radiation products). */
 export function groupOf(code: string): string {
   return describeProductCode(code)?.className ? code.slice(0, 3) : code.slice(0, 3) + code.slice(5);
+}
+
+/** Words that say how goods come, not what they are. */
+const SAYS_NOTHING = new Set(terms(
+  'product item good article material device set kit gift assorted assortment various misc sample food brand quality grade ' +
+  'frozen fresh chilled dried dry canned whole bulk fillet block piece tin can jar bottle btl tub packet pkt drum pallet sack roll cs ct mt ton',
+));
+
+/**
+ * True when `code` is the rest of its class ("Cheese, N.E.C.") and the line says no more than the class does
+ * ("CHEESE 200 CTNS"). Such a code is for goods FDA has no product for, not for goods the line does not name.
+ */
+export function saysOnlyTheGroup(description: string, code: string): boolean {
+  const d = describeProductCode(code);
+  if (!d || d.product !== '99') return false;
+  const group = new Set(terms(`${d.industryName} ${d.className ?? ''} ${d.names[0]}`));
+  return terms(description).every((w) => /^\d/.test(w) || SAYS_NOTHING.has(w) || group.has(w));
 }
 
 /** FDA's classes in these industries, one industry a line. Device classes have no names, so they are left out. */

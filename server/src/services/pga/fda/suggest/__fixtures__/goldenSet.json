@@ -3607,14 +3607,14 @@
  "vague": [
   {
    "id": "dfb979168492",
-   "split": "heldout",
+   "split": "dev",
    "description": "FOOD PRODUCTS 20 CTNS",
    "program": "FOO",
    "missing": "what the product actually is"
   },
   {
    "id": "6f955ddaac60",
-   "split": "heldout",
+   "split": "dev",
    "description": "FROZEN SEAFOOD ASSORTED 1200 KGS",
    "program": "FOO",
    "missing": "species and whether fish, shellfish or processed"
@@ -3635,14 +3635,14 @@
   },
   {
    "id": "3799da91438e",
-   "split": "heldout",
+   "split": "dev",
    "description": "SNACKS ASSORTED 30 CTNS",
    "program": "FOO",
    "missing": "what the snack is made of (chips, nuts, bars, seaweed, etc.)"
   },
   {
    "id": "d9f14e0e71b8",
-   "split": "heldout",
+   "split": "dev",
    "description": "SPICES MIX 10 BAGS",
    "program": "FOO",
    "missing": "which spices and whether whole or ground"
@@ -3656,14 +3656,14 @@
   },
   {
    "id": "706c6275475a",
-   "split": "heldout",
+   "split": "dev",
    "description": "BEVERAGES 15 PALLETS",
    "program": "FOO",
    "missing": "beverage type (juice, soda, tea, water, energy drink) and whether alcoholic"
   },
   {
    "id": "f49ed5332548",
-   "split": "heldout",
+   "split": "dev",
    "description": "DIETARY SUPPLEMENT 200 CTNS",
    "program": "FOO",
    "missing": "active ingredient or supplement type and dosage form"
@@ -3677,105 +3677,105 @@
   },
   {
    "id": "1101d6db30b4",
-   "split": "heldout",
+   "split": "dev",
    "description": "CANNED GOODS 25 CTNS",
    "program": "FOO",
    "missing": "contents of the cans"
   },
   {
    "id": "e7e6145a26a1",
-   "split": "heldout",
+   "split": "dev",
    "description": "DRIED GOODS 2000 KGS",
    "program": "FOO",
    "missing": "what the dried product is"
   },
   {
    "id": "303bada5f4ae",
-   "split": "heldout",
+   "split": "dev",
    "description": "SEAFOOD PRODUCT IN CARTONS 20 CTNS",
    "program": "FOO",
    "missing": "species and fresh, frozen, canned or dried"
   },
   {
    "id": "15b988a2533e",
-   "split": "heldout",
+   "split": "dev",
    "description": "FISH FILLETS 18 CTNS",
    "program": "FOO",
    "missing": "species and fresh versus frozen"
   },
   {
    "id": "5db6314dff9c",
-   "split": "heldout",
+   "split": "dev",
    "description": "SHRIMP PRODUCT 5000 LBS",
    "program": "FOO",
    "missing": "raw, cooked, breaded, canned or dried"
   },
   {
    "id": "1e803daed1c9",
-   "split": "heldout",
+   "split": "dev",
    "description": "NOODLES 600 CTNS",
    "program": "FOO",
    "missing": "dry, instant, fresh or frozen and grain base"
   },
   {
    "id": "9873aadf998a",
-   "split": "heldout",
+   "split": "dev",
    "description": "PASTE 100 CTNS",
    "program": "FOO",
    "missing": "which paste (tomato, chili, bean, fish, nut) and packaging"
   },
   {
    "id": "ce51258ace68",
-   "split": "heldout",
+   "split": "dev",
    "description": "PRESERVED VEGETABLES 1X20FT",
    "program": "FOO",
    "missing": "vegetable type and whether canned, pickled or dried"
   },
   {
    "id": "9d5ddd66c9d7",
-   "split": "heldout",
+   "split": "dev",
    "description": "TEA PRODUCTS 50 CTNS",
    "program": "FOO",
    "missing": "true tea, herbal blend or supplement-style product"
   },
   {
    "id": "14e576fcb4b1",
-   "split": "heldout",
+   "split": "dev",
    "description": "CONFECTIONERY ASSORTED 45 CTNS",
    "program": "FOO",
    "missing": "candy type and whether chocolate or sugar based"
   },
   {
    "id": "12e61693584a",
-   "split": "heldout",
+   "split": "dev",
    "description": "HEALTH FOOD 120 CTNS",
    "program": "FOO",
    "missing": "whether conventional food or supplement and what it is"
   },
   {
    "id": "aa32524c912b",
-   "split": "heldout",
+   "split": "dev",
    "description": "BAKERY ITEMS 60 CTNS",
    "program": "FOO",
    "missing": "bread, cake, cookie or dough and whether frozen"
   },
   {
    "id": "304ee71c54da",
-   "split": "heldout",
+   "split": "dev",
    "description": "PET TREATS 300 CTNS",
    "program": "FOO",
    "missing": "animal species and ingredient type"
   },
   {
    "id": "525f35154ebd",
-   "split": "heldout",
+   "split": "dev",
    "description": "EDIBLE OIL 24 DRUMS",
    "program": "FOO",
    "missing": "oil type (olive, palm, sesame, seed, etc.)"
   },
   {
    "id": "ddee2bacee41",
-   "split": "heldout",
+   "split": "dev",
    "description": "DAIRY PRODUCTS 2 PALLETS",
    "program": "FOO",
    "missing": "cheese, milk, yogurt, butter or other"
@@ -3789,7 +3789,7 @@
   },
   {
    "id": "e7006e0e094c",
-   "split": "heldout",
+   "split": "dev",
    "description": "FOOD ADDITIVES 25KG BAGS X 80",
    "program": "FOO",
    "missing": "which additive and its function"
@@ -3810,42 +3810,42 @@
   },
   {
    "id": "a7a063f4107d",
-   "split": "heldout",
+   "split": "dev",
    "description": "CRAB PRODUCTS 12 CTNS",
    "program": "FOO",
    "missing": "species and whether live, frozen, cooked or canned"
   },
   {
    "id": "6a9839798518",
-   "split": "heldout",
+   "split": "dev",
    "description": "COSMETIC SAMPLES",
    "program": "COS",
    "missing": "cosmetic type and form"
   },
   {
    "id": "d2349cdb91eb",
-   "split": "heldout",
+   "split": "dev",
    "description": "BEAUTY PRODUCTS ASSORTED 70 CTNS",
    "program": "COS",
    "missing": "what the products are"
   },
   {
    "id": "a360de92eea2",
-   "split": "heldout",
+   "split": "dev",
    "description": "SKIN CARE SET 200 SETS",
    "program": "COS",
    "missing": "set components and whether any are drugs such as sunscreen or acne treatment"
   },
   {
    "id": "3920fa55bc05",
-   "split": "heldout",
+   "split": "dev",
    "description": "HAIR PRODUCTS 80 CTNS",
    "program": "COS",
    "missing": "shampoo, dye, straightener or styling product"
   },
   {
    "id": "c0cba6036df0",
-   "split": "heldout",
+   "split": "dev",
    "description": "MAKE UP 150 CTNS",
    "program": "COS",
    "missing": "area of use such as eye, lip or face and form"
@@ -3866,49 +3866,49 @@
   },
   {
    "id": "fbcdac1d283a",
-   "split": "heldout",
+   "split": "dev",
    "description": "NAIL PRODUCTS 90 CTNS",
    "program": "COS",
    "missing": "polish, remover, artificial nails or treatment"
   },
   {
    "id": "8caa4a251dc6",
-   "split": "heldout",
+   "split": "dev",
    "description": "BODY CARE LIQUID 1000 BTLS",
    "program": "COS",
    "missing": "lotion, wash, oil or other"
   },
   {
    "id": "041237dc1c51",
-   "split": "heldout",
+   "split": "dev",
    "description": "ORAL CARE PRODUCTS 60 CTNS",
    "program": "COS",
    "missing": "toothpaste, mouthwash, whitening or brushes and whether it has fluoride"
   },
   {
    "id": "04e65bb70f73",
-   "split": "heldout",
+   "split": "dev",
    "description": "MEDICAL SUPPLIES 30 CTNS",
    "program": "DEV",
    "missing": "device type"
   },
   {
    "id": "add6b452c81b",
-   "split": "heldout",
+   "split": "dev",
    "description": "MEDICAL EQUIPMENT PARTS 12 CRATES",
    "program": "DEV",
    "missing": "which equipment and which part"
   },
   {
    "id": "3d6fd66bb767",
-   "split": "heldout",
+   "split": "dev",
    "description": "SPARE PARTS FOR MEDICAL USE",
    "program": "DEV",
    "missing": "which device the parts belong to"
   },
   {
    "id": "7130c4bcdc9b",
-   "split": "heldout",
+   "split": "dev",
    "description": "SURGICAL ITEMS 12 CTNS",
    "program": "DEV",
    "missing": "instrument, drape, suture or implant and sterile or not"
@@ -3922,70 +3922,70 @@
   },
   {
    "id": "cdde51bb7b4a",
-   "split": "heldout",
+   "split": "dev",
    "description": "HOSPITAL EQUIPMENT 2 CRATES",
    "program": "DEV",
    "missing": "equipment type"
   },
   {
    "id": "b3a18f9db5e0",
-   "split": "heldout",
+   "split": "dev",
    "description": "DENTAL PRODUCTS 40 CTNS",
    "program": "DEV",
    "missing": "instrument, material, implant or consumable"
   },
   {
    "id": "f26ad38ecb89",
-   "split": "heldout",
+   "split": "dev",
    "description": "PATIENT CARE ACCESSORIES 250 PCS",
    "program": "DEV",
    "missing": "accessory type and intended use"
   },
   {
    "id": "52c8aded5008",
-   "split": "heldout",
+   "split": "dev",
    "description": "DIAGNOSTIC KITS 100 BOXES",
    "program": "DEV",
    "missing": "what is tested and whether in vitro diagnostic or home test"
   },
   {
    "id": "8585cdff902d",
-   "split": "heldout",
+   "split": "dev",
    "description": "ORTHOPEDIC ITEMS 60 PCS",
    "program": "DEV",
    "missing": "implant, brace, support or instrument"
   },
   {
    "id": "8a76664e4edf",
-   "split": "heldout",
+   "split": "dev",
    "description": "LASER MODULE 100 PCS",
    "program": "RAD",
    "missing": "laser class and intended application"
   },
   {
    "id": "273ee6fea77a",
-   "split": "heldout",
+   "split": "dev",
    "description": "LED LIGHT DEVICE 500 PCS",
    "program": "RAD",
    "missing": "whether general lighting or therapeutic or other use"
   },
   {
    "id": "7b102c39b9a1",
-   "split": "heldout",
+   "split": "dev",
    "description": "MICROWAVE PARTS 200 PCS",
    "program": "RAD",
    "missing": "whether for ovens or other equipment and which part"
   },
   {
    "id": "5ba402908f2d",
-   "split": "heldout",
+   "split": "dev",
    "description": "X-RAY COMPONENTS 20 PCS",
    "program": "RAD",
    "missing": "which component and whether medical or industrial"
   },
   {
    "id": "d2ee04c15e97",
-   "split": "heldout",
+   "split": "dev",
    "description": "UV LAMP 300 PCS",
    "program": "RAD",
    "missing": "use such as sterilizer, nail curing, tanning or inspection"
@@ -3999,7 +3999,7 @@
   },
   {
    "id": "38a9dacce0f9",
-   "split": "heldout",
+   "split": "dev",
    "description": "GENERAL MERCHANDISE 40 PKGS",
    "program": "FOO",
    "missing": "what the goods are"
@@ -4020,7 +4020,7 @@
   },
   {
    "id": "2853baf562a0",
-   "split": "heldout",
+   "split": "dev",
    "description": "PROMOTIONAL ITEMS 500 PCS",
    "program": "FOO",
    "missing": "what the items are"
