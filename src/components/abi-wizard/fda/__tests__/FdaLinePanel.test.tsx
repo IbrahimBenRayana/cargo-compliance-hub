@@ -9,7 +9,7 @@ import type { FdaChoice, FdaLineData, PgaDraftIssue } from '@/types/pga';
 const api = vi.hoisted(() => ({ on: true, fdaHints: vi.fn(), check: vi.fn(), firms: { search: vi.fn(), get: vi.fn(), add: vi.fn(), update: vi.fn() }, products: { search: vi.fn(), add: vi.fn() } }));
 vi.mock('@/hooks/useAuth', () => ({ useCurrentUser: () => ({ data: { role: 'admin', features: { fdaPga: api.on } } }) }));
 vi.mock('@/api/client', () => ({
-  fdaApi: { productCodes: vi.fn().mockResolvedValue({ industries: [], usedBefore: [], known: [] }) },
+  fdaApi: { productCodes: vi.fn().mockResolvedValue({ industries: [], usedBefore: [], known: [], products: [] }), productCode: vi.fn().mockResolvedValue({ detail: null }) },
   pgaApi: { fdaChoices: vi.fn(async () => ({ choices: CHOICES })), check: api.check, fdaHints: api.fdaHints, firms: api.firms, products: api.products },
 }));
 
@@ -118,6 +118,13 @@ describe('the form', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     expect(await screen.findByText('Industry 53 does not belong.')).toBeTruthy();
     expect(screen.getByText('Add the packaging.')).toBeTruthy();
+  });
+
+  it("warns beside the product code when FDA's list does not have it", async () => {
+    api.check.mockResolvedValue({ issues: [issue({ severity: 'warning', field: 'data.productCode', message: "FDA's list has no product code 53A--01." })] });
+    show([{ ...LINE, pga: [cosmetic()] }]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    expect(await screen.findByText("FDA's list has no product code 53A--01.")).toBeTruthy();
   });
 
   it('puts one arrival time on every FDA line, and midnight as FDA writes it', async () => {
