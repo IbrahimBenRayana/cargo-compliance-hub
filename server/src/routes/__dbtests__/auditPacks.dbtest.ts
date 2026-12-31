@@ -1,0 +1,186 @@
+/** The audit pack of a filing: all that is ours, letter for letter, and nothing of anybody else. */
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import 'express-async-errors';
+import jwt from 'jsonwebtoken';
+import type { AddressInfo, Server } from 'node:net';
+import { unzipSync } from 'fflate';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { makeAirBill, makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtures.js';
+import { env } from '../../config/env.js';
+import { prisma } from '../../config/database.js';
+import { uploadsDir } from '../../services/docExtraction/store.js';
+import auditPacks from '../auditPacks.js';
+
+vi.mock('../../middleware/rateLimiter.js', async (original) =>
+  Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, (_req: unknown, _res: unknown, next: () => void) => next()])));
+
+let base: string;
+let server: Server & { closeAllConnections(): void };
+beforeAll(async () => {
+  const app = express().use('/audit-packs', auditPacks);
+  app.use(((_err, _req, res, _next) => { res.status(500).json({ error: 'x' }); }) as express.ErrorRequestHandler);
+  server = app.listen(0, '127.0.0.1') as never;
+  await new Promise((done) => server.once('listening', done));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/audit-packs`;
+});
+const stored: string[] = [];
+afterAll(async () => {
+  for (const f of stored) fs.rmSync(path.join(uploadsDir(), f), { force: true });
+  server.closeAllConnections(); server.close(); await prisma.$disconnect();
+});
+
+async function broker(role = 'owner') {
+  const { org, user, filerCode } = await makeOrg();
+  await prisma.user.update({ where: { id: user.id }, data: { role } });
+  return { orgId: org.id, userId: user.id, filerCode };
+}
+type Broker = Awaited<ReturnType<typeof broker>>;
+const ask = (b: Broker, kind: string, id: string) => fetch(`${base}/${kind}/${id}`, { headers: { authorization: `Bearer ${jwt.sign({ sub: b.userId }, env.JWT_ACCESS_SECRET)}` } });
+async function pack(b: Broker, kind: string, id: string) {
+  const res = await ask(b, kind, id);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  expect(res.status, Buffer.from(bytes).toString()).toBe(200);
+  const files = Object.fromEntries(Object.entries(unzipSync(bytes)).map(([name, data]) => [name, Buffer.from(data)]));
+  const page = (name: string) => files[name].toString('utf8');
+  return { res, files, page, names: Object.keys(files), all: Object.entries(files).filter(([n]) => !n.endsWith('.pdf')).map(([, d]) => d.toString('utf8')).join('\n') };
+}
+const send = (b: Broker, entityType: string, entityId: string, over: Record<string, unknown> = {}) => prisma.cbpTransmission.create({
+  data: { orgId: b.orgId, environment: 'MOCK', application: 'AE', action: 'A', entityType, entityId, filerCode: 'S7P', userDataTag: randomUUID().slice(0, 20), wireText: 'A1303S7PHUSHUP123126     AE\nB1303S7PAE\n10 OUR ENTRY\nZ1303S7P      123126', status: 'SENT', sentAt: new Date(), ...over } as never,
+});
+const answer = (over: Record<string, unknown>) => prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', mqMessageId: randomUUID().replace(/-/g, ''), rawText: 'X', application: 'AX', ...over } as never });
+async function file(b: Broker, kind: string, id: string, over: Record<string, unknown> = {}, content = '%PDF-1.4 mine') {
+  const storagePath = `${randomUUID()}.pdf`;
+  fs.mkdirSync(uploadsDir(), { recursive: true });
+  fs.writeFileSync(path.join(uploadsDir(), storagePath), content); stored.push(storagePath);
+  return prisma.document.create({ data: { orgId: b.orgId, uploadedById: b.userId, fileName: 'invoice.pdf', documentType: 'commercial_invoice', fileType: 'application/pdf', fileSizeBytes: content.length, storagePath, sha256: createHash('sha256').update(content).digest('hex'), links: { create: { entityType: kind, entityId: id } }, ...over } as never });
+}
+const KINDS = {
+  filing: (b: Broker) => makeIsf(b.orgId, b.userId),
+  abi_document: (b: Broker) => makeEntry(b.orgId, b.userId, b.filerCode),
+  inbond_filing: (b: Broker) => makeInbond(b.orgId, b.userId, { filerCode: b.filerCode }),
+  air_house_waybill: (b: Broker) => makeAirBill(b.orgId, b.userId),
+};
+type Kind = keyof typeof KINDS;
+
+describe.each(Object.keys(KINDS) as Kind[])('%s', (kind) => {
+  it('gives messages, documents, page and checksums, and records it', async () => {
+    const b = await broker();
+    const { id } = await KINDS[kind](b);
+    const tx = await send(b, kind, id);
+    await answer({ transmissionId: tx.id, rawText: 'A1303S7P      123126     AX\nE0 ACCEPTED' });
+    await file(b, kind, id);
+    const { res, files, names, page } = await pack(b, kind, id);
+    expect(res.headers.get('content-disposition')).toMatch(/audit-pack-.*\.zip/);
+    const folder = names.find((n) => /^filings\/[^/]+\/index\.html$/.test(n))!.replace('/index.html', '');
+    expect(files[`${folder}/messages/01-sent-AE.txt`].toString()).toBe(tx.wireText.replace('HUSHUP', '******'));
+    expect(files[`${folder}/messages/02-answer-AX.txt`].toString()).toBe('A1303S7P      123126     AX\nE0 ACCEPTED');
+    expect(files[`${folder}/documents/01-invoice.pdf`].toString()).toBe('%PDF-1.4 mine');
+    // Every link on every page leads to a file in the pack.
+    for (const n of names.filter((x) => x.endsWith('.html'))) for (const [, to] of page(n).matchAll(/href="([^"]+)"/g)) expect(names).toContain(path.posix.join(path.posix.dirname(n), to));
+    const sums = files['checksums.txt'].toString().trim().split('\n').map((l) => l.split('  '));
+    expect(sums.map(([, n]) => n).sort()).toEqual(names.filter((n) => n !== 'checksums.txt').sort());
+    for (const [sum, n] of sums) expect(createHash('sha256').update(files[n]).digest('hex')).toBe(sum);
+    expect(page('index.html')).not.toContain('What is missing');
+    const line = await prisma.auditLog.findFirstOrThrow({ where: { entityId: id, action: 'audit_pack.downloaded' } });
+    expect(line).toMatchObject({ orgId: b.orgId, userId: b.userId, entityType: kind });
+    expect(page(`${folder}/index.html`)).toContain('Audit pack downloaded');
+  });
+
+  it('is not there for another company', async () => {
+    const [b, other] = [await broker(), await broker()];
+    const { id } = await KINDS[kind](b);
+    expect((await ask(other, kind, id)).status).toBe(404);
+    expect(await prisma.auditLog.count({ where: { action: 'audit_pack.downloaded', entityId: id } })).toBe(0);
+  });
+});
+
+it.each(['operator', 'viewer'])('is not for %ss', async (role) => {
+  const b = await broker(role);
+  expect((await ask(b, 'filing', (await makeIsf(b.orgId, b.userId)).id)).status).toBe(403);
+});
+it('refuses what is no filing', async () => {
+  const b = await broker();
+  expect((await ask(b, 'filing', 'x')).status).toBe(404);
+  expect((await ask(b, 'user', b.userId)).status).toBe(404);
+});
+
+it('of a message with several answers, only the one of this filing', async () => {
+  const b = await broker();
+  const { id } = await makeIsf(b.orgId, b.userId);
+  const tx = await send(b, 'filing', id, { application: 'SF' });
+  const mqMessageId = randomUUID().replace(/-/g, '');
+  await answer({ mqMessageId, application: 'SO', rawText: 'MINE AND THEIRS', matchedEntityType: 'several_answers' });
+  await answer({ mqMessageId, part: 1, application: 'SO', rawText: 'MINE', transmissionId: tx.id });
+  await answer({ mqMessageId, part: 2, application: 'SO', rawText: 'THEIRS', matchedEntityType: 'filing', matchedEntityId: randomUUID() });
+  const { all } = await pack(b, 'filing', id);
+  expect(all).toContain('MINE');
+  expect(all).not.toContain('THEIRS');
+  expect(all).toContain('Our part of a message');
+});
+
+it('an older message that was never cut gives up only our answer', async () => {
+  const b = await broker();
+  const { id } = await makeEntry(b.orgId, b.userId, b.filerCode);
+  const tx = await send(b, 'abi_document', id, { application: 'SE', userDataTag: 'OURTAG0001' });
+  const block = (tag: string, text: string) => [`B1303S7PSO${' '.repeat(80)}`.slice(0, 80), `SO10${text}`, 'Y1303S7PSO'].map((l) => (l.startsWith('B') ? l.slice(0, 59) + tag.padEnd(21) : l));
+  await answer({ application: 'SO', transmissionId: tx.id, rawText: ['A1303S7P      123126     SO', ...block('OURTAG0001', 'MINE'), ...block('OTHERTAG01', 'THEIRS'), 'Z1303S7P      123126'].join('\n') });
+  const { all } = await pack(b, 'abi_document', id);
+  expect(all).not.toContain('THEIRS');
+  expect(all).toContain('SO10MINE');
+  expect(all).toContain('Our part of a message');
+});
+
+it('the entry brings its ISF, its release and the data copy', async () => {
+  const b = await broker();
+  const isf = await makeIsf(b.orgId, b.userId);
+  const entry = await makeEntry(b.orgId, b.userId, b.filerCode, { filingId: isf.id });
+  const { names, page } = await pack(b, 'abi_document', entry.id);
+  expect(names.filter((n) => /^filings\/[^/]+\/index\.html$/.test(n))).toHaveLength(2);
+  expect(names.some((n) => n.endsWith('/entry-summary.pdf'))).toBe(true);
+  expect(page('index.html')).toContain('2 filings');
+});
+
+it('says which file is missing or was changed', async () => {
+  const b = await broker();
+  const { id } = await makeIsf(b.orgId, b.userId);
+  await file(b, 'filing', id, { fileName: 'gone.pdf', storagePath: 'not-there.pdf' });
+  await file(b, 'filing', id, { fileName: 'changed.pdf', sha256: 'f'.repeat(64) });
+  await file(b, 'filing', id, { fileName: 'removed.pdf', deletedAt: new Date() });
+  const { page, names, all } = await pack(b, 'filing', id);
+  expect(page('index.html')).toContain('&quot;gone.pdf&quot; is missing');
+  expect(page('index.html')).toContain('&quot;changed.pdf&quot; is not the file that was uploaded');
+  expect(names.filter((n) => n.includes('/documents/'))).toHaveLength(1);
+  expect(all).not.toContain('removed.pdf');
+});
+
+it('a name that is typed cannot leave the pack or run on the page', async () => {
+  const b = await broker();
+  const { id } = await makeIsf(b.orgId, b.userId, { houseBol: '../../<img src=x>', importerName: '<script>alert(1)</script>' });
+  await file(b, 'filing', id, { fileName: '..\\..\\"><script>x</script>.pdf' });
+  const { names, all } = await pack(b, 'filing', id);
+  for (const n of names) expect(n).toMatch(/^[A-Za-z0-9-]+(\/[A-Za-z0-9-]+)*\.(html|txt|pdf)$/);
+  expect(all).not.toMatch(/<script|<img/);
+  expect(all).toContain('&lt;script&gt;alert(1)');
+});
+
+it('one at a time for a company, and again when it is done', async () => {
+  const b = await broker();
+  const { id } = await makeIsf(b.orgId, b.userId);
+  const both = await Promise.all([ask(b, 'filing', id), ask(b, 'filing', id)]);
+  await Promise.all(both.map((r) => r.arrayBuffer()));
+  expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+  await pack(b, 'filing', id);
+});
+
+it('a pack that breaks halfway is a failed download, not a small pack', async () => {
+  const b = await broker();
+  const { id } = await makeIsf(b.orgId, b.userId);
+  await file(b, 'filing', id);
+  const broken = vi.spyOn(prisma.filingApproval, 'findMany').mockRejectedValueOnce(new Error('gone'));
+  await expect(ask(b, 'filing', id).then((r) => r.arrayBuffer())).rejects.toThrow();
+  broken.mockRestore();
+  await pack(b, 'filing', id);
+});

@@ -98,7 +98,7 @@ export function aboutWords(about: NonNullable<HistoryLine['about']>): { text: st
 /** Older rows can name the field and nothing else. */
 export const valuesMissing = (c: HistoryLine['changes'][number]) => c.from === undefined && c.to === undefined;
 
-const HOW = { APP: 'App', API: 'API key', STAFF: 'MyCargoLens', SYSTEM: 'Automatic' };
+const HOW: Record<string, string> = { APP: 'App', API: 'API key', STAFF: 'MyCargoLens', SYSTEM: 'Automatic' };
 /** A spreadsheet runs a cell that starts like a formula; the apostrophe makes it text. */
 const cell = (s: string) => `"${(/^\s*[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
 export function historyCsv(lines: HistoryLine[]): string {

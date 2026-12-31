@@ -61,6 +61,7 @@ const WORDS: Record<string, string> = {
   'document.downloaded': 'Document downloaded',
   'document.deleted': 'Document removed',
   'document.replaced': 'Document marked as replaced',
+  'audit_pack.downloaded': 'Audit pack downloaded',
   'extraction.started': 'Document reading started',
   'extraction.decided': 'Values read from documents reviewed',
   'extraction.deleted': 'Document reading deleted',

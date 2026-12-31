@@ -57,19 +57,19 @@ const STAFF = Prisma.sql`(coalesce(a.via, '') = 'STAFF' OR (a.via IS NULL AND (a
 interface Found { id: string; staff: boolean }
 
 /** Null when the company has no such filing. */
-export async function filingHistory(orgId: string, kind: FilingKind, id: string, page: number) {
+export async function filingHistory(orgId: string, kind: FilingKind, id: string, page: number, size = PAGE_SIZE) {
   const [filing] = await prisma.$queryRaw<unknown[]>`SELECT 1 FROM ${Prisma.raw(TABLES[kind])} WHERE id = ${id}::uuid AND org_id = ${orgId}::uuid`;
   if (!filing) return null;
   const found = Prisma.sql`
     FROM (${withParts(kind, id)}) AS r
     JOIN audit_logs AS a ON a.entity_type = r.entity AND a.entity_id = r.id AND a.org_id = ${orgId}::uuid AND ${SHOWN}`;
   const [ids, [{ total, whole }]] = await Promise.all([
-    prisma.$queryRaw<Found[]>`SELECT a.id, ${STAFF} AS staff ${found} ORDER BY a.seq DESC LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`,
+    prisma.$queryRaw<Found[]>`SELECT a.id, ${STAFF} AS staff ${found} ORDER BY a.seq DESC LIMIT ${size} OFFSET ${(page - 1) * size}`,
     // Before the history was complete, rows did not say through what they came.
     prisma.$queryRaw<[{ total: number; whole: boolean }]>`
       SELECT count(*)::int AS total, coalesce(bool_or(a.via IS NOT NULL AND (a.action LIKE '%.created%' OR a.action IN ('filing.duplicated', 'filing.consolidation_created'))), false) AS whole ${found}`,
   ]);
-  return { data: await readLines(orgId, ids), whole, pagination: { page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) } };
+  return { data: await readLines(orgId, ids), whole, pagination: { page, pageSize: size, total, totalPages: Math.max(1, Math.ceil(total / size)) } };
 }
 
 type Json = Record<string, unknown>;
@@ -200,7 +200,7 @@ export const TOPIC_NAMES = ['FILINGS', 'APPROVALS', 'DOCUMENTS', 'CLIENTS', 'TEA
 export type Topic = (typeof TOPIC_NAMES)[number];
 
 const TOPIC = Prisma.sql`CASE
-  WHEN a.action LIKE 'document.%' OR a.action LIKE 'extraction.%' OR a.action LIKE '%.file\\_%' THEN 'DOCUMENTS'
+  WHEN a.action LIKE 'document.%' OR a.action LIKE 'extraction.%' OR a.action LIKE 'audit\\_pack.%' OR a.action LIKE '%.file\\_%' THEN 'DOCUMENTS'
   WHEN a.action LIKE 'admin.user\\_%' OR a.action = 'admin.setup_link_made' THEN 'TEAM'
   ${Prisma.join(Object.entries(TOPICS).map(([topic, words]) => Prisma.sql`WHEN split_part(a.action, '.', 1) IN (${Prisma.join(words)}) THEN ${topic}`), ' ')}
   ELSE 'SETTINGS' END`;

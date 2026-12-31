@@ -58,7 +58,7 @@ import {
   validateEntryNumber,
   EntryNumberDrawError,
 } from '../services/entryNumberBlocks.js';
-import { renderEntry7501Pdf } from '../services/entryPdf.js';
+import { entrySummaryPdf, WITH_FILER } from '../services/entrySummaryPdf.js';
 import { contentDispositionAttachment } from '../utils/httpHeaders.js';
 import { stampIorAttestation } from '../services/abi/iorAttestation.js';
 import { rememberImporter } from '../services/importerProfiles.js';
@@ -512,10 +512,7 @@ router.post('/:id/import-lines', async (req: AuthRequest, res: Response): Promis
 router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> => {
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
 
-  const doc = await prisma.abiDocument.findFirst({
-    where: { id, orgId: req.user!.orgId },
-    include: { organization: { select: { name: true, address: true, phone: true } } },
-  });
+  const doc = await prisma.abiDocument.findFirst({ where: { id, orgId: req.user!.orgId }, include: WITH_FILER });
   if (!doc) {
     res.status(404).json({ error: 'ABI document not found' });
     return;
@@ -526,33 +523,7 @@ router.get('/:id/pdf', async (req: AuthRequest, res: Response): Promise<void> =>
   }
 
   try {
-    const estimate = await estimateDutyForBody(doc.payload, new DbHtsRateSource(prisma.htsRateLine), { convertToUsd: convertInvoiceValuesToUsd, loadUnits });
-    // The value blocks show dollars: the same CBP-rate conversion the duty uses.
-    // A currency that cannot be converted prints as entered (the estimate
-    // then shows dashes and its issue).
-    const pdfBody = await convertInvoiceValuesToUsd(doc.payload as unknown as AbiDocumentBody)
-      .then((c) => c.body)
-      .catch(() => doc.payload);
-    // Rate column text: exact 10-digit rate line, falling back to the
-    // 8-digit parent — same resolution DbHtsRateSource uses.
-    const rateText = async (hts: string): Promise<string | null> => {
-      const flat = hts.replace(/\D/g, '');
-      let row = await prisma.htsRateLine.findUnique({ where: { htsNumber: flat }, select: { generalRate: true } });
-      if (!row && flat.length === 10) {
-        row = await prisma.htsRateLine.findUnique({ where: { htsNumber: flat.slice(0, 8) }, select: { generalRate: true } });
-      }
-      return row?.generalRate || null;
-    };
-
-    const buffer = await renderEntry7501Pdf({
-      doc: { id: doc.id, status: doc.status, onFileUncertain: doc.onFileUncertain, entryNumber: doc.entryNumber, sentAt: doc.sentAt },
-      body: pdfBody,
-      estimate,
-      rateText,
-      orgName: doc.organization.name,
-      filer: { name: doc.organization.name, address: doc.organization.address, phone: doc.organization.phone, filerCode: (await loadOrgCbpConfig(doc.orgId))?.filerCode ?? null },
-    });
-
+    const buffer = await entrySummaryPdf(doc);
     const filename = `7501-${(doc.entryNumber ?? doc.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', contentDispositionAttachment(filename));
