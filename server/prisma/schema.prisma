@@ -66,6 +66,7 @@ model Organization {
   webhookEndpoints  WebhookEndpoint[]
   chatConversations ChatConversation[]
   inbondFilings     InbondFiling[]
+  inbondPermissions InbondBondPermission[]
   entryNumberBlocks EntryNumberBlock[]
   cbpTransmissions  CbpTransmission[]
   airHouseWaybills  AirHouseWaybill[]
@@ -177,6 +178,7 @@ model User {
   chatConversations       ChatConversation[]       @relation("ChatUser")
   assignedChats           ChatConversation[]       @relation("ChatAgent")
   inbondFilings           InbondFiling[]           @relation("InbondCreator")
+  inbondPermissions       InbondBondPermission[]
 
   @@index([orgId])
   @@index([email])
@@ -1716,6 +1718,33 @@ model InbondFiling {
   @@index([orgId])
   @@index([clientId])
   @@map("inbond_filings")
+}
+
+/// Permission to use another party's bond, one live one per bonded carrier (docs/specs/native-inbond.md, P2-3).
+model InbondBondPermission {
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  /// The bonded carrier's number, letters and digits only.
+  carrierKey  String    @map("carrier_key") @db.VarChar(12)
+  /// The company's own bond: no permission needed.
+  own         Boolean
+  givenBy     String?   @map("given_by") @db.VarChar(255)
+  givenOn     DateTime? @map("given_on") @db.Date
+  /// The last day it states. Null: it states none.
+  expiresOn   DateTime? @map("expires_on") @db.Date
+  version     Int       @default(1)
+  lastEditor  String?   @map("last_editor") @db.VarChar(36)
+  /// Added by mistake: hidden from everyone, and kept.
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()
+  createdById String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+  @@map("inbond_bond_permissions")
 }
 
 model InbondEvent {

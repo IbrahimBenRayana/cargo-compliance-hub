@@ -9,6 +9,7 @@ const ELSEWHERE: Record<string, string[]> = {
   'the service it calls records in its own transaction': [
     'abiDocuments POST /:id/send', 'abiDocuments POST /:id/release', 'abiDocuments POST /:id/release/give-up', 'abiDocuments POST /:id/cbp-action',
     'airManifest POST /:id/send', 'filings POST /:id/submit', 'filings POST /bulk-submit', 'inbond POST /:id/transmit', 'inbond POST /:id/cancel', 'inbond POST /:id/events/:eventId/transmit',
+    'inbond PUT /:id/permission', 'inbond DELETE /:id/permission/:permissionId', 'inbond POST /:id/permission/:permissionId/files', 'inbond DELETE /:id/permission/:permissionId/files/:fileId',
     'disEntry POST /:entryId/send', 'publicApi POST /shipments/:id/submit', 'publicApi POST /entries/:id/send',
     'approvals PATCH /settings', 'approvals POST /approvers', 'approvals DELETE /approvers/:id', 'approvals POST /requests/:id/approve',
     'approvals POST /requests/:id/send-back', 'approvals POST /requests/:id/withdraw', 'approvals POST /requests/:id/review',

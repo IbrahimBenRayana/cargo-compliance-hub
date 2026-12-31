@@ -20,7 +20,7 @@ vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/env.js', () => ({ env: envMock }));
 vi.mock('../../services/cbp/nativeInbond.js', () => cbp);
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getRequestMeta: () => ({}) }));
-vi.mock('../../middleware/auth.js', () => ({ authMiddleware: (_q: unknown, _s: unknown, n: () => void) => n() }));
+vi.mock('../../middleware/auth.js', () => ({ authMiddleware: (_q: unknown, _s: unknown, n: () => void) => n(), requireRole: () => (_q: unknown, _s: unknown, n: () => void) => n() }));
 vi.mock('../../middleware/requireCapability.js', () => ({ requireCapability: () => (_q: unknown, _s: unknown, n: () => void) => n() }));
 
 import router from '../inbond.js';

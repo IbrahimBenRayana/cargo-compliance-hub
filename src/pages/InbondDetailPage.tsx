@@ -19,6 +19,7 @@ import {
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import { DeadlineNote } from '@/components/inbond/InbondDeadline';
+import { BondPermission } from '@/components/inbond/BondPermission';
 import { InbondClient } from '@/components/inbond/InbondClient';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -1124,6 +1125,8 @@ export default function InbondDetailPage() {
       )}
 
       <InbondClient id={filing.id} clientId={filing.clientId} />
+
+      <BondPermission filingId={filing.id} carrierId={payload.bondedCarrierId} permission={data.bondPermission} over={filing.status === 'EXPORTED' || filing.status === 'CANCELLED'} />
 
       {/* Summary grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
