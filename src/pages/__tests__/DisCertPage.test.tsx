@@ -78,9 +78,9 @@ it.each([
   ['REFUSED', 'REJECTED', ['Label not known'], 'CBP refused it: Label not known'],
   ['REJECTED', 'ACCEPTED', ['Not legible'], 'CBP rejected it: Not legible'],
 ] as const)('%s and %s reads right', (state, sendStatus, cbpTexts, words) => {
-  expect(sentWords({ state, sendStatus, cbpTexts: [...cbpTexts], answers: [] })).toBe(words);
+  expect(sentWords({ state, sendStatus, cbpTexts: [...cbpTexts], answered: false })).toBe(words);
 });
 
 it('does not say that CBP did not get what it answered', () => {
-  expect(sentWords({ state: 'WAITING', sendStatus: 'NOT_RECEIVED', cbpTexts: [], answers: [{ id: 'a', receivedAt: '', rawText: '' }] })).toMatch(/do not send it again/);
+  expect(sentWords({ state: 'WAITING', sendStatus: 'NOT_RECEIVED', cbpTexts: [], answered: true })).toMatch(/do not send it again/);
 });

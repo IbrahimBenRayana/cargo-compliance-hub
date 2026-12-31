@@ -10,10 +10,12 @@
  * validation, and "under review" never replaces a decision.
  */
 import type { CbpTransmission, Prisma } from '@prisma/client';
-import { DisReadError, readDisAnswer, type DisAnswer } from '../../abi-engine/dis/index.js';
+import { disLabel, DisReadError, readDisAnswer, type DisAnswer } from '../../abi-engine/dis/index.js';
 import { prisma } from '../../config/database.js';
 import { ANSWERED_AFTER_ALL } from '../cbp/airAmsVerdicts.js';
 import { DIS_APPLICATION, NotYetError, type InboundMatch, type InboundRow } from '../cbp/dispatcher.js';
+import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
+import { notifyIn } from '../notifications.js';
 
 export const DIS_ENTITY = 'dis_submission';
 
@@ -61,10 +63,24 @@ async function findSend(db: Prisma.TransactionClient, environment: string, answe
   return send && others.length === 0 ? send : null;
 }
 
+/** Something the broker has to act on. Not for a certification test. */
+async function tellBroker(db: Prisma.TransactionClient, id: string, state: 'REFUSED' | 'REJECTED', texts: string[]): Promise<() => void> {
+  const sent = await db.disSubmission.findUniqueOrThrow({ where: { id }, include: { abiDocument: { select: { entryNumber: true } } } });
+  if (!sent.abiDocumentId || sent.certTest) return () => {};
+  const entry = sent.abiDocument?.entryNumber;
+  return notifyIn(db, {
+    kind: 'entry_cbp_notice', audience: { orgId: sent.orgId, roles: ['OPERATOR'] },
+    title: `CBP ${state === 'REFUSED' ? 'refused' : 'rejected'} a document${entry ? ` of entry ${canonicaliseEntryNumber(entry)}` : ''}`,
+    message: `${disLabel(sent.label)?.name ?? sent.label}: ${texts.join('. ') || 'CBP gave no reason'}. ${state === 'REFUSED' ? 'Correct it and send it again.' : 'Send a better copy.'}`,
+    linkUrl: `/abi-documents/${sent.abiDocumentId}`, abiDocumentId: sent.abiDocumentId, dedupeKey: `dis:${id}:${state}`,
+  });
+}
+
 export async function disHandler(row: InboundRow): Promise<InboundMatch | null> {
   const answer = read(row.lines.join('\n'));
   if (!answer) return null; // staff are told of what matches nothing
-  return prisma.$transaction(async (db) => {
+  let tell = () => {};
+  const match = await prisma.$transaction(async (db) => {
     const found = await findSend(db, row.environment, answer);
     if (!found?.entityId) return null;
     // The send, and our staff settling it, wait here until this is done.
@@ -89,11 +105,14 @@ export async function disHandler(row: InboundRow): Promise<InboundMatch | null> 
     }
     if (verdict) {
       const review = answer.kind === 'review';
-      await db.disSubmission.updateMany({
+      const { count } = await db.disSubmission.updateMany({
         where: { id: found.entityId, state: review ? (verdict.state === 'UNDER_REVIEW' ? { notIn: DECIDED } : undefined) : 'WAITING' },
         data: { state: verdict.state, cbpTexts: verdict.texts, ...(review ? { reviewedAt: at } : { validatedAt: at }) },
       });
+      if (count > 0 && (verdict.state === 'REFUSED' || verdict.state === 'REJECTED')) tell = await tellBroker(db, found.entityId, verdict.state, verdict.texts);
     }
     return { entityType: DIS_ENTITY, entityId: found.entityId, transmissionId: send.id, parsed: { verdict: verdict?.state ?? 'UNCLEAR', texts: verdict?.texts ?? [] } };
   });
+  tell();
+  return match;
 }

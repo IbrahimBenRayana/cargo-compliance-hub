@@ -1,0 +1,358 @@
+/** Sending a document of an entry to CBP, on a real database (docs/specs/dis.md, "In the app"). */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeEntry, makeIsf, makeOrg } from '../../../__dbtests__/fixtures.js';
+import { serve } from '../../../__dbtests__/http.js';
+import { BRIDGE_REFUSED } from '../../../abi-engine/transport/mqiptTransport.js';
+import { CAPABILITIES } from '../../../config/plans.js';
+import { prisma } from '../../../config/database.js';
+import { env } from '../../../config/env.js';
+import { dispatchPending } from '../../cbp/dispatcher.js';
+import { loadTransmissionLog, transmissionLogWhere } from '../../cbp/transmissionLog.js';
+import { cbpDisTransport, cbpTrafficConfig } from '../../cbp/transport.js';
+import { flagUnansweredTransmissions } from '../../cbp/unanswered.js';
+import { messagesOf } from '../../auditPack/messages.js';
+import { uploadsDir } from '../../docExtraction/store.js';
+import * as entitlements from '../../entitlements.js';
+import { filingHistory } from '../../history/read.js';
+import { readHistory } from '../../approvals/decisions.js';
+import { disEnvelopeKeys, disHandler } from '../answers.js';
+import { testFile } from '../certFiles.js';
+import { sha256 } from '../file.js';
+
+vi.mock('../../../middleware/rateLimiter.js', async (original) =>
+  Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, (_req: unknown, _res: unknown, next: () => void) => next()])));
+const { default: disEntry } = await import('../../../routes/disEntry.js');
+const { recordDocuments } = await import('../../../routes/documents.js');
+
+type Json = Record<string, any>;
+let api: Awaited<ReturnType<typeof serve>>;
+let sent: string[] = [];
+const files: string[] = [];
+beforeAll(async () => { api = await serve({ '/dis': disEntry, '/records': recordDocuments }); });
+beforeEach(() => {
+  sent = [];
+  vi.spyOn(env, 'DIS_NATIVE', 'get').mockReturnValue('all');
+  vi.spyOn(entitlements, 'getOrgEntitlements').mockResolvedValue({ hasActiveTier: true, canFile: true, entryPricingSet: true, capabilities: Object.values(CAPABILITIES) } as never);
+  vi.spyOn(cbpDisTransport, 'send').mockImplementation(async ([xml]) => { sent.push(xml); return { messageId: randomUUID().replace(/-/g, '') }; });
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await prisma.cbpInboundMessage.updateMany({ where: { dispatchedAt: null }, data: { dispatchedAt: new Date() } });
+});
+afterAll(async () => { for (const f of files) fs.rmSync(f, { force: true }); await api.stop(); await prisma.$disconnect(); });
+
+const ON_FILE = { status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' };
+async function paper(orgId: string, userId: string, on: { entityType: string; entityId: string }, over: Json = {}, bytes: Buffer = Buffer.concat([testFile('pdf').bytes, Buffer.from(`\n%${randomUUID()}`)])) {
+  const storagePath = `${randomUUID()}.pdf`;
+  const file = path.join(uploadsDir(), storagePath);
+  fs.mkdirSync(uploadsDir(), { recursive: true });
+  fs.writeFileSync(file, bytes);
+  files.push(file);
+  return prisma.document.create({ data: { orgId, uploadedById: userId, fileName: 'Acme 123-45-6789 invoice.pdf', fileType: 'application/pdf', fileSizeBytes: bytes.length, storagePath, documentType: 'commercial_invoice', sha256: sha256(bytes), links: { create: on }, ...over } as never });
+}
+async function setup(over: Json = ON_FILE) {
+  const { org, user, filerCode } = await makeOrg();
+  await prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+  const entry = await makeEntry(org.id, user.id, filerCode, over);
+  const document = await paper(org.id, user.id, { entityType: 'abi_document', entityId: entry.id });
+  const call = async (method: string, url: string, body?: unknown, as = user.id) => { const r = await api.call(as, method, url, body as never); return { status: r.status, body: r.body as Json }; };
+  const ask = (input: Json = {}) => ({ submissionId: randomUUID(), documentId: document.id, label: 'COMMERCIAL_INVOICE', request: { kind: 'unsolicited' }, ...input });
+  const send = async (input: Json = {}, as = user.id) => { const body = ask(input); return { id: body.submissionId as string, ...(await call('POST', `/dis/${entry.id}/send`, body, as)) }; };
+  const look = async () => (await call('GET', `/dis/${entry.id}`)).body;
+  return { org, user, filerCode, entry, document, call, ask, send, look, flat: entry.entryNumber!.replace(/-/g, '') };
+}
+type Setup = Awaited<ReturnType<typeof setup>>;
+const sendOf = (id: string) => prisma.cbpTransmission.findFirstOrThrow({ where: { entityId: id } });
+const field = (xml: string, name: string) => new RegExp(`<DIS:${name}>([^<]*)<`).exec(xml)?.[1];
+
+const envelope = (body: string) => `<?xml version="1.0"?><ns:MessageEnvelope xmlns:ns="http://cbp.dhs.gov/DIS"><ns:MessageBody>${body}</ns:MessageBody></ns:MessageEnvelope>`;
+const validation = (messageId: string, status: string, text = 'Told so') => envelope(
+  `<ns:MessageValidationResponse><ns:MessageLevelResult><ns:ProcessedMessageHeader><ns:MessageID>${messageId}</ns:MessageID></ns:ProcessedMessageHeader>`
+  + `<ns:MessageProcessingResult><ns:ProcessingStatus>${status}</ns:ProcessingStatus><ns:ProcessingLogText>${text}</ns:ProcessingLogText></ns:MessageProcessingResult></ns:MessageLevelResult></ns:MessageValidationResponse>`);
+const review = (xml: string, status: string, comment: string) => envelope(
+  `<ns:DocumentReviewResponse><ns:DocumentHeader><ns:DocumentID>${field(xml, 'DocumentID')}</ns:DocumentID><ns:CompleteFileName>${field(xml, 'CompleteFileName')}</ns:CompleteFileName></ns:DocumentHeader>`
+  + `<ns:DocumentReviewResult><ns:DocumentReviewStatus>${status}</ns:DocumentReviewStatus><ns:DocumentReviewComment>${comment}</ns:DocumentReviewComment></ns:DocumentReviewResult></ns:DocumentReviewResponse>`);
+async function answer(...texts: string[]) {
+  for (const rawText of texts) await prisma.cbpInboundMessage.create({ data: { environment: 'MOCK', mqMessageId: randomUUID().replace(/-/g, ''), rawText, ...disEnvelopeKeys(rawText.split('\n'), rawText) } });
+  await dispatchPending({ environment: 'MOCK', handlers: [disHandler], scope: 'dis' });
+}
+const passed = async (id: string) => answer(validation((await sendOf(id)).userDataTag, 'PASSED'));
+
+describe('a send', () => {
+  it('carries the file and the entry, and keeps a name of ours and a checksum', async () => {
+    const s = await setup();
+    const out = await s.send({ agencies: ['NHT', 'EPA'], request: { kind: 'number', id: 'air123' } });
+    expect(out, JSON.stringify(out.body)).toMatchObject({ status: 202, body: { submissionId: out.id, status: 'SENT' } });
+    const bytes = fs.readFileSync(path.join(uploadsDir(), s.document.storagePath));
+    expect(sent[0]).toContain(bytes.toString('base64'));
+    expect(field(sent[0], 'CBPRequestID')).toBe('AIR123');
+    expect(field(sent[0], 'CompleteFileName')).toBe(`COMMERCIAL_INVOICE-${out.id.replace(/-/g, '').slice(0, 12).toUpperCase()}.pdf`);
+    const row = await sendOf(out.id);
+    expect(row).toMatchObject({ application: 'DIS', entityType: 'dis_submission', filerCode: s.filerCode, entryNumber: s.flat, status: 'SENT', priorState: { kind: 'dis_submission' } });
+    expect(row.wireText).not.toContain(bytes.toString('base64'));
+    for (const text of [sent[0], row.wireText]) expect(text).not.toContain('Acme');
+    expect(await prisma.disSubmission.findUnique({ where: { id: out.id } })).toMatchObject({ orgId: s.org.id, abiDocumentId: s.entry.id, documentId: s.document.id, action: 'ADD', agencies: ['EPA', 'NHT'], state: 'WAITING', fileSha256: s.document.sha256, requestId: 'AIR123', certTest: null });
+    expect(await s.look()).toMatchObject({ cannotSend: null, sent: [{ id: out.id, documentId: s.document.id, labelName: expect.any(String), state: 'WAITING', sendStatus: 'SENT', by: 'Test Broker', canReplace: false }] });
+  });
+
+  it('is shown first, without sending or storing anything', async () => {
+    const s = await setup();
+    const input = s.ask();
+    const seen = await s.call('POST', `/dis/${s.entry.id}/preview`, input);
+    expect(seen).toMatchObject({ status: 200, body: { entryNumber: s.flat, action: 'ADD', fileBytes: s.document.fileSizeBytes } });
+    expect(sent).toEqual([]);
+    expect(await prisma.disSubmission.count({ where: { orgId: s.org.id } })).toBe(0);
+    await s.send({ submissionId: input.submissionId });
+    expect(field(sent[0], 'CompleteFileName')).toBe(seen.body.fileName);
+    expect(Buffer.byteLength(sent[0])).toBe(seen.body.messageBytes);
+  });
+
+  it('goes once, however often it is clicked', async () => {
+    const s = await setup();
+    const submissionId = randomUUID();
+    const outs = await Promise.all([s.send({ submissionId }), s.send({ submissionId }), s.send(), s.send()]);
+    expect(outs.map((o) => o.status).sort()).toEqual([202, 409, 409, 409]);
+    expect(sent).toHaveLength(1);
+    expect(await prisma.disSubmission.count({ where: { orgId: s.org.id } })).toBe(1);
+    // The same file as something else is another document.
+    expect((await s.send({ label: 'PACKING_LIST' })).status).toBe(202);
+  });
+
+  it('that never left can be made again, and one that may have left cannot', async () => {
+    const s = await setup();
+    vi.mocked(cbpDisTransport.send).mockRejectedValueOnce(new Error(`${BRIDGE_REFUSED}: too large`)).mockRejectedValueOnce(new Error('timeout'));
+    const first = await s.send();
+    expect(first).toMatchObject({ status: 502, body: { code: 'DIS_NOT_SENT' } });
+    expect((await sendOf(first.id)).status).toBe('FAILED');
+    expect((await s.look()).sent).toEqual([]);
+    expect(await s.send()).toMatchObject({ status: 202, body: { status: 'UNKNOWN' } });
+    expect((await s.send()).body.code).toBe('DIS_ALREADY_SENT');
+    // Nor for a request: CBP can have it already.
+    expect((await s.send({ request: { kind: 'number', id: 'AIR9' } })).body.code).toBe('DIS_ALREADY_SENT');
+  });
+
+  it('can answer a later request once CBP has it', async () => {
+    const s = await setup();
+    await passed((await s.send()).id);
+    expect((await s.send()).body.code).toBe('DIS_ALREADY_SENT');
+    expect((await s.send({ request: { kind: 'number', id: 'AIR9' } })).status).toBe(202);
+  });
+
+  it('that our staff did not find at CBP can go again, until CBP answers it after all', async () => {
+    const s = await setup();
+    const isf = await makeIsf(s.org.id, s.user.id);
+    await prisma.abiDocument.update({ where: { id: s.entry.id }, data: { filingId: isf.id } });
+    const doc = await paper(s.org.id, s.user.id, { entityType: 'filing', entityId: isf.id });
+    const { id } = await s.send({ documentId: doc.id });
+    await prisma.cbpTransmission.updateMany({ where: { entityId: id }, data: { status: 'NOT_RECEIVED' } });
+    expect((await s.call('POST', `/dis/${s.entry.id}/preview`, s.ask({ documentId: doc.id }))).status).toBe(200);
+    await passed(id);
+    expect((await sendOf(id)).status).toBe('NOT_RECEIVED');
+    expect((await s.send({ documentId: doc.id })).body.code).toBe('DIS_ALREADY_SENT');
+    expect(await s.call('DELETE', `/records/filing/${isf.id}/documents/${doc.id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
+  });
+
+  it('can be of a paper on the ISF of the entry, which then stays', async () => {
+    const s = await setup();
+    const isf = await makeIsf(s.org.id, s.user.id);
+    await prisma.abiDocument.update({ where: { id: s.entry.id }, data: { filingId: isf.id } });
+    const doc = await paper(s.org.id, s.user.id, { entityType: 'filing', entityId: isf.id });
+    expect((await s.send({ documentId: doc.id })).status).toBe(202);
+    expect((await s.call('GET', `/records/filing/${isf.id}/documents`)).body).toMatchObject({ sent: false, data: [{ id: doc.id, atCbp: true }] });
+    expect(await s.call('DELETE', `/records/filing/${isf.id}/documents/${doc.id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
+  });
+});
+
+describe('is refused', () => {
+  it.each(['UNSOLICITED', 'unknown'])('with %s for a request number', async (id) => {
+    const s = await setup();
+    expect(await s.send({ request: { kind: 'number', id } })).toMatchObject({ status: 400, body: { code: 'INVALID' } });
+  });
+  const refused = async (s: Setup, input: Json, code: string, status = 409) => {
+    const out = await s.send(input);
+    expect(out, JSON.stringify(out.body)).toMatchObject({ status, body: { code } });
+    expect(await prisma.disSubmission.count({ where: { orgId: s.org.id } })).toBe(0);
+    expect(sent).toEqual([]);
+  };
+
+  it('for an entry CBP does not have, or that it ended', async () => {
+    await refused(await setup({}), {}, 'DIS_ENTRY_NOT_AT_CBP');
+    await refused(await setup({ status: 'SENT', pendingAction: 'ADD' }), {}, 'DIS_ENTRY_NOT_AT_CBP');
+    await refused(await setup({ ...ON_FILE, status: 'CANCELLED', entrySummaryStatus: 'CANCELLED' }), {}, 'DIS_ENTRY_ENDED');
+  });
+
+  it('for a package nobody asked for, a replaced paper, a changed file and a label CBP does not know', async () => {
+    const s = await setup();
+    await refused(s, { label: 'ENTRY_SUMMARY_PACKAGE' }, 'DIS_NOT_ASKED', 422);
+    await refused(s, { label: 'NOT_A_LABEL' }, 'INVALID', 400);
+    await refused(s, { agencies: ['FDA'] }, 'INVALID', 400);
+    const file = path.join(uploadsDir(), s.document.storagePath);
+    const bytes = fs.readFileSync(file);
+    fs.writeFileSync(file, Buffer.concat([bytes.subarray(0, -1), Buffer.from('X')]));
+    await refused(s, {}, 'DIS_FILE', 422);
+    fs.writeFileSync(file, bytes);
+    await prisma.document.update({ where: { id: s.document.id }, data: { replacedAt: new Date(), replacedReason: 'Wrong one' } });
+    await refused(s, {}, 'DIS_DOCUMENT_REPLACED');
+  });
+
+  it("for another organization's entry or paper", async () => {
+    const [a, b] = [await setup(), await setup()];
+    expect((await a.call('GET', `/dis/${b.entry.id}`)).status).toBe(404);
+    expect((await a.call('POST', `/dis/${b.entry.id}/send`, b.ask())).status).toBe(404);
+    expect((await a.call('POST', `/dis/${b.entry.id}/preview`, b.ask())).status).toBe(404);
+    await refused(a, { documentId: b.document.id }, 'NOT_FOUND', 404);
+    // Of the same organization, on another entry.
+    const other = await makeEntry(a.org.id, a.user.id, a.filerCode, ON_FILE);
+    expect((await a.call('POST', `/dis/${other.id}/send`, a.ask())).status).toBe(404);
+  });
+
+  it('to a viewer, and to everyone while it is switched off', async () => {
+    const s = await setup();
+    const viewer = await prisma.user.create({ data: { orgId: s.org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'V', lastName: 'W', role: 'viewer' } });
+    expect((await s.send({}, viewer.id)).status).toBe(403);
+    vi.spyOn(env, 'DIS_NATIVE', 'get').mockReturnValue('staff');
+    expect((await s.call('GET', `/dis/${s.entry.id}`)).status).toBe(404);
+    expect((await s.send()).status).toBe(404);
+    vi.spyOn(env, 'DIS_NATIVE', 'get').mockReturnValue('off');
+    expect((await s.send()).status).toBe(404);
+    expect(sent).toEqual([]);
+  });
+
+  it("while CBP's systems are not open to us, whatever the switch says", async () => {
+    const s = await setup();
+    const { transport, environment } = cbpTrafficConfig;
+    const cfg = cbpTrafficConfig as { transport: string; environment: string };
+    try {
+      for (const where of ['CERT', 'PROD']) {
+        Object.assign(cfg, { transport: 'mqipt', environment: where });
+        await refused(s, {}, 'DIS_SEND_OFF');
+        expect((await s.look()).closed).toMatch(/not open yet/);
+      }
+      // The certification switch does not open production.
+      vi.spyOn(env, 'DIS_CERT_SEND', 'get').mockReturnValue(true);
+      await refused(s, {}, 'DIS_SEND_OFF');
+    } finally {
+      Object.assign(cfg, { transport, environment });
+    }
+  });
+
+  it('while the account cannot file', async () => {
+    const s = await setup();
+    vi.mocked(entitlements.getOrgEntitlements).mockResolvedValue({ hasActiveTier: true, canFile: false, entryPricingSet: true, capabilities: Object.values(CAPABILITIES) } as never);
+    expect((await s.send()).status).toBe(402);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('a replacement', () => {
+  it('names the document it takes the place of, once CBP has that', async () => {
+    const s = await setup();
+    const first = await s.send();
+    const doc = await paper(s.org.id, s.user.id, { entityType: 'abi_document', entityId: s.entry.id });
+    expect((await s.send({ documentId: doc.id, replaces: first.id })).body.code).toBe('DIS_NOT_REPLACEABLE');
+    await passed(first.id);
+    expect((await s.look()).sent[0]).toMatchObject({ state: 'RECEIVED', canReplace: true });
+    expect((await s.send({ documentId: doc.id, replaces: first.id, label: 'PACKING_LIST' })).body.code).toBe('DIS_OTHER_LABEL');
+    const second = await s.send({ documentId: doc.id, replaces: first.id });
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+    expect(field(sent[1], 'DocumentID')).toBe(field(sent[0], 'DocumentID'));
+    expect(field(sent[1], 'CompleteFileName')).not.toBe(field(sent[0], 'CompleteFileName'));
+    expect((await sendOf(second.id)).action).toBe('R');
+    // Neither can be replaced while the newest waits, and then only the newest.
+    expect((await s.look()).sent.map((d: Json) => d.canReplace)).toEqual([false, false]);
+    await passed(second.id);
+    expect((await s.look()).sent.map((d: Json) => d.canReplace)).toEqual([true, false]);
+  });
+});
+
+describe("CBP's answers", () => {
+  it('are in the history of the entry, and only a refusal or a rejection is in the inbox', async () => {
+    const s = await setup();
+    const { id } = await s.send();
+    await passed(id);
+    const notices = () => prisma.notification.findMany({ where: { orgId: s.org.id }, orderBy: { createdAt: 'asc' } });
+    expect(await notices()).toEqual([]);
+    const rejection = review(sent[0], 'REJECTED', 'Not readable');
+    await answer(rejection, rejection);
+    expect(await notices()).toMatchObject([{ type: 'entry_cbp_notice', severity: 'critical', abiDocumentId: s.entry.id, linkUrl: `/abi-documents/${s.entry.id}`, title: `CBP rejected a document of entry ${s.entry.entryNumber}`, message: expect.stringContaining('Not readable') }]);
+    const history = (await filingHistory(s.org.id, 'abi_document', s.entry.id, 1, 50))!.data;
+    const lines = history.map((l) => [l.action, l.facts.verdict ?? null]);
+    expect(lines).toContainEqual(['dis.native_add', null]);
+    expect(lines).toContainEqual(['cbp.answered', 'RECEIVED']);
+    expect(lines).toContainEqual(['cbp.answered', 'REJECTED']);
+    expect(JSON.stringify(history)).toContain('Not readable');
+    expect(JSON.stringify(history)).not.toContain('123-45-6789');
+    expect((await s.look()).sent[0]).toMatchObject({ state: 'REJECTED', cbpTexts: ['Not readable'], canReplace: true });
+  });
+
+  it('a refusal is told too, and lets the file go again', async () => {
+    const s = await setup();
+    const { id } = await s.send();
+    await answer(validation((await sendOf(id)).userDataTag, 'FAILED', 'Entry not found'));
+    expect(await prisma.notification.findMany({ where: { orgId: s.org.id } })).toMatchObject([{ title: expect.stringContaining('refused'), message: expect.stringContaining('Entry not found') }]);
+    expect((await s.send()).status).toBe(202);
+  });
+
+  it('no answer is told to the broker, about the entry', async () => {
+    const s = await setup();
+    const { id } = await s.send();
+    expect((await sendOf(id)).status).toBe('SENT');
+    await flagUnansweredTransmissions({ abi: true, air: true, dis: true }, new Date(Date.now() + 60 * 60_000));
+    expect(await prisma.notification.findMany({ where: { orgId: s.org.id } })).toMatchObject([{ linkUrl: `/abi-documents/${s.entry.id}`, abiDocumentId: s.entry.id }]);
+  });
+});
+
+describe('approval', () => {
+  const wanted = async () => {
+    const s = await setup();
+    await prisma.organization.update({ where: { id: s.org.id }, data: { approvalScope: 'ENTRIES' } });
+    const boss = await prisma.user.create({ data: { orgId: s.org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'Lee', lastName: 'Holder', mfaEnabled: true, emailVerified: true } });
+    const right = await prisma.filingApprover.create({ data: { orgId: s.org.id, userId: boss.id, isLicenceHolder: true } });
+    return { ...s, boss, right };
+  };
+
+  it('is needed when the company wants it, counts for that file and label, and is used up', async () => {
+    const s = await wanted();
+    expect(await s.send()).toMatchObject({ status: 409, body: { code: 'APPROVAL_NEEDED' } });
+    expect(await s.send({ askApproval: true })).toMatchObject({ status: 409, body: { code: 'APPROVAL_REQUESTED' } });
+    expect(await prisma.disSubmission.count({ where: { orgId: s.org.id } })).toBe(0);
+    const [request] = await readHistory(s.org.id, s.entry.id);
+    expect(request).toMatchObject({ entityType: 'document', entityId: s.document.id, status: 'REQUESTED', problem: null, proposed: { document: { label: 'COMMERCIAL_INVOICE', entryId: s.entry.id } } });
+    const queue = await prisma.notification.findMany({ where: { orgId: s.org.id, userId: s.boss.id } });
+    expect(queue).toMatchObject([{ linkUrl: `/abi-documents/${s.entry.id}`, title: expect.stringContaining('ocument (Commercial invoice) of entry') }]);
+    await prisma.filingApproval.update({ where: { id: request.id }, data: { status: 'APPROVED', approverId: s.right.id, decidedById: s.boss.id, decidedByName: 'Lee Holder', decidedAt: new Date() } });
+    expect(await s.send({ label: 'PACKING_LIST' })).toMatchObject({ status: 409, body: { code: 'APPROVAL_OUTDATED' } });
+    expect(sent).toEqual([]);
+    const out = await s.send();
+    expect(out.status, JSON.stringify(out.body)).toBe(202);
+    expect(await prisma.filingApproval.findUnique({ where: { id: request.id } })).toMatchObject({ status: 'USED' });
+    expect((await sendOf(out.id)).approvalId).toBe(request.id);
+    const actions = (await filingHistory(s.org.id, 'abi_document', s.entry.id, 1, 50))!.data.map((l) => l.action);
+    expect(actions).toEqual(expect.arrayContaining(['approvals.requested', 'dis.native_add']));
+  });
+
+  it('is given by an approver who sends it', async () => {
+    const s = await wanted();
+    expect((await s.send({}, s.boss.id)).status).toBe(202);
+    expect(await readHistory(s.org.id, s.entry.id)).toMatchObject([{ kind: 'OWN_SEND', status: 'USED' }]);
+  });
+});
+
+it('is in the submission log and the audit pack of the entry', async () => {
+  const s = await setup();
+  const { id } = await s.send();
+  expect(await prisma.cbpTransmission.findMany({ where: transmissionLogWhere(s.org.id), select: { entityId: true } })).toEqual([{ entityId: id }]);
+  expect((await messagesOf(s.org.id, 'abi_document', s.entry.id)).messages).toMatchObject([{ way: 'sent', application: 'DIS', status: 'SENT' }]);
+
+  // Received, and even rejected, its send went well; neither may read as accepted.
+  const seen = async () => { const tx = await sendOf(id); return [tx.status, (await loadTransmissionLog(s.org.id, [tx.id])).get(tx.id)!.documentState, (await messagesOf(s.org.id, 'abi_document', s.entry.id)).messages.find((m) => m.way === 'sent')!.status]; };
+  await passed(id);
+  expect(await seen()).toEqual(['ACCEPTED', 'RECEIVED', 'DOCUMENT_RECEIVED']);
+  await answer(review(sent[0], 'REJECTED', 'Not readable'));
+  expect(await seen()).toEqual(['ACCEPTED', 'REJECTED', 'DOCUMENT_REJECTED']);
+  const tx = await sendOf(id);
+  expect((await loadTransmissionLog(s.org.id, [tx.id])).get(tx.id)!.answers.at(-1)!.narrative).toBe('Not readable');
+});

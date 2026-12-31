@@ -42,7 +42,7 @@ async function partsOf(orgId: string, kind: FilingKind, id: string): Promise<Arr
   const about = kind === 'filing' ? { filingId: id } : kind === 'abi_document' ? { abiDocuments: { some: { id } } } : null;
   const questions = about ? await prisma.manifestQuery.findMany({ where: { orgId, ...about }, select: { id: true } }) : [];
   const own = [{ entityType: kind as string, entityId: id }, ...questions.map((q) => ({ entityType: 'manifest_query', entityId: q.id }))];
-  if (kind === 'abi_document') return [...own, ...(await prisma.cargoRelease.findMany({ where: { abiDocumentId: id }, select: { id: true } })).map((r) => ({ entityType: 'cargo_release', entityId: r.id }))];
+  if (kind === 'abi_document') return [...own, ...(await prisma.disSubmission.findMany({ where: { abiDocumentId: id }, select: { id: true } })).map((d) => ({ entityType: 'dis_submission', entityId: d.id })), ...(await prisma.cargoRelease.findMany({ where: { abiDocumentId: id }, select: { id: true } })).map((r) => ({ entityType: 'cargo_release', entityId: r.id }))];
   if (kind === 'inbond_filing') return [...own, ...(await prisma.inbondEvent.findMany({ where: { filingId: id }, select: { id: true } })).map((e) => ({ entityType: 'inbond_event', entityId: e.id }))];
   return own;
 }
@@ -80,8 +80,11 @@ export async function messagesOf(orgId: string, kind: FilingKind, id: string): P
   const waybills = new Set(sends.flatMap((s) => s.awbKey ?? []));
   const masters = [...waybills].filter((k) => k.split('-').length === 2);
   const others = new Set(masters.length === 0 ? [] : (await prisma.cbpTransmission.findMany({ where: { OR: masters.map((k) => ({ awbKey: { startsWith: `${k}-` } })) }, select: { awbKey: true }, distinct: ['awbKey'] })).map((t) => t.awbKey!));
+  const documents = new Map((await prisma.disSubmission.findMany({ where: { id: { in: sends.flatMap((s) => (s.entityType === 'dis_submission' && s.entityId) || []) } }, select: { id: true, state: true } })).map((d) => [d.id, d.state]));
+  // The send of a document counts as accepted once CBP has it: what CBP said of the document itself is what matters here.
+  const statusOf = (s: (typeof sends)[number]) => (documents.has(s.entityId ?? '') && ['ACCEPTED', 'REJECTED'].includes(s.status) ? `DOCUMENT_${documents.get(s.entityId!)}` : s.status);
   const messages: PackMessage[] = sends.map((s) => ({
-    at: s.sendStartedAt ?? s.sentAt ?? s.createdAt, way: 'sent', application: s.application, action: s.action, status: s.status, environment: s.environment, text: withoutPassword(s.wireText), cut: false,
+    at: s.sendStartedAt ?? s.sentAt ?? s.createdAt, way: 'sent', application: s.application, action: s.action, status: statusOf(s), environment: s.environment, text: withoutPassword(s.wireText), cut: false,
   }));
   let unclear = 0;
   for (const a of answers) {

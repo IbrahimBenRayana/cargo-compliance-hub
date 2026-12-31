@@ -56,8 +56,10 @@ export function whoDid({ by, via, apiKey, action }: Pick<HistoryLine, 'by' | 'vi
   return by ?? (via === 'SYSTEM' ? 'The app' : 'Someone whose account is gone');
 }
 
-const SENT: Record<string, string> = { SF: 'the ISF', AE: 'the entry', SE: 'the cargo release', QP: 'the in-bond', WP: 'the in-bond event', FRI: 'the air waybill', FRC: 'the air waybill', FRX: 'the air waybill', FSQ: 'our question about the air waybill' };
-const DECIDED: Record<string, [string, string]> = { ACCEPTED: ['CBP accepted', ''], REJECTED: ['CBP rejected', ''], WARNINGS: ['CBP accepted', ', with warnings'], CONDITIONAL: ['CBP answered about', ', but not finally'], QUERY_REJECTED: ['CBP rejected', ''] };
+const SENT: Record<string, string> = { SF: 'the ISF', AE: 'the entry', SE: 'the cargo release', QP: 'the in-bond', WP: 'the in-bond event', FRI: 'the air waybill', FRC: 'the air waybill', FRX: 'the air waybill', FSQ: 'our question about the air waybill', DIS: 'the document' };
+const DECIDED: Record<string, [string, string]> = { ACCEPTED: ['CBP accepted', ''], REJECTED: ['CBP rejected', ''], WARNINGS: ['CBP accepted', ', with warnings'], CONDITIONAL: ['CBP answered about', ', but not finally'], QUERY_REJECTED: ['CBP rejected', ''],
+  // Of a document: received is no approval, and refused came before anybody looked at it.
+  RECEIVED: ['CBP received', ''], REFUSED: ['CBP refused', ''], UNDER_REVIEW: ['CBP is reviewing', ''], UNCLEAR: ['CBP answered about', ', but not clearly'] };
 
 /** What happened. An answer says to what: an accepted cancellation is not an accepted entry. */
 export function whatWords({ action, facts: { answer, answerTo, verdict = '' } }: Pick<HistoryLine, 'action' | 'facts'>): string {
@@ -67,11 +69,11 @@ export function whatWords({ action, facts: { answer, answerTo, verdict = '' } }:
   // The answer about the release that was asked for with the entry.
   const what = answer === 'SX' ? SENT.SE : SENT[answerTo?.application ?? ''];
   if (!what) return auditWords(action);
-  const change = answer === 'SX' ? '' : /^(D|FRX)$/.test(answerTo!.action) ? 'the cancellation of ' : /^(R|FRC)$/.test(answerTo!.action) ? 'the change to ' : '';
+  const change = answer === 'SX' || answer === 'DIS' ? '' : /^(D|FRX)$/.test(answerTo!.action) ? 'the cancellation of ' : /^(R|FRC)$/.test(answerTo!.action) ? 'the change to ' : '';
   return `${decided[0]} ${change}${what}${decided[1]}`;
 }
 
-const ASKED: Record<string, string> = { SEND: 'To send it to CBP.', CORRECT: 'To send a change to CBP.', CANCEL: 'To cancel it at CBP.', RELEASE: 'To ask CBP for the cargo release.', EVENT: 'To report an event to CBP.' };
+const ASKED: Record<string, string> = { SEND: 'To send it to CBP.', CORRECT: 'To send a change to CBP.', CANCEL: 'To cancel it at CBP.', RELEASE: 'To ask CBP for the cargo release.', EVENT: 'To report an event to CBP.', DOCUMENT: 'To send a document to CBP.' };
 
 /** What there is to say beside the changes. */
 export function factWords({ facts: f }: Pick<HistoryLine, 'facts'>): string[] {

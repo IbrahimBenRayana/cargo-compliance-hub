@@ -35,6 +35,16 @@ export async function recordsOf(db: Prisma.TransactionClient, rows: Array<{ enti
   if (has('air_house_waybill')) {
     for (const w of await db.airHouseWaybill.findMany({ where: ids('air_house_waybill'), select: { id: true, hawbNumber: true } })) about.set(w.id, { label: `Air waybill ${w.hawbNumber}`, linkUrl: `/air-manifest?bill=${w.id}` });
   }
+  if (has('document')) {
+    // Which entry it goes with is in what was asked for: a paper of an ISF can belong to more than one.
+    const asked = await db.filingApproval.findMany({ where: { entityType: 'document', entityId: ids('document').id }, orderBy: { requestedAt: 'asc' }, select: { entityId: true, content: true } });
+    const of = new Map(asked.map((a) => [a.entityId, a.content as { entryId: string; document: { name: string } }]));
+    const entries = new Map((await db.abiDocument.findMany({ where: { id: { in: [...of.values()].map((c) => c.entryId) } }, select: { id: true, entryNumber: true, iorName: true } })).map((e) => [e.id, e]));
+    for (const [id, { entryId, document }] of of) {
+      const e = entries.get(entryId);
+      if (e) about.set(id, { label: `Document (${document.name}) of entry ${e.entryNumber ? canonicaliseEntryNumber(e.entryNumber) : ''}`.trim(), linkUrl: `/abi-documents/${e.id}`, importer: e.iorName });
+    }
+  }
   return about;
 }
 
@@ -56,6 +66,10 @@ export async function changedSince(db: Prisma.TransactionClient, { entityType, e
     case 'air_house_waybill': {
       const now = await db.airHouseWaybill.findUnique({ where: { id }, select: { payload: true, carrierDetail: true } });
       return !same(now?.payload, asked.payload) || !same(now?.carrierDetail, asked.carrierDetail);
+    }
+    case 'document': {
+      const now = await db.document.findUnique({ where: { id }, select: { deletedAt: true, replacedAt: true } });
+      return !now || !!now.deletedAt || !!now.replacedAt;
     }
     default: return false;
   }

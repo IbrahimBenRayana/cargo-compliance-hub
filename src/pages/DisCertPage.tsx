@@ -167,7 +167,7 @@ function SentTests({ tests, sent }: { tests: DisCertTest[]; sent: DisCertSent[] 
                   <p className="font-medium">{tests.find((t) => t.id === s.test)?.title ?? s.test}</p>
                   <time dateTime={s.createdAt} title={format(new Date(s.createdAt), 'PPpp')} className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(s.createdAt), { addSuffix: true })}</time>
                 </div>
-                <p>{sentWords(s)}</p>
+                <p>{sentWords({ ...s, answered: s.answers.length > 0 })}</p>
                 <p className="break-all text-xs text-muted-foreground">{s.about} · {s.fileName}</p>
                 <details className="text-xs">
                   <summary className="cursor-pointer text-muted-foreground">Messages ({(s.xml ? 1 : 0) + s.answers.length})</summary>

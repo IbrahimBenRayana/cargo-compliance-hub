@@ -4,6 +4,7 @@
  * (its envelope identifies our connection), and so do our own transport
  * errors; every query is scoped to the org.
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { NO_ANSWER_MINUTES, answeredAfterAll, isOverdue } from './unanswered.js';
 import type { ResponseSummary } from './responses.js';
@@ -13,8 +14,10 @@ const CUSTOMER_ENTITIES = ['filing', 'abi_document', 'cargo_release', 'inbond_fi
 
 export const transmissionLogWhere = (orgId: string, filingId?: string) => ({
   orgId,
-  entityType: filingId ? 'filing' : { in: CUSTOMER_ENTITIES },
-  ...(filingId && { entityId: filingId }),
+  ...(filingId ? { entityType: 'filing', entityId: filingId } : {
+    // A document to CBP is a customer's when it was sent for an entry; a certification test claimed none.
+    OR: [{ entityType: { in: CUSTOMER_ENTITIES } }, { entityType: 'dis_submission', priorState: { not: Prisma.AnyNull } }],
+  }),
 });
 
 export interface CbpLogAnswer {
@@ -33,6 +36,8 @@ export interface CbpLogRow {
   /** CBP's test system or the live one. */
   environment: string;
   status: string;
+  /** Of a document: what CBP said of it. Its send counts as accepted once CBP has it, also when CBP then rejects it. */
+  documentState: string | null;
   overdue: boolean;
   respondedAt: Date | null;
   tookMs: number | null;
@@ -41,7 +46,7 @@ export interface CbpLogRow {
   answers: CbpLogAnswer[];
 }
 
-const SUBJECT: Record<string, string> = { SF: 'ISF', AE: 'Entry summary', HP: 'Cargo release', SE: 'Cargo release', QP: 'In-bond', WP: 'In-bond arrival or export', CQ: 'Manifest query' };
+const SUBJECT: Record<string, string> = { SF: 'ISF', AE: 'Entry summary', HP: 'Cargo release', SE: 'Cargo release', QP: 'In-bond', WP: 'In-bond arrival or export', CQ: 'Manifest query', DIS: 'Document' };
 const ACTION: Record<string, string> = { A: 'add', R: 'replace', D: 'delete' };
 
 function whatOf(t: { application: string; action: string | null; entityType: string | null }): string {
@@ -62,14 +67,15 @@ function problemOf(status: string, overdue: boolean, afterAll: boolean, released
 }
 
 function answerOf(m: { id: string; receivedAt: Date; parsed: unknown }): CbpLogAnswer {
-  const p = (m.parsed ?? {}) as Partial<ResponseSummary>;
+  // An answer about a document has texts only.
+  const p = (m.parsed ?? {}) as Partial<ResponseSummary> & { texts?: string[] };
   const conditions = Array.isArray(p.conditions) ? p.conditions : [];
   const notices = Array.isArray(p.notices) ? p.notices : [];
   return {
     id: m.id,
     receivedAt: m.receivedAt,
     verdict: p.verdict ?? null,
-    narrative: p.narrative ?? null,
+    narrative: p.narrative ?? (p.texts?.join('. ') || null),
     conditions: [
       ...conditions.map((c) => ({ code: c.code, narrative: c.narrative, explanation: c.explanation ?? null, blocking: !!c.blocking })),
       ...notices.map((n) => ({ code: n.code, narrative: n.narrative, explanation: null, blocking: false })),
@@ -89,16 +95,19 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
   });
   const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type && r.entityId).map((r) => r.entityId!))];
   // A deleted draft leaves its transmissions behind, so a link needs the record to exist.
-  const [filings, entries, releases, events] = await Promise.all([
+  const [filings, entries, releases, events, documents] = await Promise.all([
     prisma.filing.findMany({ where: { orgId, id: { in: idsOf('filing') } }, select: { id: true, houseBol: true, masterBol: true } }),
     prisma.abiDocument.findMany({ where: { orgId, id: { in: idsOf('abi_document') } }, select: { id: true, entryNumber: true, mbolNumber: true, status: true } }),
     prisma.cargoRelease.findMany({ where: { orgId, id: { in: idsOf('cargo_release') } }, select: { id: true, abiDocumentId: true, status: true } }),
     prisma.inbondEvent.findMany({ where: { id: { in: idsOf('inbond_event') } }, select: { id: true, filingId: true } }),
+    prisma.disSubmission.findMany({ where: { orgId, id: { in: idsOf('dis_submission') } }, select: { id: true, abiDocumentId: true, state: true } }),
   ]);
   const filingOf = new Map(filings.map((f) => [f.id, f]));
   const entryOf = new Map(entries.map((e) => [e.id, e]));
   const releaseOf = new Map(releases.map((r) => [r.id, r]));
   const eventOf = new Map(events.map((e) => [e.id, e.filingId]));
+
+  const documentOf = new Map(documents.map((d) => [d.id, d]));
 
   const target = (t: (typeof rows)[number]): { reference: string | null; href: string | null } => {
     const id = t.entityId ?? '';
@@ -114,6 +123,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
       case 'cargo_release': return { reference: t.entryNumber, href: releaseOf.has(id) ? `/abi-documents/${releaseOf.get(id)!.abiDocumentId}` : null };
       case 'inbond_filing': return { reference: t.inbondNumber, href: `/inbond/${id}` };
       case 'inbond_event': return { reference: t.inbondNumber, href: eventOf.has(id) ? `/inbond/${eventOf.get(id)}` : null };
+      case 'dis_submission': return { reference: t.entryNumber, href: documentOf.get(id)?.abiDocumentId ? `/abi-documents/${documentOf.get(id)!.abiDocumentId}` : null };
       case 'manifest_query': return { reference: t.reference, href: '/manifest-query' };
       default: return { reference: t.awbKey ?? t.reference, href: null };
     }
@@ -126,6 +136,7 @@ export async function loadTransmissionLog(orgId: string, ids: string[]): Promise
     const start = t.sentAt && t.respondedAt && t.sentAt > t.respondedAt ? t.createdAt : t.sentAt ?? t.createdAt;
     return [t.id, {
       what: whatOf(t), ...target(t), filerCode: t.filerCode, environment: t.environment, status: t.status, overdue,
+      documentState: (t.entityType === 'dis_submission' && documentOf.get(t.entityId ?? '')?.state) || null,
       respondedAt: t.respondedAt, tookMs: t.respondedAt ? t.respondedAt.getTime() - start.getTime() : null,
       problem: problemOf(t.status, overdue, answeredAfterAll(t),
         t.application === 'AE' && t.inbound.some((m) => (m.parsed as Partial<ResponseSummary> | null)?.application === 'SX')), answers: t.inbound.map(answerOf),

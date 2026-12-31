@@ -75,7 +75,9 @@ export type PriorState =
       lastTransmissionId: string | null;
       lastError: string | null;
       givenUpAt: string | null;
-    };
+    }
+  /** A document of an entry: its row is about this one message, so there is nothing to put back. */
+  | { kind: 'dis_submission' };
 
 const toDate = (iso: string | null) => (iso ? new Date(iso) : null);
 
@@ -161,6 +163,8 @@ export async function restore(tx: Prisma.TransactionClient, row: { id: string; e
     if (count === 0) logMovedOn(row);
     return { restored: count > 0, after: null };
   }
+
+  if (prior.kind === 'dis_submission') return { restored: true, after: null };
 
   // This update also locks the entry, so no answer can land between the read and the write below.
   const { count } = await tx.abiDocument.updateMany({

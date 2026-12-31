@@ -11,7 +11,8 @@ import { Router, Response, NextFunction } from 'express';
 import { authMiddleware, requirePlatformAdmin, AuthRequest } from '../middleware/auth.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { DIS_ENTITY } from '../services/dis/answers.js';
-import { certTestSchema, disVisible, listTests, previewTest, sendRefusal, sendTest, sentTests, type CertTestRequest } from '../services/dis/cert.js';
+import { certTestSchema, listTests, previewTest, sendRefusal, sendTest, sentTests, type CertTestRequest } from '../services/dis/cert.js';
+import { disVisible } from '../services/dis/outcome.js';
 
 const router = Router();
 router.use(authMiddleware);

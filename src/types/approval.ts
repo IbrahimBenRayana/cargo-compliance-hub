@@ -1,7 +1,7 @@
 /** Approval before a filing goes to CBP (docs/specs/filing-approval.md). */
 import type { InbondEventAction } from '@/api/client';
 
-export type ApprovalKind = 'filing' | 'abi_document' | 'inbond_filing' | 'inbond_event' | 'air_house_waybill';
+export type ApprovalKind = 'filing' | 'abi_document' | 'inbond_filing' | 'inbond_event' | 'air_house_waybill' | 'document';
 export type ApprovalAction = 'SEND' | 'CORRECT' | 'CANCEL' | 'RELEASE' | 'EVENT';
 
 export interface ApprovalTeam {
@@ -49,8 +49,11 @@ export interface ApprovalPast extends ApprovalRow {
   warnings: string[];
   duplicateReason: string | null;
   /** Of one that is still open, what its page does not show: the edits of an ISF correction next to what CBP holds, the reason of an air amendment, an in-bond event. */
-  proposed: { edits?: Record<string, unknown>; held?: Record<string, unknown>; amendment?: string; event?: { action: InbondEventAction; occurredAt: string } } | null;
+  proposed: { edits?: Record<string, unknown>; held?: Record<string, unknown>; amendment?: string; event?: { action: InbondEventAction; occurredAt: string }; document?: ProposedDocument } | null;
 }
+
+/** A document of an entry, for CBP: what it is sent as. */
+export interface ProposedDocument { fileName: string; label: string; name: string; agencies: string[]; agencyNames?: string[]; entryId?: string; /** CBP's number, UNSOLICITED or UNKNOWN. */ request: string; replaces?: string }
 
 /** Goes with a send: only ask, or send without approval and say why. */
 export interface SendAs { askApproval?: true; emergencyReason?: string }

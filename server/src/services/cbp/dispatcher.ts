@@ -145,8 +145,8 @@ export async function dispatchPending(opts: {
           },
         });
         if (match && count > 0) {
-          const { verdict, notices, reason } = (match.parsed ?? {}) as Partial<ResponseSummary>;
-          await recordAnswer(tx, { messageId: r.id, application: r.application, entityType: match.entityType, entityId: match.entityId, transmissionId: match.transmissionId ?? null, verdict, says: [...(notices ?? []).map((n) => n.title ?? n.narrative), ...(reason ? [reason] : [])].filter(Boolean) });
+          const { verdict, notices, reason, texts } = (match.parsed ?? {}) as Partial<ResponseSummary> & { /** Of a document (dis/answers.ts). */ texts?: string[] };
+          await recordAnswer(tx, { messageId: r.id, application: r.application, entityType: match.entityType, entityId: match.entityId, transmissionId: match.transmissionId ?? null, verdict, says: [...(notices ?? []).map((n) => n.title ?? n.narrative), ...(reason ? [reason] : []), ...(texts ?? [])].filter(Boolean) });
         }
       });
       result.dispatched++;

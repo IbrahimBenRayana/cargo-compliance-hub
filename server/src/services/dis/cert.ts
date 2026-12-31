@@ -7,17 +7,17 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { buildDisMessage, DisValidationError, type BuiltDis, type DisAction, type DisIssue, type DisSubmission as DisMessage } from '../../abi-engine/dis/index.js';
+import { buildDisMessage, DisValidationError, type BuiltDis, type DisAction, type DisSubmission as DisMessage } from '../../abi-engine/dis/index.js';
 import { prisma } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { DIS_APPLICATION } from '../cbp/dispatcher.js';
 import { transmitNative } from '../cbp/nativeTransmit.js';
 import { CbpSenderMissingError, requireCbpSender } from '../cbp/sender.js';
 import { cbpDisTransport, cbpTrafficConfig } from '../cbp/transport.js';
-import { seesRollout } from '../rollout.js';
 import { DIS_ENTITY } from './answers.js';
 import { testFile, type TestFile } from './certFiles.js';
 import { sha256 } from './file.js';
+import { outcome, Refused, type Caller, type Outcome } from './outcome.js';
 
 type Needs = 'entry' | 'bill' | 'request' | 'reference' | 'earlier';
 
@@ -69,15 +69,6 @@ export const certTestSchema = z.object({
   earlierId: z.string().uuid().optional(),
 }).strict();
 export type CertTestRequest = z.infer<typeof certTestSchema>;
-
-export interface Caller { id: string; orgId: string; email: string }
-export interface Outcome { httpStatus: number; body: Record<string, unknown> }
-const outcome = (httpStatus: number, code: string, error: string, issues?: DisIssue[]): Outcome => ({ httpStatus, body: { code, error, ...(issues && { issues }) } });
-class Refused extends Error {
-  constructor(readonly result: Outcome) { super(result.body.error as string); }
-}
-
-export const disVisible = (isPlatformAdmin: boolean): boolean => seesRollout(env.DIS_NATIVE, isPlatformAdmin);
 
 /** Why a test cannot be sent from this server now, or null. */
 export function sendRefusal(): Outcome | null {

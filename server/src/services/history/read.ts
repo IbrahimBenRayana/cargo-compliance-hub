@@ -42,7 +42,9 @@ const TABLES = { filing: 'filings', abi_document: 'abi_documents', inbond_filing
 /** What is written under an id of its own, but belongs to the filing. */
 const withParts = (kind: FilingKind, id: string) => {
   const own = Prisma.sql`SELECT ${kind}::text AS entity, ${id}::uuid AS id`;
-  if (kind === 'abi_document') return Prisma.sql`${own} UNION ALL SELECT 'cargo_release', id FROM cargo_releases WHERE abi_document_id = ${id}::uuid`;
+  if (kind === 'abi_document') return Prisma.sql`${own} UNION ALL SELECT 'cargo_release', id FROM cargo_releases WHERE abi_document_id = ${id}::uuid
+    UNION ALL SELECT 'dis_submission', id FROM dis_submissions WHERE abi_document_id = ${id}::uuid
+    UNION ALL SELECT DISTINCT 'document', entity_id FROM filing_approvals WHERE entity_type = 'document' AND content->>'entryId' = ${id}`;
   if (kind === 'inbond_filing') return Prisma.sql`${own} UNION ALL SELECT 'inbond_event', id FROM inbond_events WHERE filing_id = ${id}::uuid`;
   return own;
 };
@@ -152,7 +154,7 @@ export async function readLines(orgId: string, found: Found[], withAbout = false
       // Written without importer numbers; once more, for what was written before that was so.
       changes: masked(changes.map(client).map(({ field, from, to }) => ({ field, ...(from !== undefined && { from }), ...(to !== undefined && { to }) }))),
       more: typeof d.more === 'number' ? d.more : 0,
-      facts: masked(factsOf(r.action, d, approverName.get(approverOf(r) ?? ''))),
+      facts: masked({ ...factsOf(r.action, d, approverName.get(approverOf(r) ?? '')), ...(r.entityType === 'document' && r.action.startsWith('approvals.') && { asked: 'DOCUMENT' }) }),
       ...(about?.has(id) && { about: about.get(id) }),
     }];
   });
@@ -164,13 +166,17 @@ async function aboutOf(orgId: string, rows: Array<{ id: string; entityType: stri
   const clientOf = (r: (typeof rows)[number]) => (r.entityType === 'client' ? r.entityId : isObject(r.newValue) ? text(r.newValue.clientId) : undefined) ?? undefined;
   const clientIds = [...new Set(rows.flatMap((r) => clientOf(r) ?? []))].filter((id) => /^[0-9a-f-]{36}$/i.test(id));
   const find = <T>(ids: string[], read: (where: { id: { in: string[] }; orgId: string }) => Promise<T[]>) => (ids.length === 0 ? Promise.resolve([] as T[]) : read({ id: { in: ids }, orgId }));
-  const [releases, events] = await Promise.all([
+  const [releases, events, documents, asked] = await Promise.all([
     find(idsOf('cargo_release'), (where) => prisma.cargoRelease.findMany({ where, select: { id: true, abiDocumentId: true } })),
     find(idsOf('inbond_event'), ({ id }) => prisma.inbondEvent.findMany({ where: { id, filing: { orgId } }, select: { id: true, filingId: true } })),
+    find(idsOf('dis_submission'), (where) => prisma.disSubmission.findMany({ where: { ...where, abiDocumentId: { not: null } }, select: { id: true, abiDocumentId: true } })),
+    // What approval was asked for says which entry a document goes with.
+    find(idsOf('document'), ({ id, orgId }) => prisma.filingApproval.findMany({ where: { orgId, entityType: 'document', entityId: id }, select: { entityId: true, content: true } })),
   ]);
+  const ofEntries = [...documents.map((d) => [d.id, d.abiDocumentId!]), ...asked.map((a) => [a.entityId, (a.content as { entryId: string }).entryId])];
   const [filings, entries, inbonds, bills, clients] = await Promise.all([
     find(idsOf('filing'), (where) => prisma.filing.findMany({ where, select: { id: true, houseBol: true, masterBol: true } })),
-    find([...idsOf('abi_document'), ...releases.map((r) => r.abiDocumentId)], (where) => prisma.abiDocument.findMany({ where, select: { id: true, entryNumber: true } })),
+    find([...idsOf('abi_document'), ...releases.map((r) => r.abiDocumentId), ...ofEntries.map(([, entry]) => entry)], (where) => prisma.abiDocument.findMany({ where, select: { id: true, entryNumber: true } })),
     find([...idsOf('inbond_filing'), ...events.map((e) => e.filingId)], (where) => prisma.inbondFiling.findMany({ where, select: { id: true, inbondNumber: true } })),
     find(idsOf('air_house_waybill'), (where) => prisma.airHouseWaybill.findMany({ where, select: { id: true, mawbPrefix: true, mawbSerial: true, hawbNumber: true } })),
     find(clientIds, (where) => prisma.client.findMany({ where, select: { id: true, name: true } })),
@@ -182,6 +188,7 @@ async function aboutOf(orgId: string, rows: Array<{ id: string; entityType: stri
   for (const b of bills) things.set(b.id, { kind: 'air_house_waybill', id: b.id, label: `${b.mawbPrefix}-${b.mawbSerial} ${b.hawbNumber}` });
   for (const c of clients) things.set(c.id, { kind: 'client', id: c.id, label: masked(c.name) });
   for (const r of releases) { const entry = things.get(r.abiDocumentId); if (entry) things.set(r.id, entry); }
+  for (const [id, entryId] of ofEntries) { const entry = things.get(entryId); if (entry) things.set(id, entry); }
   for (const e of events) { const inbond = things.get(e.filingId); if (inbond) things.set(e.id, inbond); }
   return new Map(rows.flatMap((r) => {
     const thing = (r.entityId && things.get(r.entityId)) || things.get(clientOf(r) ?? '');
@@ -200,7 +207,7 @@ export const TOPIC_NAMES = ['FILINGS', 'APPROVALS', 'DOCUMENTS', 'CLIENTS', 'TEA
 export type Topic = (typeof TOPIC_NAMES)[number];
 
 const TOPIC = Prisma.sql`CASE
-  WHEN a.action LIKE 'document.%' OR a.action LIKE 'extraction.%' OR a.action LIKE 'audit\\_pack.%' OR a.action LIKE '%.file\\_%' THEN 'DOCUMENTS'
+  WHEN a.action LIKE 'document.%' OR a.action LIKE 'dis.%' OR a.action LIKE 'extraction.%' OR a.action LIKE 'audit\\_pack.%' OR a.action LIKE '%.file\\_%' THEN 'DOCUMENTS'
   WHEN a.action LIKE 'admin.user\\_%' OR a.action = 'admin.setup_link_made' THEN 'TEAM'
   ${Prisma.join(Object.entries(TOPICS).map(([topic, words]) => Prisma.sql`WHEN split_part(a.action, '.', 1) IN (${Prisma.join(words)}) THEN ${topic}`), ' ')}
   ELSE 'SETTINGS' END`;

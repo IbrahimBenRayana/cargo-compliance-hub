@@ -5,7 +5,9 @@
  */
 import { createHash } from 'node:crypto';
 
-export type ApprovalEntity = 'filing' | 'abi_document' | 'inbond_filing' | 'inbond_event' | 'air_house_waybill';
+export type ApprovalEntity = 'filing' | 'abi_document' | 'inbond_filing' | 'inbond_event' | 'air_house_waybill'
+  /** A paper of an entry, to CBP's Document Image System (docs/specs/dis.md). */
+  | 'document';
 export type ApprovalAction = 'SEND' | 'CORRECT' | 'CANCEL' | 'RELEASE' | 'EVENT';
 
 /** Left out with the scope ENTRIES. */

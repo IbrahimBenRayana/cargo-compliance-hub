@@ -28,6 +28,7 @@ interface CbpRow {
   filerCode: string;
   environment: string;
   status: string;
+  documentState?: string | null;
   overdue: boolean;
   tookMs: number | null;
   problem: string | null;
@@ -66,8 +67,17 @@ const CBP_RESULT: Record<string, { tone: Tone; word: string }> = {
   FAILED: { tone: 'urgent', word: 'Not sent' },
   UNKNOWN: { tone: 'soon', word: 'Outcome unknown' },
 };
+/** Of a document, once CBP answered its send. Received is never "accepted". */
+const DOCUMENT_RESULT: Record<string, { tone: Tone; word: string }> = {
+  RECEIVED: { tone: 'info', word: 'Received by CBP' },
+  UNDER_REVIEW: { tone: 'info', word: 'CBP is reviewing it' },
+  ACCEPTED: { tone: 'done', word: 'Accepted by CBP' },
+  REJECTED: { tone: 'urgent', word: 'Rejected by CBP' },
+  REFUSED: { tone: 'urgent', word: 'Refused by CBP' },
+};
 const cbpResultOf = (row: CbpRow) =>
-  row.overdue ? { tone: 'soon' as const, word: 'No answer from CBP' } : CBP_RESULT[row.status] ?? { tone: 'calm' as const, word: 'Recorded' };
+  row.documentState && ['ACCEPTED', 'REJECTED'].includes(row.status) ? DOCUMENT_RESULT[row.documentState] ?? { tone: 'info' as const, word: 'CBP responded' }
+  : row.overdue ? { tone: 'soon' as const, word: 'No answer from CBP' } : CBP_RESULT[row.status] ?? { tone: 'calm' as const, word: 'Recorded' };
 
 /** 640 ms, 12 s, 3 min, 2 h: as exact as it is useful. */
 function took(ms: number | null | undefined): string {

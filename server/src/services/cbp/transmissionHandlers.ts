@@ -14,7 +14,7 @@
  */
 import type { CbpTransmission } from '@prisma/client';
 import { prisma } from '../../config/database.js';
-import type { InboundHandler, InboundRow } from './dispatcher.js';
+import { DIS_APPLICATION, type InboundHandler, type InboundRow } from './dispatcher.js';
 import { ANSWERED_AFTER_ALL } from './airAmsVerdicts.js';
 import { summarizeResponse, type ResponseSummary } from './responses.js';
 import { latestSend } from './latestSend.js';
@@ -191,7 +191,7 @@ export const businessKeyHandler: InboundHandler = async (row) => {
   const ofRelease = held ? await prisma.cbpTransmission.findUnique({ where: { id: held } }) : release && await latestSend({ environment: row.environment, entryNumber, entityType: 'cargo_release', entityId: release.id });
   const tx = ofRelease || await latestSend({
     environment: row.environment,
-    ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber, ...(!aboutRelease && { application: { not: 'SE' } }) }),
+    ...(isfTransactionNumber ? { isfTransactionNumber } : { entryNumber, application: { notIn: aboutRelease ? [DIS_APPLICATION] : [DIS_APPLICATION, 'SE'] } }),
   });
   if (!tx || (entryNumber && await repeatsRejection(tx, entryNumber, summary))) return null;
   const about = await applyNotices(row, tx, summary);

@@ -1,5 +1,7 @@
 /** The server is lost and yesterday's backup restored: nothing is filed, numbered or charged twice. The backup is a real copy of the database. */
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,6 +35,10 @@ import * as recordCopy from '../cbp/recordCopy.js';
 import * as responses from '../cbp/responses.js';
 import { STUCK_AFTER_MS, sweepStuckSends } from '../cbp/stuckSends.js';
 import { cbpTransport } from '../cbp/transport.js';
+import { testFile } from '../dis/certFiles.js';
+import { sendDocument } from '../dis/entry.js';
+import { sha256 } from '../dis/file.js';
+import { uploadsDir } from '../docExtraction/store.js';
 import { drawEntryNumber } from '../entryNumberBlocks.js';
 import { HELD_AFTER_RESTORE, sweepUnsettledCharges } from '../shipmentBilling.js';
 import { copyOffsite } from '../offsiteCopy.js';
@@ -94,6 +100,70 @@ const entryNow = (id: string) => prisma.abiDocument.findUniqueOrThrow({ where: {
 beforeAll(() => prisma.offsiteCopyState.update({ where: { id: 1 }, data: { nextNumber: 1, maybeStored: false, skippedOne: false, restoredAt: null } }));
 beforeEach(() => { vi.restoreAllMocks(); chargeSavedCard.mockClear(); });
 afterAll(async () => { await onServer(`DROP DATABASE IF EXISTS ${name}_bak`); await storage.stop(); });
+
+/** A stored paper of an entry, and sending it to CBP. */
+async function storePaper(entry: { id: string; orgId: string; userId: string }) {
+  const bytes = Buffer.concat([testFile('pdf').bytes, Buffer.from(`\n%${randomUUID()}`)]);
+  const file = path.join(uploadsDir(), `${randomUUID()}.pdf`);
+  fs.mkdirSync(uploadsDir(), { recursive: true });
+  fs.writeFileSync(file, bytes);
+  const document = await prisma.document.create({ data: { orgId: entry.orgId, uploadedById: entry.userId, fileName: 'invoice.pdf', fileType: 'application/pdf', fileSizeBytes: bytes.length, storagePath: path.basename(file), documentType: 'commercial_invoice', sha256: sha256(bytes), links: { create: { entityType: 'abi_document', entityId: entry.id } } } });
+  return { bytes, file, document };
+}
+const sendPaper = (entry: { id: string; orgId: string; userId: string }, documentId: string, submissionId = randomUUID()) =>
+  sendDocument({ id: entry.userId, orgId: entry.orgId, isPlatformAdmin: false } as never, entry.id, { submissionId, documentId, label: 'COMMERCIAL_INVOICE', agencies: [], request: { kind: 'unsolicited' } } as never, {} as never);
+
+describe('a document sent to CBP since the backup', () => {
+  const onFile = async () => {
+    const { org, user, filerCode } = await payingOrg();
+    return makeEntry(org.id, user.id, filerCode, { status: 'ACCEPTED', cbpState: 'ON_FILE', entrySummaryStatus: 'ACCEPTED' });
+  };
+
+  it('comes back as sent, and is not sent a second time', async () => {
+    const entry = await onFile();
+    const { file, document } = await storePaper(entry);
+    try {
+      await backUp();
+      const submissionId = randomUUID();
+      expect(await sendPaper(entry, document.id, submissionId)).toMatchObject({ httpStatus: 202 });
+      const [tx] = await sendsOf(submissionId);
+      await loseServerAndRestore();
+      expect(await prisma.disSubmission.count({ where: { id: submissionId } })).toBe(0);
+      const said = await settle();
+
+      expect(await prisma.disSubmission.findUniqueOrThrow({ where: { id: submissionId } })).toMatchObject({ documentId: document.id, abiDocumentId: entry.id, state: 'WAITING' });
+      expect((await sendsOf(submissionId)).map((t) => [t.id, t.userDataTag])).toEqual([[tx.id, tx.userDataTag]]);
+      expect(await sendPaper(entry, document.id)).toMatchObject({ httpStatus: 409, body: { code: 'DIS_ALREADY_SENT' } });
+      expect(said.filter((l) => /^(FILE NOT HERE|NOT PUT BACK)/.test(l) && l.includes(document.fileName))).toEqual([]);
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  it('says where its file is when that was lost, and the copy has it whole', async () => {
+    const entry = await onFile();
+    await backUp();
+    const { bytes, file, document } = await storePaper(entry);
+    try {
+      const submissionId = randomUUID();
+      expect(await sendPaper(entry, document.id, submissionId)).toMatchObject({ httpStatus: 202 });
+      fs.rmSync(file);
+      await loseServerAndRestore();
+      const said = await settle();
+      const { fileName } = await prisma.disSubmission.findUniqueOrThrow({ where: { id: submissionId } });
+      const line = said.find((l) => l.startsWith(`FILE NOT HERE: ${fileName}`));
+      expect(line).toBeDefined();
+      const copy = (await storage.copies()).find((c) => c.number === Number(/copy (\d+)/.exec(line!)![1])) as unknown as { file: { base64: string; sha256: string } };
+      expect(Buffer.from(copy.file.base64, 'base64').equals(bytes)).toBe(true);
+
+      // The same file added again is still the one CBP got.
+      const again = await storePaper(entry);
+      try {
+        fs.writeFileSync(again.file, bytes);
+        await prisma.document.update({ where: { id: again.document.id }, data: { sha256: sha256(bytes), fileSizeBytes: bytes.length } });
+        expect(await sendPaper(entry, again.document.id)).toMatchObject({ httpStatus: 409, body: { code: 'DIS_ALREADY_SENT' } });
+      } finally { fs.rmSync(again.file, { force: true }); }
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+});
 
 describe('what was sent since the backup', () => {
   it('comes back as it was: an ISF made, filed, accepted and changed after it', async () => {
