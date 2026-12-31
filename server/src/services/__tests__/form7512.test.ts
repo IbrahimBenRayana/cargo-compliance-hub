@@ -100,6 +100,11 @@ describe('the boxes', () => {
     expect(shown).toEqual(expect.arrayContaining(['LÓDZ Trading Sp', '?? Çelik Ihracat Skoda']));
   });
 
+  it('keep apostrophes, quotes and dashes as such, and a line break as a space', async () => {
+    const { shown } = await text(args(SHORT, { filer: 'O’Hare “Air” – Sea\nCargo', client: null }));
+    expect(shown).toContain('O\'Hare "Air" - Sea Cargo');
+  });
+
   it('are empty for a draft with nothing in it', async () => {
     const { all } = await text(args({} as never, { authorization: 'NONE' }));
     expect(all).not.toMatch(/undefined|NaN|null/);
