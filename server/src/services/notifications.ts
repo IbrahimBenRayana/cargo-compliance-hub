@@ -50,6 +50,7 @@ const SEVERITY_BY_KIND: Record<string, NotificationSeverity> = {
   // In-bond
   inbond_accepted:  'info',
   inbond_rejected:  'critical',
+  inbond_due:       'warning', // critical on the last day and once late
   // Deadlines
   deadline_warning: 'warning',  // overridden to critical when hoursRemaining <= 24
   deadline_overdue: 'critical',

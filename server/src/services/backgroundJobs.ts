@@ -39,6 +39,7 @@ import { checkFilesAgain, checkNewFiles } from './documents/fileCheck.js';
 import { remindOfPowers } from './clients/powerReminders.js';
 import { checkHistoryAndTell, sealHistory } from './history/seals.js';
 import { remindOfSummaries } from './cbp/summaryReminders.js';
+import { remindOfInbonds } from './cbp/inbondReminders.js';
 import { loadRefusals } from './pga/fda/refusals/load.js';
 import { sweepExtractions } from './docExtraction/store.js';
 import { env } from '../config/env.js';
@@ -495,6 +496,7 @@ let abiReaperTask: ScheduledTask | null = null;
 let documentFileCheckTask: ScheduledTask | null = null;
 let powerRemindersTask: ScheduledTask | null = null;
 let summaryRemindersTask: ScheduledTask | null = null;
+let inbondRemindersTask: ScheduledTask | null = null;
 let docExtractionSweepTask: ScheduledTask | null = null;
 let abiStatusPollTask: ScheduledTask | null = null;
 let cbpInboundTask: ScheduledTask | null = null;
@@ -612,6 +614,13 @@ export function startBackgroundJobs(): void {
   }, cronOpts);
   logger.info('[Jobs] Entry summary reminders scheduled — daily at 12:05 UTC');
 
+  // Without a switch: only an in-bond that CBP accepted has a deadline.
+  inbondRemindersTask = cron.schedule(CRON.INBOND_REMINDERS, () => {
+    withAdvisoryLock('jobs:inbond-reminders', tracked('inbond-reminders', async () => { await remindOfInbonds(); }))
+      .catch(err => logger.error({ err }, '[Jobs:InbondReminders] Unhandled'));
+  }, cronOpts);
+  logger.info('[Jobs] In-bond reminders scheduled — daily at 12:10 UTC');
+
   // Document extraction housekeeping. With the feature off there is nothing to
   // sweep, so the job is not scheduled at all.
   if (env.DOC_EXTRACTION !== 'off') {
@@ -717,6 +726,7 @@ export function stopBackgroundJobs(): void {
   fdaRefusalsTask?.stop();
   powerRemindersTask?.stop();
   summaryRemindersTask?.stop();
+  inbondRemindersTask?.stop();
   docExtractionSweepTask?.stop();
   abiStatusPollTask?.stop();
   cbpInboundTask?.stop();
@@ -738,6 +748,7 @@ export function stopBackgroundJobs(): void {
   fdaRefusalsTask = null;
   powerRemindersTask = null;
   summaryRemindersTask = null;
+  inbondRemindersTask = null;
   docExtractionSweepTask = null;
   abiStatusPollTask = null;
   cbpInboundTask = null;

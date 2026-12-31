@@ -32,6 +32,7 @@ import type { ValidationIssue } from '../validate/entrySummary.js';
 import { buildBatch, parseBatch, scenarioTag } from '../envelope/batch.js';
 import { RecordCodecError } from '../records/codec.js';
 import { formatInbondNumber, computeInbondCheckDigit } from '../inbond/checkDigit.js';
+import { eventClock } from '../inbond/eventClock.js';
 import {
   buildInbond,
   buildInbondEvent,
@@ -218,13 +219,7 @@ const yymmdd = (date: string) => date.slice(2, 8);
  */
 export function eventDateTime(params: CertParams, now?: Date): { date: string; time: string } {
   if (!now) return { date: yymmdd(params.applicabilityDate), time: '100000' };
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York', year: '2-digit', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-    }).formatToParts(now).map((p) => [p.type, p.value]),
-  );
-  return { date: `${parts.year}${parts.month}${parts.day}`, time: `${parts.hour}${parts.minute}${parts.second}` };
+  return eventClock(now);
 }
 
 function destinationFor(entryType: InbondEntryType, params: CertParams, scenarioId: string): string {

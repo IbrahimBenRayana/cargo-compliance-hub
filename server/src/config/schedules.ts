@@ -48,6 +48,8 @@ export const CRON = {
   DOCUMENT_CHECK_AGAIN: '40 5 * * *',
   /** Daily at 12:05 UTC, morning in the U.S.: entry summaries due after a release. */
   SUMMARY_REMINDERS: '5 12 * * *',
+  /** Daily at 12:10 UTC, morning in the U.S.: in-bond arrivals, exports and reports to CBP that are due. */
+  INBOND_REMINDERS: '10 12 * * *',
   /** Hourly at :15 — retry per-shipment charges that failed (delinquent orgs). */
   CHARGE_RETRY: '15 * * * *',
   /** Every 10 minutes — retry failed marketing-lead notifications. */

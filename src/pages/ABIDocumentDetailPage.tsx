@@ -44,6 +44,7 @@ import { EntryCbpTimeline } from '@/components/CbpTimeline';
 import { EntryAgencyStatus } from '@/components/entries/AgencyStatus';
 import { isNativeResendable, isOnFileAtCbp } from '@/lib/entryLifecycle';
 import { ApprovalPanel } from '@/components/approvals/ApprovalPanel';
+import { EntryStatement } from '@/components/statements/EntryStatement';
 import { FilingDocuments } from '@/components/documents/FilingDocuments';
 import { WhoDidWhat } from '@/components/history/WhoDidWhat';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
@@ -722,6 +723,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
             </section>
           )}
 
+          <EntryStatement entryId={doc.id} />
           {!isCancelled && <EntryMoney entryId={doc.id} />}
 
           <section aria-labelledby="filed-title" className={PANEL}>

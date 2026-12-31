@@ -677,6 +677,7 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res: Response): Promi
       fdaPga: seesRollout(env.FDA_PGA, user.isPlatformAdmin),
       fdaSuggest: seesRollout(env.FDA_SUGGEST, user.isPlatformAdmin),
       documentsToCbp: seesRollout(env.DIS_NATIVE, user.isPlatformAdmin),
+      cbpStatements: seesRollout(env.CBP_STATEMENTS, user.isPlatformAdmin),
     },
     organization: {
       id: user.organization.id,

@@ -54,7 +54,7 @@ COPY server/prisma/ ./prisma/
 RUN npx prisma generate
 
 # Compile TypeScript (use build config that excludes seed.ts)
-RUN npx tsc --project tsconfig.build.json
+RUN npm run build
 
 
 # ── Stage 3: Production Image ───────────────────────────────

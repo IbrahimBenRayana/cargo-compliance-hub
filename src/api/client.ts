@@ -13,6 +13,7 @@ import { needsApproval } from '@/lib/approvalCodes';
 import type { ApprovalPast, ApprovalTeam, ApproversChange, QueuedApproval, SendAs } from '@/types/approval';
 import type { FilingDocuments } from '@/types/documents';
 import type { DocumentPreview, DocumentToCbp, EntryDocumentsToCbp } from '@/types/documentsToCbp';
+import type { EntryStatementLine, StaffStatementRow, StatementRead, StatementSummary } from '@/types/statement';
 import type { PackQuery, PackSize } from '@/types/auditPack';
 import type { CompanyHistory, FilingHistory, HistoryFilter, HistoryKind } from '@/types/history';
 import type { AuthSession, LoginResult, MfaMethod, User } from '@/types/auth';
@@ -1581,6 +1582,13 @@ export interface ResolveRefusal { code?: string; error?: string; messages?: { id
 export interface CbpUnreadableRow { id: string; mqMessageId: string; reasonCode: number | null; ccsid: number | null; firstSeenAt: string; size: number | null; text: string | null }
 
 export const cbpTrafficApi = {
+  /** Every CBP statement here, held ones first. */
+  statements() {
+    return apiFetch<{ statements: StaffStatementRow[] }>('/api/v1/admin/cbp/statements');
+  },
+  statement(id: string) {
+    return apiFetch<{ statement: StatementRead }>(`/api/v1/admin/cbp/statements/${id}`);
+  },
   connection() {
     return apiFetch<CbpConnectionInfo>('/api/v1/admin/cbp/connection');
   },
@@ -3266,6 +3274,14 @@ export interface InbondPayloadDraft {
   bills?: InbondBillDraft[];
 }
 
+/** The next deadline (docs/specs/native-inbond.md, P2-1). `due` is the last day on time, YYYYMMDD. */
+export interface InbondDeadline {
+  kind: 'REPORT' | 'TRANSIT' | 'EXPORT' | 'ENTRY';
+  due: string;
+  /** Days left, negative once late: working days for REPORT, else calendar days. */
+  left: number;
+}
+
 /** Row returned by GET /api/v1/inbond (list). */
 export interface InbondListItem {
   id: string;
@@ -3278,6 +3294,7 @@ export interface InbondListItem {
   createdAt: string;
   updatedAt: string;
   _count: { events: number };
+  deadline?: InbondDeadline | null;
 }
 
 /** RECORDED (saved only) -> SENT -> ACCEPTED | REJECTED, on CBP's verdict. */
@@ -3354,6 +3371,7 @@ export interface InbondFiling {
 /** GET /api/v1/inbond/:id */
 export interface InbondDetailResponse {
   filing: InbondFiling;
+  deadline?: InbondDeadline | null;
   /** Whether this user may send in-bonds to CBP (INBOND_NATIVE rollout switch). */
   nativeEnabled?: boolean;
 }
@@ -3387,6 +3405,11 @@ export const inbondApi = {
     if (params?.status) query.set('status', params.status);
     const qs = query.toString();
     return apiFetch<{ filings: InbondListItem[] }>(`/api/v1/inbond${qs ? `?${qs}` : ''}`);
+  },
+
+  /** CBP Form 7512. */
+  downloadPdf(id: string) {
+    return apiDownload(`/api/v1/inbond/${id}/pdf`);
   },
 
   create(body: { entryType: InbondEntryType; payload?: InbondPayloadDraft; clientId?: string | null }) {
@@ -4175,5 +4198,18 @@ export const airManifestApi = {
   },
   send(id: string, body: { action: AirHouseAction; amendment?: { code: string; explanation?: string }; fsqCode?: string } & SendAs & Opened) {
     return apiFetch<AirSendResult>(`/api/v1/air-manifest/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(body) });
+  },
+};
+
+/** CBP statements, read only (docs/specs/cbp-ach.md). 404 while CBP_STATEMENTS is off for this user. */
+export const statementsApi = {
+  list() {
+    return apiFetch<{ statements: StatementSummary[] }>('/api/v1/statements');
+  },
+  get(id: string) {
+    return apiFetch<{ statement: StatementRead }>(`/api/v1/statements/${id}`);
+  },
+  ofEntry(abiDocumentId: string) {
+    return apiFetch<{ lines: EntryStatementLine[] }>(`/api/v1/statements/entry/${abiDocumentId}`);
   },
 };

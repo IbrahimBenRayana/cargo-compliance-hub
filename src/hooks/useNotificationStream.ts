@@ -106,6 +106,7 @@ function humanizeKind(kind: string): string {
     pga_status:             'FDA Status',
     approval_emergency:     'Sent Without Approval',
     inbond_rejected:        'In-Bond Rejected',
+    inbond_due:             'In-Bond Deadline',
     billing_payment_failed: 'Payment Failed',
     api_error:              'API Connection Error',
   };

@@ -193,6 +193,9 @@ const envSchema = z.object({
   // Approval before sending (docs/specs/filing-approval.md): who can turn it on.
   // Not a way to switch it off for an organization that uses it.
   APPROVALS: z.enum(['off', 'staff', 'all']).default('off'),
+  // CBP statements (docs/specs/cbp-ach.md): who sees them in the app. They are
+  // stored whatever this says; staff always see them. off = nobody else.
+  CBP_STATEMENTS: z.enum(['off', 'staff', 'all']).default('off'),
   // Native CBP connection (services/cbp/environment.ts): ABI_TRANSPORT,
   // CBP_ENVIRONMENT (staging = CERT, production = PROD), mq-bridge URL+token.
   ...cbpEnvShape,

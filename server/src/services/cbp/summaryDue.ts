@@ -15,7 +15,7 @@ const DAY_MS = 86_400_000;
 const easternDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 /** The Eastern calendar day of a moment, as YYYYMMDD. */
-const easternYmd = (at: Date): string => easternDay.format(at).replace(/-/g, '');
+export const easternYmd = (at: Date): string => easternDay.format(at).replace(/-/g, '');
 
 const asUtc = (ymd: string) => new Date(Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8))));
 const isDay = (ymd: string) => /^\d{8}$/.test(ymd) && asUtc(ymd).toISOString().slice(0, 10).replace(/-/g, '') === ymd;
@@ -27,23 +27,30 @@ export function cbpDay(mmddyy: string): string | undefined {
   return isDay(ymd) ? ymd : undefined;
 }
 
-const nextDay = (ymd: string) => new Date(asUtc(ymd).getTime() + DAY_MS).toISOString().slice(0, 10).replace(/-/g, '');
+/** The day (YYYYMMDD) that many calendar days later. */
+export const laterDay = (ymd: string, days: number): string => new Date(asUtc(ymd).getTime() + days * DAY_MS).toISOString().slice(0, 10).replace(/-/g, '');
+/** Calendar days from one day (YYYYMMDD) to another. */
+export const daysBetween = (from: string, to: string): number => Math.round((asUtc(to).getTime() - asUtc(from).getTime()) / DAY_MS);
+const nextDay = (ymd: string) => laterDay(ymd, 1);
 
 function isWorkingDay(ymd: string): boolean {
   const weekday = asUtc(ymd).getUTCDay();
   return weekday !== 0 && weekday !== 6 && !isUsFederalHoliday(ymd);
 }
 
-/** From and to YYYYMMDD: the last day on which the summary is on time. */
-export function summaryDueDate(releaseDay: string): string {
-  if (!isDay(releaseDay)) throw new Error(`Not a day: ${releaseDay}`);
-  let day = releaseDay;
-  for (let left = SUMMARY_WORKING_DAYS; left > 0;) {
+/** The day (YYYYMMDD) that many working days later. The day itself is day 0. */
+export function addWorkingDays(from: string, days: number): string {
+  if (!isDay(from)) throw new Error(`Not a day: ${from}`);
+  let day = from;
+  for (let left = days; left > 0;) {
     day = nextDay(day);
     if (isWorkingDay(day)) left -= 1;
   }
   return day;
 }
+
+/** From and to YYYYMMDD: the last day on which the summary is on time. */
+export const summaryDueDate = (releaseDay: string): string => addWorkingDays(releaseDay, SUMMARY_WORKING_DAYS);
 
 /** A day (YYYYMMDD) as people read it: "Mar 15, 2027". */
 export const shownDay = (ymd: string): string => asUtc(ymd).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });

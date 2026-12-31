@@ -11,6 +11,7 @@ import { cbpTrafficApi } from '@/api/client';
 import type { CbpInboundRow, CbpTransmissionRow } from '@/api/client';
 import { ReviewMessageForm } from '@/components/admin/ReviewMessageForm';
 import { ResolveSendForm } from '@/components/admin/ResolveSendForm';
+import { StaffStatements } from '@/components/admin/StaffStatements';
 
 /**
  * CBP traffic console (platform admins): what crossed the wire. Transmissions
@@ -292,7 +293,7 @@ export function AdminCbpTrafficPage() {
       <ConnectionCard />
       <InboundDetail id={params.get('message')} onClose={() => setParams({}, { replace: true })} />
       <Card>
-        <Tabs defaultValue={params.get('tab') === 'unreadable' ? 'unreadable' : 'inbound'}>
+        <Tabs defaultValue={params.get('tab') === 'unreadable' || params.get('tab') === 'statements' ? params.get('tab')! : 'inbound'}>
           <CardHeader className="pb-0">
             <TabsList>
               <TabsTrigger value="inbound">CBP messages</TabsTrigger>
@@ -300,6 +301,7 @@ export function AdminCbpTrafficPage() {
               <TabsTrigger value="unreadable">Unreadable</TabsTrigger>
               <TabsTrigger value="transmissions">Transmissions</TabsTrigger>
               <TabsTrigger value="unknown">Not confirmed</TabsTrigger>
+              <TabsTrigger value="statements">Statements</TabsTrigger>
             </TabsList>
           </CardHeader>
           <CardContent className="pt-4">
@@ -308,6 +310,7 @@ export function AdminCbpTrafficPage() {
             <TabsContent value="unreadable"><UnreadableList /></TabsContent>
             <TabsContent value="transmissions"><TransmissionsTable empty="No native transmissions yet." /></TabsContent>
             <TabsContent value="unknown"><TransmissionsTable status="UNKNOWN" empty="CBP's receipt of every send is confirmed." /></TabsContent>
+            <TabsContent value="statements"><StaffStatements /></TabsContent>
           </CardContent>
         </Tabs>
       </Card>
