@@ -58,8 +58,11 @@ interface Message {
   reference?: string;
   /** ACE Air Manifest: PPP-SSSSSSSS-HAWB, the key CBP's air answers are matched on. */
   awbKey?: string;
-  /** Build the complete batch with this tag as the B-record user data. */
-  buildWire: (userDataTag: string) => string[];
+  /**
+   * Build the complete batch with this tag as the B-record user data. A message
+   * with a file in it gives two: `stored`, without the file, is what we keep.
+   */
+  buildWire: (userDataTag: string) => string[] | { sent: string[]; stored: string[] };
 }
 
 export type NativeTransmitInput = Message & (
@@ -140,7 +143,8 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
   }
   const id = randomUUID();
   const userDataTag = correlationTag(id);
-  const lines = input.buildWire(userDataTag);
+  const wire = input.buildWire(userDataTag);
+  const { sent, stored } = Array.isArray(wire) ? { sent: wire, stored: wire } : wire;
   const row: Prisma.CbpTransmissionUncheckedCreateInput = {
     id,
     orgId: input.orgId,
@@ -156,7 +160,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
     inbondNumber: input.inbondNumber,
     reference: input.reference,
     awbKey: input.awbKey,
-    wireText: lines.join('\n'),
+    wireText: stored.join('\n'),
     ...(input.claim?.sent !== undefined && { payloadSnapshot: input.claim.sent as Prisma.InputJsonValue }),
     status: 'QUEUED',
   };
@@ -216,7 +220,7 @@ export async function transmitNative(input: NativeTransmitInput): Promise<Native
 
   let messageId: string;
   try {
-    ({ messageId } = await input.transport.send(lines, { correlationId: userDataTag }));
+    ({ messageId } = await input.transport.send(sent, { correlationId: userDataTag }));
   } catch (err) {
     const lastError = err instanceof Error ? err.message : String(err);
     if (provablyNotSent(err)) return { id, userDataTag, status: await undoUnsent(id, lastError), lastError };

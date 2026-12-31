@@ -13,7 +13,7 @@ export interface RecordRow { table: string; row: Record<string, unknown> & { id:
 /** Where each kind of record is. An event belongs to its in-bond, and the send changes both. */
 const TABLES: Record<string, string> = {
   filing: 'filings', abi_document: 'abi_documents', inbond_filing: 'inbond_filings', inbond_event: 'inbond_events', cargo_release: 'cargo_releases',
-  manifest_query: 'manifest_queries', [AIR_ENTITY]: 'air_house_waybills',
+  manifest_query: 'manifest_queries', dis_submission: 'dis_submissions', [AIR_ENTITY]: 'air_house_waybills',
 };
 /** What a record belongs to: it cannot come back without that. */
 const PARENT: Record<string, [table: string, link: string]> = { inbond_event: ['inbond_filings', 'filing_id'], cargo_release: ['abi_documents', 'abi_document_id'] };
@@ -25,6 +25,7 @@ const OPTIONAL_LINKS: Record<string, Record<string, string>> = {
   abi_documents: { filing_id: 'filings', manifest_query_id: 'manifest_queries', client_id: 'clients' },
   manifest_queries: { filing_id: 'filings' },
   inbond_filings: { client_id: 'clients' },
+  dis_submissions: { abi_document_id: 'abi_documents', document_id: 'documents', created_by: 'users' },
 };
 
 async function readRow(db: Prisma.TransactionClient, table: string, id: string, column = 'id'): Promise<RecordRow[]> {
