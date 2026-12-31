@@ -2,7 +2,6 @@
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { historyApi } from '@/api/client';
-import { Pagination } from '@/components/dashboard/Pagination';
 import { HistoryRow } from '@/components/history/HistoryRow';
 import { Download, Loader2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -26,23 +25,28 @@ function moment(day: string, add = 0): string | undefined {
   return day && y > 1999 && !Number.isNaN(at.getTime()) ? at.toISOString() : undefined;
 }
 
-/** Page after page of what was there at the first one. */
+/** One read after the other, each of what is older than the last. */
 async function readAll(filter: HistoryFilter): Promise<HistoryLine[] | null> {
-  const first = await historyApi.company({ ...filter, page: 1, size: PER_READ });
-  if (first.pagination.total > MOST) return null;
-  const lines = [...first.data];
-  for (let page = 2; page <= first.pagination.totalPages; page += 1) lines.push(...(await historyApi.company({ ...filter, page, size: PER_READ, newest: first.newest ?? undefined })).data);
+  const lines: HistoryLine[] = [];
+  let before: number | undefined;
+  do {
+    const read = await historyApi.company({ ...filter, size: PER_READ, before });
+    if ((read.total ?? 0) > MOST) return null;
+    lines.push(...read.data);
+    before = read.next ?? undefined;
+  } while (before !== undefined);
   return lines;
 }
 
 export function ActivitySettings({ seesAll }: { seesAll: boolean }) {
-  const [{ person, topic, first, last, page }, setView] = useState({ person: '', topic: '', first: '', last: '', page: 1 });
+  //  `turned`: where each older page begins.
+  const [{ person, topic, first, last, turned }, setView] = useState({ person: '', topic: '', first: '', last: '', turned: [] as number[] });
   const [saving, setSaving] = useState(false);
   const id = useId();
   const filter: HistoryFilter = { person: person || undefined, topic: (topic || undefined) as HistoryTopic | undefined, from: moment(first), until: moment(last, 1) };
-  const { data, isError, isPlaceholderData, refetch } = useCompanyHistory(filter, page);
+  const { data, isError, isPlaceholderData, refetch } = useCompanyHistory(filter, turned[turned.length - 1]);
   const { data: people } = useHistoryPeople(seesAll);
-  const choose = (change: Partial<{ person: string; topic: string; first: string; last: string }>) => setView((v) => ({ ...v, ...change, page: 1 }));
+  const choose = (change: Partial<{ person: string; topic: string; first: string; last: string }>) => setView((v) => ({ ...v, ...change, turned: [] }));
   const filtered = !!(person || topic || first || last);
 
   const download = async () => {
@@ -70,7 +74,7 @@ export function ActivitySettings({ seesAll }: { seesAll: boolean }) {
           <h2 className="text-[14px] font-semibold">Activity</h2>
           <p className="max-w-[60ch] text-[13px] text-muted-foreground">{seesAll ? 'Who did what in your company, newest first.' : 'What you did, newest first. Owners and admins see everyone.'} Lines cannot be changed or removed.</p>
         </div>
-        <Button variant="outline" size="sm" onClick={download} disabled={saving || !data?.pagination.total}>
+        <Button variant="outline" size="sm" onClick={download} disabled={saving || !data || (turned.length === 0 && data.data.length === 0)}>
           {saving ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Download aria-hidden />}Download CSV
         </Button>
       </div>
@@ -99,7 +103,15 @@ export function ActivitySettings({ seesAll }: { seesAll: boolean }) {
         {!data && !isError && <p role="status" className={cn('px-5 py-6', NOTE)}>Loading…</p>}
         {data?.data.length === 0 && <p className="px-5 py-8 text-center text-muted-foreground">{filtered ? 'Nothing matches these filters.' : 'Nothing recorded yet.'}</p>}
         {data && data.data.length > 0 && <ol className={cn('divide-y divide-border/60', isPlaceholderData && 'opacity-60')}>{data.data.map((line) => <HistoryRow key={line.id} line={line} />)}</ol>}
-        {data && data.pagination.totalPages > 1 && <Pagination page={page} pageCount={data.pagination.totalPages} total={data.pagination.total} pageSize={data.pagination.pageSize} onChange={(next) => setView((v) => ({ ...v, page: next }))} label="Pages of activity" layoutId="activity-page" />}
+        {data && (turned.length > 0 || data.next !== null) && (
+          <nav aria-label="Pages of activity" className="flex items-center justify-between gap-3 border-t border-border/60 px-5 py-3">
+            <p className={NOTE}>{turned.length > 0 ? `Page ${turned.length + 1}` : data.total !== null && `${data.total > MOST ? `More than ${MOST.toLocaleString()}` : data.total.toLocaleString()} actions`}</p>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={turned.length === 0 || isPlaceholderData} onClick={() => setView((v) => ({ ...v, turned: v.turned.slice(0, -1) }))}>Newer</Button>
+              <Button variant="outline" size="sm" disabled={data.next === null || isPlaceholderData} onClick={() => setView((v) => ({ ...v, turned: [...v.turned, data.next!] }))}>Older</Button>
+            </div>
+          </nav>
+        )}
       </div>
     </section>
   );

@@ -8,8 +8,10 @@ import { makeEntry, makeInbond, makeIsf, makeOrg } from '../../__dbtests__/fixtu
 import { prisma } from '../../config/database.js';
 import * as ssrf from '../../services/ssrfGuard.js';
 import { rememberImporter } from '../../services/importerProfiles.js';
+import * as stripe from '../../services/stripe.js';
 import admin from '../admin.js';
 import apiKeys from '../apiKeys.js';
+import { handleStripeEvent } from '../billing.js';
 import documents from '../documents.js';
 import history from '../history.js';
 import organization from '../organization.js';
@@ -212,19 +214,38 @@ it('what our own people change is marked as ours, and our notes stay ours', asyn
   expect(JSON.stringify(rows)).not.toContain('slow payer');
 });
 
+it('a bank account that Stripe confirms days later is in the history, once', async () => {
+  const c = await company();
+  await prisma.plan.upsert({ where: { id: 'test-history' }, update: {}, create: { id: 'test-history', name: 'Test', perFilingCents: 1, capabilities: [], features: [] } });
+  await prisma.subscription.create({ data: { orgId: c.orgId, planId: 'test-history', status: 'incomplete', stripeCustomerId: `cus_${c.orgId}` } });
+  vi.spyOn(stripe, 'setDefaultPaymentMethod').mockResolvedValue({ type: 'us_bank_account', paymentMethodId: 'pm_1', bankName: 'First Bank', last4: '6789' } as never);
+  for (const id of [randomUUID(), randomUUID()]) await handleStripeEvent({ id, type: 'setup_intent.succeeded', data: { object: { customer: `cus_${c.orgId}`, payment_method: 'pm_1' } } } as never);
+  expect(await said(c.orgId)).toMatchObject([{ action: 'billing.bank_account_saved', via: 'SYSTEM', userId: null, newValue: { bankName: 'First Bank', last4: '6789' } }]);
+});
+
+it('two people who change one setting at the same moment leave a chain without a gap', async () => {
+  const c = await company();
+  const member = await person(c.orgId, 'operator');
+  await Promise.all(['admin', 'viewer', 'operator', 'admin', 'viewer'].map((role) => c.call('PATCH', `/organization/members/${member.id}/role`, { role })));
+  const steps = (await said(c.orgId)).map((r) => r.newValue.changes[0]);
+  let now = 'operator';
+  for (const s of steps) { expect(s.from).toBe(now); now = s.to; }
+  expect((await prisma.user.findUniqueOrThrow({ where: { id: member.id } })).role).toBe(now);
+});
+
 describe('the list of the company', () => {
   const add = (orgId: string, action: string, more: Json = {}) => prisma.auditLog.create({ data: { orgId, action, via: 'APP', ...more } as never });
   const list = async (c: Awaited<ReturnType<typeof company>>, query: string) => (await c.call('GET', `/history?${query}`)).body as Json;
 
   it('every action is under exactly one kind', async () => {
     const c = await company();
-    const all = ['filing.updated', 'abi_document.created', 'release.native_add', 'inbond.updated', 'air_hawb.created', 'cbp.answered', 'approvals.approved', 'document.uploaded', 'supplier.file_added', 'supplier.added', 'client.created', 'member.left', 'user.login', 'webhook.created', 'organization.updated', 'something.new'];
+    const all = ['filing.updated', 'abi_document.created', 'release.native_add', 'inbond.updated', 'air_hawb.created', 'entry_number.draw', 'approvals.approved', 'document.uploaded', 'extraction.started', 'supplier.file_added', 'supplier.added', 'client.created', 'member.left', 'user.login', 'admin.user_deleted', 'webhook.created', 'organization.updated', 'something.new'];
     for (const action of all) await add(c.orgId, action);
     const under: Record<string, string[]> = {};
     for (const topic of ['FILINGS', 'APPROVALS', 'DOCUMENTS', 'CLIENTS', 'TEAM', 'SETTINGS']) under[topic] = (await list(c, `topic=${topic}`)).data.map((l: Json) => l.action).reverse();
     expect(under).toEqual({
-      FILINGS: all.slice(0, 6), APPROVALS: ['approvals.approved'], DOCUMENTS: ['document.uploaded', 'supplier.file_added'],
-      CLIENTS: ['supplier.added', 'client.created'], TEAM: ['member.left', 'user.login'], SETTINGS: ['webhook.created', 'organization.updated', 'something.new'],
+      FILINGS: all.slice(0, 6), APPROVALS: ['approvals.approved'], DOCUMENTS: ['document.uploaded', 'extraction.started', 'supplier.file_added'],
+      CLIENTS: ['supplier.added', 'client.created'], TEAM: ['member.left', 'user.login', 'admin.user_deleted'], SETTINGS: ['webhook.created', 'organization.updated', 'something.new'],
     });
   });
 
@@ -254,9 +275,37 @@ describe('the list of the company', () => {
     expect((await list(c, `until=${at(-hour)}`)).data).toEqual([]);
     const first = await list(c, 'size=2');
     await add(c.orgId, 'filing.later');
-    const second = await list(c, `size=2&page=2&newest=${first.newest}`);
+    const second = await list(c, `size=2&before=${first.next}`);
+    expect([first.total, second.total, second.next]).toEqual([3, null, null]);
     expect([...first.data, ...second.data].map((l: Json) => l.action)).toEqual(['filing.n2', 'filing.n1', 'filing.n0']);
     for (const bad of ['topic=NOTHING', 'person=x', 'from=yesterday', 'size=5000']) expect((await c.call('GET', `/history?${bad}`)).status).toBe(400);
+  });
+
+  it('names none of our own people, also on rows from before that was marked', async () => {
+    const c = await company();
+    const staff = await person((await makeOrg()).org.id, 'owner', { firstName: 'Stella', isPlatformAdmin: true });
+    await add(c.orgId, 'admin.org_plan_changed', { userId: staff.id, via: null });
+    await add(c.orgId, 'approvals.approver_named', { userId: staff.id, via: null });
+    const all = await list(c, '');
+    expect(all.data.map((l: Json) => [l.via, l.by])).toEqual([['STAFF', null], ['STAFF', null]]);
+    expect(JSON.stringify([all, (await c.call('GET', '/history/people')).body])).not.toContain('Stella');
+    expect((await list(c, `person=${staff.id}`)).data).toEqual([]);
+  });
+
+  it('shows what changed however the row says it', async () => {
+    const c = await company();
+    const approver = await person(c.orgId, 'operator', { firstName: 'Lia' });
+    await add(c.orgId, 'approvals.settings_changed', { oldValue: { scope: 'ALL', emergencySend: true }, newValue: { scope: 'OFF', emergencySend: true } });
+    await add(c.orgId, 'approvals.approver_named', { entityType: 'user', entityId: approver.id, newValue: { rightId: 'r', isLicenceHolder: true } });
+    await add(c.orgId, 'client.updated', { newValue: { name: 'ACME', changed: ['city', 'numbers'], numbersAdded: ['••-•••6789'], numbersRemoved: [] } });
+    await add(c.orgId, 'bond.updated', { newValue: { changed: ['amount', 'numberId'], was: { amount: 50000, numberId: 'x' }, amount: 60000 } });
+    await add(c.orgId, 'entry_number.draw', { newValue: { entryNumber: 'S7P-0000001-1' } });
+    await add(c.orgId, 'user.login', { userId: approver.id, entityType: 'user', entityId: approver.id });
+    const { data } = await list(c, '');
+    expect(data.map((l: Json) => l.changes).reverse()).toEqual([
+      [{ field: 'scope', from: 'ALL', to: 'OFF' }], [], [{ field: 'city' }, { field: 'numbers', to: '••-•••6789' }], [{ field: 'amount', from: 50000, to: 60000 }], [], [],
+    ]);
+    expect([data[4], data[1], data[0]].map((l) => l.facts.names)).toEqual([['Lia operator'], ['S7P-0000001-1'], undefined]);
   });
 
   it('says which filing or client it is about; nothing of another company', async () => {

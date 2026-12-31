@@ -9,15 +9,13 @@ ALTER TABLE "audit_logs"
   ADD COLUMN "api_key_id" UUID,
   ADD COLUMN "seal_id" INTEGER;
 
--- The ids of a deleted user or company stay: emptying them would change the row.
-ALTER TABLE "audit_logs" DROP CONSTRAINT "audit_logs_org_id_fkey", DROP CONSTRAINT "audit_logs_user_id_fkey";
-
 -- The names of today, for the rows from before names were kept.
 UPDATE "audit_logs" AS a SET "actor_name" = left(COALESCE(NULLIF(trim(concat_ws(' ', u."first_name", u."last_name")), ''), u."email"), 200)
 FROM "users" AS u WHERE u."id" = a."user_id";
 
 CREATE UNIQUE INDEX "audit_logs_seq_key" ON "audit_logs"("seq");
-CREATE INDEX "audit_logs_org_id_created_at_idx" ON "audit_logs"("org_id", "created_at");
+CREATE INDEX "audit_logs_org_id_seq_idx" ON "audit_logs"("org_id", "seq");
+CREATE INDEX "audit_logs_org_id_user_id_seq_idx" ON "audit_logs"("org_id", "user_id", "seq");
 CREATE INDEX "audit_logs_seal_id_idx" ON "audit_logs"("seal_id");
 
 -- Each covers the rows with its number and the seal before it (services/history/seals.ts).
@@ -68,3 +66,7 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON "audit_logs" FOR EACH STATEMENT EXECUTE FUNCTION audit_never();
 CREATE TRIGGER audit_seals_immutable BEFORE UPDATE OR DELETE ON "audit_seals" FOR EACH ROW EXECUTE FUNCTION audit_never();
 CREATE TRIGGER audit_seals_no_truncate BEFORE TRUNCATE ON "audit_seals" FOR EACH STATEMENT EXECUTE FUNCTION audit_never();
+
+-- The ids of a deleted user or company stay: emptying them would change the row.
+-- Last: until the end of this it holds up everything that touches users and organizations.
+ALTER TABLE "audit_logs" DROP CONSTRAINT "audit_logs_org_id_fkey", DROP CONSTRAINT "audit_logs_user_id_fkey";

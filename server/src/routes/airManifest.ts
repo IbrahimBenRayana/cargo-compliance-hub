@@ -22,7 +22,6 @@ import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
 import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { editRecord, isStale, STALE } from '../services/editRecord.js';
 import { actorOf, record } from '../services/history/record.js';
 import { deleteDraft, WAS_SENT } from '../services/deleteDraft.js';
@@ -126,18 +125,6 @@ function previewOf(bill: Bill) {
 
 function zodIssues(err: z.ZodError) {
   return err.issues.map((i) => ({ field: i.path.join('.'), message: i.message }));
-}
-
-async function audit(req: AuthRequest, action: string, entityId: string, newValue?: Record<string, unknown>) {
-  await writeAuditLog({
-    orgId: req.user!.orgId,
-    userId: req.user!.id,
-    action,
-    entityType: 'air_house_waybill',
-    entityId,
-    newValue,
-    ...getRequestMeta(req),
-  });
 }
 
 const isDuplicate = (err: unknown) => err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
@@ -273,7 +260,6 @@ router.post('/:id/send', requireVerifiedEmail, requireMfaEnrolled, async (req: A
     parsed.data.action,
     { amendment: parsed.data.amendment, fsqCode: parsed.data.fsqCode },
   );
-  await audit(req, `air_hawb.${parsed.data.action.toLowerCase()}_sent`, String(req.params.id), { httpStatus: out.httpStatus });
   res.status(out.httpStatus).json(out.body);
 });
 

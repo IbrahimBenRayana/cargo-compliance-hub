@@ -2,6 +2,7 @@ import { Router, Response, raw } from 'express';
 import { z } from 'zod';
 import type { Request } from 'express';
 import Stripe from 'stripe';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth.js';
 import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
@@ -20,7 +21,7 @@ import type { OrgPricing } from '../services/pricing.js';
 import { retryOrgCharges } from '../services/shipmentBilling.js';
 import { notify } from '../services/notifications.js';
 import { changesBetween } from '../services/history/changes.js';
-import { actorOf, record } from '../services/history/record.js';
+import { actorOf, record, systemActor, type HistoryActor } from '../services/history/record.js';
 import { env } from '../config/env.js';
 import logger from '../config/logger.js';
 
@@ -138,25 +139,25 @@ export async function handleStripeEvent(event: Stripe.Event): Promise<void> {
  * charge per shipment (and unsettled charges are retried on it); a US bank
  * account becomes the ACH account monthly invoices debit.
  */
-async function recordPaymentMethod(orgId: string, pm: SavedPaymentMethod): Promise<void> {
-  if (pm.type === 'us_bank_account') {
-    await prisma.subscription.update({
+async function recordPaymentMethod(by: HistoryActor, pm: SavedPaymentMethod): Promise<void> {
+  const { orgId } = by;
+  const card = pm.type !== 'us_bank_account';
+  await prisma.$transaction(async (tx) => {
+    const [before] = await tx.$queryRaw<Array<{ saved: string | null }>>`SELECT ${Prisma.raw(card ? 'default_payment_method_id' : 'ach_payment_method_id')} AS saved FROM subscriptions WHERE org_id = ${orgId}::uuid FOR UPDATE`;
+    const { id } = await tx.subscription.update({
       where: { orgId },
-      data: { achPaymentMethodId: pm.paymentMethodId, achBankName: pm.bankName, achLast4: pm.last4 },
+      data: pm.type === 'us_bank_account'
+        ? { achPaymentMethodId: pm.paymentMethodId, achBankName: pm.bankName, achLast4: pm.last4 }
+        : { defaultPaymentMethodId: pm.paymentMethodId, cardBrand: pm.brand, cardLast4: pm.last4, cardExpMonth: pm.expMonth, cardExpYear: pm.expYear, status: 'card_on_file' },
     });
-    return;
-  }
-  await prisma.subscription.update({
-    where: { orgId },
-    data: {
-      defaultPaymentMethodId: pm.paymentMethodId,
-      cardBrand: pm.brand,
-      cardLast4: pm.last4,
-      cardExpMonth: pm.expMonth,
-      cardExpYear: pm.expYear,
-      status: 'card_on_file',
-    },
+    // Stripe tells us of the same one that the page told us of.
+    if (before?.saved === pm.paymentMethodId) return;
+    await record(tx, by, {
+      action: card ? 'billing.card_saved' : 'billing.bank_account_saved', entityType: 'subscription', entityId: id,
+      details: pm.type === 'us_bank_account' ? { bankName: pm.bankName, last4: pm.last4 } : { brand: pm.brand, last4: pm.last4 },
+    });
   });
+  if (!card) return;
   // Now that a card is on file, settle anything that previously failed.
   await retryOrgCharges(orgId, { cardChanged: true });
 }
@@ -172,7 +173,7 @@ async function onSetupIntentSucceeded(si: Stripe.SetupIntent): Promise<void> {
   // Already recorded by the direct endpoint.
   if (sub.defaultPaymentMethodId === pmId || sub.achPaymentMethodId === pmId) return;
   const pm = await setDefaultPaymentMethod(customerId, pmId);
-  await recordPaymentMethod(sub.orgId, pm);
+  await recordPaymentMethod(systemActor(sub.orgId), pm);
   logger.info({ orgId: sub.orgId, type: pm.type }, '✓ Payment method saved (via setup_intent webhook)');
 }
 
@@ -287,12 +288,14 @@ router.post('/select-tier', requireRole('owner', 'admin'), async (req: AuthReque
   // Preserve a delinquency; otherwise card-on-file if a card exists, else incomplete.
   const status = existing?.status === 'delinquent' ? 'delinquent' : hasCard ? 'card_on_file' : 'incomplete';
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+    const before = await tx.subscription.findUnique({ where: { orgId }, select: { planId: true } });
     const saved = await tx.subscription.upsert({
       where: { orgId },
       update: { planId: plan.id, status },
       create: { orgId, planId: plan.id, status: 'incomplete' },
     });
-    const changes = changesBetween({ planId: existing?.planId }, { planId: plan.id });
+    const changes = changesBetween({ planId: before?.planId }, { planId: plan.id });
     if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'billing.tier_selected', entityType: 'subscription', entityId: saved.id, changes });
   });
   const ent = await getOrgEntitlements(orgId);
@@ -369,11 +372,7 @@ router.post('/card', requireRole('owner', 'admin'), requireVerifiedEmail, requir
     return;
   }
   const pm = await setDefaultPaymentMethod(sub.stripeCustomerId, pmId);
-  await recordPaymentMethod(orgId, pm);
-  await record(prisma, actorOf(req), {
-    action: pm.type === 'card' ? 'billing.card_saved' : 'billing.bank_account_saved', entityType: 'subscription', entityId: sub.id,
-    details: pm.type === 'card' ? { brand: pm.brand, last4: pm.last4 } : { bankName: pm.bankName, last4: pm.last4 },
-  });
+  await recordPaymentMethod(actorOf(req), pm);
   const ent = await getOrgEntitlements(orgId);
   res.json({ card: pm.type === 'card' ? pm : null, bankAccount: pm.type === 'us_bank_account' ? pm : null, canFile: ent.canFile });
 });

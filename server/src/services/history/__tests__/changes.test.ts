@@ -30,6 +30,12 @@ describe('what a save changed', () => {
     expect(text).toContain('6789');
   });
 
+  it('also where the number has another name, or is written as a number', () => {
+    const text = JSON.stringify(changesBetween({}, { isf5_data: { bookingPartyTaxID: '123456789' }, payload: { bondedCarrierId: '123456789' }, templateData: { importerNumber: 123456789 } }));
+    expect(text).not.toContain('12345');
+    expect(text.match(/6789/g)).toHaveLength(3);
+  });
+
   it('keeps tariff, entry and bill numbers as they are', () => {
     expect(list({ hts: '8507600020', entry: 'S7P-1234567-8' }, { hts: '8507600030', entry: 'S7P-1234568-6' })).toEqual([
       { field: 'hts', from: '8507600020', to: '8507600030' }, { field: 'entry', from: 'S7P-1234567-8', to: 'S7P-1234568-6' },

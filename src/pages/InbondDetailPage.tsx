@@ -1321,7 +1321,7 @@ export default function InbondDetailPage() {
         </Card>
       )}
 
-      <WhoDidWhat kind="inbond_filing" id={filing.id} rev={filing.updatedAt} />
+      <WhoDidWhat key={filing.id} kind="inbond_filing" id={filing.id} rev={filing.updatedAt} />
 
       {/* Record event dialog */}
       <RecordEventDialog

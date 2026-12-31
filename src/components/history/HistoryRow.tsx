@@ -1,8 +1,7 @@
 /** One thing somebody did: what, who, when, and what it changed. */
 import { Link } from 'react-router-dom';
 import { stamp } from '@/components/shipment-detail/summary';
-import { auditWords } from '@/lib/auditWords';
-import { aboutWords, factWords, fieldWords, valueWords, whoDid } from '@/lib/historyWords';
+import { aboutWords, factWords, fieldWords, valuesMissing, valueWords, whatWords, whoDid } from '@/lib/historyWords';
 import { cn } from '@/lib/utils';
 import type { HistoryLine } from '@/types/history';
 
@@ -18,8 +17,12 @@ function Changes({ line: { changes, more } }: { line: HistoryLine }) {
         <div key={i} className="grid gap-x-4 sm:grid-cols-[200px_minmax(0,1fr)]">
           <dt className="break-words text-muted-foreground">{fieldWords(c.field)}</dt>
           <dd className="min-w-0 break-words">
-            {c.from !== undefined && <><span className="text-muted-foreground">Was </span>{valueWords(c.from)}<br /></>}
-            <span className="text-muted-foreground">Now </span>{valueWords(c.to)}
+            {valuesMissing(c) ? 'Changed' : (
+              <>
+                {c.from !== undefined && <><span className="text-muted-foreground">Was </span>{valueWords(c.from, c.field)}<br /></>}
+                <span className="text-muted-foreground">Now </span>{valueWords(c.to, c.field)}
+              </>
+            )}
           </dd>
         </div>
       ))}
@@ -39,7 +42,7 @@ export function HistoryRow({ line }: { line: HistoryLine }) {
   return (
     <li className="px-5 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-        <p className="font-medium">{auditWords(line.action)}</p>
+        <p className="font-medium">{whatWords(line)}</p>
         <time dateTime={line.at} className={cn('tabular-nums', NOTE)}>{stamp(line.at)}</time>
       </div>
       <p className={cn('break-words', NOTE)}>{whoDid(line)}{line.about && <>, <About about={line.about} /></>}</p>

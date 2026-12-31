@@ -99,6 +99,25 @@ describe('the seals', () => {
     expect((await checkHistory()).join(' ')).toMatch(says);
   });
 
+  it('find a row that was put into the past', async () => {
+    await write();
+    await seal();
+    await around(`INSERT INTO audit_logs (id, action, created_at) VALUES (gen_random_uuid(), 'x', now() - interval '3 days')`);
+    await sealHistory();
+    expect((await checkHistory()).join(' ')).toMatch(/Seal 2 has a row that is older than seal 1/);
+  });
+
+  it('a seal made during the check is no alarm', async () => {
+    await write();
+    await seal();
+    for (let i = 0; i < 5; i += 1) {
+      await write();
+      await age();
+      const [wrong] = await Promise.all([checkHistory(), sealHistory()]);
+      expect(wrong).toEqual([]);
+    }
+  });
+
   it('tell our staff, and count as failed when they cannot be told', async () => {
     await write();
     await seal();

@@ -20,7 +20,7 @@ import { classifyHandler } from '../services/htsClassifier/http.js';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
-import { actorOf, record } from '../services/history/record.js';
+import { actorOf, record, recordDone } from '../services/history/record.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
@@ -1188,7 +1188,7 @@ router.get('/health-narrative', async (req: AuthRequest, res: Response): Promise
 
 router.post('/admin/add-cvd/sync', requirePlatformAdmin, async (req: AuthRequest, res: Response): Promise<void> => {
   const result = await syncFromFederalRegister();
-  await record(prisma, { ...actorOf(req), via: 'STAFF' }, { action: 'add_cvd.synced', entityType: 'add_cvd_order', entityId: null });
+  await recordDone({ ...actorOf(req), via: 'STAFF' }, { action: 'add_cvd.synced', entityType: 'add_cvd_order', entityId: null });
   invalidateAddCvdCache();
   res.json(result);
 });

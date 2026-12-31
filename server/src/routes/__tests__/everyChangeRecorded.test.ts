@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { expect, it } from 'vitest';
 
 /** Not `z.record(`. */
-const RECORDS = /(?<![.\w])(record|editRecord|deleteDraft|createFilingForOrg|createAbiDocumentForOrg|reopenRejectedReplace|createEntryBlockFor|nameHolderAsStaff)\(|\bauditLog\.create\(/;
+const RECORDS = /(?<![.\w])(record|recordDone|recordPaymentMethod|editRecord|deleteDraft|createFilingForOrg|createAbiDocumentForOrg|reopenRejectedReplace|createEntryBlockFor|nameHolderAsStaff)\(|\bauditLog\.create\(/;
 
 const ELSEWHERE: Record<string, string[]> = {
   'the service it calls records in its own transaction': [
@@ -20,7 +20,8 @@ const ELSEWHERE: Record<string, string[]> = {
   'recorded after the fact: signing in works also when the history does not': [
     'auth POST /login', 'auth POST /verify-email/confirm', 'auth POST /forgot-password', 'mfa POST /verify', 'mfa POST /enable', 'mfa POST /recovery-codes',
   ],
-  'recorded after the fact: the old CustomsCity way, which stays as it is': ['filings POST /:id/amend', 'filings POST /:id/cancel', 'filings POST /:id/check-status'],
+  'recorded after the fact: the old CustomsCity way, which stays as it is': ['filings POST /:id/amend', 'filings POST /:id/cancel', 'filings POST /:id/check-status', 'filings POST /check-all-statuses', 'abiDocuments POST /:id/poll', 'index POST /api/v1/jobs/trigger-status-poll'],
+  'only sends reminders': ['index POST /api/v1/jobs/trigger-deadline-check'],
   'recorded after the fact: what a reader suggested; what goes into a filing is recorded with the filing': [
     'extractions POST /', 'extractions POST /:id/decisions', 'extractions DELETE /:id', 'fdaReference POST /product-code-suggestions', 'fdaReference POST /product-code-suggestions/choice',
   ],
@@ -30,14 +31,14 @@ const ELSEWHERE: Record<string, string[]> = {
     'certConsole POST /transport/hts-query', 'certConsole POST /transport/adcvd-query', 'certConsole POST /transport/verify', 'integrations POST /test', 'integrations POST /test-email',
   ],
   'only looks, checks or calculates': [
-    'abiDocuments POST /validate-entry-number', 'abiDocuments POST /:id/estimate-duty', 'abiDocuments POST /:id/preflight', 'abiDocuments POST /:id/release/preflight', 'abiDocuments POST /:id/poll',
+    'abiDocuments POST /validate-entry-number', 'abiDocuments POST /:id/estimate-duty', 'abiDocuments POST /:id/preflight', 'abiDocuments POST /:id/release/preflight',
     'clients POST /search', 'clients POST /suggest-mid', 'compliance POST /rejection-coach', 'compliance POST /draft-review', 'compliance POST /classify-hts', 'dutyCalculation POST /', 'dutyCalculation POST /ai',
-    'filings POST /:id/validate', 'filings POST /check-all-statuses', 'integrations POST /hts-classify', 'pgaBook POST ${path}/search', 'pgaBook POST /fda/hints', 'pgaBook POST /check', 'tracking POST /:id/refresh',
+    'filings POST /:id/validate', 'integrations POST /hts-classify', 'pgaBook POST ${path}/search', 'pgaBook POST /fda/hints', 'pgaBook POST /check', 'tracking POST /:id/refresh',
   ],
   'a check that marks a draft as ready; the send is recorded': ['inbond POST /:id/build'],
   'a question to CBP, kept with who asked in its own table': ['manifestQuery POST /', 'manifestQuery POST /:id/poll'],
   'a session, a code or a payment page; what comes of it is recorded': [
-    'auth POST /refresh', 'auth POST /logout', 'auth POST /verify-email/resend', 'mfa POST /email/send', 'mfa POST /setup', 'billing POST /webhook', 'billing POST /setup-intent', 'billing POST /portal-session',
+    'auth POST /refresh', 'auth POST /logout', 'auth POST /verify-email/resend', 'mfa POST /email/send', 'mfa POST /setup', 'billing POST /setup-intent', 'billing POST /portal-session',
   ],
   'one person\'s own screen': ['notifications PATCH /:id/read', 'notifications POST /read-all', 'notifications PATCH /preferences', 'organization PATCH /onboarding'],
   'conversations and leads, kept in their own tables': [
@@ -50,13 +51,13 @@ it('every route that changes something records it, or is named with a reason', (
   const folder = new URL('..', import.meta.url);
   const silent: string[] = [];
   let seen = 0;
-  for (const file of fs.readdirSync(folder).filter((f) => f.endsWith('.ts'))) {
+  for (const file of [...fs.readdirSync(folder).filter((f) => f.endsWith('.ts')), '../index.ts']) {
     const source = fs.readFileSync(new URL(file, folder), 'utf8');
-    for (const block of source.split(/^\s*(?=\w*[rR]outer\.(?:get|post|put|patch|delete|use)\()/m).slice(1)) {
+    for (const block of source.split(/^\s*(?=(?:\w*[rR]outer|app)\.(?:get|post|put|patch|delete|use)\()/m).slice(1)) {
       const route = block.match(/^\w+\.(post|put|patch|delete)\(\s*(['"`])(.*?)\2/);
       if (!route) continue;
       seen += 1;
-      if (!RECORDS.test(block)) silent.push(`${file.replace('.ts', '')} ${route[1].toUpperCase()} ${route[3]}`);
+      if (!RECORDS.test(block)) silent.push(`${file.replace('.ts', '').replace('../', '')} ${route[1].toUpperCase()} ${route[3]}`);
     }
   }
   expect(seen).toBeGreaterThan(130);

@@ -23,7 +23,7 @@ import { env } from '../config/env.js';
 import { authMiddleware, AuthRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { getRequestMeta } from '../services/auditLog.js';
 import { changesBetween } from '../services/history/changes.js';
-import { record, staffActorOf } from '../services/history/record.js';
+import { record, recordDone, staffActorOf } from '../services/history/record.js';
 import { endMembership, lockTeam, nameHolderAsStaff, TeamRefusal } from '../services/approvals/team.js';
 import { issuePasswordSetupToken } from '../services/passwordSetup.js';
 import { sendAccountSetupEmail } from '../services/email.js';
@@ -242,7 +242,7 @@ const staffReason = z.string().trim().min(5).max(200);
 router.post('/organizations/:id/licence-holder', async (req: AuthRequest, res: Response): Promise<void> => {
   const { reason, ...to } = z.object({ userId: z.string().uuid(), licenceNumber: z.string().trim().min(1).max(20), reason: staffReason }).strict().parse(req.body);
   try {
-    await nameHolderAsStaff(z.string().uuid().parse(req.params.id), { userId: req.user!.id, ...getRequestMeta(req) }, to, reason);
+    await nameHolderAsStaff(z.string().uuid().parse(req.params.id), { userId: req.user!.id, via: 'STAFF', ...getRequestMeta(req) }, to, reason);
   } catch (err) {
     if (!(err instanceof TeamRefusal)) throw err;
     res.status(err.httpStatus).json({ error: err.message, code: err.code });
@@ -366,11 +366,12 @@ router.patch('/organizations/:id/plan', async (req: AuthRequest, res: Response):
     return;
   }
 
-  const existing = await prisma.subscription.findUnique({ where: { orgId } });
-  // Keep a delinquency (billing audit G2): a plan change must not forgive an
-  // unpaid charge or re-open filing. The hourly sweep keeps retrying it.
-  const status = statusAfterPlanChange(existing);
-  await prisma.$transaction(async (tx) => {
+  const status = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+    const existing = await tx.subscription.findUnique({ where: { orgId } });
+    // Keep a delinquency (billing audit G2): a plan change must not forgive an
+    // unpaid charge or re-open filing. The hourly sweep keeps retrying it.
+    const status = statusAfterPlanChange(existing);
     const sub = await tx.subscription.upsert({
       where: { orgId },
       update: { planId: tier.id, status },
@@ -380,6 +381,7 @@ router.patch('/organizations/:id/plan', async (req: AuthRequest, res: Response):
       action: 'admin.org_plan_changed', entityType: 'subscription', entityId: sub.id,
       changes: changesBetween({ planId: existing?.planId, status: existing?.status }, { planId: tier.id, status }),
     });
+    return status;
   });
 
   res.json({ orgId, plan: { id: tier.id, name: tier.name }, status });
@@ -460,13 +462,15 @@ router.put('/organizations/:id/pricing', async (req: AuthRequest, res: Response)
     if (isfBands === undefined && existing.isfBands == null) data.isfBands = PILOT_DEFAULTS.isfBands;
   }
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM subscriptions WHERE org_id = ${orgId}::uuid FOR UPDATE`;
+    const before = await tx.subscription.findUniqueOrThrow({ where: { orgId } });
     const after = await tx.subscription.update({ where: { orgId }, data, include: { plan: true } });
-    const seen = (p: typeof existing) => ({
+    const seen = (p: typeof before) => ({
       isfCents: p.isfCents, entryLinkedCents: p.entryLinkedCents, entryOnlyCents: p.entryOnlyCents,
       billingMode: p.billingMode, monthlyMinimumCents: p.monthlyMinimumCents, includedIsfs: p.includedIsfs,
       isfBands: p.isfBands, billingStartsOn: p.billingStartsOn?.toISOString().slice(0, 10), billingHold: p.billingHold,
     });
-    await record(tx, staffActorOf(req, orgId), { action: 'admin.org_pricing_changed', entityType: 'subscription', entityId: existing.id, changes: changesBetween(seen(existing), seen(after)) });
+    await record(tx, staffActorOf(req, orgId), { action: 'admin.org_pricing_changed', entityType: 'subscription', entityId: existing.id, changes: changesBetween(seen(before), seen(after)) });
     return after;
   });
   res.json({
@@ -549,7 +553,7 @@ router.post('/organizations/:id/invoices', async (req: AuthRequest, res: Respons
     res.status(outcome.httpStatus).json({ error: outcome.error });
     return;
   }
-  await record(prisma, staffActorOf(req, orgId), {
+  await recordDone(staffActorOf(req, orgId), {
     action: 'admin.invoice_drafted', entityType: 'billing_invoice', entityId: outcome.invoice.id,
     details: { period: parsed.data.period, kind: parsed.data.kind, totalCents: outcome.invoice.totalCents },
   });
@@ -573,7 +577,7 @@ router.post('/organizations/:id/resend-setup', async (req: AuthRequest, res: Res
   }
 
   const { token, expiresInDays } = await issuePasswordSetupToken(owner.id);
-  await record(prisma, staffActorOf(req, orgId), { action: 'admin.setup_link_made', entityType: 'user', entityId: owner.id, details: { email: owner.email } });
+  await recordDone(staffActorOf(req, orgId), { action: 'admin.setup_link_made', entityType: 'user', entityId: owner.id, details: { email: owner.email } });
   const sent = await sendSetupEmail({
     to: owner.email,
     firstName: owner.firstName,
@@ -664,7 +668,7 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response): Promise<void
   try {
     await prisma.$transaction(async (tx) => {
       if (!body.isActive) {
-        await endMembership(tx, target.orgId, userId, { userId: req.user!.id, ...getRequestMeta(req) }, body.reason ?? 'Deactivated by MyCargoLens', { lastHolder: !!body.reason });
+        await endMembership(tx, target.orgId, userId, { userId: req.user!.id, via: 'STAFF', ...getRequestMeta(req) }, body.reason ?? 'Deactivated by MyCargoLens', { lastHolder: !!body.reason });
       }
       await tx.user.update({
         where: { id: userId, orgId: target.orgId },

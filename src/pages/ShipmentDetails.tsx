@@ -1058,7 +1058,7 @@ export default function ShipmentDetails() {
           <FilingDetails filing={filing} />
           <DocumentsPanel filingId={filing.id} />
           <ScoreHistoryCard filingId={filing.id} />
-          <WhoDidWhat kind="filing" id={filing.id} rev={filing.updatedAt} />
+          <WhoDidWhat key={filing.id} kind="filing" id={filing.id} rev={filing.updatedAt} />
         </div>
 
         {hasRail && <Rail filing={filing} related={related} now={now} />}

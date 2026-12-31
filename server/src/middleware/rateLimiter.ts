@@ -70,6 +70,16 @@ export const generalLimiter = rateLimit({
   },
 });
 
+/** The company's whole history, up to 500 lines at a time; its largest file takes 20. */
+export const historyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: personOrAddress,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again in a minute.', code: 'RATE_LIMIT_HISTORY' },
+});
+
 /** Per-IP bound for the public API, before key auth (same budget as general). */
 export const publicApiIpLimiter = rateLimit({
   windowMs: 60 * 1000,

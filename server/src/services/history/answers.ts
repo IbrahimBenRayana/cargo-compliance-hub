@@ -13,15 +13,21 @@ export interface Answered {
   entityId: string;
   transmissionId: string | null;
   verdict?: string;
+  /** What CBP wrote about the filing: a release, a hold. */
+  says?: string[];
 }
 
 /** Nothing for what belongs to no company: a certification test, a currency rate. */
-export async function recordAnswer(tx: Prisma.TransactionClient, { entityType, entityId, ...details }: Answered): Promise<void> {
+export async function recordAnswer(tx: Prisma.TransactionClient, { says, ...answer }: Answered): Promise<void> {
+  const sent = answer.transmissionId ? await tx.cbpTransmission.findUnique({ where: { id: answer.transmissionId }, select: { application: true, action: true, entityType: true, entityId: true } }) : null;
+  // An answer that came after all to a send we had given up is filed under the send; people look for it on the filing.
+  const late = answer.entityType === 'cbp_transmission' && sent?.entityType && sent.entityId ? { entityType: sent.entityType, entityId: sent.entityId } : {};
+  const { entityType, entityId, ...details } = { ...answer, ...late };
   const orgId = await ownerOf(tx, entityType, entityId);
   if (!orgId) return;
   await record(tx, systemActor(orgId), {
     action: 'cbp.answered', entityType, entityId,
-    details: Object.fromEntries(Object.entries(details).filter(([, v]) => v != null)) as Prisma.InputJsonObject,
+    details: Object.fromEntries(Object.entries({ ...details, answerTo: sent && { application: sent.application, action: sent.action }, says: says?.length ? says.slice(0, 5).map((s) => s.slice(0, 200)) : null }).filter(([, v]) => v != null)) as Prisma.InputJsonObject,
   });
 }
 

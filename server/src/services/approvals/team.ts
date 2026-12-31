@@ -7,7 +7,8 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 
 export type Scope = 'OFF' | 'ENTRIES' | 'ALL';
-export interface By { userId: string; ipAddress?: string; userAgent?: string }
+/** `via`: STAFF when one of our own people does it for the company. */
+export interface By { userId: string; via?: 'STAFF'; ipAddress?: string; userAgent?: string }
 
 /** What the caller is told instead of doing it: of the team here, of requests in decisions.ts. */
 export class TeamRefusal extends Error {
@@ -35,7 +36,7 @@ type Right = Awaited<ReturnType<typeof rights>>[number];
 export const record = (tx: Tx, orgId: string, by: By, action: string, about: string | { type: string; id: string }, oldValue: unknown, newValue: unknown) =>
   tx.auditLog.create({
     data: {
-      orgId, userId: by.userId, action,
+      orgId, userId: by.userId, via: by.via ?? 'APP', action,
       ...(typeof about === 'string' ? { entityType: action === 'approvals.settings_changed' ? 'organization' : 'user', entityId: about } : { entityType: about.type, entityId: about.id }),
       oldValue: (oldValue ?? undefined) as Prisma.InputJsonValue | undefined, newValue: (newValue ?? undefined) as Prisma.InputJsonValue | undefined,
       ipAddress: by.ipAddress ?? null, userAgent: by.userAgent ?? null,

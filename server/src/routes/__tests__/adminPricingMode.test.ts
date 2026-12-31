@@ -7,7 +7,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
   prisma: {
-    subscription: { findUnique: vi.fn(), update: vi.fn() },
+    $queryRaw: async () => [],
+    subscription: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     shipmentCharge: { count: vi.fn() },
     auditLog: { create: vi.fn() },
     $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(prisma),
@@ -34,7 +35,7 @@ async function put(body: object) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  prisma.subscription.findUnique.mockResolvedValue({ id: 's1', orgId: 'o1', billingMode: 'invoiced', plan: null });
+  for (const read of [prisma.subscription.findUnique, prisma.subscription.findUniqueOrThrow]) read.mockResolvedValue({ id: 's1', orgId: 'o1', billingMode: 'invoiced', plan: null });
   prisma.subscription.update.mockResolvedValue({ billingMode: 'card', plan: null });
 });
 

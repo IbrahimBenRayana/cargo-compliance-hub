@@ -29,7 +29,7 @@ Done when:
 
 **The database refuses changes.** A trigger blocks DELETE and TRUNCATE, and any UPDATE except the seal being set once. It sets the time itself, refuses a person or company that does not exist, and copies the person's name. The foreign keys go: the ids stay when a user or company is deleted. This is the pattern of the CBP message tables.
 
-**Seals.** Every ten minutes a job takes the rows that have none and are older than ten minutes, and stores one seal: the SHA-256 of the seal before it and of those rows. Doing it afterwards keeps sends from waiting for each other. A daily job recomputes the seals and alerts our staff when one does not fit or a row is missing. The seals leave the server with the off-site copy, so a rewritten chain differs from the stored one. This shows that something was changed. It does not prevent it, and it does not cover the newest ten minutes.
+**Seals.** Every ten minutes a job takes the rows that have none and are older than ten minutes, and stores one seal: the SHA-256 of the seal before it and of those rows. Doing it afterwards keeps sends from waiting for each other. A daily job recomputes the seals and alerts our staff when one does not fit, a row is missing, or a row is much older than the seal before its own. The seals leave the server with the off-site copy, so a rewritten chain differs from the stored one. This shows that something was changed. It does not prevent it, and it does not cover the newest ten minutes.
 
 **A test that finds what is missing.** It lists every route that is not a GET and fails for one that neither records nor stands on a short list with the reason why not.
 
@@ -42,7 +42,7 @@ Done when:
 
 ## Data
 
-`audit_logs` gets `seq` (identity), `actor_name`, `via` (`APP`, `API`, `STAFF`, `SYSTEM`), `api_key_id`, `seal_id`, and an index on company and date. New `audit_seals`: id, previous seal, first and last `seq`, number of rows, hash, time. Only adds, so the version before keeps working and its rows are sealed too, without a name.
+`audit_logs` gets `seq` (identity), `actor_name`, `via` (`APP`, `API`, `STAFF`, `SYSTEM`), `api_key_id`, `seal_id`, and indexes on company and `seq`, and on company, person and `seq`. New `audit_seals`: id, hash of the previous seal, number of rows, hash, time. Only adds, so the version before keeps working and its rows are sealed too, without a name.
 
 ## Tasks
 
@@ -51,7 +51,7 @@ Done when:
 3. (done) In-bond, air, templates, importer profiles, documents (download too), webhooks, keys, company settings, members. The route test.
 4. (done) History on each filing: "Who did what" on the entry, ISF, in-bond and air waybill pages; the client page has its Changes.
 5. (done) Settings, Activity: filters and download. The file is made in the browser from the same words as the list, at most 10,000 lines at once.
-6. Two independent reviews, then staging.
+6. (reviews done, findings fixed) Two independent reviews, then staging.
 
 ## Boundaries
 
@@ -62,6 +62,13 @@ Done when:
 ## Not in this part
 
 The audit pack (all of a filing in one file) and how long documents are kept come next, on top of this.
+
+## Known limits
+
+- Recorded after it happened, so a crash in between can lose the row: sign-ins, the reading of a document, what is done at Stripe, and everything that still goes through CustomsCity.
+- Questions to CBP about a manifest are in their own table. A CSV download of a list is not recorded.
+- Rows from before this went live stay as they were written, some with a whole importer number. They are masked when they are read, and never shown whole.
+- An older row can name the field that changed without its values; the screen then says only that it changed.
 
 ## Open questions
 

@@ -232,7 +232,7 @@ export async function applyAirMessage(db: Prisma.TransactionClient, input: {
   });
 
   await settle(db, input.transmissionId, effect);
-  await recordAnswer(db, { messageId: input.inboundMessageId, application: String(input.msg.smi), entityType: AIR_ENTITY, entityId: bill.id, transmissionId: input.transmissionId, verdict: effect.kind.toUpperCase() });
+  await recordAnswer(db, { messageId: input.inboundMessageId, application: String(input.msg.smi), entityType: AIR_ENTITY, entityId: bill.id, transmissionId: input.transmissionId, verdict: effect.kind.toUpperCase(), says: effect.kind === 'disposition' ? [effect.text] : effect.kind === 'condition' ? [effect.description] : 'errors' in effect ? effect.errors.map((e) => e.text ?? e.code) : [] });
   return { status: next.status, effect };
 }
 

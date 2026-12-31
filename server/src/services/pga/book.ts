@@ -61,7 +61,7 @@ export function pgaBook<R extends Base, I extends object>(kind: Kind<R, I>) {
     ({ httpStatus, body: { [kind.one]: kind.view(r), ...await kind.beside?.(db, actor.orgId, r) } });
   const find = (db: Db, actor: Actor, id: string) => rows(db).findFirst({ where: { id, orgId: actor.orgId, deletedAt: null }, include });
   const audit = (db: Db, actor: Actor, id: string, action: string, newValue: object, oldValue?: object) =>
-    db.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, action: `${entity}.${action}`, entityType: entity, entityId: id, newValue, ...(oldValue && { oldValue }) } });
+    db.auditLog.create({ data: { orgId: actor.orgId, userId: actor.id, via: 'APP', action: `${entity}.${action}`, entityType: entity, entityId: id, newValue, ...(oldValue && { oldValue }) } });
   /** One save of a record at a time. */
   const hold = (db: Db, id: string) => db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${entity}:${id}`}, 0))`;
 

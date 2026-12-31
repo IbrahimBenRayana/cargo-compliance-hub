@@ -105,8 +105,10 @@ router.patch('/members/:id/role', requireRole('owner', 'admin'), async (req: Aut
 
     await prisma.$transaction(async (tx) => {
       await mayBecome(tx, req.user!.orgId, { userId: req.user!.id, ...getRequestMeta(req as never) }, id, role);
-      const { count } = await tx.user.updateMany({ where: { id, orgId: req.user!.orgId, role: { not: role } }, data: { role } });
-      if (count > 0) await record(tx, actorOf(req), { action: 'member.role_changed', entityType: 'user', entityId: id, details: { email: target.email }, changes: changesBetween({ role: target.role }, { role }) });
+      const [before] = await tx.$queryRaw<Array<{ role: string }>>`SELECT role FROM users WHERE id = ${id}::uuid AND org_id = ${req.user!.orgId}::uuid FOR UPDATE`;
+      if (!before || before.role === role) return;
+      await tx.user.update({ where: { id }, data: { role } });
+      await record(tx, actorOf(req), { action: 'member.role_changed', entityType: 'user', entityId: id, details: { email: target.email }, changes: changesBetween(before, { role }) });
     });
     const updated = await prisma.user.findFirst({
       where: { id, orgId: req.user!.orgId },
@@ -311,11 +313,16 @@ router.delete('/invitations/:id', requireRole('owner', 'admin'), async (req: Aut
       return;
     }
 
-    await prisma.$transaction(async (tx) => {
+    const revoked = await prisma.$transaction(async (tx) => {
       // Accepted meanwhile: that one stays accepted.
       const { count } = await tx.orgInvitation.updateMany({ where: { id: invitation.id, status: 'pending' }, data: { status: 'revoked' } });
       if (count > 0) await record(tx, actorOf(req), { action: 'invitation.revoked', entityType: 'invitation', entityId: invitation.id, details: { email: invitation.email, role: invitation.role } });
+      return count > 0;
     });
+    if (!revoked) {
+      res.status(409).json({ error: 'This invitation was used or withdrawn just now.' });
+      return;
+    }
 
     res.json({ message: 'Invitation revoked' });
   } catch (err: any) {
@@ -471,12 +478,14 @@ router.patch('/cbp', requireRole('owner', 'admin'), async (req: AuthRequest, res
   }
   const { isfFilerModeDefault } = parsed.data;
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM organizations WHERE id = ${orgId}::uuid FOR UPDATE`;
+    const before = await tx.orgCbpConfig.findUnique({ where: { orgId }, select: { isfFilerModeDefault: true } });
     const after = await tx.orgCbpConfig.upsert({
       where: { orgId },
       create: { orgId, isfFilerModeDefault, updatedById: req.user!.id },
       update: { isfFilerModeDefault, updatedById: req.user!.id },
     });
-    const changes = changesBetween({ isfFilerModeDefault: cfg?.isfFilerModeDefault ?? 'SIGMA' }, { isfFilerModeDefault });
+    const changes = changesBetween({ isfFilerModeDefault: before?.isfFilerModeDefault ?? 'SIGMA' }, { isfFilerModeDefault });
     if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'org.isf_filer_default_set', entityType: 'organization', entityId: orgId, changes });
     return after;
   });

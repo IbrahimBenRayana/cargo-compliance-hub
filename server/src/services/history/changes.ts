@@ -8,8 +8,8 @@ export interface Change { field: string; from?: unknown; to?: unknown }
 const LISTED = 200;
 const LONGEST = 500;
 
-/** Fields that hold the number of a person or company, with or without dashes. */
-const IDENTITY = /(^|\.)(((importer|consignee|owner|buyer|seller)_?number)|ior\.number|ior_?number|ein_?number|principalOnPoa|tax_?payer_?id|tax_?id|ein|ssn|irs_?number|passport_?number|isffilernumber|bondholderid)$/i;
+/** Fields that hold the number of a person or company, with or without dashes, wherever they are. */
+const IDENTITY = /(^|\.)((importer|consignee|owner|buyer|seller)_?number|ior\.number|ior_?number|principalOnPoa|isffilernumber|bondholderid|ein|ssn)$|(tax_?payer_?id|tax_?id|carrier_?id|ein_?number|irs_?number|passport_?number)$/i;
 
 const empty = (v: unknown) => v === null || v === undefined || v === '';
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -24,6 +24,7 @@ function same(a: unknown, b: unknown): boolean {
 function shown(field: string, v: unknown): unknown {
   if (Array.isArray(v)) return v.map((x) => shown(field, x));
   if (isObject(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shown(`${field}.${k}`, x)]));
+  if (typeof v === 'number' && IDENTITY.test(field)) return maskNumber(String(v));
   if (typeof v !== 'string') return v;
   const safe = IDENTITY.test(field) ? maskNumber(v) : masked(v);
   return safe.length > LONGEST ? `${safe.slice(0, LONGEST)}…` : safe;

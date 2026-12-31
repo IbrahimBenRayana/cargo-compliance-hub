@@ -2,6 +2,7 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { authMiddleware, type AuthRequest } from '../middleware/auth.js';
+import { historyLimiter } from '../middleware/rateLimiter.js';
 import { companyHistory, FILING_KINDS, filingHistory, historyPeople, TOPIC_NAMES } from '../services/history/read.js';
 
 const router = Router();
@@ -14,21 +15,20 @@ const filter = z.object({
   topic: z.enum(TOPIC_NAMES).optional(),
   from: z.coerce.date().optional(),
   until: z.coerce.date().optional(),
-  newest: z.coerce.number().int().min(0).max(2_147_483_647).optional(),
-  page,
+  before: z.coerce.number().int().min(0).max(2_147_483_647).optional(),
   /** The download reads 500 at a time. */
   size: z.coerce.number().int().min(1).max(500).default(30),
 });
 
 /** Of the company. Who may read whose is decided in the service. */
-router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
+router.get('/', historyLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
   const { success, data } = filter.safeParse(req.query);
   // Never a longer list than was asked for because a filter could not be read.
   if (success) res.json(await companyHistory(readerOf(req), data));
   else res.status(400).json({ error: 'That filter could not be read.' });
 });
 
-router.get('/people', async (req: AuthRequest, res: Response): Promise<void> => { res.json({ data: await historyPeople(readerOf(req)) }); });
+router.get('/people', historyLimiter, async (req: AuthRequest, res: Response): Promise<void> => { res.json({ data: await historyPeople(readerOf(req)) }); });
 
 /** Everybody in the company who may open the filing may read this. */
 const asked = z.object({ kind: z.enum(FILING_KINDS), id: z.string().uuid() });

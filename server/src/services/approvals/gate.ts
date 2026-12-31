@@ -12,6 +12,7 @@ import { allKnown, contentHash, decide, needsApproval, warningKey, type Approval
 export interface SendAs {
   /** A person sending one filing, a person sending several, or a key. */
   by: 'APP' | 'BULK' | 'API';
+  apiKeyId?: string;
   /** Asked to send without approval, and why. */
   emergencyReason?: string;
   /** Only ask for approval: everything is checked and built as for a send, and nothing is sent whatever the rule says. */
@@ -233,7 +234,7 @@ async function request(orgId: string, ask: ApprovalAsk, under: Under, refusedAt:
     const row = await rowOf(tx, orgId, ask, now);
     await tx.filingApproval.updateMany({ where: { ...sameThing(orgId, ask), ...live }, data: { status: 'CANCELLED', endedWhy: `${row.requestedByName} asked again.` } });
     const { id } = await tx.filingApproval.create({ data: { ...row, kind: 'REQUESTED', status: 'REQUESTED' } });
-    await tx.auditLog.create({ data: { orgId, userId: ask.userId, action: 'approvals.requested', entityType: ask.kind, entityId: ask.recordId, newValue: { approvalId: id, action: ask.action, contentHash: row.contentHash, by: ask.sendAs?.by } } });
+    await tx.auditLog.create({ data: { orgId, userId: ask.userId, ...(ask.sendAs?.by === 'API' ? { via: 'API', apiKeyId: ask.sendAs.apiKeyId ?? null } : { via: 'APP' }), action: 'approvals.requested', entityType: ask.kind, entityId: ask.recordId, newValue: { approvalId: id, action: ask.action, contentHash: row.contentHash, by: ask.sendAs?.by } } });
     publish = await tellApprovers(tx, orgId, ask, 'approval_needed', (what) => ({ title: `${what} needs your approval`, message: `${row.requestedByName} asked for approval to ${WHAT[ask.action].todo}.` })) ?? publish;
     return { is: 'WAITING' };
   });

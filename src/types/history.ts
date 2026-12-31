@@ -13,14 +13,20 @@ export interface HistoryLine {
   changes: Array<{ field: string; from?: unknown; to?: unknown }>;
   more: number;
   about?: { kind: HistoryKind | 'client'; id: string; label: string | null };
-  facts: { names?: string[]; note?: string; verdict?: string; event?: string; withWarnings?: number; sentAs?: string };
+  facts: {
+    names?: string[]; note?: string; event?: string; withWarnings?: number; sentAs?: string;
+    /** Of an approval: SEND, CORRECT, CANCEL, RELEASE or EVENT. */
+    asked?: string;
+    /** Of CBP's answer: its own kind (SX, SO), the send it answers, the verdict, and what CBP wrote about the filing. */
+    answer?: string; answerTo?: { application: string; action: string }; verdict?: string; says?: string[];
+  };
 }
 
 export type HistoryTopic = 'FILINGS' | 'APPROVALS' | 'DOCUMENTS' | 'CLIENTS' | 'TEAM' | 'SETTINGS';
 /** `from` and `until` are moments; `until` itself is not included. */
 export interface HistoryFilter { person?: string; topic?: HistoryTopic; from?: string; until?: string }
-/** `newest`: ask for the next pages with it, so that they do not shift. */
-export type CompanyHistory = PageOf<HistoryLine> & { newest: number | null };
+/** `next`: ask for what is older with it as `before`; null at the end. `total` only on the first page, and never more than 10,001. */
+export interface CompanyHistory { data: HistoryLine[]; next: number | null; total: number | null }
 
-/** `whole`: nothing that happened to it is missing. */
+/** `whole`: it was made after the full history began, so its changes are all here. */
 export type FilingHistory = PageOf<HistoryLine> & { whole: boolean };

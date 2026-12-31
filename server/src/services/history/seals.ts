@@ -17,6 +17,8 @@ import { tellStaff } from '../cbp/failingMessages.js';
 
 const SETTLED_AFTER = '10 minutes';
 const ROWS = 5000;
+/** A row this much older than a seal it is not in was not there when that seal was made. */
+const TOO_LATE = '2 hours';
 const SEALS_AT_ONCE = 200;
 /** What the first seal follows. */
 export const START = '0'.repeat(64);
@@ -43,26 +45,30 @@ export async function sealHistory(): Promise<number> {
   }, { timeout: 60_000 });
 }
 
-/** What does not fit, in words for our staff. Empty when all is well. */
-export async function checkHistory(): Promise<string[]> {
+/** What does not fit, in words for our staff. Empty when all is well. Of one moment: a seal made meanwhile would look like one too many. */
+export const checkHistory = (): Promise<string[]> => prisma.$transaction(check, { isolationLevel: 'RepeatableRead', timeout: 300_000 });
+
+async function check(tx: Prisma.TransactionClient): Promise<string[]> {
   const wrong: string[] = [];
-  let before = { id: 0, hash: START };
+  let before: { id: number; hash: string; row_count: number; sealed_at: Date | null } = { id: 0, hash: START, row_count: 0, sealed_at: null };
   for (;;) {
-    const seals = await prisma.$queryRaw<Array<{ id: number; previous_hash: string; hash: string; row_count: number; rows_now: number; hash_now: string | null }>>`
-      SELECT s.id, s.previous_hash, s.hash, s.row_count, r.rows_now, r.hash_now
+    const seals = await tx.$queryRaw<Array<{ id: number; previous_hash: string; hash: string; row_count: number; sealed_at: Date; rows_now: number; hash_now: string | null; oldest: Date | null }>>`
+      SELECT s.id, s.previous_hash, s.hash, s.row_count, s.sealed_at, r.rows_now, r.hash_now, r.oldest + ${TOO_LATE}::interval AS oldest
       FROM (SELECT * FROM audit_seals WHERE id > ${before.id} ORDER BY id LIMIT ${SEALS_AT_ONCE}) AS s
-      CROSS JOIN LATERAL (SELECT count(*)::int AS rows_now, ${hashOf(Prisma.sql`s.previous_hash`)} AS hash_now FROM audit_logs WHERE seal_id = s.id) AS r
+      CROSS JOIN LATERAL (SELECT count(*)::int AS rows_now, ${hashOf(Prisma.sql`s.previous_hash`)} AS hash_now, min(created_at) AS oldest FROM audit_logs WHERE seal_id = s.id) AS r
       ORDER BY s.id`;
     for (const s of seals) {
       if (s.id !== before.id + 1) wrong.push(`Seal ${before.id + 1} is missing.`);
       else if (s.previous_hash !== before.hash) wrong.push(`Seal ${s.id} does not follow seal ${before.id}: one of the two was replaced.`);
       if (s.rows_now !== s.row_count) wrong.push(`Seal ${s.id} covers ${s.row_count} rows, and there are ${s.rows_now} now.`);
       else if (s.hash_now !== s.hash) wrong.push(`A row under seal ${s.id} was changed.`);
+      // A full seal leaves rows for the next one; any other took all there was.
+      if (before.sealed_at && before.row_count < ROWS && s.oldest && s.oldest < before.sealed_at) wrong.push(`Seal ${s.id} has a row that is older than seal ${before.id}: it was added later, with an earlier time.`);
       before = s;
     }
     if (seals.length < SEALS_AT_ONCE) break;
   }
-  const [{ lost }] = await prisma.$queryRaw<[{ lost: number }]>`SELECT count(*)::int AS lost FROM audit_logs WHERE seal_id > ${before.id}`;
+  const [{ lost }] = await tx.$queryRaw<[{ lost: number }]>`SELECT count(*)::int AS lost FROM audit_logs WHERE seal_id > ${before.id}`;
   if (lost > 0) wrong.push(`${lost} rows have a seal that is not there: the last seals were removed.`);
   return wrong;
 }

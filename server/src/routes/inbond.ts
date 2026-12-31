@@ -22,7 +22,6 @@ import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
 import { requireCapability } from '../middleware/requireCapability.js';
 import { CAPABILITIES } from '../config/plans.js';
 import type { Prisma } from '@prisma/client';
-import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import {
   buildInbond,
   buildInbondEvent,
@@ -376,33 +375,21 @@ const caller = (req: AuthRequest) => ({
   sendAs: sendAsOf(req),
 });
 
-async function audit(req: AuthRequest, action: string, status: number) {
-  await writeAuditLog({
-    orgId: req.user!.orgId, userId: req.user!.id,
-    action, entityType: 'inbond_filing', entityId: String(req.params.id),
-    newValue: { httpStatus: status },
-    ...getRequestMeta(req),
-  });
-}
-
 // ─── POST /:id/transmit ── send the in-bond (QP add) ──────
 router.post('/:id/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondAdd({ ...caller(req), opened: req.body });
-  await audit(req, 'inbond.transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 
 // ─── POST /:id/cancel ── QP delete; CANCELLED only when CBP accepts ──
 router.post('/:id/cancel', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondDelete(caller(req));
-  await audit(req, 'inbond.cancel_transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 
 // ─── POST /:id/events/:eventId/transmit ── send a recorded event (WP) ──
 router.post('/:id/events/:eventId/transmit', requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const out = await transmitInbondEvent({ ...caller(req), eventId: String(req.params.eventId) });
-  await audit(req, 'inbond.event_transmitted', out.httpStatus);
   res.status(out.httpStatus).json(out.body);
 });
 

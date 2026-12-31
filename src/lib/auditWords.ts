@@ -29,6 +29,10 @@ const WORDS: Record<string, string> = {
   'filing.accepted': 'Filing accepted by CBP',
   'filing.rejected': 'Filing rejected by CBP',
   'cbp.answered': 'Answer from CBP',
+  'cbp.not_sent': 'The send did not leave: CBP did not get it',
+  'filing.status_update.accepted': 'A status check found it accepted by CBP',
+  'filing.status_update.rejected': 'A status check found it rejected by CBP',
+  'entry.change_undone': 'Rejected change taken out: the entry is again as CBP has it',
   'abi_document.created': 'Entry created',
   'abi_document.updated': 'Entry changed',
   'abi_document.deleted': 'Entry deleted',
@@ -49,8 +53,8 @@ const WORDS: Record<string, string> = {
   'approvals.approver_ended': 'Approver removed',
   'approvals.licence_number_changed': 'Licence number changed',
   'approvals.requested': 'Approval asked for',
-  'approvals.approved': 'Filing approved',
-  'approvals.returned': 'Filing sent back by an approver',
+  'approvals.approved': 'Approval given',
+  'approvals.returned': 'Sent back by an approver',
   'approvals.withdrawn': 'Approval request withdrawn',
   'approvals.emergency_reviewed': 'Send without approval reviewed',
   'document.uploaded': 'Document uploaded',
@@ -67,6 +71,13 @@ const WORDS: Record<string, string> = {
   'inbond.deleted': 'In-bond deleted',
   'inbond.native_add': 'In-bond send to CBP started',
   'inbond.native_delete': 'Cancellation of an in-bond: send to CBP started',
+  'inbond.transmitted': 'In-bond sent to CBP',
+  'inbond.cancel_transmitted': 'Cancellation of an in-bond sent to CBP',
+  'inbond.event_transmitted': 'In-bond event sent to CBP',
+  'air_hawb.fri_sent': 'Air waybill sent to CBP',
+  'air_hawb.frc_sent': 'Change to an air waybill sent to CBP',
+  'air_hawb.frx_sent': 'Cancellation of an air waybill sent to CBP',
+  'air_hawb.fsq_sent': 'Status of an air waybill asked from CBP',
   'inbond.native_event': 'In-bond event: send to CBP started',
   'air_hawb.created': 'Air waybill created',
   'air_hawb.updated': 'Air waybill changed',
@@ -81,6 +92,11 @@ const WORDS: Record<string, string> = {
   'member.left': 'Teammate left for another company',
   'member.removed': 'Teammate removed',
   'member.role_changed': 'Teammate role changed',
+  'client.created': 'Client added',
+  'client.updated': 'Client details changed',
+  'client.archived': 'Client archived',
+  'client.restored': 'Client restored',
+  'organization.send_stops_changed': 'Warnings that stop a send changed',
   'organization.updated': 'Organization details changed',
   'org.isf_filer_default_set': 'Default ISF filer changed',
   'org.ctpat_status_set': 'CTPAT status changed',
@@ -110,9 +126,17 @@ const WORDS: Record<string, string> = {
   'admin.user_deleted': 'Account deleted by MyCargoLens',
 };
 
+const RECORDS: Record<string, string> = { power_of_attorney: 'Power of attorney', importer_check: 'Importer check', bond: 'Customs bond', supplier: 'Supplier', pga_party: 'Agency contact', pga_product: 'Agency product' };
+const DONE: Record<string, string> = {
+  added: 'added', updated: 'changed', removed: 'removed', revoked: 'marked as revoked', file_added: 'file added', file_removed: 'file removed', file_downloaded: 'file downloaded',
+  number_corrected: 'importer number corrected', number_removed: 'importer number taken off',
+};
+
 export function auditWords(action: string): string {
   const words = WORDS[action];
   if (words) return words;
+  const [record, done] = action.split('.');
+  if (RECORDS[record] && DONE[done]) return `${RECORDS[record]}${done.includes('_') ? ':' : ''} ${DONE[done]}`;
   const text = action.replace(/[._]+/g, ' ').trim();
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

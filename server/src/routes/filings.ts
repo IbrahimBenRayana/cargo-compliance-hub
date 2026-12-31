@@ -28,6 +28,7 @@ import { getOrgEntitlements } from '../services/entitlements.js';
 import { billShipmentForFiling } from '../services/shipmentBilling.js';
 import { CAPABILITIES } from '../config/plans.js';
 import { addressSchema, commoditySchema, containerSchema, createFilingInAppSchema, createFilingSchema, manufacturerSchema, updateFilingSchema } from '../schemas/filing.js';
+import { changesBetween } from '../services/history/changes.js';
 import { actorOf, record } from '../services/history/record.js';
 import { createFilingForOrg, submitFilingToCBP } from '../services/filingWrite.js';
 import { deleteDraft, ENTRY_WAS_SENT, WAS_SENT, type Deleted } from '../services/deleteDraft.js';
@@ -676,7 +677,7 @@ router.post('/:id/amend', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled
       orgId: req.user!.orgId, userId: req.user!.id,
       action: 'filing.amended', entityType: 'filing', entityId: filing.id,
       oldValue: { status: filing.status },
-      newValue: { status: 'amended', amendments: updates },
+      newValue: { status: 'amended', changes: changesBetween(Object.fromEntries(Object.keys(updates).map((k) => [k, filing[k as keyof typeof filing]])), updates).list as object[] },
       ...meta,
     });
     notifyFilingAmended(req.user!.orgId, req.user!.id, filing.id, updatedFiling);

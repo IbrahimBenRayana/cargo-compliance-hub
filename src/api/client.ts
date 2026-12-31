@@ -2862,7 +2862,7 @@ export interface EntryPgaStatus {
 }
 
 export const historyApi = {
-  company(filter: HistoryFilter & { page: number; size?: number; newest?: number }) {
+  company(filter: HistoryFilter & { size?: number; before?: number }) {
     const query = new URLSearchParams(Object.entries(filter).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]])));
     return apiFetch<CompanyHistory>(`/api/v1/history?${query}`);
   },

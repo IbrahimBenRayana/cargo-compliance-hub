@@ -15,6 +15,7 @@
 import { Prisma, type CbpInboundMessage } from '@prisma/client';
 import { prisma } from '../../config/database.js';
 import { recordAnswer } from '../history/answers.js';
+import type { ResponseSummary } from './responses.js';
 import logger from '../../config/logger.js';
 import { STANDARD_MESSAGE_IDENTIFIERS } from '../../abi-engine/airAms/codec.js';
 import { SPLIT, splitAnswers } from './splitAnswers.js';
@@ -141,8 +142,8 @@ export async function dispatchPending(opts: {
           },
         });
         if (match && count > 0) {
-          const { verdict } = (match.parsed ?? {}) as { verdict?: string };
-          await recordAnswer(tx, { messageId: r.id, application: r.application, entityType: match.entityType, entityId: match.entityId, transmissionId: match.transmissionId ?? null, verdict });
+          const { verdict, notices, reason } = (match.parsed ?? {}) as Partial<ResponseSummary>;
+          await recordAnswer(tx, { messageId: r.id, application: r.application, entityType: match.entityType, entityId: match.entityId, transmissionId: match.transmissionId ?? null, verdict, says: [...(notices ?? []).map((n) => n.title ?? n.narrative), ...(reason ? [reason] : [])].filter(Boolean) });
         }
       });
       result.dispatched++;

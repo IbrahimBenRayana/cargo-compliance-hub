@@ -668,7 +668,8 @@ model AuditLog {
   user         User?         @relation(fields: [userId], references: [id])
 
   @@index([orgId])
-  @@index([orgId, createdAt])
+  @@index([orgId, seq])
+  @@index([orgId, userId, seq])
   @@index([entityType, entityId])
   @@index([sealId])
   @@map("audit_logs")

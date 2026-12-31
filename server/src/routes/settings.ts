@@ -393,9 +393,11 @@ router.patch('/entry-blocks/:id', requireRole('owner', 'admin'), async (req: Aut
 
   const updated = await prisma.$transaction(async (tx) => {
     const { active, label, rangeEnd } = parsed.data;
+    await tx.$queryRaw`SELECT 1 FROM entry_number_blocks WHERE id = ${block.id}::uuid FOR UPDATE`;
+    const before = await tx.entryNumberBlock.findUniqueOrThrow({ where: { id: block.id } });
     const after = await tx.entryNumberBlock.update({ where: { id: block.id }, data: { active, label, rangeEnd } });
     const seen = (b: typeof after) => ({ active: b.active, label: b.label, rangeEnd: b.rangeEnd });
-    const changes = changesBetween(seen(block), seen(after));
+    const changes = changesBetween(seen(before), seen(after));
     if (changes.list.length > 0) await record(tx, actorOf(req), { action: 'entry_block.update', entityType: 'entry_number_block', entityId: block.id, details: { filerCode: block.filerCode }, changes });
     return after;
   });

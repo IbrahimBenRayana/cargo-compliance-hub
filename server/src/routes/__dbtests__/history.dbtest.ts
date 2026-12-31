@@ -172,13 +172,46 @@ describe('reading it on the filing', () => {
     const key = await prisma.apiKey.create({ data: { orgId: b.orgId, name: 'Warehouse', prefix: 'p', keyHash: isf.id, scopes: [], createdById: b.userId } });
     await add(b, 'filing', isf.id, 'filing.updated', { changes: [{ field: 'client_id', from: theirs.id, to: client.id }, { field: 'importer_name', to: 'A 12-3456789', secret: 1 }], more: 3 }, { via: 'API', apiKeyId: key.id });
     await add(b, 'filing', isf.id, 'filing.native_add', { transmissionId: 'T', approval: { id: 'x', how: 'EMERGENCY' }, sentDespite: ['A', 'B'] });
-    await add(b, 'filing', isf.id, 'filing.submitted', { gateway: 'NATIVE' });
+    await add(b, 'filing', isf.id, 'filing.submitted', { gateway: 'NATIVE', transmissionId: 'T' });
     await add(b, 'filing', isf.id, 'document.uploaded', { files: [{ id: '1', name: 'a.pdf' }] }, { via: 'STAFF' });
     const { data } = (await read(b, 'isf', isf.id)).body as Json;
     expect(data.map(({ id: _id, at: _at, ...l }: Json) => l)).toEqual([
       { action: 'document.uploaded', via: 'STAFF', by: null, apiKey: null, changes: [], more: 0, facts: { names: ['a.pdf'] } },
       { action: 'filing.native_add', via: 'APP', by: 'Ann Broker', apiKey: null, changes: [], more: 0, facts: { withWarnings: 2, sentAs: 'EMERGENCY' } },
       { action: 'filing.updated', via: 'API', by: 'Ann Broker', apiKey: 'Warehouse', more: 3, facts: {}, changes: [{ field: 'client_id', from: 'a client that is gone', to: 'ACME' }, { field: 'importer_name', to: expect.not.stringContaining('3456789') }] },
+    ]);
+  });
+
+  it('an older send that left only one row is still there', async () => {
+    const b = await broker();
+    const isf = await makeIsf(b.orgId, b.userId);
+    await add(b, 'filing', isf.id, 'filing.submitted', { gateway: 'NATIVE', transmissionId: 'OLD' }, { via: null });
+    await add(b, 'filing', isf.id, 'filing.native_add', { transmissionId: 'NEW' });
+    expect(((await read(b, 'isf', isf.id)).body as Json).data.map((l: Json) => l.action)).toEqual(['filing.native_add', 'filing.submitted']);
+  });
+
+  it('a send that was refused is not shown as sent, and one that was sent only once', async () => {
+    const b = await broker();
+    const inbond = await makeInbond(b.orgId, b.userId, { filerCode: b.filerCode });
+    await add(b, 'inbond_filing', inbond.id, 'inbond.transmitted', { httpStatus: 202 });
+    await add(b, 'inbond_filing', inbond.id, 'inbond.transmitted', { httpStatus: 409 });
+    expect(((await read(b, 'inbond', inbond.id)).body as Json).data).toHaveLength(1);
+    await add(b, 'inbond_filing', inbond.id, 'inbond.native_add', {});
+    await add(b, 'inbond_filing', inbond.id, 'inbond.transmitted', { httpStatus: 202 });
+    expect(((await read(b, 'inbond', inbond.id)).body as Json).data.map((l: Json) => l.action)).toEqual(['inbond.native_add', 'inbond.transmitted']);
+    // Refused now: nothing is written at all.
+    const before = (await rows(inbond.id)).length;
+    expect((await b.call('POST', `/inbond/${inbond.id}/cancel`)).status).toBeGreaterThanOrEqual(400);
+    expect(await rows(inbond.id)).toHaveLength(before);
+  });
+
+  it('an answer says which send it is about and what CBP wrote; an approval, what it is for', async () => {
+    const b = await broker();
+    const entry = await makeEntry(b.orgId, b.userId, b.filerCode);
+    await add(b, 'abi_document', entry.id, 'approvals.approved', { approvalId: 'x', action: 'CANCEL', contentHash: 'h' });
+    await add(b, 'abi_document', entry.id, 'cbp.answered', { application: 'SO', answerTo: { application: 'AE', action: 'A', more: 1 }, verdict: 'INFO', says: ['HOLD'] }, { via: 'SYSTEM', userId: null });
+    expect(((await read(b, 'entry', entry.id)).body as Json).data.map((l: Json) => l.facts)).toEqual([
+      { answer: 'SO', answerTo: { application: 'AE', action: 'A' }, verdict: 'INFO', says: ['HOLD'] }, { asked: 'CANCEL' },
     ]);
   });
 
