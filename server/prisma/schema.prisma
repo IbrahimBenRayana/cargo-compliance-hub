@@ -894,8 +894,23 @@ model Client {
   residentAgent   String?   @map("resident_agent") @db.VarChar(500)
   /// CBP payment type code: 1, 2, 3, 5, 6, 7 or 8.
   paymentType     String?   @map("payment_type") @db.VarChar(1)
-  /// CBP's number for the ACH account. Never bank details.
-  payerUnitNumber String?   @map("payer_unit_number") @db.VarChar(6)
+  /// Before task 5 of docs/specs/cbp-ach.md the PUN stood here in the clear.
+  /// Read only by services/cbp/payer.ts, which seals it on start and empties this.
+  legacyPayerUnitNumber String? @map("payer_unit_number") @db.VarChar(6)
+  /// CBP's number for the payer's ACH set-up at Pay.gov (never bank details),
+  /// encrypted (services/cbp/payer.ts). Shown as ••••12 from the last two.
+  payerUnitNumberEnc   String?  @map("payer_unit_number_enc") @db.VarChar(200)
+  payerUnitNumberLast2 String?  @map("payer_unit_number_last2") @db.VarChar(2)
+  /// What the payer told the broker: DEBIT | CREDIT | NONE. Null: not stated.
+  achMethod            String?  @map("ach_method") @db.VarChar(6)
+  /// The payer's ACE account is designated for periodic monthly statements.
+  pmsEnrolled          Boolean? @map("pms_enrolled")
+  /// Statement client branch CBP approved at a port (10 record, pos 60-61).
+  statementBranch      String?  @map("statement_branch") @db.VarChar(2)
+  /// What the broker says about ACH Refund. Null: not stated.
+  achRefundSetUp       Boolean? @map("ach_refund_set_up")
+  /// The broker pays this client's statements with its own PUN (Form 400 names one payer).
+  brokerPaysStatements Boolean  @default(false) @map("broker_pays_statements")
   /// What the broker says about CBP Form 5106. Null: not stated.
   form5106OnFile  Boolean?  @map("form_5106_on_file")
   form5106Date    DateTime? @map("form_5106_date") @db.Date
@@ -2061,6 +2076,13 @@ model OrgCbpConfig {
   /** CBP-assigned Air AMS originator (7 letters/digits): one client's Type-B address, never shared. */
   airAmsOriginator        String?   @unique @map("air_ams_originator") @db.VarChar(7)
   notes                   String?   @db.Text
+  /** The broker paying its own statements (types 2 and 6), as on a client (docs/specs/cbp-ach.md). */
+  payerUnitNumberEnc      String?   @map("payer_unit_number_enc") @db.VarChar(200)
+  payerUnitNumberLast2    String?   @map("payer_unit_number_last2") @db.VarChar(2)
+  achMethod               String?   @map("ach_method") @db.VarChar(6)
+  pmsEnrolled             Boolean?  @map("pms_enrolled")
+  statementBranch         String?   @map("statement_branch") @db.VarChar(2)
+  achRefundSetUp          Boolean?  @map("ach_refund_set_up")
   updatedById             String?   @map("updated_by") @db.Uuid
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt               DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()

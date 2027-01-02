@@ -9,9 +9,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { PAYMENT_TYPE_CODES } from '@/data/abiEnums';
 import { COUNTRIES } from '@/data/geo';
+import { useCurrentUser } from '@/hooks/useAuth';
 import { useArchiveClient, useSaveClient } from '@/hooks/useClients';
 import type { Client } from '@/types/client';
-import { draftOf, FINISH_DATE, inputOf, newContact, newNumber, numberKind, sameDraft, unfinishedDate, type ClientDraft, type ContactRow, type NumberRow } from './clientDraft';
+import { StatementPayment } from './StatementPayment';
+import { draftOf as draftWith, FINISH_DATE, inputOf, newContact, newNumber, numberKind, sameDraft, unfinishedDate, type ClientDraft, type ContactRow, type NumberRow } from './clientDraft';
 import { PickField, Section, TextField } from './fields';
 
 const LEGAL_FORMS = [
@@ -46,6 +48,11 @@ interface Kept { draft: ClientDraft; saved?: Client; newId: string }
 export function ClientForm({ client, canEdit, userId, reload, nav, hidden, onShow }: { client?: Client; canEdit: boolean; userId?: string; reload?: () => Promise<Client | undefined>; nav?: React.ReactNode; hidden?: boolean; onShow?: () => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { data: user } = useCurrentUser();
+  const statements = !!user?.features?.cbpStatements;
+  // The payer unit number lets CBP debit the payer's account: only an owner or admin changes it.
+  const maySetPun = canEdit && (user?.role === 'owner' || user?.role === 'admin');
+  const draftOf = (c?: Client) => draftWith(c, statements);
   const keptAs = ['client-draft', userId, client?.id ?? 'new'];
   const [kept, setKept] = useState(() => (canEdit ? queryClient.getQueryData<Kept>(keptAs) : undefined));
   const [saved, setSaved] = useState(kept ? kept.saved : client);
@@ -95,7 +102,7 @@ export function ClientForm({ client, canEdit, userId, reload, nav, hidden, onSho
   useEffect(() => { if (refusal) refusalBox.current?.focus(); }, [refusal]);
 
   const set = (change: Partial<ClientDraft>) => setDraft((d) => ({ ...d, ...change }));
-  const text = (name: Exclude<keyof ClientDraft, 'numbers' | 'contacts' | 'nonResident'>) => ({ value: draft[name], onChange: (v: string) => set({ [name]: v }), error: errors[name] });
+  const text = (name: Exclude<keyof ClientDraft, 'numbers' | 'contacts' | 'nonResident' | 'pay'>) => ({ value: draft[name], onChange: (v: string) => set({ [name]: v }), error: errors[name] });
   const setNumber = (key: string, change: Partial<NumberRow>) => setDraft((d) => ({ ...d, numbers: d.numbers.map((n) => (n.key === key ? { ...n, ...change } : change.isMain ? { ...n, isMain: false } : n)) }));
   const removeNumber = (key: string) => setDraft((d) => {
     const left = d.numbers.filter((n) => n.key !== key);
@@ -253,9 +260,13 @@ export function ClientForm({ client, canEdit, userId, reload, nav, hidden, onSho
             </div>
             {draft.nonResident && <TextField label="Resident agent" className="sm:col-span-6" hint="Name and U.S. address of who accepts legal papers for this client." {...text('residentAgent')} />}
             <PickField label="Duty payment" className="sm:col-span-4" options={PAYMENT_TYPE_CODES} {...text('paymentType')} />
-            <TextField label="Payer unit number" mono className="sm:col-span-2" hint="6 digits, from CBP" {...text('payerUnitNumber')} />
+            <TextField
+              label="Payer unit number" mono className="sm:col-span-2" disabled={!maySetPun} {...text('payerUnitNumber')}
+              hint={!maySetPun ? 'Only an owner or admin changes it.' : draft.payerUnitNumber.startsWith('•') ? 'Type a new one to change it.' : '6 digits, from CBP'}
+            />
             <PickField label="CBP Form 5106 on file" className="sm:col-span-3" empty="Not checked" options={YES_NO} value={draft.form5106} onChange={(v) => set({ form5106: v as ClientDraft['form5106'] })} error={errors.form5106OnFile} />
             {draft.form5106 === 'yes' && <TextField label="Form 5106 date" type="date" className="sm:col-span-3" {...text('form5106Date')} />}
+            {draft.pay && <StatementPayment pay={draft.pay} onChange={(change) => setDraft((d) => ({ ...d, pay: { ...d.pay!, ...change } }))} errors={errors} />}
           </div>
         </Section>
 

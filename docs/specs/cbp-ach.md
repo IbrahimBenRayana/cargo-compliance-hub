@@ -110,7 +110,7 @@ For a broker paying its own statements (type 2 or 6, by filer code), the same fo
 The PUN is CBP's number for a payer's bank set-up at Pay.gov. It is not a bank account number, but it lets CBP debit that account, so it is handled as sensitive:
 
 - Shown as `••••12` everywhere, including the client API, which returns it in full today (`services/clients/clients.ts`, `ClientForm.tsx`): task 5 fixes that.
-- Encrypted at rest on the client and org, with the key outside the database.
+- Encrypted at rest on the client and org, with the key outside the database: AES-256-GCM under a key derived (HKDF) from `MFA_ENC_KEY`, bound to its row, so a sealed number copied to another row does not open (`services/cbp/payer.ts`). Numbers saved in the clear before are sealed on start. Only the last two digits are kept beside it, for `••••12`.
 - The PT wire and its off-site copy (`cbp_transmissions.wire_text`, `copyOffsite`) and a raw PZ (which echoes it, E0 pos 38-43) carry it, because CBP needs it. Those rows are readable only by platform staff; the user views mask it.
 - Never in logs, webhooks, the public API, exports, AI assistant context or test fixtures. Changed only by an owner or admin, with the change in the history.
 
