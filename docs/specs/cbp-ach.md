@@ -129,6 +129,7 @@ Which PUN pays which statement (the filer answers for it, 19 CFR 24.25(b)(2); an
 - Statement month for types 6-8: suggested as the month after the entry month.
 - Branch: from the client file, editable.
 - Refused at review: statement type with no PUN on an ACH Debit client; types 6-8 without PMS; ACH Credit client on a daily type with duty due (it cannot be authorized, rule above).
+- Where: `services/cbp/statementRules.ts`, run in `buildNativeEntry`, so the review check (preflight), the send and the public API all refuse alike, naming `payment.typeCode`. The payer is the org for types 2 and 6, when the broker is the importer, or when it pays for the client; otherwise the client chosen, or the one with the importer number. A payer with nothing on file is not refused for it. The branch is `payment.statementBranch`, filled from the client file.
 
 ### Statements in
 

@@ -132,7 +132,7 @@ export function fillIsf5<F extends { ISFFilerName: string; ISFFilerLastName: str
 /** Statement fields follow the payment type (CATAIR note y): the ones a new type does not take go. */
 export const paymentTypeChange = (typeCode?: number): NonNullable<ABIDocumentDraft['payment']> => ({
   typeCode,
-  ...((typeCode ?? 1) === 1 && { preliminaryStatementDate: undefined }),
+  ...((typeCode ?? 1) === 1 && { preliminaryStatementDate: undefined, statementBranch: undefined }),
   ...((typeCode ?? 1) < 6 && { periodicStatementMonth: undefined }),
 });
 
@@ -180,6 +180,13 @@ export function fillEntry(draft: ABIDocumentDraft, choice: Choice): { patch: ABI
   const typed = payment.typeCode === undefined || payment.typeCode === null ? '' : String(payment.typeCode);
   const type = group(report, 'payment type', { type: typed }, { type: file.client.paymentType ?? '' }, before ? [{ type: before.client.paymentType ?? '' }] : []).type;
   if (type !== typed) patch.payment = { ...payment, ...paymentTypeChange(type ? Number(type) : undefined) };
+  // The statement branch goes with a statement type (docs/specs/cbp-ach.md).
+  if (Number(type) > 1) {
+    const paid = patch.payment ?? payment;
+    const nowBranch = { branch: paid.statementBranch ?? '' };
+    const branch = group(report, 'statement branch', nowBranch, { branch: file.client.statementBranch ?? '' }, before ? [{ branch: before.client.statementBranch ?? '' }] : []);
+    if (branch !== nowBranch) patch.payment = { ...paid, statementBranch: branch.branch || undefined };
+  }
 
   const consigneeOf = ({ client }: ClientFile, n = client.numbers[0]): Values => ({
     name: nameOf(client, n), taxId: n?.number ?? '', address: fits(street(client), 35) || fits(client.address1, 35), city: fits(client.city, 35),

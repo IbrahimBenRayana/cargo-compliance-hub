@@ -67,6 +67,8 @@ const abiPaymentSchema = z.object({
   typeCode: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]),
   preliminaryStatementDate: YYYYMMDD.optional(),
   periodicStatementMonth: z.string().regex(/^(0[1-9]|1[0-2])$/, 'Statement month must be 01-12').optional(),
+  /** The statement client branch CBP approved at the port (10 record pos 60-61), statement types only. */
+  statementBranch: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2}$/, 'A statement branch has 2 letters or digits').optional(),
 });
 
 const abiConsigneeSchema = z.object({
@@ -280,8 +282,9 @@ export function entryRuleIssues(b: any): Array<{ path: (string | number)[]; mess
   const at = (path: (string | number)[], message: string) => out.push({ path, message });
   const p = b?.payment;
   if (p?.typeCode !== undefined) {
-    const { typeCode, preliminaryStatementDate, periodicStatementMonth } = p;
+    const { typeCode, preliminaryStatementDate, periodicStatementMonth, statementBranch } = p;
     if (typeCode === 1) {
+      if (statementBranch) at(['payment', 'statementBranch'], 'Individual payment (type 1) has no statement branch');
       if (preliminaryStatementDate) at(['payment', 'preliminaryStatementDate'], 'Individual payment (type 1) has no statement date');
       if (periodicStatementMonth) at(['payment', 'periodicStatementMonth'], 'Individual payment (type 1) has no statement month');
     } else {
@@ -362,7 +365,7 @@ const FIELD_WORDS: Record<string, string> = {
   entryType: 'Entry type', modeOfTransport: 'Mode of transport', entryNumber: 'Entry number', firms: 'FIRMS code',
   entryDate: 'Entry date', importDate: 'Import date', arrivalDate: 'Arrival date', portOfEntry: 'Port of entry',
   destinationStateUS: 'Destination state', taxId: 'Tax ID', suretyCode: 'Surety code', stbAmount: 'Bond amount', typeCode: 'Payment type',
-  preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', postalCode: 'Postal code',
+  preliminaryStatementDate: 'Preliminary statement date', periodicStatementMonth: 'Statement month', statementBranch: 'Statement branch', postalCode: 'Postal code',
   mBOL: 'Master bill', issuerCode: 'Master bill issuer', houseIssuerCode: 'House bill issuer', hBOL: 'House bill', portOfUnlading: 'Port of unlading', foreignPortOfLading: 'Foreign port of lading',
   quantityUOM: 'Quantity unit', vesselName: 'Vessel name', purchaseOrder: 'Purchase order', invoiceNumber: 'Invoice number', exportDate: 'Export date', relatedParties: 'Related parties',
   countryOfExport: 'Country of export', exchangeRate: 'Exchange rate', sku: 'SKU', htsNumber: 'HTS number', totalValueOfGoods: 'Total value',
