@@ -22,7 +22,7 @@ vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getReques
 vi.mock('../../services/compliance/scoreSnapshot.js', () => ({ recordScoreSnapshot: vi.fn(), triggerForStatus: vi.fn() }));
 vi.mock('../../services/cbp/nativeIsf.js', () => native);
 vi.mock('../../services/abi/gateway.js', () => gateway);
-vi.mock('../../services/cbp/filerIdentity.js', () => config);
+vi.mock('../../services/cbp/filerIdentity.js', async (original) => ({ ...(await original<object>()), ...config }));
 
 import filings from '../filings.js';
 import templates from '../templates.js';
