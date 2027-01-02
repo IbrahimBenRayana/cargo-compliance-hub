@@ -18,6 +18,7 @@ import { DIS_ENTITY } from './answers.js';
 import { testFile, type TestFile } from './certFiles.js';
 import { sha256 } from './file.js';
 import { outcome, Refused, type Caller, type Outcome } from './outcome.js';
+import { toLookAt, toSend } from './turns.js';
 
 type Needs = 'entry' | 'bill' | 'request' | 'reference' | 'earlier';
 
@@ -131,7 +132,7 @@ const extensionOf = (fileName: string) => fileName.split('.').pop()!.toUpperCase
 function withLabel(built: BuiltDis, label: string, bad?: string): BuiltDis {
   if (!bad) return built;
   const swap = (xml: string) => xml.replace(`<DIS:DocumentLabel>${label}<`, `<DIS:DocumentLabel>${bad}<`);
-  return { withFile: (file) => swap(built.withFile(file)), forLog: (file) => swap(built.forLog(file)) };
+  return { withFile: (file) => swap(built.withFile(file)), lengthWith: (bytes) => built.lengthWith(bytes) + bad.length - label.length, forLog: (file) => swap(built.forLog(file)) };
 }
 
 /** What it was about is on its transmission. */
@@ -148,9 +149,9 @@ async function earlierSubmission(orgId: string, id: string): Promise<{ disDocume
 }
 
 /** Passes the message on, or gives the reason there is none. */
-async function withMessage(caller: Caller, request: CertTestRequest, run: (p: Prepared) => Promise<Outcome>): Promise<Outcome> {
+async function withMessage(turn: typeof toSend, caller: Caller, request: CertTestRequest, run: (p: Prepared) => Promise<Outcome>): Promise<Outcome> {
   try {
-    return await run(await prepare(caller, request));
+    return await turn(async () => run(await prepare(caller, request)));
   } catch (err) {
     if (err instanceof Refused) return err.result;
     if (err instanceof DisValidationError) return outcome(422, 'DIS_DATA_INCOMPLETE', 'CBP would refuse this message.', err.issues);
@@ -165,15 +166,15 @@ const about = ({ message, file }: Prepared) => ({
 });
 
 /** The dry run: the message as it would leave, with the file named by its checksum. Its own numbers and time are new for every send. */
-export const previewTest = (caller: Caller, request: CertTestRequest): Promise<Outcome> => withMessage(caller, request, async (p) => {
+export const previewTest = (caller: Caller, request: CertTestRequest): Promise<Outcome> => withMessage(toLookAt, caller, request, async (p) => {
   const built = p.build(`MCL${randomBytes(9).toString('hex').toUpperCase()}`);
-  return { httpStatus: 200, body: { ...about(p), xml: built.forLog(p.file && { sha256: p.file.sha256, bytes: p.file.bytes.length }), messageBytes: Buffer.byteLength(built.withFile(p.file?.bytes ?? null)) } };
+  return { httpStatus: 200, body: { ...about(p), xml: built.forLog(p.file && { sha256: p.file.sha256, bytes: p.file.bytes.length }), messageBytes: built.lengthWith(p.file?.bytes.length ?? 0) } };
 });
 
 export async function sendTest(caller: Caller, request: CertTestRequest): Promise<Outcome> {
   const refused = sendRefusal();
   if (refused) return refused;
-  return withMessage(caller, request, async (p) => {
+  return withMessage(toSend, caller, request, async (p) => {
     const { message: m, file } = p;
     const t = m.transaction;
     await prisma.disSubmission.create({

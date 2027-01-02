@@ -57,7 +57,7 @@ function Form({ entryId, document: d, about, answers, onClose, approval }: Props
   const earlier = about.sent.filter((s) => s.canReplace);
   const [replaces, setReplaces] = useState(earlier.some((s) => s.id === asked?.replaces) ? asked!.replaces! : '');
   // The next correction names the one it takes the place of, and then this one instead.
-  const inherits = about.canCorrect && earlier.find((s) => s.id === replaces)?.correction === 'NEXT';
+  const inherits = about.canCorrect && !!earlier.find((s) => s.id === replaces)?.passesOn;
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
   const [refusal, setRefusal] = useState('');
   const [tried, setTried] = useState(false);

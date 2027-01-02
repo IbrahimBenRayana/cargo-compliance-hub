@@ -33,7 +33,7 @@ function AtCbp({ sent }: { sent: SentDocument[] }) {
     <ul>
       {sent.map((s) => (
         <li key={s.id} className={cn('mt-0.5 break-words text-[12.5px]', ['REFUSED', 'REJECTED'].includes(s.state) && 'text-urgent')}>
-          <span className="font-medium">To CBP as {s.labelName.charAt(0).toLowerCase() + s.labelName.slice(1)}, {addedOn(s.createdAt)}:</span> {sentWords(s)}.{s.state === 'REJECTED' && ' Send a better copy.'}{s.correction && (s.correction === 'NEXT' ? ' Your next correction of this entry tells CBP about it.' : ' A correction you sent names it.')}
+          <span className="font-medium">To CBP as {s.labelName.charAt(0).toLowerCase() + s.labelName.slice(1)}, {addedOn(s.createdAt)}:</span> {sentWords(s)}.{s.state === 'REJECTED' && ' Send a better copy.'}{s.correction && (s.correction === 'NEXT' ? ' Your next correction of this entry tells CBP about it.' : ' A correction you sent names it.')}{s.otherNumber && ` It went under entry number ${s.otherNumber}, not the one the entry has now.`}
         </li>
       ))}
     </ul>
@@ -108,6 +108,8 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
   const own = current.filter((d) => d.on.id === id);
   const fromIsf = current.filter((d) => d.on.id !== id);
   const replaced = all.filter((d) => d.replaced);
+  // After a restore the file can be missing while CBP has it.
+  const withoutFile = data ? cbp?.sent.filter((s) => !(s.sendStatus === 'NOT_RECEIVED' && !s.answered) && !all.some((d) => d.id === s.documentId)) ?? [] : [];
   const sendable = current.filter(goesToCbp);
   const onAnswer = (r: CbpRequest) => {
     if (sendable.length === 0) toast.info('Add the document here first, as a PDF, JPG or PNG. Then send it.');
@@ -152,6 +154,13 @@ export function FilingDocuments({ kind, id, rev, className }: { kind: HistoryKin
         <div className="mt-2 border-t border-border/60 pt-3">
           <h3 className="text-[13px] font-medium">On the <Link to={`/shipments/${fromIsf[0].on.id}`} className={LINK}>ISF of this entry</Link></h3>
           <ul className="divide-y divide-border/60">{fromIsf.map((d) => <Row key={d.id} document={d} sent={sentOf(d)} action={sendButton(d)} />)}</ul>
+        </div>
+      )}
+      {withoutFile.length > 0 && (
+        <div className="mt-2 border-t border-border/60 pt-3">
+          <h3 className="text-[13px] font-medium">Sent to CBP, but the file is not here</h3>
+          <p className={cn('mt-0.5', NOTE)}>Add the file again, so that it is kept with the entry. Do not send it again.</p>
+          <AtCbp sent={withoutFile} />
         </div>
       )}
       {replaced.length > 0 && (

@@ -4,6 +4,7 @@
  * and the release status (SO) codes 84, 85 and 96. Read from CBP's messages
  * each time, so there is no second record of them that could be wrong.
  */
+import { createHash } from 'node:crypto';
 import { DIS_LABELS, disLabel } from '../../abi-engine/dis/index.js';
 import type { Prisma } from '@prisma/client';
 import { cbpDate, type ResponseSummary, type StatusNotice } from '../cbp/responses.js';
@@ -34,14 +35,15 @@ export interface CbpRequest {
   before: string[];
 }
 
-function read(application: string, heardAt: Date, n: StatusNotice): CbpRequest | null {
+function read(application: string, heardAt: Date, n: StatusNotice, words: string): CbpRequest | null {
   const asks = ASKS[`${application}-${n.code}`];
   if (!asks) return null;
   const type = n.documentType?.trim().toUpperCase() || null;
   const known = type && DIS_LABELS.find((l) => l.code === type || l.label === type);
   const label = known ? known.label : asks.label ?? null;
   return {
-    key: [application, n.code, `${n.date}${n.time}`, n.requestNumber ?? type ?? ''].join('-').slice(0, 80),
+    // An officer can ask twice on a day, both times with the entry's own number: then only the words differ.
+    key: [application, n.code, `${n.date}${n.time}`, n.requestNumber ?? type ?? '', ...(n.manual ? [createHash('sha256').update(words).digest('hex').slice(0, 8)] : [])].join('-').slice(0, 80),
     what: known ? `${asks.what} (${disLabel(known.label)!.name})` : asks.what,
     number: n.requestNumber ?? null, label, otherType: known ? null : type,
     askedOn: cbpDate(n.date)?.toISOString().slice(0, 10) ?? null, heardAt, before: [],
@@ -53,8 +55,9 @@ export function requestsIn(messages: Array<{ application: string | null; receive
   const found: CbpRequest[] = [];
   for (const m of messages) {
     const application = (m.application ?? '').trim();
-    for (const n of (m.parsed as ResponseSummary | null)?.notices ?? []) {
-      const request = read(application, m.receivedAt, n);
+    const parsed = m.parsed as ResponseSummary | null;
+    for (const n of parsed?.notices ?? []) {
+      const request = read(application, m.receivedAt, n, parsed?.conditions?.map((c) => c.guidance).join() ?? '');
       if (!request || found.some((f) => f.key === request.key || f.before.includes(request.key))) continue;
       // CBP's system asks without a number first, and can send a copy with it later. An officer's request always has one.
       const first = application === 'UC' && request.number && !n.manual ? found.find((f) => f.key.startsWith(`UC-${n.code}-`) && !f.number) : undefined;

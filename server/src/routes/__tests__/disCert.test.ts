@@ -8,23 +8,34 @@ vi.mock('../../services/cbp/transport.js', () => ({ cbpDisTransport: {}, cbpTraf
 vi.mock('../../services/cbp/nativeTransmit.js', () => ({ transmitNative: vi.fn() }));
 vi.mock('../../services/auditLog.js', () => ({ writeAuditLog: vi.fn(), getRequestMeta: () => ({}) }));
 vi.mock('../../services/dis/cert.js', async (real) => ({ ...(await real<object>()), sendTest, previewTest, sentTests: async () => [] }));
+vi.mock('../../middleware/rateLimiter.js', () => ({ ccApiLimiter: () => 'limit' }));
+vi.mock('../../middleware/requireVerifiedEmail.js', () => ({ requireVerifiedEmail: () => 'email' }));
+vi.mock('../../middleware/requireMfaEnrolled.js', () => ({ requireMfaEnrolled: () => 'mfa' }));
 vi.mock('../../middleware/auth.js', () => ({
   authMiddleware: (_q: unknown, _s: unknown, n: () => void) => n(),
   requirePlatformAdmin: (_q: unknown, _s: unknown, n: () => void) => n(),
 }));
 
 import { writeAuditLog } from '../../services/auditLog.js';
+import { ccApiLimiter } from '../../middleware/rateLimiter.js';
+import { requireMfaEnrolled } from '../../middleware/requireMfaEnrolled.js';
+import { requireVerifiedEmail } from '../../middleware/requireVerifiedEmail.js';
 import router from '../disCert.js';
 
 interface Layer { route?: { path: string; stack: { handle: (...a: unknown[]) => unknown }[] }; handle: (...a: unknown[]) => unknown }
 const stack = (router as unknown as { stack: Layer[] }).stack;
 const gate = stack.filter((l) => !l.route)[1].handle;
-const route = (path: string) => stack.find((l) => l.route?.path === path)!.route!.stack[0].handle;
+const handlers = (path: string) => stack.find((l) => l.route?.path === path)!.route!.stack.map((l) => l.handle);
+const route = (path: string) => handlers(path).at(-1)!;
 const user = { id: 'u', orgId: 'o', email: 'a@example.test', isPlatformAdmin: true };
 const res = () => {
   const r = { statusCode: 200, body: undefined as unknown, status(c: number) { r.statusCode = c; return r; }, json(b: unknown) { r.body = b; return r; } };
   return r;
 };
+
+it('sends only for who could send a filing too', () => {
+  expect(handlers('/send').slice(0, -1)).toEqual([ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled]);
+});
 
 beforeEach(() => { envMock.DIS_NATIVE = 'staff'; vi.clearAllMocks(); });
 

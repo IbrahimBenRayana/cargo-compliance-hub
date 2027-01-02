@@ -60,6 +60,8 @@ export class DisValidationError extends Error {
 export interface BuiltDis {
   /** The message to send. No file only for a withdrawal. */
   withFile(file: Buffer | null): string;
+  /** How many bytes that will be, with a file of this size. */
+  lengthWith(fileBytes: number): number;
   /** The same message for the log and the dry run, without the file's content. */
   forLog(file: { sha256: string; bytes: number } | null): string;
 }
@@ -166,6 +168,8 @@ export function buildDisMessage(s: DisSubmission): BuiltDis {
       if (withdrawal ? file !== null : !file || file.length === 0) throw new Error(withdrawal ? 'A withdrawal carries no file' : 'The file is missing or empty');
       return before + (file?.toString('base64') ?? '') + after;
     },
+    // All of it is ASCII.
+    lengthWith: (fileBytes) => before.length + 4 * Math.ceil(fileBytes / 3) + after.length,
     forLog: (file) => before + (file ? `[file: ${file.bytes} bytes, sha256 ${file.sha256}]` : '') + after,
   };
 }

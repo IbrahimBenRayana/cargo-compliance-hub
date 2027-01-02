@@ -12,9 +12,9 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 export type DisCheck = 'PASSED' | 'FAILED' | 'UNKNOWN';
 export type DisReview = 'ACCEPTED' | 'REJECTED' | 'UNDER_REVIEW' | 'UNKNOWN';
 
-export type DisAnswer =
+export type DisAnswer = { /** By CBP's clock, when it says so. */ sentAt?: Date } & (
   | { kind: 'validation'; /** Ours. */ messageId: string; status: DisCheck; texts: string[]; documents: Array<{ /** CBP may leave out which. */ documentId?: string; status: DisCheck; texts: string[] }> }
-  | { kind: 'review'; /** Ours. */ documentId: string; fileName?: string; status: DisReview; comment?: string; reason?: string };
+  | { kind: 'review'; /** Ours. */ documentId: string; fileName?: string; status: DisReview; comment?: string; reason?: string });
 
 export class DisReadError extends Error {
   constructor(message: string) {
@@ -61,13 +61,17 @@ export function readDisAnswer(xml: string): DisAnswer {
   // CBP uses neither, and both can make a reader fetch files or run out of memory.
   if (/<!(DOCTYPE|ENTITY)/i.test(xml)) throw new DisReadError('The answer has a document type');
   if (XMLValidator.validate(xml) !== true) throw new DisReadError('The answer is not valid XML');
-  const body = at(parse(xml), 'MessageEnvelope', 'MessageBody');
+  const envelope = at(parse(xml), 'MessageEnvelope');
+  const body = at(envelope, 'MessageBody');
+  const time = new Date(text(envelope, 'MessageHeader', 'SentDateTime') ?? NaN);
+  const sent = Number.isNaN(time.getTime()) ? {} : { sentAt: time };
 
   const validation = at(body, 'MessageValidationResponse');
   if (validation !== undefined) {
     const messageId = text(validation, 'MessageLevelResult', 'ProcessedMessageHeader', 'MessageID');
     if (!messageId) throw new DisReadError('The validation does not say which message it is about');
     return {
+      ...sent,
       kind: 'validation',
       messageId,
       ...check(at(validation, 'MessageLevelResult', 'MessageProcessingResult')),
@@ -86,6 +90,7 @@ export function readDisAnswer(xml: string): DisAnswer {
     const comment = text(review, 'DocumentReviewResult', 'DocumentReviewComment');
     const reason = text(review, 'DocumentReviewResult', 'DocumentRejectReason');
     return {
+      ...sent,
       kind: 'review',
       documentId,
       ...(fileName && { fileName }),

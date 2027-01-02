@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { sentWords } from '@/lib/disWords';
 import type { FilingDocument } from '@/types/documents';
 import type { CbpRequest, EntryDocumentsToCbp, SentDocument } from '@/types/documentsToCbp';
 import { Proposed } from '@/components/approvals/Proposed';
@@ -22,7 +23,7 @@ const doc = (over: Partial<FilingDocument> = {}): FilingDocument => ({
   id: 'd1', fileName: 'invoice.pdf', fileType: 'application/pdf', fileSizeBytes: 2048, documentType: 'commercial_invoice', createdAt: '2026-12-03T17:00:00Z', uploadedBy: null, on: { kind: 'abi_document', id: 'e1' }, replaced: null, ...over,
 });
 const was = (over: Partial<SentDocument> = {}): SentDocument => ({
-  id: 's1', documentId: 'd1', action: 'ADD', label: 'PACKING_LIST', labelName: 'Packing list', agencies: [], request: 'UNSOLICITED', fileName: 'PACKING_LIST-1.pdf', state: 'WAITING', sendStatus: 'SENT', cbpTexts: [], answered: false, createdAt: '2026-12-04T17:00:00Z', by: 'Ann', canReplace: false, correction: null, ...over,
+  id: 's1', documentId: 'd1', action: 'ADD', label: 'PACKING_LIST', labelName: 'Packing list', agencies: [], request: 'UNSOLICITED', fileName: 'PACKING_LIST-1.pdf', state: 'WAITING', sendStatus: 'SENT', cbpTexts: [], answered: false, createdAt: '2026-12-04T17:00:00Z', by: 'Ann', canReplace: false, correction: null, passesOn: false, otherNumber: null, ...over,
 });
 const about = (over: Partial<EntryDocumentsToCbp> = {}): EntryDocumentsToCbp => ({
   labels: [{ label: 'COMMERCIAL_INVOICE', name: 'Commercial invoice', agency: null }, { label: 'PACKING_LIST', name: 'Packing list', agency: null }, { label: 'APH_SUPPORTING_DOCS', name: 'APHIS supporting document', agency: 'APHIS' }],
@@ -273,7 +274,7 @@ it('leaves what it is open when CBP asked for another kind than this document', 
 });
 
 it('says a better copy takes the place on the correction too', async () => {
-  cbp.list.mockResolvedValue(about({ canCorrect: true, sent: [was({ canReplace: true, correction: 'NEXT', state: 'RECEIVED' })] }));
+  cbp.list.mockResolvedValue(about({ canCorrect: true, sent: [was({ canReplace: true, correction: 'NEXT', passesOn: true, state: 'RECEIVED' })] }));
   const dialog = await open();
   fireEvent.change(dialog.getByLabelText('In place of'), { target: { value: was().id } });
   expect(dialog.getByText(/tells CBP about this one instead/)).toBeTruthy();
@@ -293,4 +294,28 @@ it('never turns a request that is gone into a document nobody asked for', async 
   const dialog = await open();
   await dialog.findByLabelText('What it is');
   expect((dialog.getByLabelText('Did CBP ask for it?') as HTMLSelectElement).value).toBe('unknown');
+});
+
+it('takes over the correction of a rejected one, and not of one whose correction CBP has', async () => {
+  cbp.list.mockResolvedValue(about({ canCorrect: true, sent: [was({ canReplace: true, passesOn: true, state: 'REJECTED' }), was({ id: 's2', canReplace: true, correction: 'NAMED', state: 'RECEIVED' })] }));
+  const dialog = await open();
+  fireEvent.change(dialog.getByLabelText('In place of'), { target: { value: 's1' } });
+  expect(dialog.getByText(/tells CBP about this one instead/)).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText('In place of'), { target: { value: 's2' } });
+  expect(dialog.getByRole('checkbox', { name: /It supports a correction/ })).toBeTruthy();
+});
+
+it('shows what CBP has of which the file is missing here, and not what never got there', async () => {
+  cbp.list.mockResolvedValue(about({ sent: [was({ documentId: null, state: 'RECEIVED', otherNumber: 'ABC99999999' }), was({ id: 's2', documentId: null, sendStatus: 'NOT_RECEIVED', label: 'X', labelName: 'Never there' })] }));
+  show();
+  const missing = (await screen.findByRole('heading', { name: 'Sent to CBP, but the file is not here' })).parentElement!;
+  expect(missing.textContent).toContain('CBP received it. This is not an approval. It went under entry number ABC99999999');
+  expect(screen.queryByText(/Never there|never there/)).toBeNull();
+});
+
+it('says what CBP answered about one that we had marked as not received', () => {
+  const late = { sendStatus: 'NOT_RECEIVED', answered: true, cbpTexts: ['No such entry'] };
+  expect(sentWords({ ...late, state: 'REFUSED' })).toBe('CBP refused it: No such entry');
+  expect(sentWords({ ...late, state: 'WAITING' })).toMatch(/after all/);
+  expect(sentWords({ ...late, answered: false, state: 'WAITING' })).toBe('CBP did not get it');
 });

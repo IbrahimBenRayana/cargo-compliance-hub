@@ -88,7 +88,7 @@ All three are from 80 FR 62082 (October 15, 2015).
 | UC, type 3 | Specific documents | Told; points to the import specialist or the ACE Portal | Not settled (question 6); stays as it is |
 | Release status (SO) 96 | A document for this entry | Told, with the document type | Yes |
 | SO 84, 85 | A document before a correction or cancellation | Told | Yes |
-| SO, agency status 10 | An agency wants a document | Shown on the agency status | If Appendix A has a label for that agency |
+| SO, agency status 10 | An agency wants a document | Shown on the agency status | From the document itself ("Yes, without a number"), if Appendix A has a label for that agency; the notice has no button of its own |
 
 **FDA is not in Appendix A.** FDA takes its documents through its own system, ITACS. A request from FDA keeps its present "Open FDA ITACS" link and never offers DIS.
 
@@ -161,11 +161,11 @@ CBP requires a test before production. We found no published DIS test script or 
 
 **From a request.** The documents of the entry list what CBP asked for, each with "Send documents": it asks which document, then opens the same form with the request chosen. The notice on the entry and in the inbox leads there. The request is marked as answered only when CBP's validation passes, and says "sent, waiting for CBP" until then.
 
-CBP's system can ask for the invoices or the package without a number and send a copy with the number later (UC chapter, ESS-23, Note 2). The two are one request. A request an officer made is always its own. A document that CBP refuses or rejects does not answer a request. CBP's number is the entry's own, so several requests can share it: a document sent with the number typed in answers only a request that came before it and asks for that kind of document.
+CBP's system can ask for the invoices or the package without a number and send a copy with the number later (UC chapter, ESS-23, Note 2). The two are one request. A request an officer made is always its own. A document that CBP refuses or rejects does not answer a request. CBP's number is the entry's own, so several requests can share it, also two of an officer on one day, which then differ only in their words: a document sent with the number typed in answers only a request that came before it and asks for that kind of document.
 
-**For a correction.** Where the app can send one, the form has "It supports a correction I still have to send". The next replacement then names the document, unless CBP refused or rejected it or another took its place. If CBP has not confirmed the document yet, the sender is asked first. A correction that CBP rejects (the summary, its release part, or the request later with SO 86) or never got does not use the document up: the next one names it again. A document that takes the place of one that waits goes with the correction too. When more than four wait, the last four go and the sender is told.
+**For a correction.** Where the app can send one, the form has "It supports a correction I still have to send". The next replacement then names the document, unless CBP refused or rejected it or another took its place. If CBP has not confirmed the document yet, the sender is asked first. A correction that CBP rejects (the summary, its release part, or the request later with SO 86) or never got does not use the document up: the next one names it again. A document that takes the place of one meant for a correction is meant for it too, also when CBP rejected the first one. When the correction that named the first one is still open or was taken, the next one names the new copy only if CBP turns that one down. A document CBP already has can be sent once more for a correction. When more than four wait, the last four go and the sender is told.
 
-**Stopped before sending, in plain words:** a file type or size CBP or we do not take; an entry CBP does not have yet; an entry summary document that nobody asked for; the same file already sent with the same label.
+**Stopped before sending, in plain words:** a file type or size CBP or we do not take; an entry CBP does not have yet; an entry summary document that nobody asked for; the same file already sent with the same label, unless another copy took its place since. All of this goes by the entry number CBP has: what was sent under an earlier number is shown with that number and does not count.
 
 **What the broker sees per document:**
 
@@ -189,9 +189,9 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 **Files stay out of the message log.** `cbp_transmissions.wire_text` holds the message with the file replaced by its SHA-256 and size. The file is in the document store. When off-site copies are on, the encrypted copy made before each send has the file beside that message; after a restore the report names a file that is not here and the copy that has it. Before a send the file is read, compared with its stored SHA-256, and refused if it differs. This way the exact message can be made again.
 
-**Answers.** Validation is matched on `MessageID`, review on `DocumentID` and, when several messages carried it, the file name; both only to a submission of the same environment. An answer that matches nothing is kept and our staff are told. A review never goes back to an earlier state because messages arrive out of order.
+**Answers.** Validation is matched on `MessageID`, review on `DocumentID` and, when several messages carried it, the file name; both only to a submission of the same environment. An answer that matches nothing is kept and our staff are told. A review never goes back to an earlier state because messages arrive out of order: CBP's own time in the message decides. A clear answer settles an unclear one; answers that say the opposite stay for our staff. When CBP answers what our staff had marked as not received, the document gets what the answer says and our staff are told.
 
-**Limits at first.** 10 MB per file, as uploads have now; one file per message; PDF, JPG, PNG. Excel comes with CBMA, if a customer needs it. Word, WebP, CSV and text files are refused with "Save it as PDF".
+**Limits at first.** 10 MB per file, as uploads have now; one file per message; PDF, JPG, PNG. Excel comes with CBMA, if a customer needs it. Word, WebP, CSV and text files are refused with "Save it as PDF". The whole server sends one document at a time and looks at two, because a large one takes memory and time that filings need; who waits too long is told that nothing was sent.
 
 ### Security
 
@@ -203,7 +203,7 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 ### Switch
 
-`DIS_NATIVE` = `off` (default), `staff`, `all`. `DIS_PROD_ENABLED` = `false` (default) refuses CBP production whatever the switch says. Certification sends always refuse production. `DIS_CERT_SEND` = `false` (default) keeps the tests from CBP's test system too, until CBP is ready and Ibrahim says go: they can be built and looked at. Off is the rollback; answers to what was already sent are still read.
+`DIS_NATIVE` = `off` (default), `staff`, `all`. `DIS_PROD_ENABLED` = `false` (default) refuses CBP production whatever the switch says. Certification sends always refuse production. `DIS_CERT_SEND` = `false` (default) keeps the tests from CBP's test system too, until CBP is ready and Ibrahim says go: they can be built and looked at. It opens the documents of entries to CBP's test system too, for whoever `DIS_NATIVE` lets in, as their entries go there already. Off is the rollback; answers to what was already sent are still read.
 
 ## Tasks
 

@@ -9,11 +9,13 @@ const result = (status: string, ...texts: string[]) => `<DIS:ProcessingEvent>INI
 const validation = (message: string, document: string) => envelope(`<DIS:MessageValidationResponse><DIS:MessageLevelResult><DIS:ProcessedMessageHeader>${HEADER('MCL1')}</DIS:ProcessedMessageHeader><DIS:MessageProcessingResult>${message}</DIS:MessageProcessingResult></DIS:MessageLevelResult><DIS:DocumentLevelResult><DIS:ProcessedDocumentHeader>${DOC}</DIS:ProcessedDocumentHeader><DIS:DocumentProcessingResult>${document}</DIS:DocumentProcessingResult></DIS:DocumentLevelResult></DIS:MessageValidationResponse>`);
 const review = (inner: string) => envelope(`<DIS:DocumentReviewResponse><DIS:DocumentHeader>${DOC}</DIS:DocumentHeader><DIS:TradeTransaction><DIS:TransactionCategory>SINGLE_TXN</DIS:TransactionCategory></DIS:TradeTransaction><DIS:DocumentReviewResult><DIS:ProcessingEvent>REVIEW</DIS:ProcessingEvent>${inner}</DIS:DocumentReviewResult></DIS:DocumentReviewResponse>`);
 
+const SENT = new Date('2026-12-31T15:04:05Z');
+
 describe('readDisAnswer', () => {
   it('reads a validation that passed', () => {
     const xml = validation(result('PASSED', 'OK'), result('PASSED', 'Document accepted for processing'));
     expect(schemaProblems(xml)).toEqual([]);
-    expect(readDisAnswer(xml)).toEqual({ kind: 'validation', messageId: 'MCL1', status: 'PASSED', texts: ['OK'], documents: [{ documentId: 'MCLD-1', status: 'PASSED', texts: ['Document accepted for processing'] }] });
+    expect(readDisAnswer(xml)).toEqual({ sentAt: SENT, kind: 'validation', messageId: 'MCL1', status: 'PASSED', texts: ['OK'], documents: [{ documentId: 'MCLD-1', status: 'PASSED', texts: ['Document accepted for processing'] }] });
   });
 
   it('keeps every text of a refusal, readable', () => {
@@ -23,7 +25,7 @@ describe('readDisAnswer', () => {
 
   it('reads a refusal of the whole message without a document part', () => {
     const xml = envelope(`<DIS:MessageValidationResponse><DIS:MessageLevelResult><DIS:ProcessedMessageHeader>${HEADER('MCL1')}</DIS:ProcessedMessageHeader><DIS:MessageProcessingResult>${result('FAILED', 'Bad header')}</DIS:MessageProcessingResult></DIS:MessageLevelResult></DIS:MessageValidationResponse>`);
-    expect(readDisAnswer(xml)).toEqual({ kind: 'validation', messageId: 'MCL1', status: 'FAILED', texts: ['Bad header'], documents: [] });
+    expect(readDisAnswer(xml)).toEqual({ sentAt: SENT, kind: 'validation', messageId: 'MCL1', status: 'FAILED', texts: ['Bad header'], documents: [] });
   });
 
   it('keeps a refused document of which CBP does not say which', () => {
@@ -39,8 +41,8 @@ describe('readDisAnswer', () => {
   it('reads a review, with and without a reason', () => {
     const rejected = review('<DIS:DocumentReviewStatus>REJECTED</DIS:DocumentReviewStatus><DIS:DocumentReviewComment>Page 2 is black</DIS:DocumentReviewComment><DIS:DocumentRejectReason>POOR_IMAGE_QUALITY</DIS:DocumentRejectReason>');
     expect(schemaProblems(rejected)).toEqual([]);
-    expect(readDisAnswer(rejected)).toEqual({ kind: 'review', documentId: 'MCLD-1', fileName: 'MCLD-1.pdf', status: 'REJECTED', comment: 'Page 2 is black', reason: 'POOR_IMAGE_QUALITY' });
-    expect(readDisAnswer(review('<DIS:DocumentReviewStatus>UNDER_REVIEW</DIS:DocumentReviewStatus>'))).toEqual({ kind: 'review', documentId: 'MCLD-1', fileName: 'MCLD-1.pdf', status: 'UNDER_REVIEW' });
+    expect(readDisAnswer(rejected)).toEqual({ sentAt: SENT, kind: 'review', documentId: 'MCLD-1', fileName: 'MCLD-1.pdf', status: 'REJECTED', comment: 'Page 2 is black', reason: 'POOR_IMAGE_QUALITY' });
+    expect(readDisAnswer(review('<DIS:DocumentReviewStatus>UNDER_REVIEW</DIS:DocumentReviewStatus>'))).toEqual({ sentAt: SENT, kind: 'review', documentId: 'MCLD-1', fileName: 'MCLD-1.pdf', status: 'UNDER_REVIEW' });
   });
 
   it('does not take a status it does not know for a pass', () => {

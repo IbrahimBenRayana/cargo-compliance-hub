@@ -156,6 +156,44 @@ describe('a send', () => {
     expect(await s.call('DELETE', `/records/filing/${isf.id}/documents/${doc.id}`)).toMatchObject({ status: 409, body: { code: 'WAS_SENT' } });
   });
 
+  it('a refusal of one our staff did not find at CBP is told, and the file can go again', async () => {
+    const s = await setup();
+    const { id } = await s.send();
+    await prisma.cbpTransmission.updateMany({ where: { entityId: id }, data: { status: 'NOT_RECEIVED' } });
+    await answer(validation((await sendOf(id)).userDataTag, 'FAILED', 'Entry not found'));
+    expect((await s.look()).sent[0]).toMatchObject({ state: 'REFUSED', sendStatus: 'NOT_RECEIVED', answered: true });
+    expect(await prisma.notification.count({ where: { orgId: s.org.id, message: { contains: 'Entry not found' } } })).toBe(1);
+    expect((await s.send()).status).toBe(202);
+  });
+
+  it('goes under the number whose release CBP took, when it turned the summary down and another was typed in', async () => {
+    const s = await setup({ status: 'REJECTED', cbpState: 'NOT_ON_FILE', entrySummaryStatus: 'REJECTED', cargoReleaseStatus: 'ACCEPTED' });
+    await notice(s, 'SO', { code: '96' });
+    const took = await prisma.cbpInboundMessage.findFirstOrThrow({ where: { transmission: { entityId: s.entry.id } } });
+    await prisma.abiDocument.update({ where: { id: s.entry.id }, data: { releaseAnswerId: took.id, entryNumber: `${s.filerCode}-9999999-9` } });
+    const out = await s.send();
+    expect(out.status, JSON.stringify(out.body)).toBe(202);
+    expect(`${field(sent[0], 'Filer')}${field(sent[0], 'EntryNumber')}`).toBe(s.flat);
+  });
+
+  it('under an earlier number of the entry does not count for the number it has now', async () => {
+    const s = await setup();
+    const { id } = await s.send();
+    await passed(id);
+    await prisma.cbpTransmission.updateMany({ where: { entityId: id }, data: { entryNumber: 'QA199999999' } });
+    expect((await s.look()).sent).toMatchObject([{ otherNumber: 'QA199999999', canReplace: false }]);
+    expect((await s.send({ replaces: id })).body.code).toBe('DIS_NOT_REPLACEABLE');
+    expect((await s.send()).status).toBe(202);
+  });
+
+  it('never has the name of another one', async () => {
+    const s = await setup();
+    const id = randomUUID();
+    expect((await s.send({ submissionId: id })).status).toBe(202);
+    const other = await paper(s.org.id, s.user.id, { entityType: 'abi_document', entityId: s.entry.id });
+    expect((await s.send({ submissionId: `${id.slice(0, -4)}${id.endsWith('0000') ? '1111' : '0000'}`, documentId: other.id })).body.code).toBe('DIS_ALREADY_SENT');
+  });
+
   it('can be of a paper on the ISF of the entry, which then stays', async () => {
     const s = await setup();
     const isf = await makeIsf(s.org.id, s.user.id);
@@ -266,6 +304,9 @@ describe('a replacement', () => {
     expect((await s.look()).sent.map((d: Json) => d.canReplace)).toEqual([false, false]);
     await passed(second.id);
     expect((await s.look()).sent.map((d: Json) => d.canReplace)).toEqual([true, false]);
+    // Back to the first one, but not the same one twice.
+    expect((await s.send({ documentId: doc.id, replaces: second.id })).body.code).toBe('DIS_ALREADY_SENT');
+    expect((await s.send({ replaces: second.id })).status).toBe(202);
   });
 });
 
@@ -464,6 +505,42 @@ describe('a document for a correction', () => {
     expect(named(wires[1])).toHaveLength(4);
     expect(named(wires[1])).toContain(field(sent[4], 'ReferenceNumber'));
     expect((await s.look()).sent.filter((d: Json) => d.correction === 'NEXT')).toHaveLength(1);
+  });
+
+  it('is for a better copy too when CBP rejected it, without anybody saying so', async () => {
+    const s = await held();
+    const first = await s.send({ forCorrection: true });
+    await passed(first.id);
+    await answer(review(sent[0], 'REJECTED', 'Not legible'));
+    expect((await s.look()).sent[0]).toMatchObject({ correction: null, passesOn: true });
+    const better = await s.send({ documentId: await s.another(), replaces: first.id });
+    await passed(better.id);
+    await s.correct();
+    expect(named(wires[0])).toEqual([field(sent[1], 'ReferenceNumber')]);
+  });
+
+  it.each([['ACCEPTED', 0], ['REJECTED', 1]])('replaced while the correction waits: when that ends %s the next one names %i', async (end, count) => {
+    const s = await held();
+    const first = await s.send({ forCorrection: true });
+    await passed(first.id);
+    await s.correct();
+    const better = await s.send({ documentId: await s.another(), replaces: first.id });
+    expect(better.status, JSON.stringify(better.body)).toBe(202);
+    await passed(better.id);
+    expect((await s.look()).sent.map((d: Json) => d.correction)).toEqual([null, 'NAMED']);
+    await settle(s, end);
+    await s.correct();
+    expect(named(wires[1])).toEqual(count ? [field(sent[1], 'ReferenceNumber')] : []);
+  });
+
+  it('can be one CBP has already, sent once more for it', async () => {
+    const s = await held();
+    await passed((await s.send()).id);
+    expect((await s.send()).body.code).toBe('DIS_ALREADY_SENT');
+    expect((await s.send({ forCorrection: true })).status).toBe(202);
+    expect((await s.send({ forCorrection: true })).body.code).toBe('DIS_ALREADY_SENT');
+    await s.correct();
+    expect(named(wires[0])).toEqual([field(sent[1], 'ReferenceNumber')]);
   });
 
   it('that CBP refused is not named, and one in its place is', async () => {

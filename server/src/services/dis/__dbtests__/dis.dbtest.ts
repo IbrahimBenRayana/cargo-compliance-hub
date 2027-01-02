@@ -217,6 +217,29 @@ describe("CBP's answers", () => {
     expect([(await rowOf(second.id)).state, (await sendOf(second.id)).status]).toEqual(['REFUSED', 'CONDITIONAL']);
   });
 
+  it('a clear answer settles one that was only unclear, but not two that say the opposite', async () => {
+    const { id, tag } = await started();
+    await answer(validation(tag, 'PENDING'), validation(tag, 'PASSED'));
+    expect([(await rowOf(id)).state, (await sendOf(id)).status]).toEqual(['RECEIVED', 'ACCEPTED']);
+    await answer(review((await rowOf(id)).disDocumentId, 'LOOKED_AT'), review((await rowOf(id)).disDocumentId, 'ACCEPTED'));
+    expect([(await rowOf(id)).state, (await sendOf(id)).status]).toEqual(['ACCEPTED', 'ACCEPTED']);
+    const second = await started();
+    await answer(validation(second.tag, 'PASSED'), validation(second.tag, 'FAILED'), validation(second.tag, 'PASSED'));
+    expect((await sendOf(second.id)).status).toBe('CONDITIONAL');
+  });
+
+  it('a review never replaces one CBP wrote later', async () => {
+    const { id } = await started();
+    const at = (time: string, status: string) => review(id, status).replace('<ns:MessageBody>', `<ns:MessageHeader><ns:SentDateTime>${time}</ns:SentDateTime></ns:MessageHeader><ns:MessageBody>`);
+    const rejected = at('2026-12-30T10:00:00-05:00', 'REJECTED');
+    await answer(rejected, at('2026-12-31T10:00:00-05:00', 'ACCEPTED'), rejected);
+    expect((await rowOf(id)).state).toBe('ACCEPTED');
+    // A time that cannot be right counts as none.
+    await answer(at('2099-01-01T00:00:00Z', 'UNDER_REVIEW'), at('2099-01-01T00:00:00Z', 'REJECTED'));
+    await answer(review(id, 'ACCEPTED'));
+    expect((await rowOf(id)).state).toBe('ACCEPTED');
+  });
+
   it('an answer that is faster than the send waits for it', async () => {
     const { id, tag } = await started();
     await prisma.cbpTransmission.updateMany({ where: { entityId: id }, data: { status: 'QUEUED' } });
@@ -271,7 +294,7 @@ describe('with the other queues', () => {
     expect((await sendOf(id)).status).toBe('SENT');
   });
 
-  it('our staff can settle one CBP never got, and a late answer then changes nothing', async () => {
+  it('our staff can settle one CBP never got, and a late answer then tells what became of the document', async () => {
     const caller = await staff();
     const { id } = await send(caller);
     const { id: sendId, userDataTag } = await sendOf(id);
@@ -284,7 +307,7 @@ describe('with the other queues', () => {
     expect(await settle()).toEqual({ ok: true, status: 'NOT_RECEIVED' });
     const [late] = await answer(validation(userDataTag, 'PASSED'));
     expect(late).toMatchObject({ matchedEntityType: 'cbp_transmission', matchedEntityId: sendId });
-    expect((await rowOf(id)).state).toBe('WAITING');
+    expect([(await rowOf(id)).state, (await sendOf(id)).status]).toEqual(['RECEIVED', 'NOT_RECEIVED']);
   });
 });
 

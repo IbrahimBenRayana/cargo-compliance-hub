@@ -7,7 +7,6 @@
  * same click twice is one send.
  */
 import type { DisSubmission as Submission, Prisma } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { buildDisMessage, DIS_LABELS, disLabel, DisValidationError, type BuiltDis, type DisSubmission as DisMessage } from '../../abi-engine/dis/index.js';
 import { prisma } from '../../config/database.js';
@@ -22,15 +21,15 @@ import { CbpSenderMissingError, requireCbpSender } from '../cbp/sender.js';
 import { cbpDisTransport, cbpTrafficConfig } from '../cbp/transport.js';
 import { withoutSsn } from '../clients/clientRecords.js';
 import { entryAccountRefusal } from '../entryAccount.js';
-import { ANSWERED_AFTER_ALL } from '../cbp/airAmsVerdicts.js';
 import { MAX_CARGO_REFERENCES } from '../../abi-engine/ae/builder.js';
 import { RELEASE_ENTRY_TYPES } from '../cbp/nativeEntry.js';
 import { releaseBefore } from '../cbp/releaseHold.js';
-import { DIS_ENTITY } from './answers.js';
+import { DIS_ENTITY, reachedCbp } from './answers.js';
 import { correctionDocuments, referenceOf } from './references.js';
 import { requestsOf, type CbpRequest } from './requests.js';
 import { DisFileError, readFileForCbp } from './file.js';
 import { outcome, Refused, type Caller, type Outcome } from './outcome.js';
+import { toLookAt, toSend } from './turns.js';
 
 /** Who else may see a document, beside the agency that owns it. FDA is not among them: it takes papers through ITACS. */
 export const OTHER_AGENCIES = ['APH', 'ATF', 'CPS', 'DEA', 'EPA', 'FSI', 'FWS', 'NHT', 'NMF', 'TTB'] as const;
@@ -67,9 +66,13 @@ const readEntry = async (db: Db, orgId: string, id: string): Promise<Entry> => {
 };
 
 /** The number CBP knows the entry by. */
-function numberOf(entry: Entry): string {
+async function numberOf(db: Db, entry: Entry): Promise<string> {
   // The one CBP accepted, whatever was typed into the entry since for a replacement.
-  const held = entry.cbpState === 'ON_FILE' ? (entry.acceptedVersion as { payload?: { entryNumber?: string } } | null)?.payload?.entryNumber : null;
+  let held = entry.cbpState === 'ON_FILE' ? (entry.acceptedVersion as { payload?: { entryNumber?: string } } | null)?.payload?.entryNumber : null;
+  // It can have taken only the release and turned the summary down: then that of the message it answered.
+  if (entry.cbpState !== 'ON_FILE' && entry.cargoReleaseStatus === 'ACCEPTED' && entry.releaseAnswerId) {
+    held = (await db.cbpInboundMessage.findUnique({ where: { id: entry.releaseAnswerId }, select: { transmission: { select: { entryNumber: true } } } }))?.transmission?.entryNumber;
+  }
   return String((entry.cargoRelease?.cbpState === 'ON_FILE' && entry.cargoRelease.entryNumber) || held || entry.entryNumber || '').replace(/-/g, '').toUpperCase();
 }
 
@@ -101,25 +104,23 @@ const ofEntry = (entry: Entry) => ({
   links: { some: { OR: [{ entityType: 'abi_document', entityId: entry.id }, ...(entry.filingId ? [{ entityType: 'filing', entityId: entry.filingId }] : [])] } },
 });
 
-type Sent = Submission & { sendStatus: string; lastError: string | null; answered: boolean };
-/** CBP has it, or may have it: also what our staff did not find there and CBP answered after all. */
-const reached = (s: Sent) => s.sendStatus !== 'NOT_RECEIVED' || s.lastError === ANSWERED_AFTER_ALL;
+type Sent = Submission & { sendStatus: string; reached: boolean; answered: boolean; entryNumber: string | null };
 /** What was sent for the entry, the newest first, without what never left. */
 async function sentOf(db: Db, entryId: string): Promise<Sent[]> {
   const rows = await db.disSubmission.findMany({ where: { abiDocumentId: entryId, certTest: null }, orderBy: { createdAt: 'desc' } });
-  const sends = await db.cbpTransmission.findMany({ where: { entityType: DIS_ENTITY, entityId: { in: rows.map((r) => r.id) }, status: { not: 'FAILED' } }, select: { entityId: true, status: true, lastError: true, _count: { select: { inbound: true } } } });
+  const sends = await db.cbpTransmission.findMany({ where: { entityType: DIS_ENTITY, entityId: { in: rows.map((r) => r.id) }, status: { not: 'FAILED' } }, select: { entityId: true, entryNumber: true, status: true, lastError: true, _count: { select: { inbound: true } } } });
   const of = new Map(sends.map((s) => [s.entityId, s]));
   return rows.flatMap((r) => {
     const s = of.get(r.id);
-    return s ? [{ ...r, sendStatus: s.status, lastError: s.lastError, answered: s._count.inbound > 0 }] : [];
+    return s ? [{ ...r, sendStatus: s.status, reached: reachedCbp(s), answered: s._count.inbound > 0, entryNumber: s.entryNumber }] : [];
   });
 }
 
 /** What the message says about CBP's request, and which notice it answers. */
 interface Asked { request: DisMessage['request']; id: string; answers: string | null; /** When we heard of that notice. */ heardAt?: Date }
-async function askedBy(db: Db, entry: Entry, request: EntrySendRequest['request']): Promise<Asked> {
+async function askedBy(db: Db, entry: Entry, entryNumber: string, request: EntrySendRequest['request']): Promise<Asked> {
   if (request.kind !== 'notice') return { request, id: request.kind === 'number' ? request.id : request.kind.toUpperCase(), answers: null };
-  const found = (await requestsOf(db, entry, numberOf(entry))).find((r) => r.key === request.key || r.before.includes(request.key));
+  const found = (await requestsOf(db, entry, entryNumber)).find((r) => r.key === request.key || r.before.includes(request.key));
   if (!found) throw refuse(409, 'DIS_NO_SUCH_REQUEST', 'This request of CBP is not on the entry any more. Reload the page.');
   return found.number ? { request: { kind: 'number', id: found.number }, id: found.number, answers: found.key, heardAt: found.heardAt } : { request: { kind: 'unknown' }, id: 'UNKNOWN', answers: found.key, heardAt: found.heardAt };
 }
@@ -129,30 +130,35 @@ const sameRequest = (s: Submission, asked: Asked) => s.requestId === asked.id
 
 /** Where a request stands: answered only once CBP said it has a document for it. */
 function answerTo(r: CbpRequest, sent: Sent[]): 'OPEN' | 'WAITING' | 'ANSWERED' {
-  const to = sent.filter((s) => reached(s) && (s.answers
+  const to = sent.filter((s) => s.reached && (s.answers
     ? s.answers === r.key || r.before.includes(s.answers)
     // Its number was typed in: for this one only when sent after it, as what it asks for.
     : r.number !== null && s.requestId === r.number && s.createdAt >= r.heardAt && (!r.label || s.label === r.label)));
   if (to.some((s) => s.sendStatus !== 'CONDITIONAL' && ['RECEIVED', 'UNDER_REVIEW', 'ACCEPTED'].includes(s.state))) return 'ANSWERED';
   return to.some((s) => s.sendStatus === 'CONDITIONAL' || s.state === 'WAITING') ? 'WAITING' : 'OPEN';
 }
+/** Of each document at CBP the last one sent: the others were replaced by it. */
+const latest = (sent: Sent[]) => {
+  const there = sent.filter((s) => s.reached && s.state !== 'REFUSED');
+  return there.filter((s, i) => there.findIndex((o) => o.disDocumentId === s.disDocumentId) === i);
+};
 const labelName = (label: string) => disLabel(label)?.name ?? label;
 /** The latest of each document at CBP that a new one can take the place of. */
-const replaceable = (sent: Sent[]) => {
-  const there = sent.filter((s) => reached(s) && s.state !== 'REFUSED');
-  return there.filter((s, i) => ['RECEIVED', 'UNDER_REVIEW', 'ACCEPTED', 'REJECTED'].includes(s.state) && there.findIndex((o) => o.disDocumentId === s.disDocumentId) === i);
-};
+const replaceable = (sent: Sent[]) => latest(sent).filter((s) => ['RECEIVED', 'UNDER_REVIEW', 'ACCEPTED', 'REJECTED'].includes(s.state));
 
 /** What the form needs, and what became of each document sent before. */
 export async function readEntryDocuments(orgId: string, entryId: string): Promise<Outcome> {
   const entry = await prisma.abiDocument.findFirst({ where: { id: entryId, orgId }, include: ENTRY });
   if (!entry) return outcome(404, 'NOT_FOUND', 'Entry not found.');
   const sent = await sentOf(prisma, entry.id);
+  const entryNumber = await numberOf(prisma, entry);
+  // CBP has the others under a number that is no longer this entry's.
+  const current = sent.filter((s) => s.entryNumber === entryNumber);
   const people = await prisma.user.findMany({ where: { id: { in: sent.flatMap((s) => s.createdById ?? []) }, orgId }, select: { id: true, firstName: true, lastName: true, email: true } });
   const nameOf = new Map(people.map((p) => [p.id, [p.firstName, p.lastName].filter(Boolean).join(' ') || p.email]));
-  const canReplace = new Set(replaceable(sent).map((s) => s.id));
-  const requests = await requestsOf(prisma, entry, numberOf(entry));
-  const corrections = await correctionDocuments(prisma, entry.id);
+  const canReplace = new Set(replaceable(current).map((s) => s.id));
+  const requests = await requestsOf(prisma, entry, entryNumber);
+  const corrections = await correctionDocuments(prisma, entry.id, entryNumber);
   const next = new Set(notAtCbp(entry) ? [] : corrections.next.map((d) => d.id));
   return {
     httpStatus: 200,
@@ -163,22 +169,29 @@ export async function readEntryDocuments(orgId: string, entryId: string): Promis
       cannotSend: notAtCbp(entry)?.body.error ?? null,
       closed: serverRefusal()?.body.error ?? null,
       /** What CBP asked for, the newest first. */
-      requests: requests.map((r) => ({ key: r.key, what: r.what, number: r.number, label: r.label, otherType: r.otherType, askedOn: r.askedOn, before: r.before, state: answerTo(r, sent) })),
+      requests: requests.map((r) => ({ key: r.key, what: r.what, number: r.number, label: r.label, otherType: r.otherType, askedOn: r.askedOn, before: r.before, state: answerTo(r, current) })),
       canCorrect: await correctable(prisma, entry),
       sent: sent.map((s) => ({
         id: s.id, documentId: s.documentId, action: s.action, label: s.label, labelName: labelName(s.label), agencies: s.agencies, request: s.requestId, fileName: s.fileName,
         state: s.state, sendStatus: s.sendStatus, cbpTexts: s.cbpTexts, answered: s.answered, createdAt: s.createdAt, by: nameOf.get(s.createdById ?? '') ?? null, canReplace: canReplace.has(s.id),
         correction: next.has(s.id) ? 'NEXT' : corrections.named.has(s.id) ? 'NAMED' : null,
+        /** One that takes its place goes with the next correction too. */
+        passesOn: corrections.passOn.has(s.id),
+        otherNumber: s.entryNumber === entryNumber ? null : s.entryNumber,
       })),
     },
   };
 }
 
 /** The rules that depend on what was sent before. Read again while the entry is held. */
-function checkAgainst(sent: Sent[], request: EntrySendRequest, asked: Asked, sha256: string): Submission | null {
+async function checkAgainst(db: Db, entryId: string, entryNumber: string, request: EntrySendRequest, asked: Asked, sha256: string): Promise<Submission | null> {
+  const sent = (await sentOf(db, entryId)).filter((s) => s.entryNumber === entryNumber);
+  const last = new Set(latest(sent).map((s) => s.id));
+  // One the next correction does not name can go once more, for that.
+  const named = request.forCorrection ? new Set((await correctionDocuments(db, entryId, entryNumber)).next.map((d) => d.id)) : null;
   // Until CBP answered clearly, not for another request either: it can be there already.
   const open = (s: Sent) => s.state === 'WAITING' || s.sendStatus === 'CONDITIONAL';
-  if (sent.some((s) => reached(s) && s.fileSha256 === sha256 && s.label === request.label && (open(s) || (sameRequest(s, asked) && !['REFUSED', 'REJECTED'].includes(s.state))))) {
+  if (sent.some((s) => s.reached && s.fileSha256 === sha256 && s.label === request.label && (open(s) || (last.has(s.id) && sameRequest(s, asked) && s.state !== 'REJECTED' && (!named || named.has(s.id)))))) {
     throw refuse(409, 'DIS_ALREADY_SENT', 'This file was already sent to CBP as the same document. A slow answer is no reason to send it again.');
   }
   if (!request.replaces) return null;
@@ -189,10 +202,10 @@ function checkAgainst(sent: Sent[], request: EntrySendRequest, asked: Asked, sha
 }
 
 /** `replaces`: the document it takes the place of, so one more is not one too many. */
-async function checkCorrection(db: Db, entry: Entry, replaces?: string): Promise<void> {
+async function checkCorrection(db: Db, entry: Entry, entryNumber: string, replaces?: string): Promise<void> {
   if (entry.pendingAction) throw refuse(409, 'DIS_CORRECTION_PENDING', 'CBP has not answered what you sent last for this entry. Send a document for the next correction after that.');
   if (!(await correctable(db, entry))) throw refuse(409, 'DIS_NO_CORRECTION', 'The app cannot send CBP a correction of this release, so no document can go ahead of one. Send it without that.');
-  if ((await correctionDocuments(db, entry.id)).next.filter((d) => d.id !== replaces).length >= MAX_CARGO_REFERENCES) throw refuse(409, 'DIS_CORRECTION_FULL', `A correction can name ${MAX_CARGO_REFERENCES} documents, and that many are waiting for it.`);
+  if ((await correctionDocuments(db, entry.id, entryNumber)).next.filter((d) => d.id !== replaces).length >= MAX_CARGO_REFERENCES) throw refuse(409, 'DIS_CORRECTION_FULL', `A correction can name ${MAX_CARGO_REFERENCES} documents, and that many are waiting for it.`);
 }
 
 interface Prepared {
@@ -221,17 +234,16 @@ async function prepare(caller: Caller, entryId: string, request: EntrySendReques
 
   const config = await loadOrgCbpConfig(caller.orgId);
   if (config?.gateway === 'CC') throw refuse(409, 'DIS_LEGACY_ROUTE', 'Documents cannot be sent on the legacy filing route.');
-  const entryNumber = numberOf(entry);
+  const entryNumber = await numberOf(prisma, entry);
   const filer = checkEntryFiler(config, entryNumber);
   if (!filer.ok) throw refuse(422, filer.code, filer.message);
 
-  const asked = await askedBy(prisma, entry, request.request);
+  const asked = await askedBy(prisma, entry, entryNumber, request.request);
   const file = await readFileForCbp(document);
-  const earlier = checkAgainst(await sentOf(prisma, entry.id), request, asked, file.sha256);
-  // In place of one that waits for the next correction, it goes with that one too.
-  const inherits = !!earlier?.reference && (await correctionDocuments(prisma, entry.id)).next.some((d) => d.id === earlier.id) && (await correctable(prisma, entry));
-  const forCorrection = !!request.forCorrection || inherits;
-  if (forCorrection) await checkCorrection(prisma, entry, earlier?.id);
+  const earlier = await checkAgainst(prisma, entry.id, entryNumber, request, asked, file.sha256);
+  // In place of one that was for a correction, it is for that one too, whatever became of it: see carriedBy where it is stored.
+  const forCorrection = !!request.forCorrection || !!earlier?.reference;
+  if (request.forCorrection) await checkCorrection(prisma, entry, entryNumber, earlier?.id);
   const sender = requireCbpSender();
   const user = await prisma.user.findUniqueOrThrow({ where: { id: caller.id }, select: { firstName: true, lastName: true, email: true } });
   const portOfEntry = String((entry.payload as { location?: { portOfEntry?: unknown } } | null)?.location?.portOfEntry ?? '');
@@ -257,9 +269,9 @@ async function prepare(caller: Caller, entryId: string, request: EntrySendReques
 }
 
 /** Passes the message on, or gives the reason there is none. */
-async function withMessage(caller: Caller, entryId: string, request: EntrySendRequest, run: (p: Prepared) => Promise<Outcome>): Promise<Outcome> {
+async function withMessage(turn: typeof toSend, caller: Caller, entryId: string, request: EntrySendRequest, run: (p: Prepared) => Promise<Outcome>): Promise<Outcome> {
   try {
-    return await run(await prepare(caller, entryId, request));
+    return await turn(async () => run(await prepare(caller, entryId, request)));
   } catch (err) {
     if (err instanceof Refused) return err.result;
     if (err instanceof DisFileError) return outcome(422, 'DIS_FILE', err.message);
@@ -270,18 +282,18 @@ async function withMessage(caller: Caller, entryId: string, request: EntrySendRe
 }
 
 /** What CBP will see, and nothing is sent or stored for it. */
-export const previewDocument = (caller: Caller, entryId: string, request: EntrySendRequest): Promise<Outcome> => withMessage(caller, entryId, request, async ({ message: m, file, entryNumber, build }) => ({
+export const previewDocument = (caller: Caller, entryId: string, request: EntrySendRequest): Promise<Outcome> => withMessage(toLookAt, caller, entryId, request, async ({ message: m, file, entryNumber, build }) => ({
   httpStatus: 200,
   body: {
     fileName: m.document.fileName, fileBytes: file.bytes.length, entryNumber, action: m.action,
-    messageBytes: Buffer.byteLength(build(`MCL${randomBytes(9).toString('hex').toUpperCase()}`).withFile(file.bytes)),
+    messageBytes: build('X'.repeat(21)).lengthWith(file.bytes.length),
   },
 }));
 
 export async function sendDocument(caller: Caller, entryId: string, request: EntrySendRequest, sendAs: SendAs): Promise<Outcome> {
   const closed = serverRefusal();
   if (closed) return closed;
-  return withMessage(caller, entryId, request, async (p) => {
+  return withMessage(toSend, caller, entryId, request, async (p) => {
     const unpaid = await entryAccountRefusal(caller.orgId);
     if (unpaid) return unpaid;
     const { entry, document, file, message: m } = p;
@@ -298,6 +310,7 @@ export async function sendDocument(caller: Caller, entryId: string, request: Ent
     };
     const { bytes, sha256 } = file;
     let changed: Outcome | null = null;
+    let carriedBy: string | null = null;
     const sent = await transmitNative({
       transport: cbpDisTransport,
       orgId: caller.orgId,
@@ -320,12 +333,16 @@ export async function sendDocument(caller: Caller, entryId: string, request: Ent
             const now = await readEntry(tx, caller.orgId, entry.id);
             const ended = notAtCbp(now);
             if (ended) throw new Refused(ended);
+            if (await numberOf(tx, now) !== p.entryNumber) throw refuse(409, 'DIS_CHANGED', 'The entry number at CBP just changed. Nothing was sent. Reload the page.');
             // Whoever takes the document off its filing waits here, and finds it sent (filingDocuments.ts).
             const [held] = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT deleted_at IS NULL AND replaced_at IS NULL AS ok FROM documents WHERE id = ${document.id}::uuid FOR UPDATE`;
             if (!held?.ok) throw refuse(409, 'DIS_DOCUMENT_REPLACED', 'This document was just removed or marked as replaced. Reload the page.');
-            if (reference) await checkCorrection(tx, now, request.replaces);
-            checkAgainst(await sentOf(tx, entry.id), request, p.asked, sha256);
-            if (await tx.disSubmission.count({ where: { id: request.submissionId } }) > 0) throw refuse(409, 'DIS_ALREADY_SENT', 'This was already sent, or tried. Reload the page.');
+            if (request.forCorrection) await checkCorrection(tx, now, p.entryNumber, request.replaces);
+            const earlier = await checkAgainst(tx, entry.id, p.entryNumber, request, p.asked, sha256);
+            // The correction it takes over: named again only when CBP turns that one down.
+            carriedBy = request.forCorrection ? null : earlier?.carriedBy ?? null;
+            // CBP tells documents apart by these names, and they start with an id the screen made.
+            if (await tx.disSubmission.count({ where: { OR: [{ id: request.submissionId }, { orgId: caller.orgId, OR: [{ fileName: m.document.fileName }, ...(reference ? [{ reference }] : [])] }] } }) > 0) throw refuse(409, 'DIS_ALREADY_SENT', 'This was already sent, or tried. Reload the page.');
           } catch (err) {
             if (!(err instanceof Refused)) throw err;
             changed = err.result;
@@ -335,7 +352,7 @@ export async function sendDocument(caller: Caller, entryId: string, request: Ent
             data: {
               id: request.submissionId, orgId: caller.orgId, abiDocumentId: entry.id, documentId: document.id, createdById: caller.id,
               disDocumentId: m.document.id, action: m.action, label: m.document.label, agencies: about.agencies, fileName: m.document.fileName,
-              fileSha256: sha256, fileBytes: bytes.length, requestId, answers, reference,
+              fileSha256: sha256, fileBytes: bytes.length, requestId, answers, reference, carriedBy,
             },
           });
           return true;

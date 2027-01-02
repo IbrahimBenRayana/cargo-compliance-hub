@@ -9,6 +9,9 @@
  */
 import { Router, Response, NextFunction } from 'express';
 import { authMiddleware, requirePlatformAdmin, AuthRequest } from '../middleware/auth.js';
+import { ccApiLimiter } from '../middleware/rateLimiter.js';
+import { requireMfaEnrolled } from '../middleware/requireMfaEnrolled.js';
+import { requireVerifiedEmail } from '../middleware/requireVerifiedEmail.js';
 import { writeAuditLog, getRequestMeta } from '../services/auditLog.js';
 import { DIS_ENTITY } from '../services/dis/answers.js';
 import { certTestSchema, listTests, previewTest, sendRefusal, sendTest, sentTests, type CertTestRequest } from '../services/dis/cert.js';
@@ -43,7 +46,8 @@ router.post('/preview', async (req: AuthRequest, res: Response): Promise<void> =
   res.status(out.httpStatus).json(out.body);
 });
 
-router.post('/send', async (req: AuthRequest, res: Response): Promise<void> => {
+// As for every other send.
+router.post('/send', ccApiLimiter, requireVerifiedEmail, requireMfaEnrolled, async (req: AuthRequest, res: Response): Promise<void> => {
   const request = parse(req, res);
   if (!request) return;
   const out = await sendTest(req.user!, request);

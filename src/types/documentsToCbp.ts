@@ -43,6 +43,10 @@ export interface SentDocument extends Pick<DisCertSent, 'id' | 'label' | 'state'
   canReplace: boolean;
   /** The next correction of the entry names it, or one did. */
   correction: 'NEXT' | 'NAMED' | null;
+  /** One that takes its place goes with the next correction. */
+  passesOn: boolean;
+  /** The entry number it went under, when that is not the entry's any more. */
+  otherNumber: string | null;
 }
 export interface EntryDocumentsToCbp {
   /** `agency`: whose document it is, when not CBP's. */

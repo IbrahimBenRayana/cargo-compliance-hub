@@ -58,6 +58,8 @@ const ACTION_CODE: Record<EntryAction, 'A' | 'R' | 'D'> = { ADD: 'A', REPLACE: '
 const APPROVAL_ACTION = { ADD: 'SEND', REPLACE: 'CORRECT', DELETE: 'CANCEL' } as const;
 /** As many as fit, the last ones sent. */
 const namedNow = (waiting: CorrectionDocument[]) => waiting.slice(-MAX_CARGO_REFERENCES);
+/** As in our records of what was sent. */
+const sentNumber = (body: { entryNumber?: unknown }) => String(body.entryNumber).replace(/-/g, '').toUpperCase();
 interface CorrectionWarning { code: 'CORRECTION_DOCUMENT_UNCONFIRMED' | 'CORRECTION_DOCUMENTS_LEFT'; message: string }
 /** Entry types whose AE is certified for cargo release (combined 3461+7501);
  *  CATAIR note ee bars only 3x and 51, so 03 certifies like 01. */
@@ -274,7 +276,7 @@ export async function buildNativeEntry(opts: {
       const entities = releaseEntities(body);
       if ('missing' in entities) return { ok: false, httpStatus: 422, body: { error: entities.missing, code: 'ENTRY_DATA_INCOMPLETE' } };
       input.cargoReleaseCertification = true;
-      if (opts.action === 'REPLACE') waiting = (await correctionDocuments(prisma, doc.id)).next;
+      if (opts.action === 'REPLACE') waiting = (await correctionDocuments(prisma, doc.id, sentNumber(body))).next;
       const documents = namedNow(waiting);
       input.certifyContact = { name, phone, ...(documents.length > 0 && { disReferences: documents.map((d) => d.reference) }) };
       input.cargoEntities = entities.header;
@@ -426,7 +428,7 @@ export async function transmitEntryNative(opts: {
     entityType: 'abi_document',
     entityId: doc.id,
     filerCode: filer.filerCode,
-    entryNumber: String(body.entryNumber).replace(/-/g, '').toUpperCase(),
+    entryNumber: sentNumber(body),
     buildWire: (userDataTag) =>
       buildBatch({ sender, appId: 'AE', blocks: [{ port: processingPort, filerCode: filer.filerCode, userData: userDataTag, transactionLines: lines }] }),
     claim: {
@@ -467,7 +469,7 @@ export async function transmitEntryNative(opts: {
         // As the message was put together: a document sent meanwhile has to be named too.
         if (opts.action === 'REPLACE' && releaseRequested) {
           const named = built.documents.map((d) => d.reference).join();
-          otherDocuments = namedNow((await correctionDocuments(tx, doc.id)).next).map((d) => d.reference).join() !== named;
+          otherDocuments = namedNow((await correctionDocuments(tx, doc.id, sentNumber(body))).next).map((d) => d.reference).join() !== named;
           if (otherDocuments) return false;
           if (named) await tx.disSubmission.updateMany({ where: { id: { in: built.documents.map((d) => d.id) } }, data: { carriedBy: transmissionId } });
         }
