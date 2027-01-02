@@ -368,8 +368,8 @@ Vitest, the same layers as ISF:
 - **Ask first**: the migration above (it is in this spec for that reason); turning `INBOND_NATIVE`
   on anywhere; anything that would let in-bond reach production.
 - **Never**: transmit in-bond to the production environment before the client is approved for
-  in-bond there; claim in-bond
-  is certified in product or marketing copy; route in-bond through any third-party gateway.
+  in-bond there; claim in-bond is certified in product or marketing copy; route in-bond through any
+  third-party gateway.
 
 ## Success criteria (Phase 1)
 

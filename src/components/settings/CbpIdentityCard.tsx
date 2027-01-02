@@ -48,7 +48,7 @@ function LetterSteps({ cbp, entries, inbond }: { cbp: OrgCbpIdentity; entries: b
         </li>
         <li>Ask for approval for {ask}.{inbond && ' CBP approves in-bond separately, so name it.'}</li>
         {!cbp.filerCode && <li>If you have no filer code of your own, ask for one in the same letter.</li>}
-        <li>Tell us when your representative confirms. We record it here, and you can then send.</li>
+        <li>Tell us when your representative confirms. We then record the approval here.</li>
       </ol>
       {entries && (
         <p className="mt-2">
@@ -111,7 +111,7 @@ export function CbpIdentityCard({ canEdit }: { canEdit: boolean }) {
                 <dd className={cn(VALUE, cbp.filerCode ? 'font-mono' : 'text-muted-foreground')}>{cbp.filerCode ?? 'Not assigned yet'}</dd>
               </div>
               <div>
-                <dt className={LABEL}>MyCargoLens as your service center</dt>
+                <dt className={LABEL}>MyCargoLens for entries and ISF</dt>
                 <dd className="mt-1"><Approval on={cbp.serviceCenterApprovedAt} /></dd>
               </div>
               {cbp.inbondApprovedAt !== undefined && (
