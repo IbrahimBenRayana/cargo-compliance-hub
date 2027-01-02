@@ -110,8 +110,8 @@ describe('transmitInbondAdd', () => {
   });
 
   it('refuses when the filer cannot be resolved', async () => {
-    filer.resolveInbondFiler.mockReturnValue({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED', message: 'not approved' });
-    expect(await transmitInbondAdd(STAFF)).toMatchObject({ httpStatus: 409, body: { code: 'SERVICE_CENTER_NOT_APPROVED' } });
+    filer.resolveInbondFiler.mockReturnValue({ ok: false, code: 'INBOND_NOT_APPROVED', message: 'not approved' });
+    expect(await transmitInbondAdd(STAFF)).toMatchObject({ httpStatus: 409, body: { code: 'INBOND_NOT_APPROVED' } });
   });
 
   it('returns the engine\'s field issues when the in-bond cannot be built', async () => {
@@ -196,7 +196,7 @@ describe('addBillsAsSent (the wire preview shows what a send puts on the wire)',
   });
 
   it('leaves the bills alone while no filer is set up (the send refuses with the reason)', async () => {
-    filer.resolveInbondFiler.mockReturnValue({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED', message: 'not approved' });
+    filer.resolveInbondFiler.mockReturnValue({ ok: false, code: 'INBOND_NOT_APPROVED', message: 'not approved' });
     expect(await addBillsAsSent('o1', bills)).toEqual({ ok: true, bills });
   });
 

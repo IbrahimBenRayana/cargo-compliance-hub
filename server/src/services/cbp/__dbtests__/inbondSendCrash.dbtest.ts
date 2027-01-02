@@ -49,6 +49,18 @@ const SENDS = {
   },
 };
 
+it('a company approved only for entries sends no new in-bond, and can still close one on file', async () => {
+  const entriesOnly = (orgId: string) => prisma.orgCbpConfig.update({ where: { orgId }, data: { inbondApprovedAt: null } });
+  const fresh = await setup({ status: 'READY' });
+  await entriesOnly(fresh.caller.orgId);
+  expect(await transmitInbondAdd(fresh.caller)).toMatchObject({ httpStatus: 409, body: { code: 'INBOND_NOT_APPROVED' } });
+  expect(await rowsFor(fresh.inbond.id)).toEqual([]);
+  expect((await inbondNow(fresh.inbond.id)).status).toBe('READY');
+  const onFile = await setup(ON_FILE);
+  await entriesOnly(onFile.caller.orgId);
+  expect((await transmitInbondDelete(onFile.caller)).httpStatus).toBe(202);
+});
+
 describe.each(Object.keys(SENDS) as Array<keyof typeof SENDS>)('%s', (kind) => {
   it('is recorded as sent with its transmission', async () => {
     const { inbond, entityId, run } = await SENDS[kind]();

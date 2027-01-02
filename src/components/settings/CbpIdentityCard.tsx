@@ -111,12 +111,12 @@ export function CbpIdentityCard({ canEdit }: { canEdit: boolean }) {
                 <dd className={cn(VALUE, cbp.filerCode ? 'font-mono' : 'text-muted-foreground')}>{cbp.filerCode ?? 'Not assigned yet'}</dd>
               </div>
               <div>
-                <dt className={LABEL}>MyCargoLens for entries and ISF</dt>
+                <dt className={LABEL}>Entries, and ISF under your own code</dt>
                 <dd className="mt-1"><Approval on={cbp.serviceCenterApprovedAt} /></dd>
               </div>
               {cbp.inbondApprovedAt !== undefined && (
                 <div>
-                  <dt className={LABEL}>MyCargoLens for in-bond</dt>
+                  <dt className={LABEL}>In-bond</dt>
                   <dd className="mt-1"><Approval on={cbp.inbondApprovedAt} /></dd>
                 </div>
               )}

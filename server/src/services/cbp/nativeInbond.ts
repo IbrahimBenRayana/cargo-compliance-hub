@@ -65,7 +65,7 @@ function switchRefusal(isPlatformAdmin: boolean): InbondTransmitOutcome | null {
     return { httpStatus: 403, body: { error: 'Sending in-bonds to CBP is limited to MyCargoLens staff for now.', code: 'INBOND_NATIVE_OFF' } };
   }
   if (cbpTrafficConfig.environment === 'PROD' && !env.INBOND_PROD_ENABLED) {
-    return { httpStatus: 503, body: { error: 'In-bond filing is not yet certified by CBP for production.', code: 'INBOND_NOT_CERTIFIED' } };
+    return { httpStatus: 503, body: { error: 'Sending in-bonds to CBP is not switched on for production yet.', code: 'INBOND_NOT_CERTIFIED' } };
   }
   if (cbpTrafficConfig.transport === 'mock' && env.NODE_ENV === 'production') {
     return { httpStatus: 503, body: { error: 'This server is not connected to CBP yet.', code: 'CBP_NOT_CONNECTED' } };

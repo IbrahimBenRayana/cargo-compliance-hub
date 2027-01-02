@@ -70,8 +70,31 @@ describe('the in-bond approval', () => {
     await waitFor(() => expect(adminApi.setCbpSetup).toHaveBeenCalledWith('o1', expect.objectContaining({ inbondApprovedAt: null })));
   });
 
+  it('is not sent when nobody touched it, so an old page cannot put back a removed one', async () => {
+    open({ isfFilerModeDefault: 'CLIENT', inbondApprovedAt: '2027-01-02T00:00:00.000Z' });
+    fireEvent.click(save());
+    await waitFor(() => expect(adminApi.setCbpSetup).toHaveBeenCalled());
+    expect(vi.mocked(adminApi.setCbpSetup).mock.calls[0][1]).not.toHaveProperty('inbondApprovedAt');
+  });
+
+  it('does not carry over to another filer code', async () => {
+    open({ isfFilerModeDefault: 'CLIENT', inbondApprovedAt: '2027-01-02T00:00:00.000Z' });
+    fireEvent.change(screen.getByLabelText('Client filer code'), { target: { value: 'XYZ' } });
+    expect(field()).toHaveValue('');
+    fireEvent.click(save());
+    await waitFor(() => expect(adminApi.setCbpSetup).toHaveBeenCalledWith('o1', expect.objectContaining({ filerCode: 'XYZ', inbondApprovedAt: null })));
+  });
+
+  it('can be set for a demo company, which files under its own code without one saved here', async () => {
+    open({ isfFilerModeDefault: 'CLIENT', filerCode: null });
+    fireEvent.change(field(), { target: { value: '2027-01-02' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(adminApi.setCbpSetup).toHaveBeenCalledWith('o1', expect.objectContaining({ inbondApprovedAt: '2027-01-02' })));
+  });
+
   it("does not let ISFs go under the client's code", () => {
-    open({ isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: null, inbondApprovedAt: '2027-01-02T00:00:00.000Z' });
+    open({ isfFilerModeDefault: 'CLIENT', inbondApprovedAt: '2027-01-02T00:00:00.000Z' });
+    fireEvent.change(screen.getByLabelText('Entries and ISF approved on'), { target: { value: '' } });
     expect(save()).toBeDisabled();
   });
 });

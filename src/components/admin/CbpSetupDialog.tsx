@@ -32,7 +32,8 @@ export function CbpSetupDialog({ org, onClose }: {
   const [originator, setOriginator] = useState('');
   const [approvedAt, setApprovedAt] = useState('');
   const [approvedBy, setApprovedBy] = useState('');
-  const [inbondAt, setInbondAt] = useState('');
+  // Null until edited here, so an open page never puts back a date someone else removed.
+  const [inbondEdit, setInbondEdit] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export function CbpSetupDialog({ org, onClose }: {
     setOriginator(org.cbp?.airAmsOriginator ?? '');
     setApprovedAt(org.cbp?.serviceCenterApprovedAt ? org.cbp.serviceCenterApprovedAt.slice(0, 10) : '');
     setApprovedBy(org.cbp?.serviceCenterApprovedBy ?? '');
-    setInbondAt(org.cbp?.inbondApprovedAt?.slice(0, 10) ?? '');
+    setInbondEdit(null);
     setNotes(org.cbp?.notes ?? '');
   }, [org]);
 
@@ -58,7 +59,14 @@ export function CbpSetupDialog({ org, onClose }: {
   // The default is ours, so a client with their own approved code would file
   // ISFs under S7P unless someone chooses.
   const mustChooseFiler = isfDefault === 'SIGMA' && !keepSigma && !!code && !codeError && !!approvedAt;
-  const clientModeBlocked = isfDefault === 'CLIENT' && (!code || !approvedAt);
+  // A demo company is set to CLIENT with no code of its own: not for this edit to fix.
+  const isfAsSaved = org?.cbp?.isfFilerModeDefault === 'CLIENT' && code === (org.cbp.filerCode ?? '')
+    && approvedAt === (org.cbp.serviceCenterApprovedAt?.slice(0, 10) ?? '');
+  const clientModeBlocked = isfDefault === 'CLIENT' && (!code || !approvedAt) && !isfAsSaved;
+  // CBP approves a filer code, so another code starts without the approval.
+  const savedInbondAt = org?.cbp?.inbondApprovedAt?.slice(0, 10) ?? '';
+  const otherCode = !!org?.cbp?.filerCode && code !== org.cbp.filerCode;
+  const inbondAt = inbondEdit ?? (otherCode ? '' : savedInbondAt);
 
   const save = useMutation({
     mutationFn: () =>
@@ -69,7 +77,7 @@ export function CbpSetupDialog({ org, onClose }: {
         airAmsOriginator: orig || null,
         serviceCenterApprovedAt: approvedAt || null,
         serviceCenterApprovedBy: approvedBy.trim() || null,
-        inbondApprovedAt: inbondAt || null,
+        ...((inbondEdit !== null || otherCode) && { inbondApprovedAt: inbondAt || null }),
         notes: notes.trim() || null,
       }),
     onSuccess: () => {
@@ -126,7 +134,7 @@ export function CbpSetupDialog({ org, onClose }: {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="cbp-inbond-approved">In-bond approved on</Label>
-              <Input id="cbp-inbond-approved" type="date" value={inbondAt} onChange={(e) => setInbondAt(e.target.value)} aria-describedby="cbp-inbond-hint" />
+              <Input id="cbp-inbond-approved" type="date" value={inbondAt} onChange={(e) => setInbondEdit(e.target.value)} aria-describedby="cbp-inbond-hint" />
             </div>
             <p id="cbp-inbond-hint" className="text-xs text-muted-foreground sm:col-span-2">
               CBP approves in-bond separately. Enter a date only when the rep confirmed in-bond (QP/WP) by name.

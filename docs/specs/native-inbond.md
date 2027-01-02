@@ -314,7 +314,9 @@ send an in-bond.
   Empty for everyone at first: no approval is taken over from the entries date.
 - An in-bond needs this date and the client's filer code. It does not need the entries date, and
   this date gives nothing for entries, ISF or air.
-- Without it a send is refused with `INBOND_NOT_APPROVED`, which points to Settings.
+- Without it a send is refused with `INBOND_NOT_APPROVED`, which points to Settings. Only the in-bond itself
+  is checked: one already on file can still be cancelled, arrived and exported if the date is removed.
+- Another filer code starts without the approval.
 - Settings, CBP identity, shows both approvals and the steps for the letter. The in-bond part shows
   only to who sees in-bond sending (`INBOND_NATIVE`).
 

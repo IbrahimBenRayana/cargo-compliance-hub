@@ -539,9 +539,8 @@ export function AdminClientsPage() {
                         <div className="space-y-1">
                           <p className="font-mono">{org.cbp.filerCode}</p>
                           <Pill tone={org.cbp.serviceCenterApprovedAt ? 'done' : 'soon'}>
-                            {org.cbp.serviceCenterApprovedAt ? 'Queue approved' : 'Awaiting rep'}
+                            {org.cbp.serviceCenterApprovedAt ? 'Entries approved' : 'Entries: awaiting rep'}
                           </Pill>
-                          {org.cbp.inbondApprovedAt && <Pill tone="done">In-bond approved</Pill>}
                           {org.cbp.serviceCenterApprovedAt && org.cbp.isfFilerModeDefault === 'SIGMA' && (
                             <p className="whitespace-nowrap text-[12px] text-soon">ISFs default to S7P</p>
                           )}
@@ -549,6 +548,7 @@ export function AdminClientsPage() {
                       ) : (
                         <span className="whitespace-nowrap text-muted-foreground">ISF via S7P only</span>
                       )}
+                      {org.cbp?.inbondApprovedAt && <div className="mt-1"><Pill tone="done">In-bond approved</Pill></div>}
                     </td>
                     <td className={cn(TD, 'whitespace-nowrap tabular-nums max-md:hidden')}>
                       {org.userCount} / {org.maxUsers}

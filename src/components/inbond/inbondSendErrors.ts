@@ -28,7 +28,7 @@ export function inbondSendErrorMessage(err: unknown, fallback: string): string {
     return 'Sending in-bonds to CBP is not switched on for your account yet. Nothing was sent.';
   }
   if (e.status === 503 && code === 'INBOND_NOT_CERTIFIED') {
-    return 'CBP has not cleared us to send in-bonds in this environment yet. Nothing was sent.';
+    return 'Sending in-bonds to CBP is not switched on here yet. Nothing was sent.';
   }
   if (e.status === 503 && code === 'CBP_NOT_CONNECTED') {
     return 'The connection to CBP is down right now. Nothing was sent. Try again in a few minutes.';

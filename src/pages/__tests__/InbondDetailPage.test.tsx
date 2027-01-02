@@ -249,7 +249,7 @@ describe('inbondSendErrorMessage', () => {
   const err = (status: number, body: object) => Object.assign(new Error('x'), { status, body });
   it('has plain messages for the rollout and connection codes', () => {
     expect(inbondSendErrorMessage(err(403, { code: 'INBOND_NATIVE_OFF' }), 'f')).toMatch(/not switched on/);
-    expect(inbondSendErrorMessage(err(503, { code: 'INBOND_NOT_CERTIFIED' }), 'f')).toMatch(/not cleared us/);
+    expect(inbondSendErrorMessage(err(503, { code: 'INBOND_NOT_CERTIFIED' }), 'f')).toMatch(/not switched on here yet/);
     expect(inbondSendErrorMessage(err(503, { code: 'CBP_NOT_CONNECTED' }), 'f')).toMatch(/connection to CBP is down/);
   });
   it("uses the server's text otherwise", () => {
