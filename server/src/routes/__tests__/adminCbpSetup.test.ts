@@ -61,6 +61,30 @@ describe('filer code S7P on a client org', () => {
   });
 });
 
+describe('the in-bond approval', () => {
+  const save = (body: object) => call('put', '/organizations/:id/cbp', body);
+  const saved = () => prisma.orgCbpConfig.upsert.mock.calls.at(-1)![0].update;
+
+  it('is saved and cleared on its own, and left alone when absent', async () => {
+    expect((await save({ inbondApprovedAt: '2027-01-02' })).statusCode).toBe(200);
+    expect(saved()).toMatchObject({ inbondApprovedAt: new Date('2027-01-02') });
+    expect(saved()).not.toHaveProperty('serviceCenterApprovedAt');
+    await save({ inbondApprovedAt: null });
+    expect(saved()).toMatchObject({ inbondApprovedAt: null });
+    await save({ serviceCenterApprovedAt: '2027-01-02' });
+    expect(saved()).not.toHaveProperty('inbondApprovedAt');
+  });
+
+  it("is in the company's history", async () => {
+    await save({ inbondApprovedAt: '2027-01-02' });
+    expect(JSON.stringify(prisma.auditLog.create.mock.calls[0][0].data)).toContain('"field":"inbondApprovedAt"');
+  });
+
+  it('refuses something that is not a date', async () => {
+    expect((await save({ inbondApprovedAt: 'soon' })).statusCode).toBe(400);
+  });
+});
+
 describe('POST /admin/organizations/:id/entry-blocks', () => {
   const RANGE = { filerCode: 'ABC', rangeStart: 1000, rangeEnd: 1999 };
   const add = (body: object = RANGE) => call('post', '/organizations/:id/entry-blocks', body);

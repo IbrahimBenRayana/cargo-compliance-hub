@@ -14,7 +14,7 @@ export async function makeOrg() {
     data: { orgId: org.id, email: `${randomUUID()}@example.test`, passwordHash: 'x', firstName: 'Test', lastName: 'Broker' },
   });
   const cbp = await prisma.orgCbpConfig.create({
-    data: { orgId: org.id, filerCode: filerCode(await prisma.orgCbpConfig.count()), serviceCenterApprovedAt: new Date() },
+    data: { orgId: org.id, filerCode: filerCode(await prisma.orgCbpConfig.count()), serviceCenterApprovedAt: new Date(), inbondApprovedAt: new Date() },
   });
   return { org, user, filerCode: cbp.filerCode! };
 }

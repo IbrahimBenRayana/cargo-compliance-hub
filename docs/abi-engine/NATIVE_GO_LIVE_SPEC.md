@@ -103,6 +103,7 @@ Key decisions:
   - `filerCode` (3 characters)
   - `isfFilerModeDefault` (`CLIENT` | `SIGMA`); `Filing.isfFilerMode` overrides it per filing
   - `serviceCenterApprovedAt`, `serviceCenterApprovedBy` (when and by whom the client rep's approval was recorded)
+  - `inbondApprovedAt` (the same for in-bond, which CBP approves separately)
   - `notes`
 - `CbpTransmission`:
   - `id`, `orgId`, `environment`, `application` (SF / AE / SE …), `action`, `entityType`, `entityId`, `filerCode`

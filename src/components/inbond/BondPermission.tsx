@@ -11,8 +11,8 @@ import { useCurrentUser } from '@/hooks/useAuth';
 import { formatDay } from '@/lib/calendarDay';
 import type { RecordFile } from '@/types/client';
 
-/** `over`: the in-bond was exported or cancelled, so nobody has to ask for one any more. */
-interface Props { filingId: string; carrierId?: string; permission: InbondDetailResponse['bondPermission']; over?: boolean }
+/** `sent`: CBP already has it. `over`: it was exported or cancelled, so nobody has to ask for one any more. */
+interface Props { filingId: string; carrierId?: string; permission: InbondDetailResponse['bondPermission']; sent?: boolean; over?: boolean }
 
 export function BondPermission({ carrierId, permission, ...p }: Props) {
   if (!permission || !carrierId || (p.over && permission.status === 'none')) return null;
@@ -26,7 +26,7 @@ const TITLE = {
   expired: 'The permission to use this bond has ended',
 };
 
-function Shown({ filingId, carrierId, permission: p, over }: { filingId: string; carrierId: string; permission?: Permission; over?: boolean }) {
+function Shown({ filingId, carrierId, permission: p, sent, over }: { filingId: string; carrierId: string; permission?: Permission; sent?: boolean; over?: boolean }) {
   const { data: user } = useCurrentUser();
   const [open, setOpen] = useState<{ what: 'edit'; permission?: Permission } | { what: 'remove'; file?: RecordFile } | null>(null);
   const role = user?.role ?? 'viewer';
@@ -40,7 +40,7 @@ function Shown({ filingId, carrierId, permission: p, over }: { filingId: string;
       <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${warn ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="font-medium">{TITLE[status]}</p>
-        {status === 'none' && <p className="text-xs text-muted-foreground">Bonded carrier {carrierId}. If the bond belongs to another company, you need its written permission. You can still send this in-bond.</p>}
+        {status === 'none' && <p className="text-xs text-muted-foreground">Bonded carrier {carrierId}. If the bond belongs to another company, you need its written permission.{!sent && ' You can still send this in-bond.'}</p>}
         {p && !p.own && (
           <>
             <p className="break-words text-xs text-muted-foreground">

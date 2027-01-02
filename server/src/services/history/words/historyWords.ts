@@ -3,7 +3,7 @@ import { auditWords } from './auditWords.js';
 import type { HistoryLine } from './line.js';
 import { formatDay, INBOND_EVENT_ACTION_MAP, isfFieldLabel } from './parts.js';
 
-const FIELDS: Record<string, string> = { client_id: 'Client', filing_type: 'Filing type', isf_filer_mode: 'ISF filer', entry_type: 'Entry type', mawb_prefix: 'Master air waybill prefix', mawb_serial: 'Master air waybill number', hawb_number: 'House air waybill', place_of_delivery: 'Place of delivery', scope: 'What needs approval', emergencySend: 'Sending without approval in an emergency', licenceNumber: 'Licence number', stops: 'Warnings that stop a send', numbers: 'Importer numbers' };
+const FIELDS: Record<string, string> = { client_id: 'Client', filing_type: 'Filing type', isf_filer_mode: 'ISF filer', entry_type: 'Entry type', mawb_prefix: 'Master air waybill prefix', mawb_serial: 'Master air waybill number', hawb_number: 'House air waybill', place_of_delivery: 'Place of delivery', scope: 'What needs approval', emergencySend: 'Sending without approval in an emergency', licenceNumber: 'Licence number', stops: 'Warnings that stop a send', numbers: 'Importer numbers', inbondApprovedAt: 'In-bond approval by CBP' };
 const VERDICTS: Record<string, string> = { ACCEPTED: 'Accepted', REJECTED: 'Rejected', WARNINGS: 'Accepted with warnings', CONDITIONAL: 'Not final yet' };
 const LET_GO: Record<string, string> = { APPROVAL: 'With approval.', OWN_SEND: 'Approved by the sender, who may approve.', EMERGENCY: 'Without approval, as an emergency.' };
 const ABBREVIATIONS = /\b(isf|hts|scac|bol|mid|ior|cbp|fda|uom|us|id|pga|usd|spi|cvd|ein|duns|fei)\b/gi;

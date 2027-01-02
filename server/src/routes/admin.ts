@@ -145,6 +145,7 @@ router.get('/organizations', async (_req: AuthRequest, res: Response): Promise<v
               airAmsOriginator: o.cbpConfig.airAmsOriginator,
               serviceCenterApprovedAt: o.cbpConfig.serviceCenterApprovedAt,
               serviceCenterApprovedBy: o.cbpConfig.serviceCenterApprovedBy,
+              inbondApprovedAt: o.cbpConfig.inbondApprovedAt,
               notes: o.cbpConfig.notes,
             }
           : null,
@@ -156,6 +157,7 @@ router.get('/organizations', async (_req: AuthRequest, res: Response): Promise<v
 // PUT /api/v1/admin/organizations/:id/cbp — set a client's CBP identity
 // (native go-live Phase 2). Platform admins only: the filer code and the
 // service-center approval are what make a client's filings legal to send.
+const approvalDate = z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).nullable().optional();
 const cbpConfigSchema = z.object({
   gateway: z.enum(['NATIVE', 'CC']).optional(),
   filerCode: z
@@ -171,8 +173,10 @@ const cbpConfigSchema = z.object({
     .regex(/^[A-Z0-9]{7}$/, 'Air AMS originator must be 7 letters/digits')
     .nullable().optional(),
   /** ISO date the client's CBP client rep approved our queue; null clears it. */
-  serviceCenterApprovedAt: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).nullable().optional(),
+  serviceCenterApprovedAt: approvalDate,
   serviceCenterApprovedBy: z.string().trim().max(200).nullable().optional(),
+  /** The same for in-bond, which CBP approves separately. */
+  inbondApprovedAt: approvalDate,
   notes: z.string().max(5000).nullable().optional(),
 }).strict();
 
@@ -212,6 +216,7 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
       serviceCenterApprovedAt: d.serviceCenterApprovedAt ? new Date(d.serviceCenterApprovedAt) : null,
     }),
     ...(d.serviceCenterApprovedBy !== undefined && { serviceCenterApprovedBy: d.serviceCenterApprovedBy }),
+    ...(d.inbondApprovedAt !== undefined && { inbondApprovedAt: d.inbondApprovedAt ? new Date(d.inbondApprovedAt) : null }),
     ...(d.notes !== undefined && { notes: d.notes }),
     updatedById: req.user!.id,
   };
@@ -221,8 +226,8 @@ router.put('/organizations/:id/cbp', async (req: AuthRequest, res: Response): Pr
     const before = await tx.orgCbpConfig.findUnique({ where: { orgId } });
     const after = await tx.orgCbpConfig.upsert({ where: { orgId }, create: { orgId, ...data }, update: data });
     // The company's owners read this too, so of our own notes only that they changed.
-    const seen = ({ gateway, filerCode, isfFilerModeDefault, airAmsOriginator, serviceCenterApprovedAt, serviceCenterApprovedBy }: typeof after) =>
-      ({ gateway, filerCode, isfFilerModeDefault, airAmsOriginator, serviceCenterApprovedAt: serviceCenterApprovedAt?.toISOString() ?? null, serviceCenterApprovedBy });
+    const seen = ({ gateway, filerCode, isfFilerModeDefault, airAmsOriginator, serviceCenterApprovedAt, serviceCenterApprovedBy, inbondApprovedAt }: typeof after) =>
+      ({ gateway, filerCode, isfFilerModeDefault, airAmsOriginator, serviceCenterApprovedAt: serviceCenterApprovedAt?.toISOString() ?? null, serviceCenterApprovedBy, inbondApprovedAt: inbondApprovedAt?.toISOString() ?? null });
     await record(tx, staffActorOf(req, orgId), {
       action: 'admin.org_cbp_config_set', entityType: 'organization', entityId: orgId,
       ...((before?.notes ?? null) !== after.notes && { details: { notesChanged: true } }), changes: changesBetween(before ? seen(before) : {}, seen(after)),

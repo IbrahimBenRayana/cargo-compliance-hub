@@ -18,7 +18,7 @@ import { endMembership, mayBecome, TeamRefusal } from '../services/approvals/tea
 import { sendInvitationEmail } from '../services/email.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
-import { loadOrgCbpConfig, resolveIsfFiler, SIGMA_FILER_CODE } from '../services/cbp/filerIdentity.js';
+import { loadOrgCbpConfig, resolveIsfFiler, SIGMA_FILER_CODE, SIGMA_PORT_CODE } from '../services/cbp/filerIdentity.js';
 import { CTPAT_STATUSES } from '../services/cbp/ctpatRules.js';
 import { orgDetailsSchema, orgStatementDetails, setOrgStatementDetails } from '../services/cbp/payer.js';
 import { seesRollout } from '../services/rollout.js';
@@ -433,7 +433,10 @@ router.get('/cbp', async (req: AuthRequest, res: Response): Promise<void> => {
       gateway: cfg?.gateway ?? 'NATIVE',
       isfFilerModeDefault: cfg?.isfFilerModeDefault ?? 'SIGMA',
       serviceCenterApprovedAt: cfg?.serviceCenterApprovedAt ?? null,
+      // Left out while this user does not see in-bond sending (INBOND_NATIVE).
+      ...(seesRollout(env.INBOND_NATIVE, !!req.user!.isPlatformAdmin) && { inbondApprovedAt: cfg?.inbondApprovedAt ?? null }),
       sigmaFilerCode: SIGMA_FILER_CODE,
+      sigmaPortCode: SIGMA_PORT_CODE,
       environment: env.CBP_ENVIRONMENT,
       ctpatStatus: (await prisma.organization.findUnique({ where: { id: req.user!.orgId }, select: { ctpatStatus: true } }))?.ctpatStatus ?? 'UNKNOWN',
       // Who pays the org's own statements (docs/specs/cbp-ach.md), while CBP_STATEMENTS shows them.
