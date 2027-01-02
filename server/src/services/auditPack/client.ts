@@ -1,6 +1,7 @@
 /** The client's own file in its pack: what is recorded about it, with the papers and who changed what. */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database.js';
+import { maskedPun } from '../cbp/payer.js';
 import { withoutSsn } from '../clients/clientRecords.js';
 import { recordsOf } from '../clients/history.js';
 import { readLines, STAFF } from '../history/read.js';
@@ -27,7 +28,9 @@ export async function addClient(zip: ZipOut, orgId: string, id: string): Promise
     include: { numbers: oldest, contacts: { orderBy: { position: 'asc' } }, powers: oldest, bonds: { ...oldest, include: { number: { select: { number: true } } } }, suppliers: oldest, checks: oldest },
   });
   if (!client) return null;
-  const { numbers, contacts, powers, bonds, suppliers, checks, ...details } = client;
+  // The payer unit number as everyone sees it: ••••12 (services/cbp/payer.ts).
+  const { numbers, contacts, powers, bonds, suppliers, checks, legacyPayerUnitNumber: _clear, payerUnitNumberEnc: _sealed, payerUnitNumberLast2, ...rest } = client;
+  const details = { ...rest, payerUnitNumber: maskedPun(payerUnitNumberLast2) };
   const wrong: string[] = [];
   const papers = async (entity: string, rows: Array<{ id: string }>) => {
     const documents = await addDocumentsOf(zip, orgId, entity, rows.map((r) => r.id), 'client', wrong, entity.replace(/_/g, '-'));

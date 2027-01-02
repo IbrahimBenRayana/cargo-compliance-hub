@@ -18,11 +18,11 @@ function Wrap({ id, label, error, hint, className, required, children }: Omit<Co
 }
 const about = (id: string, { error, hint }: Pick<Common, 'error' | 'hint'>) => ({ id, 'aria-invalid': !!error, 'aria-describedby': error || hint ? `${id}-note` : undefined });
 
-export function TextField({ type = 'text', mono, ...p }: Common & { type?: string; mono?: boolean }) {
+export function TextField({ type = 'text', mono, disabled, ...p }: Common & { type?: string; mono?: boolean; disabled?: boolean }) {
   const id = useId();
   return (
     <Wrap id={id} {...p}>
-      <Input {...about(id, p)} type={type} required={p.required} autoComplete="off" value={p.value} onChange={(e) => p.onChange(e.target.value)} className={cn('h-9 md:text-[13px]', mono && 'font-mono', p.error && 'border-urgent')} />
+      <Input {...about(id, p)} type={type} required={p.required} disabled={disabled} autoComplete="off" value={p.value} onChange={(e) => p.onChange(e.target.value)} className={cn('h-9 md:text-[13px]', mono && 'font-mono', p.error && 'border-urgent')} />
     </Wrap>
   );
 }

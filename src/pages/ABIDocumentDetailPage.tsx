@@ -256,6 +256,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
   const sendDoc = useSendAbiDocument();
   const sendRelease = useSendRelease();
   const canReleaseFirst = useAuthStore((s) => !!s.user?.features?.releaseFirst);
+  const canSendDocuments = useAuthStore((s) => !!s.user?.features?.documentsToCbp);
   const [filing, setFiling] = useState<Filing>('together');
   const [showGiveUp, setShowGiveUp] = useState(false);
   const [givingUp, setGivingUp] = useState(false);
@@ -700,7 +701,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Every message sent to CBP and CBP's answers. */}
-          {(isNative || doc.cargoRelease) && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(explained)?.kind === 'cbp'} />}
+          {(isNative || doc.cargoRelease) && <EntryCbpTimeline entryId={doc.id} payload={answeredPayload(doc)} explainedAbove={standingError(explained)?.kind === 'cbp'} documents={canSendDocuments} />}
           {/* What FDA (or another agency) decided, as CBP passed it on. */}
           {(isNative || doc.cargoRelease) && <EntryAgencyStatus entryId={doc.id} />}
 

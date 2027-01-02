@@ -13,6 +13,7 @@ vi.mock('../../../config/database.js', () => ({ prisma }));
 vi.mock('../../notifications.js', () => ({ notifyOrThrow: notify, notifyIn: async (_db: unknown, event: unknown) => { notify(event); return () => {}; } }));
 vi.mock('../../../config/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
+import { env } from '../../../config/env.js';
 import { applyEntryStatusNotice } from '../entryStatusNotices.js';
 import type { ResponseSummary } from '../responses.js';
 
@@ -85,6 +86,11 @@ describe('applyEntryStatusNotice', () => {
     await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('96', 'DOCUMENT REQUIRED', { documentType: 'CI    ' })) });
     expect(notify.mock.calls[0][0]).toMatchObject({ title: 'CBP needs a document for entry S7P00006102' });
     expect(notify.mock.calls[0][0].message).toMatch(/document type CI/);
+    expect(notify.mock.calls[0][0].linkUrl).toBe('/abi-documents/d1');
+    vi.spyOn(env, 'DIS_NATIVE', 'get').mockReturnValue('staff');
+    await applyEntryStatusNotice({ number: null, docId: 'd1', summary: so(n('96', 'DOCUMENT REQUIRED'), n('03', 'HOLD INTACT')) });
+    expect(notify.mock.calls.slice(1).map(([e]) => e.linkUrl)).toEqual(['/abi-documents/d1#documents', '/abi-documents/d1']);
+    vi.restoreAllMocks();
   });
 
   it('gives CBP\'s reason when it rejects a cancellation request', async () => {

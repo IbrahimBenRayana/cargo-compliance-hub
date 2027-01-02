@@ -62,6 +62,7 @@ const { prisma, db, send, n, w, b, isfNotify, filer, cfg } = vi.hoisted(() => {
     htsRateLine: { findMany: vi.fn(async () => []) },
   };
   prisma.cargoRelease = { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), updateMany: vi.fn(async () => ({ count: 0 })) };
+  prisma.disSubmission = { findMany: vi.fn(async () => []) };
   prisma.$queryRaw = vi.fn(async () => [{ scope: 'OFF', emergencySend: false }]);
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
   return {
@@ -91,7 +92,7 @@ vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: async (x:
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: () => ({ districtPortOfEntry: '2704' }) }));
 vi.mock('../../../abi-engine/validate/entrySummary.js', () => ({ validateEntrySummary: () => [] }));
-vi.mock('../../../abi-engine/ae/builder.js', () => ({ buildEntrySummary: () => ['AE10'] }));
+vi.mock('../../../abi-engine/ae/builder.js', () => ({ buildEntrySummary: () => ['AE10'], MAX_CARGO_REFERENCES: 4 }));
 vi.mock('../../../abi-engine/isf/fromFiling.js', () => ({ mapFilingToIsfInput: () => ({ importer: { number: '12-345678900' } }) }));
 vi.mock('../../../abi-engine/isf/builder.js', () => ({ buildIsf: () => ['SF10'] }));
 vi.mock('../currency.js', async (orig) => ({

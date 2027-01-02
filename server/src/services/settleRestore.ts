@@ -173,6 +173,9 @@ async function putBackSend(copy: Sent, say: (line: string) => void): Promise<voi
       },
     });
     if (priorState) await closeUndone(db, copy, priorState);
+    // The documents this correction named (dis/references.ts): their own copies are from before it.
+    const named = copy.entityType === 'abi_document' ? [...(transmission.wireText ?? '').matchAll(/^SE20DIS(\S+)/gm)].map((m) => m[1]) : [];
+    if (named.length > 0) await db.disSubmission.updateMany({ where: { abiDocumentId: copy.entityId!, reference: { in: named } }, data: { carriedBy: copy.id } });
   };
   let gaveUp: string[] = [];
   try {

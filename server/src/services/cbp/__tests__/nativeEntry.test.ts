@@ -10,6 +10,7 @@ const { prisma, filer, engine, transmit, gate, cfg, flags } = vi.hoisted(() => (
     htsRateLine: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     cbpTransmission: { findUnique: vi.fn() },
     cargoRelease: { findUnique: vi.fn(async () => null) },
+    disSubmission: { findMany: vi.fn(async () => []) },
   },
   filer: { loadOrgCbpConfig: vi.fn(), checkEntryFiler: vi.fn() },
   engine: {
@@ -35,7 +36,7 @@ vi.mock('../../../abi-engine/duty/engine.js', () => ({ enrichWithDuty: engine.en
 vi.mock('../../../abi-engine/refdata/dbRateSource.js', () => ({ DbHtsRateSource: class {} }));
 vi.mock('../../../abi-engine/payload/toAeInput.js', () => ({ toAeEntrySummaryInput: engine.toAeEntrySummaryInput }));
 vi.mock('../../../abi-engine/validate/entrySummary.js', () => ({ validateEntrySummary: engine.validateEntrySummary }));
-vi.mock('../../../abi-engine/ae/builder.js', () => ({ buildEntrySummary: engine.buildEntrySummary }));
+vi.mock('../../../abi-engine/ae/builder.js', () => ({ buildEntrySummary: engine.buildEntrySummary, MAX_CARGO_REFERENCES: 4 }));
 vi.mock('../nativeTransmit.js', () => transmit);
 vi.mock('../iorDeclaration.js', () => gate);
 vi.mock('../transport.js', () => ({ cbpTransport: {}, cbpTrafficConfig: cfg }));

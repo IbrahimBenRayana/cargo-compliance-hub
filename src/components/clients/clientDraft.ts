@@ -1,11 +1,16 @@
 /** The form's own copy of a client: plain text in every box. */
 import { canonicalIorNumber } from '@/components/abi-wizard/validators';
-import type { Client, ClientInput, ImporterNumberType, LegalForm } from '@/types/client';
+import type { AchMethod, Client, ClientInput, ImporterNumberType, LegalForm } from '@/types/client';
 
 export interface NumberRow { key: string; id?: string; number: string; nameOnFile: string; isMain: boolean }
 export interface ContactRow { key: string; name: string; role: string; email: string; phone: string }
 const TEXT = ['name', 'notes', 'address1', 'address2', 'city', 'state', 'postalCode', 'country', 'residentAgent', 'paymentType', 'payerUnitNumber', 'form5106Date'] as const;
-export type ClientDraft = Record<(typeof TEXT)[number], string> & { legalForm: string; nonResident: boolean; form5106: '' | 'yes' | 'no'; numbers: NumberRow[]; contacts: ContactRow[] };
+type YesNo = '' | 'yes' | 'no';
+/** How the payer pays CBP statements. Null: the form does not show it, and the save leaves it as it is. */
+export interface PayDraft { achMethod: string; pms: YesNo; statementBranch: string; refund: YesNo; brokerPays: boolean }
+export type ClientDraft = Record<(typeof TEXT)[number], string> & { legalForm: string; nonResident: boolean; form5106: YesNo; numbers: NumberRow[]; contacts: ContactRow[]; pay: PayDraft | null };
+const yesNo = (v: boolean | null | undefined): YesNo => (v == null ? '' : v ? 'yes' : 'no');
+const fromYesNo = (v: YesNo) => (v === '' ? null : v === 'yes');
 
 let rows = 0;
 /** Names a row while the form is open, so removing one does not mix up the others. */
@@ -13,7 +18,8 @@ const key = () => `row-${++rows}`;
 export const newNumber = (isMain: boolean): NumberRow => ({ key: key(), number: '', nameOnFile: '', isMain });
 export const newContact = (): ContactRow => ({ key: key(), name: '', role: '', email: '', phone: '' });
 
-export function draftOf(client?: Client): ClientDraft {
+/** `statements`: the form shows how the payer pays statements (CBP_STATEMENTS). */
+export function draftOf(client?: Client, statements = false): ClientDraft {
   return {
     ...(Object.fromEntries(TEXT.map((k) => [k, client?.[k] ?? (k === 'country' && !client ? 'US' : '')])) as Record<(typeof TEXT)[number], string>),
     legalForm: client?.legalForm ?? '',
@@ -21,6 +27,10 @@ export function draftOf(client?: Client): ClientDraft {
     form5106: client?.form5106OnFile == null ? '' : client.form5106OnFile ? 'yes' : 'no',
     numbers: client ? client.numbers.map((n) => ({ key: key(), id: n.id, number: n.number, nameOnFile: n.nameOnFile ?? '', isMain: n.isMain })) : [newNumber(true)],
     contacts: client?.contacts.map((c) => ({ key: key(), name: c.name, role: c.role ?? '', email: c.email ?? '', phone: c.phone ?? '' })) ?? [],
+    pay: statements ? {
+      achMethod: client?.achMethod ?? '', pms: yesNo(client?.pmsEnrolled), statementBranch: client?.statementBranch ?? '',
+      refund: yesNo(client?.achRefundSetUp), brokerPays: client?.brokerPaysStatements ?? false,
+    } : null,
   };
 }
 
@@ -33,7 +43,7 @@ const blank = (row: object) => Object.entries(row).every(([k, v]) => k === 'key'
 export function inputOf(draft: ClientDraft): { input: ClientInput; rows: { numbers: string[]; contacts: string[] } } {
   const numbers = draft.numbers.filter((n) => !blank(n));
   const contacts = draft.contacts.filter((c) => !blank(c));
-  const { legalForm, nonResident, form5106, numbers: _n, contacts: _c, ...text } = draft;
+  const { legalForm, nonResident, form5106, numbers: _n, contacts: _c, pay, ...text } = draft;
   return {
     input: {
       ...(Object.fromEntries(Object.entries(text).map(([k, v]) => [k, v.trim() || null])) as unknown as Omit<ClientInput, 'numbers' | 'contacts'>),
@@ -46,6 +56,10 @@ export function inputOf(draft: ClientDraft): { input: ClientInput; rows: { numbe
       form5106Date: form5106 === 'yes' ? draft.form5106Date || null : null,
       numbers: numbers.map((n) => ({ ...(n.id && { id: n.id }), number: n.number.trim(), nameOnFile: n.nameOnFile.trim() || null, isMain: n.isMain })),
       contacts: contacts.map((c) => ({ name: c.name.trim(), role: c.role.trim() || null, email: c.email.trim() || null, phone: c.phone.trim() || null })),
+      ...(pay && {
+        achMethod: (pay.achMethod || null) as AchMethod | null, pmsEnrolled: fromYesNo(pay.pms), statementBranch: pay.statementBranch.trim().toUpperCase() || null,
+        achRefundSetUp: fromYesNo(pay.refund), brokerPaysStatements: pay.brokerPays,
+      }),
     },
     rows: { numbers: numbers.map((n) => n.key), contacts: contacts.map((c) => c.key) },
   };

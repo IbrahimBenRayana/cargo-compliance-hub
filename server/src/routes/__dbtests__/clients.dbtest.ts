@@ -36,7 +36,7 @@ describe('adding a client', () => {
     const b = await broker();
     const entered = {
       name: ' Acme Imports ', legalForm: 'LLC', notes: 'Calls on Mondays', address1: '1 Main St', address2: '', city: 'Austin', state: 'TX', postalCode: '78701', country: 'us',
-      nonResident: true, residentAgent: 'Agent Co, 2 Main St', paymentType: '7', payerUnitNumber: '123456', form5106OnFile: true, form5106Date: '2026-03-01',
+      nonResident: true, residentAgent: 'Agent Co, 2 Main St', paymentType: '7', form5106OnFile: true, form5106Date: '2026-03-01',
       numbers: [one('123456789', { nameOnFile: 'ACME IMPORTS LLC' }), one(ANI, { isMain: true })], contacts: [{ name: 'Ann', email: 'ann@example.test' }, { name: 'Bob', role: 'Import manager', phone: '555 0100' }],
     };
     const { status, body } = await create(b, entered);

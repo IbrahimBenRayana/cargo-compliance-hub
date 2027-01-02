@@ -110,8 +110,8 @@ async function storePaper(entry: { id: string; orgId: string; userId: string }) 
   const document = await prisma.document.create({ data: { orgId: entry.orgId, uploadedById: entry.userId, fileName: 'invoice.pdf', fileType: 'application/pdf', fileSizeBytes: bytes.length, storagePath: path.basename(file), documentType: 'commercial_invoice', sha256: sha256(bytes), links: { create: { entityType: 'abi_document', entityId: entry.id } } } });
   return { bytes, file, document };
 }
-const sendPaper = (entry: { id: string; orgId: string; userId: string }, documentId: string, submissionId = randomUUID()) =>
-  sendDocument({ id: entry.userId, orgId: entry.orgId, isPlatformAdmin: false } as never, entry.id, { submissionId, documentId, label: 'COMMERCIAL_INVOICE', agencies: [], request: { kind: 'unsolicited' } } as never, {} as never);
+const sendPaper = (entry: { id: string; orgId: string; userId: string }, documentId: string, submissionId = randomUUID(), over: object = {}) =>
+  sendDocument({ id: entry.userId, orgId: entry.orgId, isPlatformAdmin: false } as never, entry.id, { submissionId, documentId, label: 'COMMERCIAL_INVOICE', agencies: [], request: { kind: 'unsolicited' }, ...over } as never, {} as never);
 
 describe('a document sent to CBP since the backup', () => {
   const onFile = async () => {
@@ -135,6 +135,23 @@ describe('a document sent to CBP since the backup', () => {
       expect((await sendsOf(submissionId)).map((t) => [t.id, t.userDataTag])).toEqual([[tx.id, tx.userDataTag]]);
       expect(await sendPaper(entry, document.id)).toMatchObject({ httpStatus: 409, body: { code: 'DIS_ALREADY_SENT' } });
       expect(said.filter((l) => /^(FILE NOT HERE|NOT PUT BACK)/.test(l) && l.includes(document.fileName))).toEqual([]);
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  it('is still known to be named by the correction sent after it', async () => {
+    const entry = await onFile();
+    await prisma.abiDocument.update({ where: { id: entry.id }, data: { releaseRequested: true, cargoReleaseStatus: 'ACCEPTED', acceptedVersion: { payload: entry.payload, releaseRequested: true } as never } });
+    const { file, document } = await storePaper(entry);
+    try {
+      await backUp();
+      const submissionId = randomUUID();
+      expect(await sendPaper(entry, document.id, submissionId, { forCorrection: true })).toMatchObject({ httpStatus: 202 });
+      const correction = await transmitEntryNative({ docId: entry.id, orgId: entry.orgId, userId: entry.userId, action: 'REPLACE', acknowledgeWarnings: true });
+      expect(correction.httpStatus, JSON.stringify(correction.body)).toBe(202);
+      const [tx] = await sendsOf(entry.id);
+      await loseServerAndRestore();
+      await settle();
+      expect(await prisma.disSubmission.findUniqueOrThrow({ where: { id: submissionId } })).toMatchObject({ carriedBy: tx.id });
     } finally { fs.rmSync(file, { force: true }); }
   });
 

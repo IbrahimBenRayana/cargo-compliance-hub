@@ -1,4 +1,5 @@
 export type ImporterNumberType = 'EI' | 'ANI' | '34';
+export type AchMethod = 'DEBIT' | 'CREDIT' | 'NONE';
 export type LegalForm = 'CORPORATION' | 'LLC' | 'PARTNERSHIP' | 'SOLE_PROPRIETOR' | 'INDIVIDUAL' | 'OTHER';
 
 export interface ClientContact { name: string; role: string | null; email: string | null; phone: string | null }
@@ -19,16 +20,25 @@ export interface Client {
   nonResident: boolean;
   residentAgent: string | null;
   paymentType: string | null;
+  /** Shown as ••••12: the server never sends the whole number. Sent back as it came, it is kept. */
   payerUnitNumber: string | null;
   form5106OnFile: boolean | null;
   form5106Date: string | null;
+  /** How the payer pays CBP statements (docs/specs/cbp-ach.md). Null: not stated. */
+  achMethod: AchMethod | null;
+  pmsEnrolled: boolean | null;
+  statementBranch: string | null;
+  achRefundSetUp: boolean | null;
+  brokerPaysStatements: boolean;
   /** Main number first. A viewer gets all but the last four digits hidden. */
   numbers: Array<{ id: string; number: string; numberType: ImporterNumberType; nameOnFile: string | null; isMain: boolean }>;
   contacts: Array<ClientContact & { id: string }>;
 }
 
 /** What the form sends; the server cleans and checks it. */
-export type ClientInput = Omit<Client, 'id' | 'version' | 'archivedAt' | 'numbers' | 'contacts'> & {
+export type ClientInput = Omit<Client, 'id' | 'version' | 'archivedAt' | 'numbers' | 'contacts' | 'achMethod' | 'pmsEnrolled' | 'statementBranch' | 'achRefundSetUp' | 'brokerPaysStatements'>
+  // Left out by a form that does not show them: kept as they are.
+  & Partial<Pick<Client, 'achMethod' | 'pmsEnrolled' | 'statementBranch' | 'achRefundSetUp' | 'brokerPaysStatements'>> & {
   numbers: Array<{ id?: string; number: string; nameOnFile: string | null; isMain: boolean }>;
   contacts: ClientContact[];
 };

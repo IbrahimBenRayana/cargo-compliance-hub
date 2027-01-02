@@ -13,7 +13,7 @@ export function Proposed({ of }: { of: NonNullable<ApprovalPast['proposed']> }) 
     <div className="mt-2 space-y-1.5 text-[13px]">
       {about && <p><span className="font-medium">{about.label}{about.scope ? `, ${about.scope}` : ''}.</span> Occurred {stamp(event.occurredAt)}.</p>}
       {document && (
-        <p className="break-words"><span className="font-medium">{document.name}:</span> {document.fileName}{document.replaces ? ', in place of one CBP has' : ''}.{document.request === 'UNSOLICITED' ? '' : document.request === 'UNKNOWN' ? ' CBP asked for it.' : ` CBP asked for it: ${document.request}.`}{!!document.agencyNames?.length && <> <span className="font-medium">Also for:</span> {document.agencyNames.join(', ')}.</>}</p>
+        <p className="break-words"><span className="font-medium">{document.name}:</span> {document.fileName}{document.replaces ? ', in place of one CBP has' : ''}.{document.request === 'UNSOLICITED' ? '' : document.request === 'UNKNOWN' ? ' CBP asked for it.' : ` CBP asked for it: ${document.request}.`}{document.forCorrection ? ' The next correction of the entry names it.' : ''}{!!document.agencyNames?.length && <> <span className="font-medium">Also for:</span> {document.agencyNames.join(', ')}.</>}</p>
       )}
       {amendment && <p><span className="font-medium">Reason for CBP:</span> {AMENDMENT_OPTIONS.find((o) => o.code === amendment)?.label ?? amendment}</p>}
       {changes.length > 0 && (

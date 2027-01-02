@@ -4,11 +4,13 @@
  * audit text never carry a Social Security number, and a viewer sees only the
  * last four digits of any number.
  */
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { canonicalImporterNumber } from '../../abi-engine/records/importerNumber.js';
 import { prisma } from '../../config/database.js';
 import { isStale, STALE } from '../editRecord.js';
+import { clientOwner, currentPun, isMasked, maskedPun, NO_PUN, PUN_PATTERN, sealPun } from '../cbp/payer.js';
 
 export interface Actor { id: string; orgId: string; role: string }
 export interface Answer { httpStatus: number; body: unknown }
@@ -37,7 +39,17 @@ export const clientSchema = z.object({
   nonResident: z.boolean().default(false),
   residentAgent: text(500),
   paymentType: z.enum(['1', '2', '3', '5', '6', '7', '8']).nullish().transform((v) => v ?? null),
-  payerUnitNumber: z.string().trim().regex(/^(\d{6})?$/, 'A payer unit number has 6 digits.').nullish().transform((v) => v || null),
+  // Left out, or sent back as the ••••12 it was shown as: kept. Empty: cleared.
+  payerUnitNumber: z.string().trim().nullish()
+    .refine((v) => !v || isMasked(v) || PUN_PATTERN.test(v), 'A payer unit number has 6 digits.')
+    .transform((v) => (v === undefined || isMasked(v) ? undefined : v || null)),
+  // Statement payment details (docs/specs/cbp-ach.md): left out, kept as they are.
+  achMethod: z.enum(['DEBIT', 'CREDIT', 'NONE']).nullable().optional(),
+  pmsEnrolled: z.boolean().nullable().optional(),
+  statementBranch: z.string().trim().toUpperCase().regex(/^([A-Z0-9]{2})?$/, 'A statement branch has 2 letters or digits.').nullable().optional()
+    .transform((v) => (v === undefined ? undefined : v || null)),
+  achRefundSetUp: z.boolean().nullable().optional(),
+  brokerPaysStatements: z.boolean().optional(),
   form5106OnFile: z.boolean().nullish().transform((v) => v ?? null),
   form5106Date: z.string().date('Enter a date.').nullish().transform((v) => (v ? new Date(v) : null)),
   numbers: z.array(z.object({
@@ -79,9 +91,10 @@ type Full = Prisma.ClientGetPayload<{ include: typeof WITH }>;
 const shownTo = (actor: Actor, number: string) => (actor.role === 'viewer' ? maskNumber(number) : number);
 
 function view(client: Full, actor: Actor) {
-  const { orgId: _org, createdById: _by, numbers, contacts, form5106Date, lastEditor: _editor, ...rest } = client;
+  const { orgId: _org, createdById: _by, numbers, contacts, form5106Date, lastEditor: _editor, legacyPayerUnitNumber: _clear, payerUnitNumberEnc: _sealed, payerUnitNumberLast2, ...rest } = client;
   return {
     ...rest,
+    payerUnitNumber: maskedPun(payerUnitNumberLast2),
     form5106Date: form5106Date?.toISOString().slice(0, 10) ?? null,
     numbers: numbers.map((n) => ({ id: n.id, number: shownTo(actor, n.number), numberType: n.numberType, nameOnFile: n.nameOnFile, isMain: n.isMain })),
     contacts: contacts.map(({ id, name, role, email, phone }) => ({ id, name, role, email, phone })),
@@ -218,17 +231,24 @@ const cameAndWent = (before: string[], next: string[]) => {
   return { ...(added.length > 0 && { numbersAdded: added }), ...(removed.length > 0 && { numbersRemoved: removed }) };
 };
 
+/** The PUN lets CBP debit the payer's account: only an owner or admin sets, changes or clears it. */
+const MAY_SET_PUN = ['owner', 'admin'];
+const PUN_MESSAGE = 'Only an owner or admin can set, change or clear the payer unit number.';
+const PUN_NOT_ALLOWED: Answer = { httpStatus: 403, body: { error: PUN_MESSAGE, code: 'PUN_NOT_ALLOWED', issues: [{ field: 'client.payerUnitNumber', message: PUN_MESSAGE }] } };
+
 /** Which screen saves: when its answer got lost, it can save again (editRecord.ts). */
 export interface Saving { id?: string; version?: number; editor?: string }
 
 /** `more` goes into the audit entry. */
 export async function insertClient(tx: Prisma.TransactionClient, actor: Actor, input: ClientInput, by: Saving, more: object = {}): Promise<Answer> {
-  const { numbers: _numbers, contacts, ...fields } = input;
+  const { numbers: _numbers, contacts, payerUnitNumber, ...fields } = input;
+  if (payerUnitNumber && !MAY_SET_PUN.includes(actor.role)) return PUN_NOT_ALLOWED;
   const taken = await takenBy(tx, actor.orgId, input);
   if (taken) return taken;
+  const id = by.id ?? randomUUID();
   const client = await tx.client.create({
     data: {
-      ...fields, ...(by.id && { id: by.id }), lastEditor: by.editor ?? null, orgId: actor.orgId, createdById: actor.id,
+      ...fields, ...(payerUnitNumber && sealPun(clientOwner(id), payerUnitNumber)), id, lastEditor: by.editor ?? null, orgId: actor.orgId, createdById: actor.id,
       numbers: { create: numberRows(input) },
       contacts: { create: contacts.map((c, position) => ({ ...c, position })) },
     },
@@ -265,7 +285,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Saves the whole client as the screen has it, unless somebody saved it since. */
 export async function updateClient(actor: Actor, id: string, by: Saving, input: ClientInput): Promise<Answer> {
-  const { numbers: _numbers, contacts, ...fields } = input;
+  const { numbers: _numbers, contacts, payerUnitNumber, ...fields } = input;
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM clients WHERE id = ${id}::uuid AND org_id = ${actor.orgId}::uuid FOR UPDATE`;
     const before = await tx.client.findFirst({ where: { id, orgId: actor.orgId }, include: WITH });
@@ -276,8 +296,12 @@ export async function updateClient(actor: Actor, id: string, by: Saving, input: 
     const pick = (list: typeof next) => list.map(({ number, numberType, nameOnFile, isMain }) => ({ number, numberType, nameOnFile, isMain })).sort((a, b) => a.number.localeCompare(b.number));
     const numbersChanged = !same(pick(before.numbers), pick(next));
     const contactsChanged = !same(before.contacts.map(({ name, role, email, phone }) => ({ name, role, email, phone })), contacts.map(({ name, role, email, phone }) => ({ name, role, email, phone })));
+    const punChanged = payerUnitNumber !== undefined && payerUnitNumber !== currentPun(clientOwner(id), before.payerUnitNumberEnc);
+    if (punChanged && !MAY_SET_PUN.includes(actor.role)) return PUN_NOT_ALLOWED;
     const changed = [
-      ...Object.keys(fields).filter((key) => !same(before[key as keyof typeof fields], fields[key as keyof typeof fields])),
+      // A field the screen left out stays as it is.
+      ...Object.keys(fields).filter((key) => fields[key as keyof typeof fields] !== undefined && !same(before[key as keyof typeof fields], fields[key as keyof typeof fields])),
+      ...(punChanged ? ['payerUnitNumber'] : []),
       ...(numbersChanged ? ['numbers'] : []), ...(contactsChanged ? ['contacts'] : []),
     ];
     if (changed.length === 0) return { httpStatus: 200, body: { client: view(before, actor) } };
@@ -308,7 +332,8 @@ export async function updateClient(actor: Actor, id: string, by: Saving, input: 
       await tx.clientContact.deleteMany({ where: { clientId: id } });
       await tx.clientContact.createMany({ data: contacts.map((c, position) => ({ ...c, clientId: id, position })) });
     }
-    const client = await tx.client.update({ where: { id }, data: { ...fields, version: { increment: 1 }, lastEditor: by.editor ?? null }, include: WITH });
+    const pun = punChanged ? (payerUnitNumber ? sealPun(clientOwner(id), payerUnitNumber) : NO_PUN) : {};
+    const client = await tx.client.update({ where: { id }, data: { ...fields, ...pun, version: { increment: 1 }, lastEditor: by.editor ?? null }, include: WITH });
     await audit(tx, actor, id, 'updated', client.name, { changed, ...cameAndWent(before.numbers.map((n) => n.number), wanted) });
     return { httpStatus: 200, body: { client: view(client, actor) } };
   }, PATIENT);

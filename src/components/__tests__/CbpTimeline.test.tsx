@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { summarizeResponse } from '../../../server/src/services/cbp/responses';
@@ -146,6 +147,19 @@ describe('EntryCbpTimeline', () => {
     expect(rows.map((li) => `${li.querySelector('[data-code]')!.textContent} ${li.querySelector('time')!.textContent}`)).toEqual(EXPECTED);
     // The date shows once, not again inside CBP's text.
     expect(view.container.textContent).not.toMatch(/From CBP,/);
+  });
+
+  it('links a notice that asks for a document to where one is sent, once that is open', async () => {
+    const c = (source: string, code: string) => ({ source, code, narrative: `${source} ${code}`, date: '122826', blocking: false, audience: 'filer' });
+    const conditions = [c('entry-summary-status', '2'), c('entry-summary-status', '3'), c('cargo-release-status', '84'), c('cargo-release-status', '98')];
+    entryActivity.mockReset().mockResolvedValue(activityOf({}, [{ id: 'm1', application: 'SO', receivedAt: '2026-12-28T08:00:00Z', parsed: { application: 'SO', verdict: 'INFO', keys: {}, conditions } }]));
+    const page = (documents: boolean) => render(<MemoryRouter initialEntries={['/abi-documents/d1']}><QueryClientProvider client={new QueryClient()}><EntryCbpTimeline entryId="d1" documents={documents} /></QueryClientProvider></MemoryRouter>);
+    const on = page(true);
+    expect((await on.findAllByRole('link', { name: 'Send documents' })).map((a) => a.getAttribute('href'))).toEqual(Array(2).fill('/abi-documents/d1#documents'));
+    on.unmount();
+    const off = page(false);
+    await off.findByText('CBP activity');
+    expect(off.queryByRole('link', { name: 'Send documents' })).toBeNull();
   });
 
   it('keeps the errors of one answer in the order CBP listed them', async () => {

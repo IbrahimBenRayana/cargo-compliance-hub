@@ -1,4 +1,6 @@
+import { formatDay } from '@/lib/calendarDay';
 import type { FilingDocuments } from '@/types/documents';
+import type { CbpRequest } from '@/types/documentsToCbp';
 
 export const DOCUMENT_TYPES: Record<string, string> = {
   commercial_invoice: 'Commercial invoice', packing_list: 'Packing list', bol: 'Bill of lading', certificate_of_origin: 'Certificate of origin',
@@ -22,3 +24,7 @@ export function refusalOf(files: File[]): string {
   const empty = files.find((f) => f.size === 0);
   return empty ? `${empty.name} is empty.` : '';
 }
+
+/** "the invoices, Dec 28, 2026, request S7P00006102" */
+export const requestWords = (r: CbpRequest) =>
+  [r.what, r.otherType && `document type ${r.otherType}`, r.askedOn && formatDay(r.askedOn), r.number && `request ${r.number}`].filter(Boolean).join(', ');
