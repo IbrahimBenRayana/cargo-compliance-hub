@@ -7,7 +7,8 @@
  *                file name too, and when that does not settle it our staff read it
  *
  * They can come twice, late, or the review first. A review outranks a
- * validation, and "under review" never replaces a decision.
+ * validation, "under review" never replaces a decision, and a review never
+ * replaces one that CBP wrote after it.
  */
 import type { CbpTransmission, Prisma } from '@prisma/client';
 import { disLabel, DisReadError, readDisAnswer, type DisAnswer } from '../../abi-engine/dis/index.js';
@@ -18,6 +19,10 @@ import { canonicaliseEntryNumber } from '../abiDocumentMapper.js';
 import { notifyIn } from '../notifications.js';
 
 export const DIS_ENTITY = 'dis_submission';
+
+/** CBP has this send, or may have it: also what our staff did not find there and CBP answered after all. */
+export const reachedCbp = (s: { status: string; lastError: string | null }): boolean =>
+  s.status !== 'FAILED' && (s.status !== 'NOT_RECEIVED' || s.lastError === ANSWERED_AFTER_ALL);
 
 function read(text: string): DisAnswer | null {
   try {
@@ -37,6 +42,7 @@ export function disEnvelopeKeys(lines: string[], text?: string): { application: 
 }
 
 const DECIDED = ['ACCEPTED', 'REJECTED'];
+const DAY = 86_400_000;
 
 /** What the answer makes of the submission, and of its send. Null: it says neither yes nor no. */
 function verdictOf(answer: DisAnswer): { state: string; send: 'ACCEPTED' | 'REJECTED'; texts: string[] } | null {
@@ -49,6 +55,15 @@ function verdictOf(answer: DisAnswer): { state: string; send: 'ACCEPTED' | 'REJE
   const texts = [...new Set(levels.flatMap((l) => l.texts))];
   if (levels.some((l) => l.status === 'FAILED')) return { state: 'REFUSED', send: 'REJECTED', texts };
   return levels.every((l) => l.status === 'PASSED') ? { state: 'RECEIVED', send: 'ACCEPTED', texts } : null;
+}
+
+/** Whether CBP said the opposite about this send before. */
+async function saidOtherwise(db: Prisma.TransactionClient, sendId: string, now: 'ACCEPTED' | 'REJECTED'): Promise<boolean> {
+  const before = await db.cbpInboundMessage.findMany({ where: { transmissionId: sendId, application: DIS_APPLICATION }, select: { parsed: true } });
+  return before.some(({ parsed }) => {
+    const verdict = (parsed as { verdict?: string } | null)?.verdict;
+    return !!verdict && verdict !== 'UNCLEAR' && (verdict === 'REFUSED') !== (now === 'REJECTED');
+  });
 }
 
 async function findSend(db: Prisma.TransactionClient, environment: string, answer: DisAnswer): Promise<CbpTransmission | null> {
@@ -88,29 +103,37 @@ export async function disHandler(row: InboundRow): Promise<InboundMatch | null> 
     const send = await db.cbpTransmission.findUniqueOrThrow({ where: { id: found.id } });
     if (send.status === 'QUEUED') throw new NotYetError('The document is still being sent; this answer waits until that is settled');
     if (send.status === 'FAILED') return null;
-    if (send.status === 'NOT_RECEIVED') {
-      // CBP answers what our staff found it did not have: nothing changes, and they are alerted (unanswered.ts).
-      await db.cbpTransmission.update({ where: { id: send.id }, data: { lastError: ANSWERED_AFTER_ALL } });
-      return { entityType: 'cbp_transmission', entityId: send.id, transmissionId: send.id };
-    }
 
     const verdict = verdictOf(answer);
     const at = row.receivedAt ?? new Date();
+    const apply = async (id: string, v: NonNullable<typeof verdict>) => {
+      const review = answer.kind === 'review';
+      // A clock that is far ahead would shut out every later review.
+      const wrote = answer.sentAt && answer.sentAt.getTime() < at.getTime() + DAY ? answer.sentAt : undefined;
+      const { count } = await db.disSubmission.updateMany({
+        where: {
+          id, state: review ? (v.state === 'UNDER_REVIEW' ? { notIn: DECIDED } : undefined) : 'WAITING',
+          ...(review && wrote && { OR: [{ reviewedAt: null }, { reviewedAt: { lte: wrote } }] }),
+        },
+        data: { state: v.state, cbpTexts: v.texts, ...(review ? { reviewedAt: wrote ?? at } : { validatedAt: at }) },
+      });
+      if (count > 0 && (v.state === 'REFUSED' || v.state === 'REJECTED')) tell = await tellBroker(db, id, v.state, v.texts);
+    };
+    if (send.status === 'NOT_RECEIVED') {
+      // CBP answers what our staff found it did not have: they are alerted (unanswered.ts), and what it says of the document counts.
+      await db.cbpTransmission.update({ where: { id: send.id }, data: { lastError: ANSWERED_AFTER_ALL } });
+      if (verdict) await apply(found.entityId, verdict);
+      return { entityType: 'cbp_transmission', entityId: send.id, transmissionId: send.id, parsed: { verdict: verdict?.state ?? 'UNCLEAR', texts: verdict?.texts ?? [] } };
+    }
     // Neither yes nor no, or CBP contradicting itself about the send, is for our staff to read (UNCLEAR in unanswered.ts).
-    const contradicts = verdict !== null && ['ACCEPTED', 'REJECTED'].includes(send.status) && send.status !== verdict.send;
+    // A clear answer settles one that was only unclear.
+    const contradicts = verdict !== null && (['ACCEPTED', 'REJECTED'].includes(send.status) ? send.status !== verdict.send : send.status === 'CONDITIONAL' && await saidOtherwise(db, send.id, verdict.send));
     if (!verdict || contradicts) {
       await db.cbpTransmission.updateMany({ where: { id: send.id }, data: { status: 'CONDITIONAL', respondedAt: send.respondedAt ?? at } });
     } else {
-      await db.cbpTransmission.updateMany({ where: { id: send.id, status: { in: ['SENT', 'UNKNOWN'] } }, data: { status: verdict.send, respondedAt: at, lastError: null } });
+      await db.cbpTransmission.updateMany({ where: { id: send.id, status: { in: ['SENT', 'UNKNOWN', 'CONDITIONAL'] } }, data: { status: verdict.send, respondedAt: at, lastError: null } });
     }
-    if (verdict) {
-      const review = answer.kind === 'review';
-      const { count } = await db.disSubmission.updateMany({
-        where: { id: found.entityId, state: review ? (verdict.state === 'UNDER_REVIEW' ? { notIn: DECIDED } : undefined) : 'WAITING' },
-        data: { state: verdict.state, cbpTexts: verdict.texts, ...(review ? { reviewedAt: at } : { validatedAt: at }) },
-      });
-      if (count > 0 && (verdict.state === 'REFUSED' || verdict.state === 'REJECTED')) tell = await tellBroker(db, found.entityId, verdict.state, verdict.texts);
-    }
+    if (verdict) await apply(found.entityId, verdict);
     return { entityType: DIS_ENTITY, entityId: found.entityId, transmissionId: send.id, parsed: { verdict: verdict?.state ?? 'UNCLEAR', texts: verdict?.texts ?? [] } };
   });
   tell();

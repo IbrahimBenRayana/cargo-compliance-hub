@@ -33,6 +33,11 @@ describe('the requests of CBP', () => {
     expect(requestsIn([uc('2'), uc('2', { date: '123026', requestNumber: NO }), uc('2'), uc('2', { date: '123026', requestNumber: NO })])).toHaveLength(1);
   });
 
+  it('of an officer on the same day and under the same number are two when the words differ', () => {
+    const asked = (guidance: string) => { const m = uc('2', { requestNumber: NO, manual: true }); return { ...m, parsed: { ...m.parsed, conditions: [{ guidance }] } }; };
+    expect(requestsIn([asked('Send page 1.'), asked('Send page 2.'), asked('Send page 1.')])).toHaveLength(2);
+  });
+
   it('of an officer are new ones, also after one of the system', () => {
     expect(requestsIn([uc('2'), uc('2', { date: '123026', requestNumber: NO, manual: true })])).toHaveLength(2);
     expect(requestsIn([uc('2', { requestNumber: NO, manual: true }), uc('2', { date: '123026', requestNumber: NO, manual: true })])).toHaveLength(2);

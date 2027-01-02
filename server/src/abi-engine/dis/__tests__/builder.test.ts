@@ -118,3 +118,10 @@ describe('DIS_LABELS', () => {
     for (const label of ['CBPF_28', 'CBPF_29', 'GENERIC_DOCUMENT', 'NOTICE_OF_DETENTION', 'PHYTOSANITARY_CERTIFICATE']) expect(disLabel(label)).toBeUndefined();
   });
 });
+
+it('knows its length without putting the file in, also with a name outside ASCII', () => {
+  for (const size of [1, 2, 3, 1000]) {
+    const built = buildDisMessage({ ...base, sender: { name: 'Zoë Núñez', email: 'z@example.test' } });
+    expect(built.lengthWith(size)).toBe(Buffer.byteLength(built.withFile(Buffer.alloc(size, 7))));
+  }
+});
