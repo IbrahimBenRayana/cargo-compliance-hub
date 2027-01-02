@@ -76,13 +76,13 @@ CANCELLED --reopen--> DRAFT (same in-bond number; CBP allows re-add after delete
 - **Second notify party**: before building, add our filer as an SNP on every bill in the
   `NNNNXXXNN` form (sender port + filer code), unless already present. Without it CBP sends us no
   NS (INB-29). Max four SNPs per bill; if four are already taken, refuse with a clear message.
-- **Filer identity**: one function, `resolveInbondFiler(cfg)`. Phase 1 rule: the client's own filer
-  code once their rep has approved us as service center (the entry rule), else refused. Whether
-  S7P may file in-bonds for clients is a question to CBP (email question 5); the answer changes only
-  this function.
+- **Filer identity**: one function, `resolveInbondFiler(cfg)`. The client's own filer code, once
+  their CBP client rep has approved us for in-bond (P2-4), else refused. S7P does not file in-bonds
+  for clients.
 - **Rollout and environment**: new switch `INBOND_NATIVE` (`off` / `staff` / `all`, default `off`).
   On top of it, a hard refusal to transmit when the CBP environment is `PROD` unless
-  `INBOND_PROD_ENABLED=true`. That second flag is set only after CBP changes our profile to IB = Y.
+  `INBOND_PROD_ENABLED=true`. That second flag is set only once a first client is approved for
+  in-bond, and by decision of the founder.
   Mock transport in production keeps returning "not connected", as ISF does.
 
 ### Receiving
@@ -304,6 +304,20 @@ and the document. An in-bond whose bonded carrier has none shows a warning, neve
   in-bond where it was done, with only the last four of the carrier's number.
 - Not covered: the carrier that takes over liability in a transfer or a diversion event.
 
+### P2-4 In-bond approval per client
+
+CBP approves each client for in-bond separately from entries and ISF, on a letter of intent from
+that client to its own client rep. One date for both would let a client approved only for entries
+send an in-bond.
+
+- `OrgCbpConfig.inbondApprovedAt`, set and cleared by our staff in /admin, in the company's history.
+  Empty for everyone at first: no approval is taken over from the entries date.
+- An in-bond needs this date and the client's filer code. It does not need the entries date, and
+  this date gives nothing for entries, ISF or air.
+- Without it a send is refused with `INBOND_NOT_APPROVED`, which points to Settings.
+- Settings, CBP identity, shows both approvals and the steps for the letter. The in-bond part shows
+  only to who sees in-bond sending (`INBOND_NATIVE`).
+
 ### Phase 2 tasks
 
 - [x] **T1 Event clock** (S): `abi-engine/inbond/eventClock.ts`, used by the scenarios and
@@ -319,6 +333,7 @@ and the document. An in-bond whose bonded carrier has none shows a warning, neve
 - [x] **T6 Route and button** (S).
 - [ ] *Checkpoint: review, then a pull request to staging.*
 - [x] **T7 Bond permission** (M): own pull request.
+- [x] **T8 In-bond approval per client** (M): own pull request.
 
 ## Commands
 
@@ -352,7 +367,8 @@ Vitest, the same layers as ISF:
   row before it leaves; staging first (feature branch → `staging` → staging.mycargolens.com).
 - **Ask first**: the migration above (it is in this spec for that reason); turning `INBOND_NATIVE`
   on anywhere; anything that would let in-bond reach production.
-- **Never**: transmit in-bond to the production environment before CBP sets IB = Y; claim in-bond
+- **Never**: transmit in-bond to the production environment before the client is approved for
+  in-bond there; claim in-bond
   is certified in product or marketing copy; route in-bond through any third-party gateway.
 
 ## Success criteria (Phase 1)
@@ -370,7 +386,7 @@ Vitest, the same layers as ISF:
 
 ## Open questions
 
-1. Whose filer code goes on a client's QP (CBP email question 5). Phase 1 assumes the client's.
+1. Whose filer code goes on a client's QP. Answered: the client's own (P2-4).
 2. CERT test data: bill on file, bonded carrier, in-bond number range (question 3). Scenarios read
    them from the params card, so no code change when CBP answers.
 3. Which NS dispositions should change filing status. Phase 1 acts only on 3W.

@@ -12,10 +12,10 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
 const GIVEN: Permission = { id: 'p1', version: 3, status: 'valid', own: false, givenBy: 'Ann Owner', givenOn: '2026-03-01', expiresOn: null, files: [{ id: 'd1', fileName: 'letter.pdf', size: 10, revocation: false }] };
-const show = (permission: React.ComponentProps<typeof BondPermission>['permission'], over = false, carrierId: string | undefined = '12-3456789') => {
+const show = (permission: React.ComponentProps<typeof BondPermission>['permission'], over = false, carrierId: string | undefined = '12-3456789', sent = false) => {
   const client = new QueryClient();
   const reread = vi.spyOn(client, 'invalidateQueries');
-  render(<QueryClientProvider client={client}><BondPermission filingId="f1" carrierId={carrierId} permission={permission} over={over} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><BondPermission filingId="f1" carrierId={carrierId} permission={permission} over={over} sent={sent} /></QueryClientProvider>);
   return reread;
 };
 const region = () => screen.queryByRole('region', { name: 'Permission to use the bond' });
@@ -28,6 +28,12 @@ it('warns when there is none, and says that it can still be sent', () => {
   expect(region()).toHaveTextContent('No permission on file to use this bond');
   expect(region()).toHaveTextContent('Bonded carrier 12-3456789');
   expect(region()).toHaveTextContent('You can still send this in-bond.');
+});
+
+it('does not speak of sending once CBP has the in-bond', () => {
+  show({ status: 'none' }, false, undefined, true);
+  expect(region()).toHaveTextContent('you need its written permission.');
+  expect(region()).not.toHaveTextContent('still send');
 });
 
 it.each([

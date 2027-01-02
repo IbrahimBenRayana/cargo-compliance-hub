@@ -9,7 +9,7 @@ vi.mock('@/api/client', () => ({ adminApi: { setCbpSetup: vi.fn(), listEntryBloc
 
 const CBP = {
   gateway: 'NATIVE', filerCode: 'ABC', isfFilerModeDefault: 'SIGMA', airAmsOriginator: null,
-  serviceCenterApprovedAt: '2026-12-01T00:00:00Z', serviceCenterApprovedBy: null, notes: null,
+  serviceCenterApprovedAt: '2026-12-01T00:00:00Z', serviceCenterApprovedBy: null, inbondApprovedAt: null, notes: null,
 };
 function open(cbp: object | null = {}) {
   const org = { id: 'o1', name: 'Acme', cbp: cbp && { ...CBP, ...cbp } } as unknown as AdminOrganization;
@@ -49,6 +49,30 @@ describe('default ISF filer', () => {
     open(cbp);
     expect(screen.queryByText(/ISFs still go out under S7P/)).not.toBeInTheDocument();
     expect(save()).toBeEnabled();
+  });
+});
+
+describe('the in-bond approval', () => {
+  const field = () => screen.getByLabelText('In-bond approved on');
+
+  it('is saved apart from the one for entries', async () => {
+    open({ isfFilerModeDefault: 'CLIENT' });
+    fireEvent.change(field(), { target: { value: '2027-01-02' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(adminApi.setCbpSetup).toHaveBeenCalledWith('o1', expect.objectContaining({ inbondApprovedAt: '2027-01-02', serviceCenterApprovedAt: '2026-12-01' })));
+  });
+
+  it('opens with the saved date, and can be cleared', async () => {
+    open({ isfFilerModeDefault: 'CLIENT', inbondApprovedAt: '2027-01-02T00:00:00.000Z' });
+    expect(field()).toHaveValue('2027-01-02');
+    fireEvent.change(field(), { target: { value: '' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(adminApi.setCbpSetup).toHaveBeenCalledWith('o1', expect.objectContaining({ inbondApprovedAt: null })));
+  });
+
+  it("does not let ISFs go under the client's code", () => {
+    open({ isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: null, inbondApprovedAt: '2027-01-02T00:00:00.000Z' });
+    expect(save()).toBeDisabled();
   });
 });
 

@@ -3,8 +3,9 @@ import { toast } from 'sonner';
 import { Loader2 } from '@/components/icons';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
-import { organizationApi, type CtpatStatus } from '@/api/client';
+import { organizationApi, type CtpatStatus, type OrgCbpIdentity } from '@/api/client';
 import { FILL, TINT, type Tone } from '@/components/dashboard/tones';
+import { formatDay } from '@/lib/calendarDay';
 import { cn } from '@/lib/utils';
 
 const CTPAT_CHOICES: { value: CtpatStatus; label: string }[] = [
@@ -27,10 +28,41 @@ function StatusPill({ tone, children }: { tone: Tone; children: React.ReactNode 
   );
 }
 
+function Approval({ on }: { on: string | null }) {
+  if (!on) return <StatusPill tone="soon">Awaiting CBP approval</StatusPill>;
+  return <StatusPill tone="done">Approved <span className="tabular-nums">{formatDay(on)}</span></StatusPill>;
+}
+
+/** How a company gets its CBP client rep to approve us. In-bond is approved on its own. */
+function LetterSteps({ cbp, entries, inbond }: { cbp: OrgCbpIdentity; entries: boolean; inbond: boolean }) {
+  const what = [entries && 'entries, or ISF under your own filer code', inbond && 'in-bonds'].filter(Boolean).join(', or ');
+  const ask = [entries && 'entries and ISF', inbond && 'in-bond (QP/WP)'].filter(Boolean).join(', and ');
+  return (
+    <div className="rounded-lg bg-soon-tint px-4 py-3 text-[13px]">
+      <h3 className="font-medium">To file {what}</h3>
+      <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+        <li>Fill in CBP&apos;s ACE letter of intent and send it to your CBP client representative.</li>
+        <li>
+          Name MyCargoLens (Sigma Technology Partners, LLC) as your service provider. In question 7, give our filer
+          code <span className="font-mono">{cbp.sigmaFilerCode}</span> and port code <span className="font-mono">{cbp.sigmaPortCode}</span>.
+        </li>
+        <li>Ask for approval for {ask}.{inbond && ' CBP approves in-bond separately, so name it.'}</li>
+        {!cbp.filerCode && <li>If you have no filer code of your own, ask for one in the same letter.</li>}
+        <li>Tell us when your representative confirms. We record it here, and you can then send.</li>
+      </ol>
+      {entries && (
+        <p className="mt-2">
+          Until then, MyCargoLens can file your ISF as ISF filer under <span className="font-mono">{cbp.sigmaFilerCode}</span>.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * The org's CBP identity (native go-live Phase 2): who files their ISF and
- * entries, and whether CBP has approved MyCargoLens as their service center.
- * Filer code and approval are set by MyCargoLens with the client; owners and
+ * entries, and whether CBP has approved MyCargoLens as their service center,
+ * and for in-bond. Filer code and approvals are set by MyCargoLens with the client; owners and
  * admins choose the default ISF filer.
  */
 export function CbpIdentityCard({ canEdit }: { canEdit: boolean }) {
@@ -42,6 +74,7 @@ export function CbpIdentityCard({ canEdit }: { canEdit: boolean }) {
   const cbp = data?.cbp;
   const approved = !!cbp?.serviceCenterApprovedAt;
   const clientReady = !!cbp?.filerCode && approved;
+  const inbondWaiting = cbp?.inbondApprovedAt === null;
 
   const setDefault = useMutation({
     mutationFn: (mode: 'SIGMA' | 'CLIENT') => organizationApi.setIsfFilerDefault(mode),
@@ -72,36 +105,28 @@ export function CbpIdentityCard({ canEdit }: { canEdit: boolean }) {
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Loading" />
         ) : (
           <>
-            <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-3">
+            <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
               <div>
                 <dt className={LABEL}>Your filer code</dt>
                 <dd className={cn(VALUE, cbp.filerCode ? 'font-mono' : 'text-muted-foreground')}>{cbp.filerCode ?? 'Not assigned yet'}</dd>
               </div>
               <div>
                 <dt className={LABEL}>MyCargoLens as your service center</dt>
-                <dd className="mt-1">
-                  {approved ? (
-                    <StatusPill tone="done">
-                      Approved <span className="tabular-nums">{new Date(cbp.serviceCenterApprovedAt!).toLocaleDateString()}</span>
-                    </StatusPill>
-                  ) : (
-                    <StatusPill tone="soon">Awaiting CBP approval</StatusPill>
-                  )}
-                </dd>
+                <dd className="mt-1"><Approval on={cbp.serviceCenterApprovedAt} /></dd>
               </div>
+              {cbp.inbondApprovedAt !== undefined && (
+                <div>
+                  <dt className={LABEL}>MyCargoLens for in-bond</dt>
+                  <dd className="mt-1"><Approval on={cbp.inbondApprovedAt} /></dd>
+                </div>
+              )}
               <div>
                 <dt className={LABEL}>Connection</dt>
                 <dd className={VALUE}>{cbp.gateway === 'NATIVE' ? 'MyCargoLens ABI' : 'Not on MyCargoLens ABI yet'}</dd>
               </div>
             </dl>
 
-            {!approved && (
-              <p className="rounded-lg bg-soon-tint px-4 py-3 text-[13px]">
-                To file entries, or ISF under your own filer code, ask your CBP client representative to add
-                MyCargoLens (Sigma Technology Partners, LLC) as your service center. Until then, MyCargoLens can
-                file your ISF as ISF filer under <span className="font-mono">{cbp.sigmaFilerCode}</span>.
-              </p>
-            )}
+            {(!approved || inbondWaiting) && <LetterSteps cbp={cbp} entries={!approved} inbond={inbondWaiting} />}
 
             <div>
               <h3 className="text-[13px] font-medium">Default ISF filer</h3>

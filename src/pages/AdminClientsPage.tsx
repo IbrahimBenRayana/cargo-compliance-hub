@@ -541,6 +541,7 @@ export function AdminClientsPage() {
                           <Pill tone={org.cbp.serviceCenterApprovedAt ? 'done' : 'soon'}>
                             {org.cbp.serviceCenterApprovedAt ? 'Queue approved' : 'Awaiting rep'}
                           </Pill>
+                          {org.cbp.inbondApprovedAt && <Pill tone="done">In-bond approved</Pill>}
                           {org.cbp.serviceCenterApprovedAt && org.cbp.isfFilerModeDefault === 'SIGMA' && (
                             <p className="whitespace-nowrap text-[12px] text-soon">ISFs default to S7P</p>
                           )}

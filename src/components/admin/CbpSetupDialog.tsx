@@ -16,8 +16,8 @@ import { EntryBlocksSection } from './EntryBlocksSection';
 
 /**
  * Set a client's CBP identity (native go-live Phase 2). This is what makes
- * their filings legal to transmit: their own filer code (never S7P), and the date their CBP client rep added our
- * queue as their service center.
+ * their filings legal to transmit: their own filer code (never S7P), and the dates their CBP client rep approved
+ * us: one for entries and ISF, one for in-bond.
  */
 export function CbpSetupDialog({ org, onClose }: {
   org: AdminOrganization | null;
@@ -32,6 +32,7 @@ export function CbpSetupDialog({ org, onClose }: {
   const [originator, setOriginator] = useState('');
   const [approvedAt, setApprovedAt] = useState('');
   const [approvedBy, setApprovedBy] = useState('');
+  const [inbondAt, setInbondAt] = useState('');
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
@@ -43,6 +44,7 @@ export function CbpSetupDialog({ org, onClose }: {
     setOriginator(org.cbp?.airAmsOriginator ?? '');
     setApprovedAt(org.cbp?.serviceCenterApprovedAt ? org.cbp.serviceCenterApprovedAt.slice(0, 10) : '');
     setApprovedBy(org.cbp?.serviceCenterApprovedBy ?? '');
+    setInbondAt(org.cbp?.inbondApprovedAt?.slice(0, 10) ?? '');
     setNotes(org.cbp?.notes ?? '');
   }, [org]);
 
@@ -67,6 +69,7 @@ export function CbpSetupDialog({ org, onClose }: {
         airAmsOriginator: orig || null,
         serviceCenterApprovedAt: approvedAt || null,
         serviceCenterApprovedBy: approvedBy.trim() || null,
+        inbondApprovedAt: inbondAt || null,
         notes: notes.trim() || null,
       }),
     onSuccess: () => {
@@ -83,8 +86,8 @@ export function CbpSetupDialog({ org, onClose }: {
         <DialogHeader>
           <DialogTitle>CBP setup: {org?.name}</DialogTitle>
           <DialogDescription>
-            Entries, and ISF filed under the client&apos;s own code, transmit only with a filer code and an
-            approved service center queue.
+            Entries, in-bonds, and ISF filed under the client&apos;s own code transmit only with a filer code and
+            the approval of the client&apos;s CBP rep.
           </DialogDescription>
         </DialogHeader>
 
@@ -116,12 +119,19 @@ export function CbpSetupDialog({ org, onClose }: {
           </div>
 
           <div className="grid grid-cols-1 gap-4 border-t border-border/70 pt-4 sm:grid-cols-2">
-            <h3 className="text-[13px] font-semibold sm:col-span-2">Service center approval</h3>
+            <h3 className="text-[13px] font-semibold sm:col-span-2">Approval by the client&apos;s CBP rep</h3>
             <div className="space-y-1.5">
-              <Label htmlFor="cbp-approved">Rep approved our queue on</Label>
+              <Label htmlFor="cbp-approved">Entries and ISF approved on</Label>
               <Input id="cbp-approved" type="date" value={approvedAt} onChange={(e) => setApprovedAt(e.target.value)} />
             </div>
             <div className="space-y-1.5">
+              <Label htmlFor="cbp-inbond-approved">In-bond approved on</Label>
+              <Input id="cbp-inbond-approved" type="date" value={inbondAt} onChange={(e) => setInbondAt(e.target.value)} aria-describedby="cbp-inbond-hint" />
+            </div>
+            <p id="cbp-inbond-hint" className="text-xs text-muted-foreground sm:col-span-2">
+              CBP approves in-bond separately. Enter a date only when the rep confirmed in-bond (QP/WP) by name.
+            </p>
+            <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="cbp-approver">Approved by (CBP rep)</Label>
               <Input id="cbp-approver" value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} placeholder="Name or email" />
             </div>
@@ -171,7 +181,7 @@ export function CbpSetupDialog({ org, onClose }: {
             )}
             {clientModeBlocked && (
               <p className="rounded-lg bg-soon-tint px-4 py-3 text-[13px]">
-                Filing under the client&apos;s code needs a filer code and an approval date.
+                Filing under the client&apos;s code needs a filer code and an approval date for entries and ISF.
               </p>
             )}
           </div>

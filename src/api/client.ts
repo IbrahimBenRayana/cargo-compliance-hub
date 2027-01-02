@@ -1294,6 +1294,8 @@ export interface OrgCbpSetup {
   airAmsOriginator: string | null;
   serviceCenterApprovedAt: string | null;
   serviceCenterApprovedBy: string | null;
+  /** CBP approves in-bond separately from entries and ISF. */
+  inbondApprovedAt: string | null;
   notes: string | null;
 }
 
@@ -1303,7 +1305,11 @@ export interface OrgCbpIdentity {
   gateway: 'NATIVE' | 'CC';
   isfFilerModeDefault: 'SIGMA' | 'CLIENT';
   serviceCenterApprovedAt: string | null;
+  /** Left out while this user does not see in-bond sending. */
+  inbondApprovedAt?: string | null;
+  /** Ours, for the client's letter of intent to CBP. */
   sigmaFilerCode: string;
+  sigmaPortCode: string;
   environment: 'NONE' | 'CERT' | 'PROD';
   /** The org's own CTPAT status as a filer (self-attested). */
   ctpatStatus: CtpatStatus;
@@ -1383,7 +1389,7 @@ export const adminApi = {
     }>('/api/v1/admin/organizations', { method: 'POST', body: JSON.stringify(body) });
   },
 
-  setCbpSetup(orgId: string, body: Partial<Omit<OrgCbpSetup, 'serviceCenterApprovedAt'>> & { serviceCenterApprovedAt?: string | null }) {
+  setCbpSetup(orgId: string, body: Partial<OrgCbpSetup>) {
     return apiFetch<{ cbp: OrgCbpSetup }>(`/api/v1/admin/organizations/${orgId}/cbp`, {
       method: 'PUT',
       body: JSON.stringify(body),

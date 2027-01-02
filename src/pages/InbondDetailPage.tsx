@@ -1126,7 +1126,7 @@ export default function InbondDetailPage() {
 
       <InbondClient id={filing.id} clientId={filing.clientId} />
 
-      <BondPermission filingId={filing.id} carrierId={payload.bondedCarrierId} permission={data.bondPermission} over={filing.status === 'EXPORTED' || filing.status === 'CANCELLED'} />
+      <BondPermission filingId={filing.id} carrierId={payload.bondedCarrierId} permission={data.bondPermission} sent={!!pending || !['DRAFT', 'READY', 'REJECTED'].includes(filing.status)} over={filing.status === 'EXPORTED' || filing.status === 'CANCELLED'} />
 
       {/* Summary grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -111,7 +111,7 @@ export function resolveInbondFiler(cfg: OrgCbpConfigLike | null, connection: Cbp
     return {
       ok: false,
       code: 'INBOND_NOT_APPROVED',
-      message: `Your CBP client rep has not yet approved MyCargoLens for in-bond under filer code ${own.filerCode}. Settings shows the steps.`,
+      message: `Your CBP client rep has not yet approved MyCargoLens for in-bond under filer code ${own.filerCode}. The steps are in Settings, under CBP identity.`,
     };
   }
   return own;
