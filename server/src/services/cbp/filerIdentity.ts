@@ -8,6 +8,8 @@
  *   - ISF in CLIENT mode, and every entry, go out under the client's own
  *     filer code, and only after their CBP client rep added our queue as
  *     their service center.
+ *   - In-bond also goes out under the client's own code. CBP approves it
+ *     separately, so it has its own date (docs/specs/native-inbond.md).
  *   - Entry numbers must carry the client's filer code and a valid check
  *     digit; S7P or another org's code is refused.
  *   - No client row can hold S7P: /admin and the database both refuse it. The
@@ -20,6 +22,8 @@ import { sigmaCodeAllowedForClients, type AbiTransportKind, type CbpEnvironment 
 import { computeEntryCheckDigit } from '../../abi-engine/ae/checkDigit.js';
 
 export const SIGMA_FILER_CODE = 'S7P';
+/** Our port code, which a client gives with S7P in question 7 of CBP's letter of intent. */
+export const SIGMA_PORT_CODE = '1303';
 
 export type IsfFilerMode = 'SIGMA' | 'CLIENT';
 
@@ -27,6 +31,8 @@ export interface OrgCbpConfigLike {
   filerCode: string | null;
   isfFilerModeDefault: string;
   serviceCenterApprovedAt: Date | null;
+  /** When their rep approved us for in-bond, which is apart from entries and ISF. */
+  inbondApprovedAt: Date | null;
   /** NATIVE | CC. */
   gateway?: string;
 }
@@ -41,6 +47,7 @@ export const cbpConnection = (): CbpConnection => ({ transport: env.ABI_TRANSPOR
 export type FilerRefusalCode =
   | 'CBP_SETUP_INCOMPLETE'
   | 'SERVICE_CENTER_NOT_APPROVED'
+  | 'INBOND_NOT_APPROVED'
   | 'FILER_CODE_NOT_ALLOWED'
   | 'ENTRY_FILER_MISMATCH'
   | 'ENTRY_CHECK_DIGIT'
@@ -56,7 +63,8 @@ const S7P_REFUSED: FilerDecision = {
   message: `Filer code ${SIGMA_FILER_CODE} belongs to MyCargoLens and can't be used for your filings. Contact MyCargoLens support to set up your own filer code.`,
 };
 
-function clientCodeReady(cfg: OrgCbpConfigLike | null, connection: CbpConnection): FilerDecision {
+/** The client's own filer code, whatever CBP approved it for. */
+function clientCode(cfg: OrgCbpConfigLike | null, connection: CbpConnection): FilerDecision {
   if (!cfg?.filerCode) {
     return {
       ok: false,
@@ -66,14 +74,20 @@ function clientCodeReady(cfg: OrgCbpConfigLike | null, connection: CbpConnection
   }
   // The CC gateway does not go to CERT, so S7P is refused through it too.
   if (cfg.filerCode === SIGMA_FILER_CODE && (cfg.gateway === 'CC' || !sigmaCodeAllowedForClients(connection))) return S7P_REFUSED;
-  if (!cfg.serviceCenterApprovedAt) {
+  return { ok: true, filerCode: cfg.filerCode };
+}
+
+/** For entries, ISF under the client's own code, and air. */
+function clientCodeReady(cfg: OrgCbpConfigLike | null, connection: CbpConnection): FilerDecision {
+  const own = clientCode(cfg, connection);
+  if (own.ok && !cfg?.serviceCenterApprovedAt) {
     return {
       ok: false,
       code: 'SERVICE_CENTER_NOT_APPROVED',
-      message: `Your CBP client rep has not yet approved MyCargoLens as the service center for filer code ${cfg.filerCode}.`,
+      message: `Your CBP client rep has not yet approved MyCargoLens as the service center for filer code ${own.filerCode}.`,
     };
   }
-  return { ok: true, filerCode: cfg.filerCode };
+  return own;
 }
 
 export function resolveIsfFiler(
@@ -88,13 +102,19 @@ export function resolveIsfFiler(
 }
 
 /**
- * In-bond (QP/WP) filer: the client's own filer code once their rep approved
- * our service-center queue, as for entries. Whether S7P may file in-bonds for
- * clients is an open question to CBP (docs/specs/native-inbond.md); the answer
- * changes only this function.
+ * In-bond (QP/WP) filer: the client's own filer code, once their rep approved
+ * us for in-bond. The approval for entries does not count, and is not needed.
  */
 export function resolveInbondFiler(cfg: OrgCbpConfigLike | null, connection: CbpConnection = cbpConnection()): FilerDecision {
-  return clientCodeReady(cfg, connection);
+  const own = clientCode(cfg, connection);
+  if (own.ok && !cfg?.inbondApprovedAt) {
+    return {
+      ok: false,
+      code: 'INBOND_NOT_APPROVED',
+      message: `Your CBP client rep has not yet approved MyCargoLens for in-bond under filer code ${own.filerCode}. Settings shows the steps.`,
+    };
+  }
+  return own;
 }
 
 /**
@@ -150,7 +170,7 @@ export async function loadOrgCbpConfig(
 ): Promise<(OrgCbpConfigLike & { gateway: string; airAmsOriginator: string | null }) | null> {
   const cfg = await prisma.orgCbpConfig.findUnique({
     where: { orgId },
-    select: { filerCode: true, isfFilerModeDefault: true, serviceCenterApprovedAt: true, gateway: true, airAmsOriginator: true },
+    select: { filerCode: true, isfFilerModeDefault: true, serviceCenterApprovedAt: true, inbondApprovedAt: true, gateway: true, airAmsOriginator: true },
   });
   return cfg && withDemoFilerCode(orgId, cfg);
 }

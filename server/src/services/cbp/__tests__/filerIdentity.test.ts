@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { resolveIsfFiler, resolveInbondFiler, resolveAirAmsFiler, checkEntryFiler, SIGMA_FILER_CODE } from '../filerIdentity.js';
 import { computeEntryCheckDigit } from '../../../abi-engine/ae/checkDigit.js';
 
-const approved = { filerCode: 'ABC', isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: new Date('2026-10-01') };
+const approved = { filerCode: 'ABC', isfFilerModeDefault: 'CLIENT', serviceCenterApprovedAt: new Date('2026-10-01'), inbondApprovedAt: null as Date | null };
 const entry = (filer: string, seq: string) => `${filer}-${seq}-${computeEntryCheckDigit(filer, seq)}`;
 
 describe('resolveIsfFiler', () => {
@@ -31,6 +31,33 @@ describe('resolveIsfFiler', () => {
   it('refuses CLIENT mode without a filer code or without approval', () => {
     expect(resolveIsfFiler({ ...approved, filerCode: null }, 'CLIENT')).toMatchObject({ ok: false, code: 'CBP_SETUP_INCOMPLETE' });
     expect(resolveIsfFiler({ ...approved, serviceCenterApprovedAt: null }, 'CLIENT')).toMatchObject({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED' });
+  });
+});
+
+// CBP approves in-bond on its own: a client approved for entries is not approved for in-bond, or the other way round.
+describe('resolveInbondFiler', () => {
+  const inbond = { ...approved, inbondApprovedAt: new Date('2027-01-01') };
+
+  it('files under the client code once the rep approved us for in-bond', () => {
+    expect(resolveInbondFiler(inbond)).toEqual({ ok: true, filerCode: 'ABC' });
+  });
+
+  it('refuses a client approved only for entries and ISF', () => {
+    const refusal = resolveInbondFiler(approved);
+    expect(refusal).toMatchObject({ ok: false, code: 'INBOND_NOT_APPROVED' });
+    expect(refusal).toHaveProperty('message', expect.stringContaining('in-bond'));
+  });
+
+  it('does not need the approval for entries, and does not give it', () => {
+    const only = { ...inbond, serviceCenterApprovedAt: null };
+    expect(resolveInbondFiler(only)).toMatchObject({ ok: true });
+    expect(checkEntryFiler(only, entry('ABC', '1234567'))).toMatchObject({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED' });
+    expect(resolveIsfFiler(only, 'CLIENT')).toMatchObject({ ok: false, code: 'SERVICE_CENTER_NOT_APPROVED' });
+  });
+
+  it('refuses a client with no filer code', () => {
+    expect(resolveInbondFiler({ ...inbond, filerCode: null })).toMatchObject({ ok: false, code: 'CBP_SETUP_INCOMPLETE' });
+    expect(resolveInbondFiler(null)).toMatchObject({ ok: false, code: 'CBP_SETUP_INCOMPLETE' });
   });
 });
 
@@ -63,7 +90,7 @@ describe('checkEntryFiler', () => {
  * production, or edited by hand, still can't file.
  */
 describe('a client org set up with S7P', () => {
-  const s7p = { ...approved, filerCode: 'S7P', gateway: 'NATIVE' };
+  const s7p = { ...approved, inbondApprovedAt: new Date('2027-01-01'), filerCode: 'S7P', gateway: 'NATIVE' };
   const number = entry('S7P', '1234567');
   const CERT = { transport: 'mqipt', environment: 'CERT' } as const;
 

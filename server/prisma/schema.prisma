@@ -2053,6 +2053,8 @@ model OrgCbpConfig {
   serviceCenterApprovedAt DateTime? @map("service_center_approved_at") @db.Timestamptz()
   /** Who at CBP approved it (rep name / email), for the record. */
   serviceCenterApprovedBy String?   @map("service_center_approved_by") @db.VarChar(200)
+  /** When that rep approved us for in-bond (QP/WP), which CBP does separately. */
+  inbondApprovedAt        DateTime? @map("inbond_approved_at") @db.Timestamptz()
   /** ACE Air Manifest originator CBP assigned this client for our service center (7 characters). */
   /** CBP-assigned Air AMS originator (7 letters/digits): one client's Type-B address, never shared. */
   airAmsOriginator        String?   @unique @map("air_ams_originator") @db.VarChar(7)
