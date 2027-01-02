@@ -14,7 +14,7 @@ const { prisma, native, gateway, config } = vi.hoisted(() => ({
   },
   native: { transmitIsfNative: vi.fn(async () => ({ httpStatus: 202, body: {} })) },
   gateway: { abiGateway: { createDocument: vi.fn() } },
-  config: { loadOrgCbpConfig: vi.fn() },
+  config: { loadOrgCbpConfig: vi.fn(), SIGMA_FILER_CODE: 'S7P' },
 }));
 vi.mock('../../config/database.js', () => ({ prisma }));
 vi.mock('../../config/logger.js', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));

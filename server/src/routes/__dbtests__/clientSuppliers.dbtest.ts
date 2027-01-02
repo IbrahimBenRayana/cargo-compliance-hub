@@ -45,7 +45,9 @@ describe('the manufacturer ID', () => {
     expect(await b.add({ mid: ' cnshebat 999sha ' })).toMatchObject({ name: 'Shenzhen Battery Co', mid: 'CNSHEBAT999SHA', suggested: { mid: 'CNSHEBAT123SHA', other: null } });
     expect(await b.add()).toMatchObject({ mid: null, suggested: { mid: 'CNSHEBAT123SHA' } });
     expect((await b.call('GET')).body.suppliers).toHaveLength(2);
-    expect(await prisma.auditLog.findFirst({ where: { orgId: b.orgId, action: 'supplier.added' } })).toMatchObject({ newValue: { name: 'Shenzhen Battery Co', mid: 'CNSHEBAT999SHA' } });
+    // Two suppliers were added; the history has a row for each, in no set order.
+    const added = await prisma.auditLog.findMany({ where: { orgId: b.orgId, action: 'supplier.added' } });
+    expect(added.map((row) => row.newValue)).toContainEqual(expect.objectContaining({ name: 'Shenzhen Battery Co', mid: 'CNSHEBAT999SHA' }));
   });
 
   it.each([
