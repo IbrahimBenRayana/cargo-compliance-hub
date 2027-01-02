@@ -4,17 +4,33 @@ import { toast } from 'sonner';
 import { BeforeSend } from '@/components/approvals/BeforeSend';
 import { ChooseField, PickField, TextField } from '@/components/clients/fields';
 import { Shell } from '@/components/clients/RecordDialog';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useSendApproval, type SendApproval } from '@/hooks/useApprovals';
 import { useDocumentPreview, useSendToCbp } from '@/hooks/useDocumentsToCbp';
 import type { FilingDocument } from '@/types/documents';
-import type { DocumentToCbp, EntryDocumentsToCbp } from '@/types/documentsToCbp';
-import { addedOn, sizeOf } from './documentWords';
+import type { CbpRequest, DocumentToCbp, EntryDocumentsToCbp } from '@/types/documentsToCbp';
+import { addedOn, requestWords, sizeOf } from './documentWords';
 
 /** Our kinds that are one of CBP's; for the others somebody has to say. */
 const LABEL_OF: Record<string, string> = { commercial_invoice: 'COMMERCIAL_INVOICE', packing_list: 'PACKING_LIST', bol: 'BILL_OF_LADING', certificate_of_origin: 'CERTIFICATION_OF_ORIGIN' };
-const ASKED = [{ value: 'number', label: 'Yes, with a request number' }, { value: 'unknown', label: 'Yes, without a number' }];
+const ASKED = [{ value: 'number', label: 'Yes, with another request number' }, { value: 'unknown', label: 'Yes, without a number' }];
+/** A choice that is one of CBP's notices, by its key. */
+const NOTICE = 'notice:';
 
-interface Props { entryId: string; document: FilingDocument; about: EntryDocumentsToCbp; onClose: () => void }
+interface Props { entryId: string; document: FilingDocument; about: EntryDocumentsToCbp; /** Opened from this notice of CBP. */ answers?: CbpRequest; onClose: () => void }
+
+/** Which document answers what CBP asked for. */
+export function PickDocument({ request, documents, onPick, onClose }: { request: CbpRequest; documents: FilingDocument[]; onPick: (d: FilingDocument) => void; onClose: () => void }) {
+  const [id, setId] = useState(documents.find((d) => request.label && LABEL_OF[d.documentType] === request.label)?.id ?? '');
+  const [refusal, setRefusal] = useState('');
+  const picked = documents.find((d) => d.id === id);
+  return (
+    <Shell title="Answer CBP with a document" about={`CBP asked for ${requestWords(request)}`} refusal={refusal} onRefuse={setRefusal} busy={false} submit="Continue" onSubmit={() => (picked ? onPick(picked) : setRefusal('Choose a document.'))} onClose={onClose}>
+      <PickField className="sm:col-span-2" label="Document" empty="Choose" value={id} onChange={setId} options={documents.map((d) => ({ value: d.id, label: d.fileName }))} />
+      <p className="text-[12.5px] text-muted-foreground sm:col-span-2">Nothing is sent yet. If the document is not in the list, close this and add it first.</p>
+    </Shell>
+  );
+}
 
 export function SendToCbp(props: Props) {
   const approval = useSendApproval('document', props.document.id, 'SEND', undefined, props.entryId);
@@ -23,15 +39,25 @@ export function SendToCbp(props: Props) {
   return <Form {...props} approval={approval} />;
 }
 
-function Form({ entryId, document: d, about, onClose, approval }: Props & { approval: SendApproval }) {
-  const asked = approval.live?.proposed?.document;
-  const guess = LABEL_OF[d.documentType];
+function Form({ entryId, document: d, about, answers, onClose, approval }: Props & { approval: SendApproval }) {
+  // Opened from a notice, it is about that one, whatever was asked for before.
+  const proposed = approval.live?.proposed?.document;
+  // CBP can have sent the notice again with a number since.
+  const noticeOf = (key?: string) => about.requests.find((r) => key && (r.key === key || r.before.includes(key)));
+  const notice = answers ?? noticeOf(proposed?.answers);
+  const asked = answers && noticeOf(proposed?.answers)?.key !== answers.key ? undefined : proposed;
+  // Left open when the document is another kind than CBP asked for.
+  const kind = LABEL_OF[d.documentType];
+  const guess = answers?.label && kind && kind !== answers.label ? '' : answers?.label ?? kind;
   const [label, setLabel] = useState(asked?.label ?? (about.labels.some((l) => l.label === guess) ? guess : ''));
-  const [request, setRequest] = useState(!asked || asked.request === 'UNSOLICITED' ? '' : asked.request === 'UNKNOWN' ? 'unknown' : 'number');
-  const [number, setNumber] = useState(asked && !['UNSOLICITED', 'UNKNOWN'].includes(asked.request) ? asked.request : '');
+  const [request, setRequest] = useState(notice ? NOTICE + notice.key : !asked || asked.request === 'UNSOLICITED' ? '' : asked.request === 'UNKNOWN' ? 'unknown' : 'number');
+  const [number, setNumber] = useState(asked && !notice && !['UNSOLICITED', 'UNKNOWN'].includes(asked.request) ? asked.request : '');
+  const [forCorrection, setForCorrection] = useState(!!asked?.forCorrection);
   const [agencies, setAgencies] = useState<string[]>(asked?.agencies ?? []);
   const earlier = about.sent.filter((s) => s.canReplace);
   const [replaces, setReplaces] = useState(earlier.some((s) => s.id === asked?.replaces) ? asked!.replaces! : '');
+  // The next correction names the one it takes the place of, and then this one instead.
+  const inherits = about.canCorrect && earlier.find((s) => s.id === replaces)?.correction === 'NEXT';
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
   const [refusal, setRefusal] = useState('');
   const [tried, setTried] = useState(false);
@@ -41,13 +67,18 @@ function Form({ entryId, document: d, about, onClose, approval }: Props & { appr
   const labels = about.labels.map((l) => ({ value: l.label, label: l.agency ? `${l.name} (${l.agency})` : l.name })).sort((a, b) => a.label.localeCompare(b.label));
   const missing = !label ? 'Choose what the document is.' : request === 'number' && !number.trim() ? "Enter CBP's request number." : '';
   const input: DocumentToCbp | null = missing ? null : {
-    submissionId, documentId: d.id, label, agencies, ...(replaces && { replaces }),
-    request: request === 'number' ? { kind: 'number', id: number.trim() } : { kind: request === 'unknown' ? 'unknown' : 'unsolicited' },
+    submissionId, documentId: d.id, label, agencies, ...(replaces && { replaces }), ...(forCorrection && { forCorrection }),
+    request: request.startsWith(NOTICE) ? { kind: 'notice', key: request.slice(NOTICE.length) } : request === 'number' ? { kind: 'number', id: number.trim() } : { kind: request === 'unknown' ? 'unknown' : 'unsolicited' },
   };
   const preview = useDocumentPreview(entryId, input);
   const problem = preview.error as { body?: { error?: string; issues?: Array<{ message: string }> } } | null;
   const only = approval.asking;
 
+  const onRequest = (value: string) => {
+    setRequest(value);
+    const wants = about.requests.find((r) => NOTICE + r.key === value)?.label;
+    if (wants && !label) setLabel(wants);
+  };
   const onReplaces = (id: string) => {
     setReplaces(id);
     const of = earlier.find((s) => s.id === id);
@@ -91,8 +122,14 @@ function Form({ entryId, document: d, about, onClose, approval }: Props & { appr
       {replaces ? <p className="text-[13px] sm:col-span-2">CBP gets it as the same kind of document: {earlier.find((s) => s.id === replaces)?.labelName ?? 'as before'}.</p> : (
         <PickField className="sm:col-span-2" label="What it is" empty="Choose" options={labels} value={label} onChange={setLabel} error={tried && !label ? 'Choose what the document is.' : undefined} />
       )}
-      <PickField label="Did CBP ask for it?" empty="No" options={ASKED} value={request} onChange={setRequest} />
+      <PickField className={about.requests.length > 0 ? 'sm:col-span-2' : undefined} label="Did CBP ask for it?" empty="No" options={[...about.requests.map((r) => ({ value: NOTICE + r.key, label: `Yes, ${requestWords(r)}` })), ...ASKED]} value={request} onChange={onRequest} />
       {request === 'number' && <TextField label="Request number" mono value={number} onChange={setNumber} hint="As in CBP's notice." error={tried && !number.trim() ? "Enter CBP's request number." : undefined} />}
+      {inherits ? <p className="text-[13px] sm:col-span-2">Your next correction of this entry tells CBP about this one instead.</p> : (about.canCorrect || forCorrection) && (
+        <label className="flex items-start gap-2 text-[13px] leading-snug sm:col-span-2">
+          <Checkbox className="mt-px rounded-[4px]" checked={forCorrection} onCheckedChange={(on) => setForCorrection(on === true)} />
+          <span>It supports a correction I still have to send<span className="mt-0.5 block text-[12.5px] text-muted-foreground">Send this first. The next correction of this entry then tells CBP about it.</span></span>
+        </label>
+      )}
       <details className="sm:col-span-2" open={agencies.length > 0 || undefined}>
         <summary className="cursor-pointer text-[13px] font-medium">Other agencies that need it{agencies.length > 0 ? ` (${agencies.length})` : ''}</summary>
         <p className="mt-1 text-[12.5px] text-muted-foreground">Send documents for FDA through FDA's own site, ITACS.</p>

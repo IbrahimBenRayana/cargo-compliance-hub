@@ -94,7 +94,9 @@ All three are from 80 FR 62082 (October 15, 2015).
 
 ### Correction or cancellation of a release
 
-The release message says "document sent" with an indicator (SE13) and a reference we choose (SE20, qualifier `DIS`), unique per entry. The document goes **before** that message and carries the same reference.
+The release message says "document sent" with an indicator (SE13) and a reference we choose (SE20, qualifier `DIS`), unique per entry. The document goes **before** that message and carries the same reference. A reference is never used for another document of the entry, so with one document per message each has its own.
+
+In the app a correction of the release is a replacement of an entry that was filed together with it. That replacement has room for four references (Entry Summary Create/Update, ESF-21, ESF-41 and ESF-56). A release sent on its own, and the cancellation of a release, cannot be corrected or sent from the app yet (`release-first.md`), so there a document can answer CBP's request, and the correction or cancellation itself is made in ACE.
 
 ### In-bond
 
@@ -145,8 +147,8 @@ CBP requires a test before production. We found no published DIS test script or 
 | Connection | MQ bridge with an ABI and an air channel; air already carries raw text | A `dis` channel with an MQ connection of its own, so that a large document holds up no filing; its limits; reading its answers |
 | Limits | Bridge: 8 MB per request, 1 MB per air message, 4 MB per answer | 20 MB for `dis` only. **CBP's channel file has to allow it too**: on a local queue manager 14 MB passed with a 100 MB channel, and was refused at once, with nothing queued, with the usual 4 MB one (question 5) |
 | Sending once | `transmitNative`: claim, record, off-site copy, no blind resend | A form of it that keeps the files out of the stored message |
-| Requests | UC and SO are read, and people are told | Keep the request number and document type where a button can use them |
-| Release correction | The engine can write the indicator and checks for the reference | Nobody sets them yet |
+| Requests | UC and SO are read, and people are told | The request number is kept with the notice; the requests are read from CBP's messages, not stored a second time |
+| Release correction | The engine can write the indicator and checks for the reference | A replacement of the entry sets them for documents sent ahead of it |
 | Documents | On an ISF: 10 MB per file, content checked | Documents on entries are on staging; the screens here use them |
 | Certification console | Release, summary, ISF and air | A DIS card |
 | XML | A parser is installed (`fast-xml-parser`) | Builder and reader for DIS |
@@ -157,7 +159,11 @@ CBP requires a test before production. We found no published DIS test script or 
 
 **From the documents of an entry.** Each document has "Send to CBP". It opens a short form: what the document is (our kind chosen in advance), which earlier document it takes the place of, which other agencies need it, and which request it answers. Under it: the file name CBP will see, the entry number, the size. "Send" is the only button that transmits.
 
-**From a request.** The notice on the entry and in the inbox has "Send documents". It opens the same form with the request chosen. The request is marked as answered only when CBP's validation passes, and says "sent, waiting for CBP" until then.
+**From a request.** The documents of the entry list what CBP asked for, each with "Send documents": it asks which document, then opens the same form with the request chosen. The notice on the entry and in the inbox leads there. The request is marked as answered only when CBP's validation passes, and says "sent, waiting for CBP" until then.
+
+CBP's system can ask for the invoices or the package without a number and send a copy with the number later (UC chapter, ESS-23, Note 2). The two are one request. A request an officer made is always its own. A document that CBP refuses or rejects does not answer a request. CBP's number is the entry's own, so several requests can share it: a document sent with the number typed in answers only a request that came before it and asks for that kind of document.
+
+**For a correction.** Where the app can send one, the form has "It supports a correction I still have to send". The next replacement then names the document, unless CBP refused or rejected it or another took its place. If CBP has not confirmed the document yet, the sender is asked first. A correction that CBP rejects (the summary, its release part, or the request later with SO 86) or never got does not use the document up: the next one names it again. A document that takes the place of one that waits goes with the correction too. When more than four wait, the last four go and the sender is told.
 
 **Stopped before sending, in plain words:** a file type or size CBP or we do not take; an entry CBP does not have yet; an entry summary document that nobody asked for; the same file already sent with the same label.
 
@@ -179,7 +185,7 @@ A refusal or rejection also goes to the inbox. A document that was sent cannot b
 
 **Engine** (`server/src/abi-engine/dis/`): label table, builder, reader. No database, no network. The builder writes in schema order and escapes all text. The reader refuses document types and entities (XXE) and has a size limit.
 
-**`dis_submissions`** (only adds): organization, entry, document, label, agencies, action, `disDocumentId`, file name sent, request, reference, SHA-256 and size of the file as sent, state, CBP's texts, times. One row is one message, never sent twice. Its row in `cbp_transmissions` says whether it left, and that row's correlation tag is the `MessageID`. `disDocumentId` is the row's own id; a replacement or withdrawal carries that of the document it is about (question 8).
+**`dis_submissions`** (only adds): organization, entry, document, label, agencies, action, `disDocumentId`, file name sent, request, reference, SHA-256 and size of the file as sent, state, CBP's texts, times. One row is one message, never sent twice. `answers` is the notice it answers and `carried_by` the correction that last named it. Its row in `cbp_transmissions` says whether it left, and that row's correlation tag is the `MessageID`. `disDocumentId` is the row's own id; a replacement or withdrawal carries that of the document it is about (question 8).
 
 **Files stay out of the message log.** `cbp_transmissions.wire_text` holds the message with the file replaced by its SHA-256 and size. The file is in the document store. When off-site copies are on, the encrypted copy made before each send has the file beside that message; after a restore the report names a file that is not here and the copy that has it. Before a send the file is read, compared with its stored SHA-256, and refused if it differs. This way the exact message can be made again.
 
@@ -263,6 +269,7 @@ Email to DIS, drawback, export and vessel documents, CBMA and USMCA packages, FT
 6. May a type 3 request (specific documents) be answered through DIS?
 7. How should a document about an in-bond be tied to it?
 8. Which field names the document that a `REPLACE` or `DELETE` is about? The guide says that `DocumentID` and the file name are never repeated (IG 38). We repeat the `DocumentID`, and on a `DELETE` also the file name.
+9. May one correction name several documents, each with its own reference? After SO 84, is the document alone enough, or does the correction have to be sent again with the reference?
 
 ## Sources
 

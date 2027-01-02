@@ -1473,7 +1473,11 @@ model DisSubmission {
   fileBytes     Int?     @map("file_bytes")
   /// CBPRequestID: CBP's number, UNSOLICITED or UNKNOWN.
   requestId     String   @map("request_id") @db.VarChar(30)
+  /// The notice of CBP it answers (services/dis/requests.ts), when that was chosen from it.
+  answers       String?  @db.VarChar(80)
+  /// Our number for it on the correction it supports (SE20 DIS), and the transmission that last carried it.
   reference     String?  @db.VarChar(50)
+  carriedBy     String?  @map("carried_by") @db.Uuid
   /// The certification test it was sent for (services/dis/cert.ts).
   certTest      String?  @map("cert_test") @db.VarChar(30)
 
