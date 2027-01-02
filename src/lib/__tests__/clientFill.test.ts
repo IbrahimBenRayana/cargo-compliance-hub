@@ -106,6 +106,22 @@ describe('an entry', () => {
     expect(patch.payment).toEqual({ typeCode: undefined, periodicStatementMonth: undefined, preliminaryStatementDate: undefined });
   });
 
+  it('the statement branch comes from the client with a statement type, and goes with the next client', () => {
+    const blankEntry: ABIDocumentDraft = { ior: {}, payment: {} };
+    const { patch, report } = fill(blankEntry, file({ statementBranch: 'A1' }));
+    expect(patch.payment).toMatchObject({ typeCode: 7, statementBranch: 'A1' });
+    expect(report.filled).toContain('statement branch');
+    const next = fill({ ...blankEntry, payment: patch.payment }, file({ id: 'west', paymentType: '3', statementBranch: null }), file({ statementBranch: 'A1' }));
+    expect(next.patch.payment).toMatchObject({ typeCode: 3, statementBranch: undefined });
+  });
+
+  it('a branch someone typed stays, and type 1 has none', () => {
+    const typed = fill({ ior: {}, payment: { typeCode: 7, statementBranch: 'Z9' } }, file({ statementBranch: 'A1' }));
+    expect(typed.patch.payment).toBeUndefined();
+    expect(typed.report.kept).toContain('statement branch');
+    expect(fill({ ior: {}, payment: {} }, file({ paymentType: '1', statementBranch: 'A1' })).patch.payment).toEqual({ typeCode: 1 });
+  });
+
   it('a client without a number takes the first one\'s bond away too', () => {
     const { patch, report } = fill(ACME, file({ id: 'new', name: 'New Co', numbers: [] }, []), file());
     expect(patch).toMatchObject({ ior: { number: '', name: 'New Co' } });

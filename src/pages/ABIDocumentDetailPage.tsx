@@ -754,6 +754,7 @@ function EntryDetail({ id }: { id: string | undefined }) {
                 <LabeledValue label="Payment type" value={payment?.typeCode != null ? lookupLabel(PAYMENT_TYPE_CODES, String(payment.typeCode)) : null} />
                 {payment?.preliminaryStatementDate && <LabeledValue label="Prelim. statement date" value={formatYYYYMMDD(payment.preliminaryStatementDate)} />}
                 {payment?.periodicStatementMonth && <LabeledValue label="Statement month" value={payment.periodicStatementMonth} />}
+                {payment?.statementBranch && <LabeledValue label="Statement branch" value={payment.statementBranch} />}
               </dl>
             </div>
             <div className="border-t border-border/70 px-5 py-5">

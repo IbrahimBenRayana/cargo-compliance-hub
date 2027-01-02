@@ -45,6 +45,7 @@ import { SIGMA_FILER_CODE, checkEntryFiler, loadOrgCbpConfig } from './filerIden
 import { afterSend, transmitNative } from './nativeTransmit.js';
 import { convertInvoiceValuesToUsd, CurrencyConversionError, type CurrencyConversion } from './currency.js';
 import { cbpTransport, cbpTrafficConfig } from './transport.js';
+import { statementPayer, statementRefusals } from './statementRules.js';
 import { releaseEntities } from './releaseEntities.js';
 import { requireCbpSender } from './sender.js';
 import { iorDeclarationRequired } from './iorDeclaration.js';
@@ -218,6 +219,8 @@ export async function buildNativeEntry(opts: {
   }
   let lines: string[];
   let districtPort: string;
+  /** What the statement would owe for this entry: duty, taxes and fees. */
+  let dueCents = 0;
   let warnings: CbpSendWarning[] = [];
   let pgaWarnings: PgaSendWarning[] = [];
   try {
@@ -231,6 +234,7 @@ export async function buildNativeEntry(opts: {
     );
     const input = toAeEntrySummaryInput(priced, ACTION_CODE[opts.action]);
     districtPort = input.districtPortOfEntry;
+    dueCents = Object.values(priced.entrySummary?.grandTotals ?? {}).reduce((sum: number, cents) => sum + (cents ?? 0), 0);
 
     // Informal entries are limited to $2,500 (19 CFR 143.21(a)); chapter 98
     // provisions carry their own limits (AE Table 9) and are left to ACE.
@@ -336,6 +340,14 @@ export async function buildNativeEntry(opts: {
       return { ok: false, ...entryIncomplete(err.issues) };
     }
     throw err;
+  }
+
+  // Statement payment against who pays it (docs/specs/cbp-ach.md). Not asked of CustomsCity sends.
+  const typeCode = body.payment?.typeCode ?? undefined;
+  const payer = opts.withoutClientFile ? null : await statementPayer({ orgId: opts.orgId, userId: opts.userId, clientId: doc.clientId, typeCode, importerNumber: body.ior?.number, brokerActingAsIor: body.ior?.brokerActingAsIor });
+  const statementIssues = statementRefusals({ typeCode, filerCode: filer.filerCode, environment: cbpTrafficConfig.environment, payer, dueCents });
+  if (statementIssues.length > 0) {
+    return { ok: false, httpStatus: 422, body: { error: statementIssues.length === 1 ? statementIssues[0].message : 'This entry cannot be paid by the statement chosen.', code: 'STATEMENT_PAYMENT_REFUSED', issues: statementIssues } };
   }
 
   const aboutClient = opts.withoutClientFile ? [] : await aboutTheClient(opts, doc, body);

@@ -12,6 +12,9 @@ import {
 } from './shared';
 import { ClientPicker } from '@/components/clients/ClientPicker';
 import { fillEntry, paymentTypeChange } from '@/lib/clientFill';
+import { useCurrentUser } from '@/hooks/useAuth';
+import { StatementSuggestion } from './StatementSuggestion';
+import { easternToday, PRINT_DATE_WORKING_DAYS, shownDay, suggestedPrintDate, suggestedStatementMonth } from '@/lib/statementDates';
 import IorDeclarationFields from './IorDeclarationFields';
 import { iorNumberChange, TAXID_HINT } from './validators';
 
@@ -26,6 +29,12 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
   const ior = value.ior || {};
   const bond = value.bond || {};
   const payment = value.payment || {};
+  // Suggested statement dates and the branch (docs/specs/cbp-ach.md), while CBP_STATEMENTS shows them.
+  const statements = useCurrentUser().data?.features?.cbpStatements === true;
+  const today = easternToday();
+  const printDate = suggestedPrintDate(value.dates?.entryDate, today);
+  const month = suggestedStatementMonth(value.dates?.entryDate, today);
+  const monthName = (mm: string) => new Date(Date.UTC(2000, Number(mm) - 1, 1)).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
 
   const setIor = (patch: Partial<NonNullable<ABIDocumentDraft['ior']>>) =>
     onChange({ ior: { ...ior, ...patch } as ABIDocumentDraft['ior'] });
@@ -157,24 +166,50 @@ export default function Step2ImporterBond({ value, onChange, errors = {} }: Prop
             error={errors['payment.typeCode']}
           />
           {payment.typeCode !== undefined && payment.typeCode !== null && payment.typeCode !== 1 && (
-            <DateField
-              label="Preliminary Statement Date"
-              required
-              value={payment.preliminaryStatementDate || ''}
-              onChange={(v) => setPayment({ preliminaryStatementDate: v })}
-              hint="The weekday CBP prints the preliminary statement this entry joins."
-              error={errors['payment.preliminaryStatementDate']}
-            />
+            <div>
+              <DateField
+                label="Preliminary Statement Date"
+                required
+                value={payment.preliminaryStatementDate || ''}
+                onChange={(v) => setPayment({ preliminaryStatementDate: v })}
+                hint="The weekday CBP prints the preliminary statement this entry joins."
+                error={errors['payment.preliminaryStatementDate']}
+              />
+              {statements && printDate && payment.preliminaryStatementDate !== printDate && (
+                <StatementSuggestion
+                  text={`Suggested: ${shownDay(printDate)}, the ${PRINT_DATE_WORKING_DAYS}th working day after ${value.dates?.entryDate ? 'the entry date' : 'today'}.`}
+                  onUse={() => setPayment({ preliminaryStatementDate: printDate })}
+                />
+              )}
+            </div>
           )}
           {(payment.typeCode === 6 || payment.typeCode === 7 || payment.typeCode === 8) && (
-            <SelectField
-              label="Statement Month"
-              required
-              value={payment.periodicStatementMonth || ''}
-              onChange={(v) => setPayment({ periodicStatementMonth: v })}
-              options={STATEMENT_MONTHS}
-              hint="The month of the periodic monthly statement that pays this entry."
-              error={errors['payment.periodicStatementMonth']}
+            <div>
+              <SelectField
+                label="Statement Month"
+                required
+                value={payment.periodicStatementMonth || ''}
+                onChange={(v) => setPayment({ periodicStatementMonth: v })}
+                options={STATEMENT_MONTHS}
+                hint="The month of the periodic monthly statement that pays this entry."
+                error={errors['payment.periodicStatementMonth']}
+              />
+              {statements && payment.periodicStatementMonth !== month && (
+                <StatementSuggestion
+                  text={`Suggested: ${monthName(month)}, the month after ${value.dates?.entryDate ? 'the entry month' : 'this one'}.`}
+                  onUse={() => setPayment({ periodicStatementMonth: month })}
+                />
+              )}
+            </div>
+          )}
+          {statements && payment.typeCode !== undefined && payment.typeCode !== null && payment.typeCode !== 1 && (
+            <TextField
+              label="Statement Branch"
+              value={payment.statementBranch || ''}
+              onChange={(v) => setPayment({ statementBranch: v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 2) || undefined })}
+              maxLength={2}
+              hint="Only when CBP approved a client branch for this importer at the port. From the client's file when it has one."
+              error={errors['payment.statementBranch']}
             />
           )}
         </div>

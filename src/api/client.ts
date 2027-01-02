@@ -2300,6 +2300,8 @@ export interface ABIPayment {
   preliminaryStatementDate?: string;
   /** MM; periodic monthly statements (types 6-8) only. */
   periodicStatementMonth?: string;
+  /** The statement client branch CBP approved at the port; statement types only. */
+  statementBranch?: string;
 }
 
 export interface ABIConsignee {
